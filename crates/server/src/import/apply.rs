@@ -577,6 +577,16 @@ async fn users(
                     .execute(&mut *conn)
                     .await
                     .map_err(|e| format!("adopting user '{}': {e}", user.username))?;
+                    if user.password_hash.is_some() {
+                        // CL1: the bundle's password replaces the
+                        // bootstrap one — a password change, so the
+                        // account's device tokens are revoked.
+                        sqlx::query("DELETE FROM device_tokens WHERE user_id = $1")
+                            .bind(h.id)
+                            .execute(&mut *conn)
+                            .await
+                            .map_err(|e| format!("adopting user '{}': {e}", user.username))?;
+                    }
                     outcome.action = UserAction::Adopt;
                     outcome.sign_in = if user.password_hash.is_some() {
                         SignIn::FromBundle

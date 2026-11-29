@@ -14,6 +14,7 @@ pub mod catalog;
 pub mod collections;
 pub mod config;
 pub mod dashboard;
+pub mod devices;
 pub mod discover;
 pub mod emby_admin;
 pub mod error;

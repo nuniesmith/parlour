@@ -1553,9 +1553,46 @@ Audiobookshelf client, podcasts like Overcast — behaviour only,
 clean-room), Fire Stick and tablet apps. Client code stays in
 Phases 3 and 6; app shape and order is **D34**.
 
-- [ ] CL1 (M) **Device tokens for native apps**:
+- [x] CL1 (M) **Device tokens for native apps**:
   `Authorization: Bearer`, long-lived, stored hashed (D7),
   listed and revocable under Settings → Devices.
+  *Done 2026-11-29:* built to **D7**; server side and web page only,
+  no app code. Migration `20261206000000_cl1_device_tokens.sql` (one
+  table, `device_tokens`).
+  - **The token.** It is a session token's kind: random, shown once in
+    the answer that makes it. Only its SHA-256 hash is stored.
+    - It is pinned to one of the user's profiles, whose grants and
+      D41 flag gate everything it reaches.
+    - It has no expiry and is never an admin.
+  - **Where it works.** Bearer is accepted only on the audio listener
+    routes (`crate::devices::BEARER_ROUTES`: libraries, books,
+    progress, bookmarks, podcasts, episodes, streams, listening
+    sessions, playlists, read-only collections, `me`, sign-out).
+    Anywhere else, a bearer request is a 401.
+  - **Making one.** Both ways ask for the password, plus the profile's
+    PIN if it has one.
+    - On the web: `POST /api/v1/auth/devices`, web session only.
+    - From an app: `POST /api/v1/auth/devices/sign-in`, which first
+      answers the profiles to pick from.
+    - Wrong passwords and PINs count against the sign-in backoff.
+  - **Listing and revoking.** Each user lists and revokes only their
+    own (`GET`/`DELETE /api/v1/auth/devices…`).
+  - **What revokes it.** Revoking, the app signing out, a password
+    change (own, an admin's, or D38's adoption with a bundle password),
+    or deleting the profile or user. Revoking is immediate, and stream
+    URLs minted under the token stop with it. A disabled user's tokens
+    are refused while the user stays disabled.
+  - **Never leaked.** The value isn't in any list, log, Activity entry
+    or bundle. `device_tokens` is left out of the bundle
+    unconditionally (format v1 unchanged).
+  - **Web.** Settings → Devices (`/settings/devices`): add a device and
+    see its value once, with Copy; list with last use; revoke.
+  - **Checked.** In headless Chromium against a private instance of
+    this branch: 30 checks, all passed. The live test instance was not
+    touched.
+
+  Flow: `device_tokens_flow.rs`. Spec: AUDIOBOOKS-PODCASTS.md "Device
+  tokens (CL1)" (14 readings for veto).
 - [ ] CL2 (M) **One sync endpoint**: `GET /api/v1/sync?cursor=`
   → changed book/episode progress, subscriptions, new
   episodes, tombstones, and the next cursor.

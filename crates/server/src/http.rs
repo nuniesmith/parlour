@@ -95,6 +95,7 @@ pub fn router(state: AppState) -> Router {
         .route("/healthz", axum::routing::get(healthz))
         .route("/api/v1/version", axum::routing::get(version))
         .merge(crate::auth::routes())
+        .merge(crate::devices::routes())
         .merge(crate::profiles::routes())
         .merge(crate::invites::routes())
         .merge(crate::libraries::routes())
@@ -297,6 +298,93 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    async fn send(app: Router, method: &str, path: &str, bearer: Option<&str>) -> StatusCode {
+        let mut req = Request::builder().method(method).uri(path);
+        if let Some(token) = bearer {
+            req = req.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        if method != "GET" && method != "DELETE" {
+            req = req.header(header::CONTENT_TYPE, "application/json");
+        }
+        let body = if method == "GET" || method == "DELETE" {
+            Body::empty()
+        } else {
+            Body::from("{}")
+        };
+        app.oneshot(req.body(body).unwrap()).await.unwrap().status()
+    }
+
+    fn concrete(template: &str) -> String {
+        template
+            .split('/')
+            .map(|seg| match seg {
+                "{index}" => "0",
+                "{kind}" => "primary",
+                s if s.starts_with('{') => "00000000-0000-0000-0000-000000000000",
+                s => s,
+            })
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+
+    #[tokio::test]
+    async fn every_device_route_exists_and_wants_a_credential() {
+        // CL1: an allowlist entry that names no real route would be a
+        // silent gap. Anonymous, each one answers 401 (a real route
+        // asking for a credential) — or, for a media route that looks
+        // its file up before it checks who asks, the dead test
+        // database's 500 — never the fallback's 404 or a 405.
+        for (template, methods) in crate::devices::BEARER_ROUTES {
+            for method in *methods {
+                let status = send(test_router(), method, &concrete(template), None).await;
+                assert!(
+                    status == StatusCode::UNAUTHORIZED
+                        || status == StatusCode::INTERNAL_SERVER_ERROR,
+                    "{method} {template}: {status}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_device_token_is_refused_off_the_listener_surface() {
+        // A runtime value shaped like a real token; never a literal.
+        let (token, _) = crate::auth::new_token();
+        // Off the allowlist: refused before the database is asked.
+        for (method, path) in [
+            ("GET", "/api/v1/profiles"),
+            ("GET", "/api/v1/auth/sessions"),
+            ("GET", "/api/v1/auth/devices"),
+            ("POST", "/api/v1/auth/devices"),
+            (
+                "DELETE",
+                "/api/v1/auth/devices/00000000-0000-0000-0000-000000000000",
+            ),
+            ("POST", "/api/v1/auth/change-password"),
+            ("GET", "/api/v1/admin/server"),
+            ("GET", "/api/v1/admin/profiles"),
+            ("POST", "/api/v1/admin/collections"),
+            ("GET", "/api/v1/podcasts/opml"),
+            ("GET", "/api/v1/home"),
+            (
+                "GET",
+                "/api/v1/items/00000000-0000-0000-0000-000000000000/playback-info",
+            ),
+        ] {
+            let status = send(test_router(), method, path, Some(&token)).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {path}");
+        }
+        // On it, the token is looked up — the dead test database is
+        // what answers, which proves the allowlist let it through.
+        let status = send(test_router(), "GET", "/api/v1/audiobooks", Some(&token)).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        // A malformed bearer is refused without a lookup.
+        for bad in ["", "not-a-token", &token.to_uppercase()] {
+            let status = send(test_router(), "GET", "/api/v1/audiobooks", Some(bad)).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{bad:?}");
+        }
     }
 
     #[tokio::test]

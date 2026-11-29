@@ -92,6 +92,7 @@
           settingsItem('/settings/listening', 'Listening'),
           settingsItem('/settings/profile', 'Profile'),
           settingsItem('/settings/account', 'Account'),
+          settingsItem('/settings/devices', 'Devices'),
         ],
       });
     }

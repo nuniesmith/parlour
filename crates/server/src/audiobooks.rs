@@ -685,7 +685,7 @@ async fn get_book(
         });
         let fallback =
             decision.is_some_and(|(_, d)| d.action != parlour_core::PlaybackAction::DirectPlay);
-        let token = make_token(&app.playback, r.id, profile_id);
+        let token = make_token(&app.playback, r.id, profile_id, user.device_id());
         let (stream_url, content_type, delivery) = if fallback {
             (
                 format!("/api/v1/stream/{}/aac.m4a?token={token}", r.id),

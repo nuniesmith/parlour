@@ -23,6 +23,13 @@ their own. So accounts are core, not polish:
 
 - `users` — one login per person. Invite-only creation, sign-in rate
   limiting, sessions that can be revoked.
+- Device tokens (CL1, 2026-11-29): Parlour's native apps call the API
+  with `Authorization: Bearer`. The token is random and only its hash
+  is stored (D7), like a session. It has no expiry, is pinned to one
+  profile and is never an admin. It is accepted only on the audio
+  listener routes (`crate::devices::BEARER_ROUTES`), and can be
+  revoked on Settings → Devices. See `AUDIOBOOKS-PODCASTS.md`,
+  "Device tokens (CL1)".
 - `profiles` — household members under a user (e.g. kids), with
   optional PINs, their own watch state, library access, rating limits.
 - `watch_state` is per profile + item: position, played, favourites.

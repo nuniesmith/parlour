@@ -98,7 +98,7 @@ pub fn is_locked_hash(stored_hash: &str) -> bool {
 
 /// Verify against a real Argon2 hash of a throwaway password, so a
 /// login for a nonexistent user costs the same as a real one.
-fn verify_dummy(password: &str) -> bool {
+pub(crate) fn verify_dummy(password: &str) -> bool {
     static DUMMY: OnceLock<String> = OnceLock::new();
     let hash =
         DUMMY.get_or_init(|| hash_password("not-a-real-password").expect("dummy hash must build"));
@@ -346,14 +346,83 @@ impl FromRequestParts<AppState> for ClientIp {
     }
 }
 
-/// The authenticated user behind a request, plus their session.
+/// What proved who is asking: a web session cookie, or a native app's
+/// device token (CL1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Credential {
+    /// A `sessions` row (D7): the web UI's cookie.
+    Session(Uuid),
+    /// A `device_tokens` row: `Authorization: Bearer` (CL1). Always a
+    /// listener credential, pinned to its profile.
+    Device(Uuid),
+}
+
+/// The authenticated user behind a request, plus the credential.
+///
+/// CL1: a request carrying `Authorization: Bearer` is a native app's —
+/// the cookie is not looked at. A device token is accepted only on the
+/// listener routes in [`crate::devices::BEARER_ROUTES`] (anything else
+/// answers 401, as if no credential were sent), never acts as an admin
+/// (`is_admin` is false whatever the account is), and its active
+/// profile is the one it was made for.
 #[derive(Debug, Clone)]
 pub struct AuthUser {
     pub user_id: Uuid,
     pub username: String,
+    /// Whether this request may act as an admin: the account's flag
+    /// for a web session, always false for a device token.
     pub is_admin: bool,
-    pub session_id: Uuid,
+    pub credential: Credential,
     pub active_profile_id: Option<Uuid>,
+}
+
+impl AuthUser {
+    /// The web session behind this request. A device token has none;
+    /// the routes that need one are not open to device tokens, so this
+    /// only answers 401 if that ever changes by mistake.
+    pub fn session_id(&self) -> Result<Uuid, AppError> {
+        match self.credential {
+            Credential::Session(id) => Ok(id),
+            Credential::Device(_) => Err(AppError::Unauthorized(
+                "a device token can't be used for this".into(),
+            )),
+        }
+    }
+
+    /// The device token behind this request, if it came from an app.
+    pub fn device_id(&self) -> Option<Uuid> {
+        match self.credential {
+            Credential::Device(id) => Some(id),
+            Credential::Session(_) => None,
+        }
+    }
+}
+
+/// The value of `Authorization: Bearer <value>` (scheme matched
+/// case-insensitively). `Some(None)` when the header is there but is
+/// not a usable bearer token; `None` when there is no header.
+fn bearer_from_headers(headers: &HeaderMap) -> Option<Option<String>> {
+    let value = headers.get(header::AUTHORIZATION)?;
+    let Ok(value) = value.to_str() else {
+        return Some(None);
+    };
+    let Some((scheme, token)) = value.trim().split_once(' ') else {
+        return Some(None);
+    };
+    let token = token.trim();
+    if !scheme.eq_ignore_ascii_case("bearer") || token.is_empty() {
+        return Some(None);
+    }
+    Some(Some(token.to_string()))
+}
+
+/// A token value as [`new_token`] makes them: 64 lowercase hex digits.
+/// Anything else is refused before the database is asked.
+fn well_formed_token(raw: &str) -> bool {
+    raw.len() == 64
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 impl FromRequestParts<AppState> for AuthUser {
@@ -363,6 +432,9 @@ impl FromRequestParts<AppState> for AuthUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
+        if let Some(bearer) = bearer_from_headers(&parts.headers) {
+            return device_user(parts, state, bearer).await;
+        }
         let raw = cookie_from_headers(&parts.headers, SESSION_COOKIE)
             .ok_or_else(|| AppError::Unauthorized("not signed in".into()))?;
         let row: Option<(Uuid, String, bool, Uuid, Option<Uuid>)> = sqlx::query_as(
@@ -388,10 +460,79 @@ impl FromRequestParts<AppState> for AuthUser {
             user_id,
             username,
             is_admin,
-            session_id,
+            credential: Credential::Session(session_id),
             active_profile_id,
         })
     }
+}
+
+/// CL1: authenticate a request by its device token. The route must be
+/// one a device token may use; the token must be live (not revoked,
+/// its user not disabled, its profile still the user's). Errors never
+/// repeat the token.
+async fn device_user(
+    parts: &Parts,
+    state: &AppState,
+    bearer: Option<String>,
+) -> Result<AuthUser, AppError> {
+    let route = parts
+        .extensions
+        .get::<axum::extract::MatchedPath>()
+        .map(|p| p.as_str());
+    if !route.is_some_and(|r| crate::devices::bearer_allowed(&parts.method, r)) {
+        return Err(AppError::Unauthorized(
+            "device tokens aren't accepted here".into(),
+        ));
+    }
+    let raw = bearer
+        .filter(|t| well_formed_token(t))
+        .ok_or_else(|| AppError::Unauthorized("device token not recognised".into()))?;
+    let row: Option<(Uuid, Uuid, String, Uuid)> = sqlx::query_as(
+        "SELECT d.id, u.id, u.username, d.profile_id
+         FROM device_tokens d
+         JOIN users u ON u.id = d.user_id
+         JOIN profiles p ON p.id = d.profile_id AND p.user_id = d.user_id
+         WHERE d.token_hash = $1 AND u.disabled_at IS NULL",
+    )
+    .bind(token_hash(&raw))
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(AppError::from)?;
+    let (device_id, user_id, username, profile_id) =
+        row.ok_or_else(|| AppError::Unauthorized("device token not recognised".into()))?;
+    // "Last used", without writing on every request (as sessions).
+    let _ = sqlx::query(
+        "UPDATE device_tokens SET last_used_at = now()
+         WHERE id = $1
+           AND (last_used_at IS NULL OR last_used_at < now() - interval '5 minutes')",
+    )
+    .bind(device_id)
+    .execute(&state.pool)
+    .await;
+    Ok(AuthUser {
+        user_id,
+        username,
+        is_admin: false,
+        credential: Credential::Device(device_id),
+        active_profile_id: Some(profile_id),
+    })
+}
+
+/// CL1: whether a device token is still live — not revoked, its user
+/// not disabled, its profile still the user's. Stream tokens minted
+/// under a device token carry its id and stop working with it.
+pub async fn device_live(pool: &sqlx::PgPool, device_id: Uuid) -> Result<bool, AppError> {
+    let row: Option<(bool,)> = sqlx::query_as(
+        "SELECT true FROM device_tokens d
+         JOIN users u ON u.id = d.user_id
+         JOIN profiles p ON p.id = d.profile_id AND p.user_id = d.user_id
+         WHERE d.id = $1 AND u.disabled_at IS NULL",
+    )
+    .bind(device_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(AppError::from)?;
+    Ok(row.is_some())
 }
 
 /// A7: admin-only routes. A non-admin gets a 404 — admin surfaces
@@ -524,12 +665,22 @@ async fn login(
     Ok(response)
 }
 
+/// Sign out. A web session ends its own session row; a native app
+/// signing out with its device token (CL1) revokes that token — its
+/// stream tokens stop working with it.
 async fn logout(State(state): State<AppState>, user: AuthUser) -> Result<Response, AppError> {
-    sqlx::query("DELETE FROM sessions WHERE id = $1")
-        .bind(user.session_id)
-        .execute(&state.pool)
-        .await
-        .map_err(AppError::from)?;
+    match user.credential {
+        Credential::Session(id) => {
+            sqlx::query("DELETE FROM sessions WHERE id = $1")
+                .bind(id)
+                .execute(&state.pool)
+                .await
+                .map_err(AppError::from)?;
+        }
+        Credential::Device(id) => {
+            crate::devices::revoke(&state.pool, &user, id).await?;
+        }
+    }
     let mut response = (StatusCode::OK, Json(serde_json::json!({"ok": true}))).into_response();
     response.headers_mut().insert(
         header::SET_COOKIE,
@@ -576,6 +727,7 @@ async fn list_sessions(
     State(state): State<AppState>,
     user: AuthUser,
 ) -> Result<Json<Vec<SessionDto>>, AppError> {
+    let session_id = user.session_id()?;
     let rows = sqlx::query_as::<_, SessionDto>(
         "SELECT id, created_at, last_seen_at, expires_at, user_agent, ip,
                 (id = $2) AS current
@@ -583,7 +735,7 @@ async fn list_sessions(
          ORDER BY last_seen_at DESC",
     )
     .bind(user.user_id)
-    .bind(user.session_id)
+    .bind(session_id)
     .fetch_all(&state.pool)
     .await
     .map_err(AppError::from)?;
@@ -618,7 +770,9 @@ struct ChangePasswordRequest {
 /// check out (401 otherwise), the new one must pass the same
 /// validation as sign-up and differ from the current one.
 /// Changing the password revokes every OTHER session for the
-/// user; the session making the change stays signed in.
+/// user; the session making the change stays signed in. It also
+/// revokes every device token the user has (CL1): a new password is a
+/// credential reset, and the apps sign in again.
 async fn change_password(
     State(state): State<AppState>,
     user: AuthUser,
@@ -630,6 +784,7 @@ async fn change_password(
             .fetch_optional(&state.pool)
             .await
             .map_err(AppError::from)?;
+    let session_id = user.session_id()?;
     let Some((stored_hash,)) = row else {
         return Err(AppError::Unauthorized("not signed in".into()));
     };
@@ -653,10 +808,11 @@ async fn change_password(
         .map_err(AppError::from)?;
     sqlx::query("DELETE FROM sessions WHERE user_id = $1 AND id != $2")
         .bind(user.user_id)
-        .bind(user.session_id)
+        .bind(session_id)
         .execute(&state.pool)
         .await
         .map_err(AppError::from)?;
+    crate::devices::revoke_all_for_user(&state.pool, user.user_id).await?;
     crate::activity::record(
         &state.pool,
         crate::activity::Entry::by_user(

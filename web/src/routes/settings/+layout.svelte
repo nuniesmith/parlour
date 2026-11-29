@@ -1,15 +1,17 @@
 <script lang="ts">
   // <profile> Preferences (UI7): one page per topic under
   // /settings — Display, Home Screen, Playback, Subtitles, Listening (AB8),
-  // Profile, Account. Everything but Account edits the active
-  // profile, so those pages need one selected.
+  // Profile, Account, Devices (CL1). Everything but Account and
+  // Devices edits the active profile, so those pages need one selected.
   import { page } from '$app/state';
   import { session } from '$lib/session.svelte';
 
   let { children } = $props();
 
   const needsProfile = $derived(
-    page.url.pathname !== '/settings' && page.url.pathname !== '/settings/account',
+    page.url.pathname !== '/settings' &&
+      page.url.pathname !== '/settings/account' &&
+      page.url.pathname !== '/settings/devices',
   );
 </script>
 

@@ -542,6 +542,12 @@ pub const SCHEMA: &[Table] = &[
               format-v2 step; not in format v1",
     },
     Table::LeftOut {
+        name: "device_tokens",
+        why: "native apps' sign-ins (CL1): a token's hash is a credential, so it never \
+              travels in any bundle format, whatever D36 decides; the apps sign in again \
+              on the new host",
+    },
+    Table::LeftOut {
         name: "_sqlx_migrations",
         why: "the new host keeps its own migration ledger",
     },

@@ -209,7 +209,7 @@ pub async fn get_profile_for(
     Ok(row.map(ProfileDto::from))
 }
 
-async fn fetch_row(
+pub(crate) async fn fetch_row(
     pool: &sqlx::PgPool,
     user_id: Uuid,
     profile_id: Uuid,
@@ -481,7 +481,7 @@ async fn select_profile(
     }
     sqlx::query("UPDATE sessions SET active_profile_id = $1 WHERE id = $2")
         .bind(id)
-        .bind(user.session_id)
+        .bind(user.session_id()?)
         .execute(&state.pool)
         .await
         .map_err(AppError::from)?;
