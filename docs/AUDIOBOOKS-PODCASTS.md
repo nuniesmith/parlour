@@ -4028,7 +4028,7 @@ against a private instance of this branch on oryx's loopback:
 
 ---
 
-## Phase 12 — Audio clients: the sync contract (API design only)
+## Phase 12 — Audio clients: the sync contract (API design; CL1's device tokens built 2026-11-29)
 
 The iOS app is still Phase 6 and Android/Fire TV is Phase 3. This
 phase fixes the **server API** those apps will sync against, so the
@@ -4086,6 +4086,7 @@ D33/D35 …", read the decisions above.
    HttpOnly cookie. Native clients get a long-lived, revocable
    device token (`Authorization: Bearer`), listed under Settings →
    Devices. It is stored hashed, as sessions are (D7).
+   *CL1 (2026-11-29) built it: "Device tokens (CL1)" below.*
 2. **One sync endpoint** (CL2): `GET /api/v1/sync?cursor=` returns
    every change since the cursor: book and episode progress,
    subscriptions, new episodes, deletions (tombstones), and a new
@@ -4121,6 +4122,273 @@ D33/D35 …", read the decisions above.
 What a client stores on its own (speed per book, sleep timer, skip
 intervals) and what syncs through the server is **D35**.
 
+### Device tokens (CL1, built 2026-11-29)
+
+CL1 lets a native app sign in once and then call the API with
+`Authorization: Bearer <token>`. It is the server side only: no app
+code, and none of CL2–CL6. The web session is unchanged: its cookie,
+its routes and its 30-day lifetime stay as they were. The decisions
+that bind it: **D7** (a random value; only its hash is stored), **D26**
+(Parlour's own clients), **D41** (the explicit flag applies to
+everything the token reaches) and POD5's grant rule. The judgment
+calls D7 and the TODO line leave open are readings below, for veto.
+
+One migration, `20261206000000_cl1_device_tokens.sql`, adds one table.
+The timestamp is only an ordering key; the migration was written on
+2026-11-29.
+
+**`device_tokens`**
+- `id`.
+- `user_id`, cascading with the user.
+- `profile_id`, cascading with the profile.
+- `label`: 1–64 characters, trimmed.
+- `token_hash`: the SHA-256 hex digest, unique.
+- `created_at` and `last_used_at`.
+
+The table holds no value, IP or user agent.
+
+**The token.** It is made the same way as a web session's: 32 random
+bytes, sent as 64 lowercase hex digits. It is returned exactly once, in
+the answer that creates it. After that, no answer, log line, job,
+notice, Activity entry or bundle carries the value. The hash never
+leaves the server: the list doesn't show it, and no export carries it,
+even with the admin's hash confirm (see **Bundle** below).
+
+**What a token is.**
+- **Profile.** It belongs to one user and acts as one of that user's
+  profiles, chosen when it is made (reading 1). That profile's
+  grants, D41 flag, progress, playlists, bookmarks and listening
+  sessions are what it reaches. `GET /api/v1/auth/me` answers the
+  user and that profile.
+- **Never an admin.** This holds for an admin's own token too
+  (reading 4).
+- **Lifetime.** It has no expiry and lasts until it is revoked
+  (reading 2).
+
+**Where a token is accepted** (`crate::devices::BEARER_ROUTES`;
+reading 3). A token works only on the audio listener surface:
+
+| What | Routes |
+|---|---|
+| who am I, sign out | `GET /auth/me`, `POST /auth/logout` |
+| libraries | `GET /libraries`, `GET /libraries/{id}` |
+| books | `GET /audiobooks`, `/audiobooks/home`, `/audiobooks/progress`, `/audiobooks/{id}`; `GET`/`PUT`/`DELETE /audiobooks/{id}/progress`; `GET /audiobooks/{id}/tracks/{index}/stream`; `GET /series[/{id}]`, `/authors[/{id}]`; `GET /items/{id}/artwork/{kind}`; `GET /stream/{file_id}`, `/stream/{file_id}/aac.m4a` |
+| bookmarks | `GET`/`POST /audiobooks/{id}/bookmarks`; `PATCH`/`DELETE /audiobooks/{id}/bookmarks/{bookmark}` |
+| podcasts | `GET /podcasts`, `/podcasts/{id}`, `/podcasts/{id}/artwork`; `GET /podcast-episodes/{id}`, `…/stream`, `…/aac.m4a`, `…/chapters`; `GET`/`PUT`/`DELETE …/progress` |
+| listening sessions | `POST /playback/start`, `/playback/progress`, `/playback/stopped`; `GET /listening/sessions`, `/listening/stats` |
+| playlists | `GET`/`POST /playlists`; `GET`/`PATCH`/`DELETE /playlists/{id}`; `POST`/`PUT /playlists/{id}/items`; `DELETE /playlists/{id}/items/{entry}` |
+| collections | `GET /collections`, `/collections/{id}` (read only) |
+
+All the paths are under `/api/v1`. A `GET` route answers `HEAD` too.
+On every other route, a request carrying a bearer header is answered
+**401 "device tokens aren't accepted here"**, as if it held no
+credential. Those routes include:
+- every `/api/v1/admin/…` route;
+- account and profile management (`/auth/change-password`,
+  `/auth/sessions`, `/profiles…`);
+- device management itself;
+- the admin OPML export;
+- the video routes (`/home`, `/search`, `/items/{id}`,
+  playback-info, HLS, subtitles, marks).
+
+A unit test checks that every listed route is a real route.
+
+**The bearer header wins.** When a request carries an
+`Authorization` header, the cookie is not looked at (reading 5). The
+header must be `Bearer <64 hex digits>` matching a live token. A token
+is live while three things hold:
+- its row exists;
+- its user isn't disabled;
+- its profile is still that user's.
+
+Anything else is a 401, and the message never repeats the value.
+`last_used_at` is refreshed at most every 5 minutes, as a session's
+`last_seen_at` is.
+
+**Making one.** There are two ways, and both ask for the password
+(reading 6). A profile with a PIN also needs its PIN. A wrong password
+or PIN counts against the account's sign-in backoff (A1's limiter).
+- **On the web**, from Settings → Devices:
+  `POST /api/v1/auth/devices` `{label, profile_id, password, pin?}`
+  answers 201 `{token, device}`. This route takes a web session only.
+  Another user's profile is a 404, admins included.
+- **From the app** (reading 7): `POST /api/v1/auth/devices/sign-in`
+  `{username, password, label, profile_id?, pin?}`. It takes no
+  credential and has the web sign-in's checks and per-IP and
+  per-account backoff.
+  - Without `profile_id`, it answers 200 `{user, profiles}` for the
+    app's profile picker and stores nothing.
+  - With `profile_id`, it answers 201
+    `{token, device, user, profile}`. `user.is_admin` is false here,
+    because that is what the token may do.
+
+**Listing and revoking** (web session only; reading 8). Each user sees
+and revokes only their own tokens.
+- `GET /api/v1/auth/devices` lists them newest first: id, label,
+  profile id and name, created, last used. It never shows the value or
+  the hash.
+- `DELETE /api/v1/auth/devices/{id}` answers 204. Someone else's token,
+  or one already gone, is a 404.
+
+**When a token stops working** (reading 9). A revoked token's row is
+deleted, and it is refused on its next request. These revoke it:
+- its owner revokes it on Settings → Devices;
+- the app signs out with it (`POST /api/v1/auth/logout` with the
+  bearer);
+- the account's password changes (reading 10): the user's own
+  change, an admin's set-password (D37), or D38's adoption when the
+  bundle brings the password;
+- its profile or user is deleted (the cascade).
+
+While its user is disabled, a token is refused; it works again if the
+user is enabled again.
+
+**Stream URLs minted under a token stop with it.**
+- When a request authenticated by a device token asks for a stream URL
+  (a track's `stream_url` in a book's detail, an episode's
+  `stream_url`, playlist entries), the URL's HMAC stream token carries
+  the device token's id.
+- Such a URL is refused (401 "this device was signed out") once the
+  device token is not live, even if a session cookie comes with it.
+- Stream URLs a web session minted carry no device id and are
+  unaffected.
+- AB8's in-memory listening session for that app is not closed by the
+  revoke. Its next report is refused, and it drops out of Now Playing
+  after 90 s, like any client that stops reporting.
+
+**Never leaked.**
+- The value is only in the creation answer. The Activity entries
+  (`auth.device_added` and `auth.device_revoked`, the latter reading
+  "… signed out of a device" when the app did it) carry the label and
+  the profile, never the value or hash.
+- Tower's request trace logs method and path only, never headers;
+  this was checked at debug level against a private instance.
+- The web page holds the new value in page memory only, until Done or
+  until the page is left. Nothing is stored in the browser.
+
+**Bundle.** `device_tokens` is **left out of export format v1
+unconditionally** (`coverage.rs`). A token hash is a credential, so it
+never travels in any format, whatever D36 decides. The apps sign in
+again on a new host.
+
+**Web: Settings → Devices** (`/settings/devices`, after Account in the
+profile's settings group).
+- Like Account, it needs no active profile, since tokens belong to the
+  login.
+- **Add a device:** name, profile (the active one by default), that
+  profile's PIN when it has one, and your password. The new value
+  shows once, in a box with Copy and Done.
+- **Your devices:** label, profile, added, last used or "never used",
+  and a Revoke button for each.
+- Account's password section now says that a change also signs out
+  every app.
+
+**Checked.**
+- **Flow test.** `device_tokens_flow.rs` covers:
+  - create, list and revoke, with the password, PIN and other-user
+    checks;
+  - storage: the hash only, with no column holding the value;
+  - no answer but the creating one repeats a value, and Activity
+    holds neither the value nor its hash;
+  - bearer acceptance, and refusal off the surface;
+  - grant and D41 gating, including stream URLs minted before the
+    flag went off;
+  - revocation, including the minted stream URLs, sign-out, the two
+    kinds of password change, a disabled user and profile deletion;
+  - the two-step app sign-in;
+  - one user never seeing or revoking another's tokens.
+- **Unit tests.** The allowlist and its routes, and refusal before any
+  database work.
+- **Headless Chromium.** Against a private loopback instance of this
+  branch, 30 checks: create and see the value once, use it as Bearer,
+  revoke and see the next call refused, and a second user not seeing
+  the first user's tokens. The live test instance still runs a
+  pre-POD1 build and was not touched.
+
+#### Readings made in CL1 — for the owner's veto
+
+1. **A token is pinned to one profile, not to the user.**
+   - *Why:* Parlour's grants, D41's flag and every piece of listening
+     state are per profile (D29). A device is usually one listener: a
+     kid's tablet gets a token for Kid and can't reach the adults'
+     profile without the account password. The profile's PIN is asked
+     when the token is made, as `select` asks it.
+   - *Cost:* an app that wants to switch listener signs in again for
+     the other profile, which gives a second token. Bearer requests
+     can't call `/profiles/{id}/select`.
+   - *If vetoed (per user):* `profile_id` becomes the token's
+     switchable active profile, as a session's is, and `select` opens
+     to tokens.
+2. **No expiry.** "Long-lived" is read as lasting until revoked.
+   There is no rotation and no idle timeout. Revocation is the
+   control: by the owner, by the app, by a password change, or by
+   disabling or deleting.
+   - *If vetoed:* add `expires_at` with a sliding renewal on use (as
+     the session cookie could have).
+3. **The listener surface is the audio API, allowlisted route by
+   route.**
+   - The video routes (playback-info, HLS, subtitles, marks, Home,
+     search, item detail) are closed until Phase 3's app needs them.
+     Opening them is one line each.
+   - A route not on the list answers 401, not 404, to a token, admin
+     routes included: there the token is no credential at all, as for
+     an anonymous request. A7's 404 is for a signed-in non-admin.
+4. **A token is never an admin, even an admin's.** `is_admin` is false
+   for a bearer request everywhere: in admin extractors, in inline
+   admin checks (collections, OPML) and in `me`. An admin manages the
+   server from the web.
+5. **A bearer header wins over a cookie.** A request with
+   `Authorization` is judged on the header alone. A malformed or
+   non-Bearer header is a 401, never a quiet fall-back to the cookie.
+6. **Making a token asks for the password again**, as changing the
+   username does. A token outlives the 30-day cookie that would
+   otherwise be enough to mint a credential that never expires. Wrong
+   passwords and PINs count against the account's sign-in backoff.
+7. **The app has its own sign-in route**
+   (`POST /api/v1/auth/devices/sign-in`). The Phase 12 "Done when"
+   says a native client signs in once, so an app needs username and
+   password to become a token, not a 64-character paste.
+   - It runs in two steps: the profiles to pick from, then the token.
+     It has the same checks and backoff as the web sign-in.
+   - *If vetoed:* drop the route, and the web page's
+     create-and-copy is the only way to get a token.
+8. **Each user manages only their own tokens.** No admin creates,
+   lists or revokes another user's: making a credential for someone
+   else is impersonation.
+   - An admin cuts a user's apps off by disabling the user (refused
+     while disabled) or by setting a new password (revoked).
+   - *If vetoed:* an admin list on Server → Users with a revoke
+     action.
+9. **Revocation semantics.**
+   - The row is deleted, not kept with a revoked mark, so the list
+     shows live tokens only and the hash is gone.
+   - The next request is refused.
+   - Stream URLs minted under the token stop with it, even with a
+     cookie beside them.
+   - An open listening session isn't closed; it times out of Now
+     Playing like a client that went quiet.
+10. **What else revokes them.**
+    - **A password change revokes every token** of the account:
+      self-service, an admin's set-password, and D38's adoption when
+      the bundle brings the password. A new password is a credential
+      reset.
+    - **A PIN change doesn't** revoke the profile's tokens, as it
+      doesn't end sessions on that profile.
+    - **A disabled user's tokens** are refused, not deleted, so they
+      work again on re-enable (as sessions do).
+11. **The list shows label, profile, created and last used only.** No
+    IP or user agent is stored.
+    - *If vetoed:* two columns, filled at the same 5-minute throttle.
+12. **Activity gets a line for adding and for revoking a token**, with
+    the label (the user's own text) and the profile. A password change
+    or a deleted profile revokes tokens without one line per token:
+    the password change has its own line.
+13. **The token is the session token's format.** That is 64 hex
+    digits, with no `parlour_` prefix. A prefix would help secret
+    scanners spot a leaked token, at the cost of a second format.
+14. **Labels are free text, 1–64 characters, and need not be unique.**
+    Two "Phone" entries are told apart by their profile and dates.
+
 ---
 
 ## Interplay with other phases
@@ -4150,6 +4418,9 @@ intervals) and what syncs through the server is **D35**.
   of format v1 (`coverage.rs`); their place in the bundle is later
   work. Episode progress rows sit in `book_progress`, so they follow
   its open proposal (D36) and are not carried.
+  *2026-11-29 (CL1):* `device_tokens` is left out of format v1
+  **unconditionally**. A token hash is a credential and never travels,
+  whatever D36 decides ("Device tokens (CL1)").
 - **Sidecars (Phase 8, D14).** ABS-style `metadata.json` /
   `desc.txt` / `reader.txt` next to books are a possible metadata
   input (D30). Writing sidecars into audiobook folders needs the

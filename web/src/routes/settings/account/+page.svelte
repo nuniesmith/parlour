@@ -59,7 +59,7 @@
     pwSaving = false;
     if (status === 204) {
       pwForm = { current: '', next: '', confirm: '' };
-      pwNotice = 'Password changed. Your other sessions have been signed out.';
+      pwNotice = 'Password changed. Your other sessions and your apps have been signed out.';
       await loadSessions();
     } else {
       pwError = err ?? 'Could not change password.';
@@ -189,7 +189,10 @@
     />
   </div>
   <button class="btn primary" type="submit" disabled={pwSaving}>Change password</button>
-  <p class="dim">Changing your password signs out your other sessions.</p>
+  <p class="dim">
+    Changing your password signs out your other sessions, and every app on
+    <a href="/settings/devices">Devices</a>.
+  </p>
 </form>
 
 <h3 id="sessions">Sessions</h3>

@@ -395,13 +395,14 @@ async fn resolved(
     profile_id: Uuid,
     playlist_id: Uuid,
     client: Option<parlour_core::ClientKind>,
+    device: Option<Uuid>,
 ) -> Result<Vec<(EntryRow, Option<BookDto>, Option<EpisodeDto>)>, AppError> {
     let rows = entries(app, playlist_id).await?;
     let book_ids: Vec<Uuid> = rows.iter().filter_map(|r| r.item_id).collect();
     let episode_ids: Vec<Uuid> = rows.iter().filter_map(|r| r.episode_id).collect();
     let mut books = books_by_ids(app, profile_id, book_ids).await?;
     let mut episodes =
-        crate::podcast_api::episodes_by_ids(app, profile_id, episode_ids, client).await?;
+        crate::podcast_api::episodes_by_ids(app, profile_id, episode_ids, client, device).await?;
     Ok(rows
         .into_iter()
         .map(|r| {
@@ -431,9 +432,10 @@ async fn detail(
     profile_id: Uuid,
     playlist_id: Uuid,
     client: Option<parlour_core::ClientKind>,
+    device: Option<Uuid>,
 ) -> Result<PlaylistDetailDto, AppError> {
     let playlist = load_summary(app, profile_id, playlist_id).await?;
-    let items = resolved(app, profile_id, playlist_id, client)
+    let items = resolved(app, profile_id, playlist_id, client, device)
         .await?
         .into_iter()
         .filter_map(|(r, book, episode)| match (book, episode) {
@@ -467,7 +469,14 @@ async fn get_playlist(
     let profile_id = active_profile(&user)?;
     let client = parse_client(&q)?;
     Ok(Json(
-        detail(&app, profile_id, parse_id(&id, "playlist")?, client).await?,
+        detail(
+            &app,
+            profile_id,
+            parse_id(&id, "playlist")?,
+            client,
+            user.device_id(),
+        )
+        .await?,
     ))
 }
 
@@ -530,7 +539,7 @@ async fn create_playlist(
     .map_err(AppError::from)?;
     Ok((
         StatusCode::CREATED,
-        Json(detail(&app, profile_id, id, None).await?),
+        Json(detail(&app, profile_id, id, None, user.device_id()).await?),
     ))
 }
 
@@ -569,7 +578,9 @@ async fn patch_playlist(
     .execute(&app.pool)
     .await
     .map_err(AppError::from)?;
-    Ok(Json(detail(&app, profile_id, playlist_id, None).await?))
+    Ok(Json(
+        detail(&app, profile_id, playlist_id, None, user.device_id()).await?,
+    ))
 }
 
 async fn delete_playlist(
@@ -713,7 +724,7 @@ async fn add_item(
     tx.commit().await.map_err(AppError::from)?;
     Ok((
         StatusCode::CREATED,
-        Json(detail(&app, profile_id, playlist_id, None).await?),
+        Json(detail(&app, profile_id, playlist_id, None, user.device_id()).await?),
     ))
 }
 
@@ -738,7 +749,7 @@ async fn reorder_items(
         .execute(&mut *tx)
         .await
         .map_err(AppError::from)?;
-    let all = resolved(&app, profile_id, playlist_id, None).await?;
+    let all = resolved(&app, profile_id, playlist_id, None, user.device_id()).await?;
     let current: Vec<(Uuid, i32)> = all.iter().map(|(r, _, _)| (r.id, r.position)).collect();
     let visible: HashSet<Uuid> = all
         .iter()
@@ -769,7 +780,9 @@ async fn reorder_items(
         .await
         .map_err(AppError::from)?;
     tx.commit().await.map_err(AppError::from)?;
-    Ok(Json(detail(&app, profile_id, playlist_id, None).await?))
+    Ok(Json(
+        detail(&app, profile_id, playlist_id, None, user.device_id()).await?,
+    ))
 }
 
 #[derive(Serialize)]
@@ -789,7 +802,7 @@ async fn remove_item(
     let entry_id = parse_id(&entry, "playlist entry")?;
     load_summary(&app, profile_id, playlist_id).await?;
     // Only an entry this profile can see can be removed.
-    let seen = resolved(&app, profile_id, playlist_id, None)
+    let seen = resolved(&app, profile_id, playlist_id, None, user.device_id())
         .await?
         .into_iter()
         .any(|(r, b, e)| r.id == entry_id && (b.is_some() || e.is_some()));

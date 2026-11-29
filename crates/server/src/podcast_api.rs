@@ -328,6 +328,7 @@ pub(crate) async fn episodes_by_ids(
     profile_id: Uuid,
     ids: Vec<Uuid>,
     client: Option<parlour_core::ClientKind>,
+    device: Option<Uuid>,
 ) -> Result<std::collections::HashMap<Uuid, EpisodeDto>, AppError> {
     if ids.is_empty() {
         return Ok(Default::default());
@@ -342,7 +343,12 @@ pub(crate) async fn episodes_by_ids(
         .map_err(AppError::from)?;
     Ok(rows
         .iter()
-        .map(|r| (r.id, episode_dto(app, profile_id, r, client, None).0))
+        .map(|r| {
+            (
+                r.id,
+                episode_dto(app, profile_id, r, client, None, device).0,
+            )
+        })
         .collect())
 }
 
@@ -433,8 +439,9 @@ fn episode_dto(
     row: &EpisodeRow,
     client: Option<parlour_core::ClientKind>,
     network: Option<&str>,
+    device: Option<Uuid>,
 ) -> (EpisodeDto, Option<crate::playback::StreamPlan>) {
-    let token = make_token(&app.playback, row.id, profile_id);
+    let token = make_token(&app.playback, row.id, profile_id, device);
     let downloaded = row.file_path.is_some();
     let decision = match (client, downloaded) {
         (Some(c), true) => Some((
@@ -556,7 +563,17 @@ async fn get_show(
         .map_err(AppError::from)?;
     let episodes = rows
         .iter()
-        .map(|r| episode_dto(&app, profile_id, r, client, q.network.as_deref()).0)
+        .map(|r| {
+            episode_dto(
+                &app,
+                profile_id,
+                r,
+                client,
+                q.network.as_deref(),
+                user.device_id(),
+            )
+            .0
+        })
         .collect();
     Ok(Json(ShowDetailDto { show, episodes }))
 }
@@ -571,7 +588,14 @@ async fn get_episode(
     let episode_id = parse_id(&id, "episode")?;
     let client = parse_client(&q)?;
     let row = load_episode(&app, profile_id, episode_id).await?;
-    let (dto, plan) = episode_dto(&app, profile_id, &row, client, q.network.as_deref());
+    let (dto, plan) = episode_dto(
+        &app,
+        profile_id,
+        &row,
+        client,
+        q.network.as_deref(),
+        user.device_id(),
+    );
     if dto.delivery == "aac" {
         // As the book detail does for its resume track: start the copy
         // now, so it is ready (or nearly) when the player asks.
@@ -602,7 +626,7 @@ async fn authorise_episode(
     token: Option<&str>,
     user: Option<&AuthUser>,
 ) -> Result<Uuid, AppError> {
-    let profile_id = match crate::playback::token_profile(&app.playback, token, episode_id)? {
+    let profile_id = match crate::playback::token_profile(app, token, episode_id).await? {
         Some(pid) => pid,
         None => user
             .and_then(|u| u.active_profile_id)

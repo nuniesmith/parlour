@@ -354,6 +354,10 @@ a warning (D14).**
   stays out of the bundle. No type in the format has a field that
   could hold a secret.
 - **Session tokens and invite tokens:** their tables stay behind (§8).
+- **Device tokens (CL1):** `device_tokens` stays behind (§8), with
+  or without the hash confirm. A token's hash is a live credential for
+  a native app, not a password hash someone has to crack, so the
+  confirm that lets password and PIN hashes travel never covers it.
 - **A future settings table:** if runtime settings ever move into the
   database, their secrets stay out too. Their non-secret settings
   need a decision before they join the bundle.
@@ -367,12 +371,12 @@ must be accounted for, and the mirrored CHECK sets must match. A
 migration that adds a table, a column or a value fails that test
 until the format and this doc say where it goes.
 
-At 2026-11-27 the schema has 43 tables, counting sqlx's own
+At 2026-11-29 the schema has 44 tables, counting sqlx's own
 `_sqlx_migrations` (AB6 added `book_metadata` and `book_sidecars`,
 AB7 `series` and `book_series`, AB8 `listening_sessions`, POD1
 `podcasts` and `podcast_episodes`, POD8 `playlists`,
 `playlist_items`, `collections`, `collection_items` and
-`bookmarks`), 13 of them carried:
+`bookmarks`, CL1 `device_tokens`), 13 of them carried:
 
 | table | lands in |
 |---|---|
@@ -431,6 +435,7 @@ the Activity feed. The rest of the schema stays on the old host:
 | `playlists`, `playlist_items` | each profile's own playlists, per library, with their books or episodes in order (POD8, D35). Per-profile audio state like `book_progress`, so their place in the bundle waits on **D36** and the format-v2 step; not in format v1. Episode entries would also need their episodes, which stay behind |
 | `collections`, `collection_items` | a library's shared book collections and their books in order, an admin's work (POD8, D35). Not in format v1; their place in the bundle is the format-v2 step. Until then an admin makes them again on the new host |
 | `bookmarks` | each profile's bookmarks in its books, a time and a title (POD8, D35). Per-profile audio state like `book_progress`, so they wait on **D36** and the format-v2 step; not in format v1 |
+| `device_tokens` | native apps' sign-ins (CL1): each token's hash, label, profile and last use. A hash is a credential, so it **never** travels, in any format and whatever D36 decides (§6); the apps sign in again on the new host |
 
 ## 9. Proposed — needs the owner's yes: the audio tables
 

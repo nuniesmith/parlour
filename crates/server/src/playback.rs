@@ -350,21 +350,38 @@ struct TokenClaims {
     /// existed read as 0 and so fall to any later revocation.
     #[serde(default)]
     iat: i64,
+    /// CL1: the device token the URL was minted under, when a native
+    /// app asked for it. The stream token stops working the moment that
+    /// device token is revoked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dev: Option<Uuid>,
 }
 
 enum TokenCheck {
-    Valid(Uuid),
+    /// Genuine and current: the profile it was issued to, and the
+    /// device token it was minted under (CL1), if any.
+    Valid(Uuid, Option<Uuid>),
     /// Genuine token, but an admin stopped the session it fed.
     Revoked,
     Invalid,
 }
 
-pub(crate) fn make_token(state: &PlaybackState, file_id: Uuid, profile_id: Uuid) -> String {
+/// A stream token for `file_id` (or an episode's id), issued to
+/// `profile_id`. `device` is the device token of the request asking
+/// (CL1: [`AuthUser::device_id`]); a token minted under one is refused
+/// once that device token is revoked.
+pub(crate) fn make_token(
+    state: &PlaybackState,
+    file_id: Uuid,
+    profile_id: Uuid,
+    device: Option<Uuid>,
+) -> String {
     let claims = TokenClaims {
         fid: file_id,
         pid: profile_id,
         exp: Utc::now().timestamp() + TOKEN_TTL_SECS,
         iat: Utc::now().timestamp_millis(),
+        dev: device,
     };
     let payload = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims).unwrap_or_default());
     let mut mac = HmacSha256::new_from_slice(&state.secret).expect("hmac key");
@@ -397,7 +414,7 @@ fn verify_token(state: &PlaybackState, token: &str, file_id: Uuid) -> TokenCheck
         .copied();
     match revoked_at {
         Some(at) if claims.iat <= at => TokenCheck::Revoked,
-        _ => TokenCheck::Valid(claims.pid),
+        _ => TokenCheck::Valid(claims.pid, claims.dev),
     }
 }
 
@@ -413,42 +430,49 @@ fn revoke_tokens(state: &PlaybackState, profile_id: Uuid, file_id: Uuid) {
     revoked.insert((profile_id, file_id), now);
 }
 
+/// CL1: a genuine stream token minted under a device token works only
+/// while that device token is live.
+async fn check_device(app: &AppState, device: Option<Uuid>) -> Result<(), AppError> {
+    match device {
+        Some(id) if !crate::auth::device_live(&app.pool, id).await? => {
+            Err(AppError::Unauthorized("this device was signed out".into()))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// POD5: what a stream token says about `id` (a file's id, or an
 /// episode's, which stands in for one): the profile it was issued to
 /// when it is valid, `None` when it is absent, forged, expired or for
 /// something else, and an error when an admin stopped the stream it
-/// fed (a session cookie must not quietly re-authorise it).
-pub(crate) fn token_profile(
-    state: &PlaybackState,
+/// fed, or (CL1) the device token it was minted under is revoked (a
+/// session cookie must not quietly re-authorise it).
+pub(crate) async fn token_profile(
+    app: &AppState,
     token: Option<&str>,
     id: Uuid,
 ) -> Result<Option<Uuid>, AppError> {
-    match token.map(|t| verify_token(state, t, id)) {
-        Some(TokenCheck::Valid(pid)) => Ok(Some(pid)),
+    match token.map(|t| verify_token(&app.playback, t, id)) {
+        Some(TokenCheck::Valid(pid, dev)) => {
+            check_device(app, dev).await?;
+            Ok(Some(pid))
+        }
         Some(TokenCheck::Revoked) => Err(AppError::Unauthorized("this stream was stopped".into())),
         Some(TokenCheck::Invalid) | None => Ok(None),
     }
 }
 
 /// Authorise a media request: a valid stream token for this
-/// file, or a signed-in session whose active profile can access
-/// the file's library.
+/// file, or a signed-in session (or device token, CL1) whose active
+/// profile can access the file's library.
 pub(crate) async fn authorise_media(
     app: &AppState,
     file_id: Uuid,
     token: Option<&str>,
     session_user: Option<&AuthUser>,
 ) -> Result<Uuid, AppError> {
-    if let Some(token) = token {
-        match verify_token(&app.playback, token, file_id) {
-            TokenCheck::Valid(pid) => return Ok(pid),
-            // A stopped stream stays stopped: the session cookie
-            // must not quietly re-authorise the same URL.
-            TokenCheck::Revoked => {
-                return Err(AppError::Unauthorized("this stream was stopped".into()))
-            }
-            TokenCheck::Invalid => {}
-        }
+    if let Some(pid) = token_profile(app, token, file_id).await? {
+        return Ok(pid);
     }
     if let Some(user) = session_user {
         if let Some(profile_id) = user.active_profile_id {
@@ -791,7 +815,7 @@ async fn playback_info(
         profile.remote_bitrate_cap_kbps,
     );
 
-    let token = make_token(&app.playback, file.id, profile_id);
+    let token = make_token(&app.playback, file.id, profile_id, user.device_id());
     let (stream_kind, stream_url) = match plan.action {
         parlour_core::PlaybackAction::Remux => {
             ensure_remux(&app, &file);

@@ -312,8 +312,9 @@ struct SetPassword {
 /// a user imported without a hash (created locked), and for anyone
 /// who has forgotten theirs. No current password: the admin session
 /// is the authority, as for every admin action. Like a self-service
-/// change it ends the account's other sessions; an admin setting
-/// their own password stays signed in on this one. Unknown id is a
+/// change it ends the account's other sessions and revokes all its
+/// device tokens (CL1); an admin setting their own password stays
+/// signed in on this one. Unknown id is a
 /// 404.
 async fn set_password(
     State(state): State<AppState>,
@@ -336,10 +337,13 @@ async fn set_password(
     };
     sqlx::query("DELETE FROM sessions WHERE user_id = $1 AND id != $2")
         .bind(id)
-        .bind(admin.0.session_id)
+        .bind(admin.0.session_id()?)
         .execute(&state.pool)
         .await
         .map_err(AppError::from)?;
+    // CL1: a new password is a credential reset; the account's apps
+    // sign in again.
+    crate::devices::revoke_all_for_user(&state.pool, id).await?;
     crate::activity::record(
         &state.pool,
         crate::activity::Entry::by_user(
