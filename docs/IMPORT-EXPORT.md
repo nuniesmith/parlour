@@ -371,12 +371,13 @@ must be accounted for, and the mirrored CHECK sets must match. A
 migration that adds a table, a column or a value fails that test
 until the format and this doc say where it goes.
 
-At 2026-11-29 the schema has 44 tables, counting sqlx's own
+At 2026-11-29 the schema has 45 tables, counting sqlx's own
 `_sqlx_migrations` (AB6 added `book_metadata` and `book_sidecars`,
 AB7 `series` and `book_series`, AB8 `listening_sessions`, POD1
 `podcasts` and `podcast_episodes`, POD8 `playlists`,
 `playlist_items`, `collections`, `collection_items` and
-`bookmarks`, CL1 `device_tokens`), 13 of them carried:
+`bookmarks`, CL1 `device_tokens`, CL2 `sync_tombstones`), 13 of them
+carried:
 
 | table | lands in |
 |---|---|
@@ -436,6 +437,7 @@ the Activity feed. The rest of the schema stays on the old host:
 | `collections`, `collection_items` | a library's shared book collections and their books in order, an admin's work (POD8, D35). Not in format v1; their place in the bundle is the format-v2 step. Until then an admin makes them again on the new host |
 | `bookmarks` | each profile's bookmarks in its books, a time and a title (POD8, D35). Per-profile audio state like `book_progress`, so they wait on **D36** and the format-v2 step; not in format v1 |
 | `device_tokens` | native apps' sign-ins (CL1): each token's hash, label, profile and last use. A hash is a credential, so it **never** travels, in any format and whatever D36 decides (§6); the apps sign in again on the new host |
+| `sync_tombstones` | what the CL2 sync feed tells apps was deleted, kept 90 days. Sync state never travels, as `book_progress` doesn't under D36: every app resyncs from scratch against the new host. Format v1 is unchanged |
 
 ## 9. Proposed — needs the owner's yes: the audio tables
 
@@ -497,6 +499,10 @@ says yes.**
   The table stays *Proposed* with its new column. An episode's sessions
   would be named the same way as its progress (feed URL + guid) if the
   answer is yes.
+- **CL2 (2026-11-29) gave `listening_sessions` an `updated_at`**: the
+  server's time of the session's last change, which the sync feed
+  reads. The table stays *Proposed*. If the answer is yes, the column
+  need not travel, because the new host stamps rows as it writes them.
 - **`book_chapters`: leave it out.** Every scan of the book rebuilds
   it from the files' tags and chapters, as it does the file rows.
 - **If the answer is yes:**

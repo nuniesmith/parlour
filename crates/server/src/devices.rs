@@ -117,6 +117,8 @@ pub const BEARER_ROUTES: &[(&str, &[&str])] = &[
     ("/api/v1/playlists/{id}/items/{entry}", &["DELETE"]),
     ("/api/v1/collections", &["GET"]),
     ("/api/v1/collections/{id}", &["GET"]),
+    // The one sync call (CL2): a native app's catch-up.
+    ("/api/v1/sync", &["GET"]),
 ];
 
 /// Whether a device token may be used for `method` on the route

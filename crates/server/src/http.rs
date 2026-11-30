@@ -123,6 +123,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::playlists::routes())
         .merge(crate::collections::routes())
         .merge(crate::bookmarks::routes())
+        .merge(crate::sync::routes())
         .fallback(fallback)
         .layer(PropagateRequestIdLayer::x_request_id())
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))

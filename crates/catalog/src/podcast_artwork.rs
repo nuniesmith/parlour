@@ -190,7 +190,7 @@ pub async fn cache_show_artwork(
             return Ok(ArtworkOutcome::NoArtwork);
         };
         let done = sqlx::query(
-            "UPDATE podcasts SET image_path = NULL
+            "UPDATE podcasts SET image_path = NULL, updated_at = now()
              WHERE id = $1 AND image_path = $2 AND image_url IS NULL",
         )
         .bind(podcast_id)
@@ -236,7 +236,11 @@ pub async fn cache_show_artwork(
     // Recorded only while the feed still names the same address (a
     // check may have changed it meanwhile).
     let done =
-        sqlx::query("UPDATE podcasts SET image_path = $2 WHERE id = $1 AND btrim(image_url) = $3")
+        sqlx::query(
+            "UPDATE podcasts SET image_path = $2,
+                 updated_at = CASE WHEN image_path IS DISTINCT FROM $2 THEN now() ELSE updated_at END
+             WHERE id = $1 AND btrim(image_url) = $3",
+        )
             .bind(podcast_id)
             .bind(&dest_text)
             .bind(&image_url)
