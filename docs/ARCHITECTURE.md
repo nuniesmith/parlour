@@ -97,6 +97,8 @@ copy of a file the profile can't play. Native apps name `ios`, `tvos`,
 is in a profile only when a source says it plays on every OS version
 the profile covers; that is why the Android profile left FLAC out in
 CL5. See `AUDIOBOOKS-PODCASTS.md`, "Audio capability profiles (CL5)".
+The names, the per-profile table, `plan` and the fallback as a native
+app sees them are in the contract doc, `docs/API-AUDIO.md` §5 (CL6).
 
 What a profile may play is also the profile's own: D41 (2026-11-27)
 gives each profile an admin-set "explicit content" flag (on by
