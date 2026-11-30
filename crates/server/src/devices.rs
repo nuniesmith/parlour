@@ -104,11 +104,12 @@ pub const BEARER_ROUTES: &[(&str, &[&str])] = &[
         "/api/v1/podcast-episodes/{id}/progress",
         &["GET", "PUT", "DELETE"],
     ),
-    // Listening sessions (AB8, POD5) and the profile's own history.
+    // Listening sessions (AB8, POD5, CL3) and the profile's own history.
     ("/api/v1/playback/start", &["POST"]),
     ("/api/v1/playback/progress", &["POST"]),
     ("/api/v1/playback/stopped", &["POST"]),
-    ("/api/v1/listening/sessions", &["GET"]),
+    // CL3: sessions an app recorded offline, uploaded later.
+    ("/api/v1/listening/sessions", &["GET", "POST"]),
     ("/api/v1/listening/stats", &["GET"]),
     // Playlists (the profile's own) and collections (read only) (POD8).
     ("/api/v1/playlists", &["GET", "POST"]),

@@ -930,7 +930,8 @@ preferences, so format v1 is unchanged.
 
 **Not here.** The native-client side is still CL3/CL6: device tokens
 (CL1), sessions a client recorded offline and uploads later, and the
-documented contract. Bookmarks, playlists and collections (D35) are
+documented contract. *CL3 (2026-11-29) built the token side and the
+offline upload ("Listening sessions (CL3)"); the contract is CL6's.* Bookmarks, playlists and collections (D35) are
 CL2/POD work; per-user hidden series (ABS's "hide from Continue
 Series") and the library settings `onlyShowLaterBooksInContinueSeries`
 / `hideSingleBookSeries` aren't built.
@@ -4028,7 +4029,7 @@ against a private instance of this branch on oryx's loopback:
 
 ---
 
-## Phase 12 — Audio clients: the sync contract (API design; CL1's device tokens and CL2's sync endpoint built 2026-11-29)
+## Phase 12 — Audio clients: the sync contract (API design; CL1's device tokens, CL2's sync endpoint and CL3's listening sessions built 2026-11-29)
 
 The iOS app is still Phase 6 and Android/Fire TV is Phase 3. This
 phase fixes the **server API** those apps will sync against, so the
@@ -4105,6 +4106,8 @@ D33/D35 …", read the decisions above.
    and Home shelves (AB8)"). CL3 is what a native client needs on top:
    its device token, sessions recorded offline and uploaded later, and
    the contract in CL6.*
+   *CL3 (2026-11-29) built the token side and the offline upload:
+   "Listening sessions (CL3)" below.*
 4. **Offline** (CL4, only if D33 says yes): a download manifest per
    book or episode (files, sizes, hashes), and replay of progress
    recorded offline, carrying the client's own timestamps under the
@@ -4505,7 +4508,8 @@ handed out on 2026-11-22 08:00 UTC. Long texts are cut short.
      "ended_at": "2026-11-28T21:04:10Z", "end_reason": "stopped",
      "start_position_ms": 5650000, "position_ms": 8274000, "duration_ms": 61200000,
      "listened_ms": 2600000, "client_name": "Parlour iOS", "client_version": "0.1",
-     "device_name": "Phone", "updated_at": "2026-11-28T21:04:10Z"}
+     "device_name": "Phone", "uploaded_at": null,
+     "updated_at": "2026-11-28T21:04:10Z"}
   ],
   "stats": {"time_zone": "UTC", "total_ms": 91800000, "sessions": 41,
             "days_listened": 19, "today_ms": 0, "days": ["…"], "books": ["…"],
@@ -4660,7 +4664,8 @@ device, the writer's own included.
      the whole stats answer whenever any session or session tombstone
      is in it, and on a reset. Otherwise `stats` is `null`.
    - **What waits for CL3.** Sessions recorded offline and uploaded
-     later.
+     later. *CL3 (2026-11-29) built them; an upload is carried at upload
+     time ("Listening sessions (CL3)", reading 2).*
 5. **One list per kind, each entry the thing's whole current state.**
    One mixed change list was not chosen: the client applies each kind
    with its own upsert. References are ids:
@@ -4705,6 +4710,315 @@ device, the writer's own included.
    - **A change:** the cached artwork arriving (`artwork_url`), an
      episode downloaded or pruned (`downloaded`, `length_ms`), and a
      playlist or collection losing an entry by cascade.
+
+### Listening sessions (CL3, built 2026-11-29)
+
+CL3 is what a native app needs on top of AB8's listening sessions
+(widened to episodes by POD5). It covers two things: using them with
+its CL1 device token, and uploading sessions it recorded while
+offline. It is the server side only: no app code, and no web page,
+since the web player keeps reporting live. The written contract is
+CL6's `docs/API-AUDIO.md`. The decisions that bind it are these:
+- **D29:** a listen is a session, and closed sessions feed the Activity
+  feed.
+- **D33:** last arrival wins, with the client's own time stored.
+- **D35:** sessions and stats sync; speed, the sleep timer, skip
+  intervals and the queue stay on the device.
+- **D41**, **POD5's grant rule**, and **CL1's token rules**.
+
+The judgment calls they leave open are readings below, for veto.
+
+One migration, `20261208000000_cl3_uploaded_sessions.sql`. The
+timestamp is only an ordering key; the migration was written on
+2026-11-29. It adds one column, `listening_sessions.uploaded_at`: the
+server's time a session was uploaded, null for one the player reported
+live. A check keeps an uploaded session closed. No table was added, so
+format v1 is unchanged: `listening_sessions` stays *Proposed* (D36),
+with the column (`IMPORT-EXPORT.md` §9).
+
+Code: `upload_sessions` and its rules in `crates/server/src/listening.rs`;
+the allowlist entry in `crate::devices::BEARER_ROUTES`.
+
+**Live sessions under a device token.** These needed no new route. CL1's
+allowlist already held the three reports, the history and the stats, and
+each answers for the token's profile. A native app uses AB8's contract
+as the web player does:
+
+| Call | Body | Answer |
+|---|---|---|
+| `POST /api/v1/playback/start` | `item_id` (a book) or `episode_id`, `position_ms`, `duration_ms`, and `client_name` / `client_version` / `device_name` (display only) | `{"session_id"}` |
+| `POST /api/v1/playback/progress` | the same target, `session_id`, `position_ms`, and `listened_ms` since the previous report (pauses excluded) | `{"session_id"}`: a new id if the old session was closed meanwhile, which the app uses from then on. 409 if an admin stopped it |
+| `POST /api/v1/playback/stopped` | the same, at the position where it stopped | 204 |
+| `GET /api/v1/listening/sessions?before=&limit=` | | the profile's history, newest first |
+| `GET /api/v1/listening/stats?tz=` | | its totals, per day, per book and per show |
+
+AB8's rules hold for a token as for the web:
+- one open session per profile per book or episode;
+- listening time is capped by the clock;
+- an hour's silence closes a session.
+
+A session started with a token:
+- is recorded against the token's profile;
+- shows in **Now Playing** under that profile, with the app's labels;
+- writes its `playback.listened` **Activity** line when it closes;
+- is in the token's own history and stats.
+
+The book's or episode's position is not the session's. It goes through
+`PUT /audiobooks/{id}/progress` or `PUT /podcast-episodes/{id}/progress`,
+as before.
+
+**A revoked token.**
+- Its next report is a 401 (start, progress and stopped alike).
+- Revoking doesn't close the token's open session. Nothing reports for
+  it any more, so it leaves Now Playing after 90 s (`live: false` in the
+  history), like any client that went quiet.
+- The hour's timeout then closes it at its last report (`timeout`), and
+  it writes its Activity line.
+
+**Uploading sessions recorded offline.** An app that listened while
+offline keeps each session in an outbox, under an id it made, and
+uploads them when it is back.
+
+```http
+POST /api/v1/listening/sessions
+Authorization: Bearer <the device token>
+Content-Type: application/json
+```
+
+```json
+{
+  "sessions": [
+    {"id": "7d3c9a2e-…", "item_id": "5d0c…",
+     "started_at": "2026-11-26T03:30:00Z", "ended_at": "2026-11-26T04:00:00Z",
+     "start_position_ms": 60000, "position_ms": 1860000, "duration_ms": 61200000,
+     "listened_ms": 1700000,
+     "client_name": "Parlour iOS", "client_version": "0.1", "device_name": "Phone"},
+    {"id": "a01f44c0-…", "episode_id": "e3b9…",
+     "started_at": "2026-11-27T12:00:00Z", "ended_at": "2026-11-27T12:20:00Z",
+     "start_position_ms": 0, "position_ms": 1200000, "listened_ms": 1200000},
+    {"id": "c9e2b7d1-…", "item_id": "0f4a…",
+     "started_at": "2026-11-27T19:00:00Z", "ended_at": "2026-11-27T19:10:00Z",
+     "start_position_ms": 0, "position_ms": 600000, "listened_ms": 600000}
+  ]
+}
+```
+
+| Field | |
+|---|---|
+| `id` | A UUID the app makes once per session and keeps until the upload succeeds. Required; the nil UUID is refused |
+| `item_id` / `episode_id` | The book or the podcast episode: exactly one |
+| `started_at`, `ended_at` | The app's own clock, RFC 3339. Required; `ended_at` is not before `started_at` |
+| `start_position_ms`, `position_ms` | Where the session started and ended, book-global for a book. Required, not negative |
+| `duration_ms` | Optional; the book's or episode's length as the app knows it |
+| `listened_ms` | Optional; the listening time, pauses excluded. Without it, how far the position moved forward. Either way it is capped at `ended_at − started_at` |
+| `client_name`, `client_version`, `device_name` | Optional, display only; cleaned and bounded as the reports' are |
+
+**Answer** (200). There is one result per session, in the order sent:
+
+```json
+{
+  "results": [
+    {"id": "7d3c9a2e-…", "status": "created", "reason": null, "error": null},
+    {"id": "a01f44c0-…", "status": "unchanged", "reason": null, "error": null},
+    {"id": "c9e2b7d1-…", "status": "rejected", "reason": "not_found",
+     "error": "no such book or episode"}
+  ]
+}
+```
+
+- **`status`:**
+  - `created`: stored for the first time.
+  - `updated`: uploaded before, and stored again because it differed.
+  - `unchanged`: uploaded before, identically. Nothing was written.
+  - `rejected`: not stored. `reason` says why:
+    - `invalid`: its fields don't make a session (reading 4);
+    - `too_old`: it started more than 90 days ago;
+    - `not_found`: its book or episode is gone or out of the profile's
+      reach;
+    - `conflict`: its id is taken (reading 9).
+- **What the app does with it.** Any status takes the session out of the
+  outbox: a rejected one would only be refused again as it is.
+- **Errors for the whole call:**
+  - **400:** the batch can't be taken: no sessions, more than 100, or
+    the same id twice. Nothing in it is stored.
+  - **422:** a session that doesn't parse (a missing `started_at`, or
+    a time that isn't RFC 3339) refuses the whole batch.
+  - **401:** no credential, or a revoked token or disabled user's.
+  - **400 "select a profile first":** a web session with no profile.
+  - **A network error or 5xx:** the app resends the same batch later.
+    The ids make that safe.
+
+**What an uploaded session is.** It is an ordinary `listening_sessions`
+row of the calling profile, a token's own profile:
+- **Closed.** `end_reason: "stopped"`, with `last_seen_at` and
+  `ended_at` at the app's `ended_at`.
+- **The app's times, as sent (D33).** `started_at` and `ended_at` are
+  stored unchanged; only `uploaded_at` and `updated_at` are the
+  server's.
+- **History.** It sits at its own `started_at` in
+  `GET /listening/sessions`, with `uploaded_at` set and `live: false`.
+- **Stats.** It counts on the day it started by the app's clock, in the
+  time zone asked for, as a live session does.
+- **Activity.** It writes one `playback.listened` line when it is first
+  stored: "jordan listened to *Dune* for 28 min". The detail holds the
+  app's times and `uploaded_at`.
+- **Sync.** It is in the next CL2 feed of every device of the profile,
+  stamped at upload time, with the whole stats answer beside it.
+- **Never:** it writes no progress, it isn't in Now Playing, it never
+  closes or replaces an open live session, and it never touches
+  `user_data` or a play count.
+
+`uploaded_at` is new in the history's sessions, the sync feed's
+`listening_sessions` entries, and the Activity line's detail. It is null
+for a live session; the change only adds a field.
+
+**Checked.**
+- **Flow test.** `listening_sessions_flow.rs` covers:
+  - token start/progress/stop for a book and for an episode: the
+    token's profile, Now Playing, Activity, history and stats;
+  - a revoked token: refused reports and a refused upload with nothing
+    stored, its open session left open, out of Now Playing after 90 s
+    of quiet, and closed by the hour's timeout;
+  - an offline batch of a book, an episode and refused sessions of
+    every reason;
+  - the app's times stored, and the stats' days by the app's start, in
+    UTC and in Toronto;
+  - the Activity lines;
+  - the sync feed carrying the uploads at upload time with the stats;
+  - a retry that is `unchanged` and silent in the feed, a changed
+    re-upload that is `updated` with no second Activity line, and the
+    conflicts;
+  - the no-rewind rule, against newer book and episode progress from
+    another device and an open live session on the same book;
+  - the reach at upload time: no grant, D41 off and then on again, a
+    deleted book;
+  - batches refused whole, a web session's upload, and no token values
+    in any answer.
+- **Negative control.** The flow was run once with uploads stamped at
+  the app's `ended_at` instead of the server's time. It failed at the
+  sync check, as it should: the late upload was lost behind the
+  cursor.
+- **Unit tests.** Validation (each refusal, the 5-minute skew and the
+  90-day edges), the listening-time cap, the batch rules, which stored
+  sessions an upload may replace, and the outcome names.
+
+#### Readings made in CL3 — for the owner's veto
+
+1. **One batch endpoint, with a client-made id per session.**
+   - **Shape.** `POST /api/v1/listening/sessions` is the history's own
+     path. It takes 1–100 sessions and answers per session, so one
+     refused session doesn't hold back the rest. A week offline is one
+     call, or a few.
+   - **Identity.** The session's `id` is a UUID the app makes, and it is
+     also the stored id. A retry after a lost answer finds the session
+     again instead of making a second one.
+   - **A re-upload.**
+     - Identical: `unchanged`. No write, no new `updated_at`, so the
+       sync feed doesn't send it again.
+     - Different: `updated`. Everything but the profile and the target
+       is replaced, so the last arrival wins, as D33 has it.
+   - *If vetoed:* one session per call (`PUT /listening/sessions/{id}`),
+     with the same rules.
+2. **The app sends `started_at`, `ended_at` and `listened_ms`, plus the
+   two positions.**
+   - **Stored as sent.** `started_at`, `last_seen_at` and `ended_at` are
+     the app's clock. The server corrects no skew; it only refuses a
+     session that ends more than 5 min after its own clock.
+   - **The server's times.** `uploaded_at` and `updated_at` are the
+     upload's.
+   - **In CL2's feed:** confirmed. The feed reads `updated_at`, so a late
+     upload arrives at upload time however old its listen is. The flow
+     proves it, and its negative control proves the check can fail.
+   - **In the history:** it sits at its own `started_at`, since the
+     history pages by start.
+   - **`listened_ms`.** It is capped at the session's own span, with no
+     5 s slack: both ends are the app's clock.
+3. **Sessions are history; progress is current state. An upload never
+   writes progress.**
+   - **The rule.** The upload path writes only its own
+     `listening_sessions` row. It writes no `book_progress` row (a
+     book's or an episode's) and no `user_data`. However far behind
+     another device a session ended, the position stays where it was.
+   - **Live sessions.** An upload never closes or replaces an open live
+     session, unlike `start`'s `replaced`, and never overwrites a
+     session reported live (reading 9). Two devices make two records.
+   - **Where progress goes.** Only through `PUT …/progress`, where D33's
+     last arrival wins and `client_updated_at` is stored.
+   - **For CL4.** Replaying offline progress is CL4's. Under last
+     arrival wins, a replayed old write would still move a newer
+     position back. Whether CL4 compares `client_updated_at` is CL4's
+     reading, not this one.
+4. **Validation and reach are judged at upload time.**
+   - **Refused as `invalid`:**
+     - no target or both;
+     - `ended_at` before `started_at`;
+     - `ended_at` more than 5 min ahead of the server;
+     - a negative position;
+     - the nil id.
+   - **`too_old`:** it started more than **90 days** ago
+     (`UPLOAD_MAX_AGE_DAYS`). That is the Activity feed's retention and
+     CL2's tombstone window, and an app away that long resyncs from
+     scratch anyway.
+   - **Batch size:** at most **100** sessions (`UPLOAD_MAX_SESSIONS`).
+     An id twice in one batch refuses the batch.
+   - **Out of reach: `not_found`, and not stored.** That covers a book
+     or episode that is gone, one in a library without a grant, an
+     explicit show's episode while D41 is off for the profile, and a
+     video item. It is the reports' own 404 rule, so the answer doesn't
+     tell gone from out of reach.
+     - A gone book can't be stored anyway (its row cascades).
+     - A session refused for reach is taken if it is sent again once in
+       reach.
+   - *If vetoed:* "store it and let the reads hide it" works for grants
+     and D41, but not for a deleted book.
+5. **Stats: confirmed, the same as live.**
+   - **Same rows, same queries.** An upload counts in the totals, per
+     day (the day it started), per book and per show.
+   - **In the feed.** CL2 sends the whole stats answer whenever a
+     session changed, so a `created` or `updated` upload brings it. An
+     `unchanged` retry is no change and brings `stats: null`.
+6. **Episodes: confirmed, as books, live and uploaded.**
+   - **Live.** A token's episode session shows in Now Playing under its
+     show, writes its line, and is in the history with `show_title` and
+     in the stats' `shows`.
+   - **Uploaded.** It takes `episode_id` instead of `item_id`. D41 and
+     the grant are judged by its show.
+   - **Progress.** No episode progress is written either.
+7. **A revoked token's upload is refused outright (401)**, before the
+   body is read. Nothing is stored, so nothing is "accepted then
+   invisible".
+   - **Recovery.** The app signs in again (CL1) and resends its outbox
+     under the same ids: safe, since nothing was stored. The sessions
+     then belong to the profile the new token is for.
+   - **A disabled user's tokens** are refused the same way.
+8. **An uploaded session ends as `stopped`, marked by `uploaded_at`.**
+   No new `end_reason` value was added: the app did stop it. Whether a
+   row was uploaded is a separate fact, so it is a separate column.
+9. **An id taken by any other session is a conflict, and the stored one
+   is left alone.** That covers:
+   - another profile's session;
+   - a session the player reported live;
+   - the profile's own upload, but on another book or episode.
+
+   So a session that began online and went offline midway is **two
+   sessions**: the live part, which times out at its last report, and
+   the offline rest, uploaded under a new id. Each carries only its own
+   listening time, so nothing counts twice.
+   - *If vetoed:* let an upload close and extend a live session of its
+     own profile and target.
+10. **One Activity line per listen, at first upload.**
+    - **The line.** The Activity entry's own time is the upload's; the
+      app's times are in the detail.
+    - **No rewrite.** An `updated` re-upload doesn't rewrite the line or
+      add one: the feed is append-only, and the history and stats show
+      the new numbers.
+11. **A web session may upload too.** The same route works for the
+    selected profile, as every listener route takes both credentials.
+    The web doesn't use it: it reports live.
+12. **`uploaded_at` is in the answers.** The history, the sync feed's
+    sessions and the Activity detail carry it, null for live sessions,
+    so an app or the web can tell an offline listen from a live one.
+    Additive; nothing else changes shape.
 
 ---
 
