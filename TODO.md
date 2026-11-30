@@ -1593,9 +1593,42 @@ Phases 3 and 6; app shape and order is **D34**.
 
   Flow: `device_tokens_flow.rs`. Spec: AUDIOBOOKS-PODCASTS.md "Device
   tokens (CL1)" (14 readings for veto).
-- [ ] CL2 (M) **One sync endpoint**: `GET /api/v1/sync?cursor=`
+- [x] CL2 (M) **One sync endpoint**: `GET /api/v1/sync?cursor=`
   → changed book/episode progress, subscriptions, new
   episodes, tombstones, and the next cursor.
+  *Done 2026-11-29:* built to **D35** (what syncs), **D33** (the feed
+  only reads; last arrival wins) and **D41**. Server side only, no app
+  code and no web page. Migration `20261207000000_cl2_sync.sql`: one
+  table, `sync_tombstones`, written by triggers; and
+  `listening_sessions.updated_at`.
+  - **The call.** It takes a web session or a CL1 device token, and
+    answers for the active profile. One list per kind:
+    - book and episode progress;
+    - bookmarks;
+    - playlists, with their entries in order;
+    - collections;
+    - shows and episodes, read as D35's "subscriptions": those of the
+      libraries the profile can reach;
+    - listening sessions, plus the stats when a session changed.
+
+    Each entry is the thing's whole current state. Deletions come in
+    `deleted`, and the answer ends with the next cursor.
+  - **What it leaves out.** The queue, speed, sleep timer and skip
+    intervals (D35), stream URLs, and every publisher address.
+  - **The cursor.** It holds a server-time horizon and a key of the
+    profile's reach. The horizon waits for open transactions, so a
+    write that commits late isn't lost.
+  - **Resyncs.** No cursor, a changed reach (a grant, D41, a show's
+    explicit mark), a cursor past the 90 days of tombstones, or one
+    ahead of the server is answered with `reset: true` and the whole
+    state. Garbage is a 400.
+  - **Tombstones.** Kept 90 days and pruned on the 15-minute tick. Not
+    paged: one call catches up a week, or any gap.
+  - **Bundle.** `sync_tombstones` is left out of format v1; format v1
+    is unchanged.
+
+  Flow: `sync_flow.rs`. Spec: AUDIOBOOKS-PODCASTS.md "One sync
+  endpoint (CL2)" (9 readings for veto).
 - [ ] CL3 (S) **Listening sessions**: start/progress/stop for
   audio into the P8 registry (Now Playing, Activity);
   listening-time stats only if **D35** wants them.

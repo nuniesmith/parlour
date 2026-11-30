@@ -548,6 +548,12 @@ pub const SCHEMA: &[Table] = &[
               on the new host",
     },
     Table::LeftOut {
+        name: "sync_tombstones",
+        why: "what the CL2 sync feed tells apps was deleted, for 90 days; sync state never \
+              travels (as book_progress doesn't under D36), and every app resyncs from \
+              scratch against the new host",
+    },
+    Table::LeftOut {
         name: "_sqlx_migrations",
         why: "the new host keeps its own migration ledger",
     },

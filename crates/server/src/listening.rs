@@ -157,7 +157,8 @@ pub async fn open(
     client: &ClientLabels,
 ) -> Result<(), AppError> {
     let replaced: Vec<(Uuid,)> = sqlx::query_as(
-        "UPDATE listening_sessions SET ended_at = now(), end_reason = 'replaced'
+        "UPDATE listening_sessions SET ended_at = now(), end_reason = 'replaced',
+                                       updated_at = now()
          WHERE profile_id = $1 AND item_id IS NOT DISTINCT FROM $2
            AND episode_id IS NOT DISTINCT FROM $3 AND ended_at IS NULL
          RETURNING id",
@@ -237,7 +238,8 @@ pub async fn report(
              listened_ms = listened_ms + $4,
              last_seen_at = now(),
              ended_at = CASE WHEN $5 THEN now() END,
-             end_reason = CASE WHEN $5 THEN 'stopped' END
+             end_reason = CASE WHEN $5 THEN 'stopped' END,
+             updated_at = now()
          WHERE id = $1
          RETURNING id, started_at, position_ms, duration_ms, client_name, client_version,
                    device_name",
@@ -261,7 +263,8 @@ pub async fn report(
 /// is (`admin`). Returns whether an open session was closed.
 pub async fn close_by_admin(pool: &parlour_db::PgPool, session_id: Uuid) -> bool {
     let closed: Result<Option<(Uuid,)>, _> = sqlx::query_as(
-        "UPDATE listening_sessions SET ended_at = now(), end_reason = 'admin'
+        "UPDATE listening_sessions SET ended_at = now(), end_reason = 'admin',
+                                       updated_at = now()
          WHERE id = $1 AND ended_at IS NULL
          RETURNING id",
     )
@@ -286,7 +289,8 @@ pub async fn close_by_admin(pool: &parlour_db::PgPool, session_id: Uuid) -> bool
 /// report. Run by the server's periodic tick. Returns how many closed.
 pub async fn close_stale(pool: &parlour_db::PgPool) -> u64 {
     let closed: Result<Vec<(Uuid,)>, _> = sqlx::query_as(
-        "UPDATE listening_sessions SET ended_at = last_seen_at, end_reason = 'timeout'
+        "UPDATE listening_sessions SET ended_at = last_seen_at, end_reason = 'timeout',
+                                       updated_at = now()
          WHERE ended_at IS NULL AND last_seen_at < now() - make_interval(secs => $1)
          RETURNING id",
     )
@@ -583,7 +587,7 @@ struct ShowTotalDto {
 }
 
 #[derive(Debug, Serialize)]
-struct StatsDto {
+pub(crate) struct StatsDto {
     time_zone: String,
     total_ms: i64,
     sessions: i64,
@@ -607,12 +611,17 @@ async fn my_stats(
     Query(q): Query<StatsQuery>,
 ) -> Result<Json<StatsDto>, AppError> {
     let profile_id = crate::audiobooks::active_profile(&user)?;
-    let tz =
-        q.tz.as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("UTC")
-            .to_string();
+    Ok(Json(stats_for(&app, profile_id, q.tz.as_deref()).await?))
+}
+
+/// The time zone a stats request names, trimmed (UTC when absent or
+/// blank); 400 when Postgres doesn't know it.
+pub(crate) async fn known_time_zone(app: &AppState, tz: Option<&str>) -> Result<String, AppError> {
+    let tz = tz
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("UTC")
+        .to_string();
     let known: Option<(bool,)> =
         sqlx::query_as("SELECT true FROM pg_timezone_names WHERE name = $1 LIMIT 1")
             .bind(&tz)
@@ -622,6 +631,18 @@ async fn my_stats(
     if known.is_none() {
         return Err(AppError::BadRequest(format!("unknown time zone '{tz}'")));
     }
+    Ok(tz)
+}
+
+/// The stats `GET /api/v1/listening/stats` answers, for `profile_id`
+/// with days counted in `tz` (UTC when absent); the CL2 sync feed
+/// carries the same. 400 for an unknown time zone.
+pub(crate) async fn stats_for(
+    app: &AppState,
+    profile_id: Uuid,
+    tz: Option<&str>,
+) -> Result<StatsDto, AppError> {
+    let tz = known_time_zone(app, tz).await?;
     let (total_ms, sessions, days_listened, today_ms): (i64, i64, i64, i64) = sqlx::query_as(
         "SELECT COALESCE(SUM(s.listened_ms), 0)::bigint,
                 COUNT(*),
@@ -707,7 +728,7 @@ async fn my_stats(
             show.image_path.as_deref(),
         );
     }
-    Ok(Json(StatsDto {
+    Ok(StatsDto {
         time_zone: tz,
         total_ms,
         sessions,
@@ -716,7 +737,7 @@ async fn my_stats(
         days,
         books,
         shows,
-    }))
+    })
 }
 
 pub fn routes() -> Router<AppState> {

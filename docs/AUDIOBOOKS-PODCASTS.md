@@ -4028,7 +4028,7 @@ against a private instance of this branch on oryx's loopback:
 
 ---
 
-## Phase 12 — Audio clients: the sync contract (API design; CL1's device tokens built 2026-11-29)
+## Phase 12 — Audio clients: the sync contract (API design; CL1's device tokens and CL2's sync endpoint built 2026-11-29)
 
 The iOS app is still Phase 6 and Android/Fire TV is Phase 3. This
 phase fixes the **server API** those apps will sync against, so the
@@ -4093,6 +4093,9 @@ D33/D35 …", read the decisions above.
    cursor. A client that was offline for a week catches up in one
    call. The per-resource endpoints of Phases 10–11 stay for simple
    clients and the web.
+   *CL2 (2026-11-29) built it: "One sync endpoint (CL2)" below.
+   "Subscriptions" are read as D35 has them: the shows and episodes of
+   the libraries the profile can reach.*
 3. **Listening sessions** (CL3): start/progress/stop for audio, so
    Now Playing and Activity show listeners like viewers, with
    listening-time totals. Whether to keep stats is part of D35.
@@ -4178,6 +4181,7 @@ reading 3). A token works only on the audio listener surface:
 | listening sessions | `POST /playback/start`, `/playback/progress`, `/playback/stopped`; `GET /listening/sessions`, `/listening/stats` |
 | playlists | `GET`/`POST /playlists`; `GET`/`PATCH`/`DELETE /playlists/{id}`; `POST`/`PUT /playlists/{id}/items`; `DELETE /playlists/{id}/items/{entry}` |
 | collections | `GET /collections`, `/collections/{id}` (read only) |
+| sync (CL2) | `GET /sync` |
 
 All the paths are under `/api/v1`. A `GET` route answers `HEAD` too.
 On every other route, a request carrying a bearer header is answered
@@ -4389,6 +4393,319 @@ profile's settings group).
 14. **Labels are free text, 1–64 characters, and need not be unique.**
     Two "Phone" entries are told apart by their profile and dates.
 
+### One sync endpoint (CL2, built 2026-11-29)
+
+CL2 is the one call a native app catches up with:
+`GET /api/v1/sync?cursor=`. It answers every change since the cursor
+for the calling profile, and the cursor to send next time. It is the
+server side only: no app code, no CL3–CL6, and no web page (the web
+keeps its per-resource endpoints, as simple clients may). The decisions
+that bind it are these:
+- **D35:** what syncs, and what stays on the device.
+- **D33:** last arrival wins, with the client's own time stored. The
+  feed only reads.
+- **D41:** the explicit flag.
+- **POD5's grant rule.**
+- **AB11 item 10:** `updated_at` is the server's time on every write.
+
+The judgment calls they leave open are readings below, for veto.
+
+One migration, `20261207000000_cl2_sync.sql`. The timestamp is only an
+ordering key; the migration was written on 2026-11-29. It adds:
+- **`listening_sessions.updated_at`.** The server's time of a session's
+  last change. `last_seen_at` can't serve, because a timed-out session
+  is closed *at* its last report, in the past. Existing rows take their
+  last change.
+- **`sync_tombstones`.** What a delete leaves behind (reading 2).
+- **Database triggers.** They write the tombstones, and they stamp a
+  playlist or collection when an entry under it is deleted by cascade
+  (its book or episode left the catalog). These are the schema's first
+  triggers: only a trigger sees a cascade.
+- **Two stamps the code was missing.** The show artwork cache now
+  stamps the show when `artwork_url` changes, and the session writes
+  stamp `updated_at`. Every other carried change already stamped its
+  row.
+
+**Request.**
+- `GET /api/v1/sync` gets everything: a first sync, or a resync.
+- `GET /api/v1/sync?cursor=<the last answer's cursor>` gets the changes
+  since.
+- `&tz=America/Toronto` sets the time zone the stats' days are counted
+  in, as `GET /listening/stats?tz=` does. It is UTC by default, and an
+  unknown zone is a 400.
+
+**Authentication.** The endpoint takes the web session cookie and a
+CL1 device token, which is on the bearer allowlist (`BEARER_ROUTES`).
+A native app's first call with its token is usually this one. The
+answer is the active profile's, which for a token is its profile. A
+web session with no profile picked gets 400 "select a profile first",
+as every listener route does. A revoked token, a disabled user, or no
+credential is a 401.
+
+**Answer** (200). This example is a week offline: the cursor was
+handed out on 2026-11-22 08:00 UTC. Long texts are cut short.
+
+```json
+{
+  "cursor": "MS4xNzk1OTQzNzQyMTE4MjA0LjlmMmMxZTBhN2IzZDRjNTE",
+  "reset": false,
+  "reset_reason": null,
+  "as_of": "2026-11-29T09:15:42.118204Z",
+  "book_progress": [
+    {"item_id": "5d0c…", "library_id": "a71e…", "position_ms": 8274000,
+     "duration_ms": 61200000, "finished": false, "finished_at": null,
+     "last_listened_at": "2026-11-28T21:04:10.5Z", "hidden": false,
+     "updated_at": "2026-11-28T21:04:10.5Z",
+     "client_updated_at": "2026-11-28T21:03:58Z"}
+  ],
+  "episode_progress": [
+    {"episode_id": "e3b9…", "podcast_id": "c41f…", "position_ms": 0,
+     "duration_ms": 3540000, "finished": true,
+     "finished_at": "2026-11-27T07:31:02Z", "last_listened_at": "2026-11-27T07:31:02Z",
+     "hidden": false, "updated_at": "2026-11-27T07:31:02Z",
+     "client_updated_at": "2026-11-27T07:30:55Z"}
+  ],
+  "bookmarks": [
+    {"id": "0b6d…", "item_id": "5d0c…", "position_ms": 8100000,
+     "title": "The spice", "created_at": "2026-11-28T20:59:12Z",
+     "updated_at": "2026-11-28T20:59:12Z"}
+  ],
+  "playlists": [
+    {"id": "91aa…", "library_id": "a71e…", "name": "Road trip", "description": null,
+     "created_at": "2026-11-23T18:00:00Z", "updated_at": "2026-11-28T19:12:00Z",
+     "items": [
+       {"id": "77f0…", "kind": "book", "item_id": "5d0c…",
+        "added_at": "2026-11-23T18:00:05Z"}
+     ]}
+  ],
+  "collections": [
+    {"id": "3c2e…", "library_id": "a71e…", "name": "Sci-fi", "description": null,
+     "created_at": "2026-11-10T12:00:00Z", "updated_at": "2026-11-25T10:00:00Z",
+     "item_ids": ["5d0c…", "f9a2…"]}
+  ],
+  "shows": [
+    {"id": "c41f…", "library_id": "0d8b…", "title": "Calm Show", "sort_title": "Calm Show",
+     "author": "Calm Media", "description": "…", "language": "en", "explicit": false,
+     "podcast_type": "episodic", "genres": ["Science"],
+     "artwork_url": "/api/v1/podcasts/c41f…/artwork?v=…",
+     "created_at": "2026-11-26T09:00:00Z", "updated_at": "2026-11-26T09:00:00Z"}
+  ],
+  "episodes": [
+    {"id": "e3b9…", "podcast_id": "c41f…", "library_id": "0d8b…",
+     "title": "Episode 12", "subtitle": null, "description": "…",
+     "published_at": "2026-11-27T05:00:00Z", "season": null, "episode_number": 12,
+     "episode_type": "full", "duration_ms": 3540000, "length_ms": 3541880,
+     "downloaded": true, "downloaded_at": "2026-11-27T06:00:11Z",
+     "size_bytes": 56670208, "enclosure_type": "audio/mpeg",
+     "created_at": "2026-11-27T06:00:02Z", "updated_at": "2026-11-27T06:00:11Z"}
+  ],
+  "listening_sessions": [
+    {"id": "4a1d…", "item_id": "5d0c…", "episode_id": null, "podcast_id": null,
+     "started_at": "2026-11-28T20:20:00Z", "last_seen_at": "2026-11-28T21:04:10Z",
+     "ended_at": "2026-11-28T21:04:10Z", "end_reason": "stopped",
+     "start_position_ms": 5650000, "position_ms": 8274000, "duration_ms": 61200000,
+     "listened_ms": 2600000, "client_name": "Parlour iOS", "client_version": "0.1",
+     "device_name": "Phone", "updated_at": "2026-11-28T21:04:10Z"}
+  ],
+  "stats": {"time_zone": "UTC", "total_ms": 91800000, "sessions": 41,
+            "days_listened": 19, "today_ms": 0, "days": ["…"], "books": ["…"],
+            "shows": ["…"]},
+  "deleted": [
+    {"kind": "bookmark", "id": "1e77…", "deleted_at": "2026-11-24T12:00:00Z"},
+    {"kind": "episode", "id": "b0c3…", "deleted_at": "2026-11-26T03:00:00Z"}
+  ]
+}
+```
+
+- **Lists.** Each list holds the **current state** of every thing of its
+  kind that changed since the cursor. The client upserts each entry by
+  its id. Progress has no id of its own, so a book's progress is keyed
+  by `item_id` and an episode's by `episode_id`.
+- **`deleted`.** It names what is gone since the cursor, by `kind` and
+  `id`. The kinds are `book_progress` (a book's id), `episode_progress`
+  (an episode's id), `bookmark`, `playlist`, `collection`, `show`,
+  `episode` and `listening_session`. A `show` tombstone takes the
+  show's episodes with it.
+- **`stats`.** It is `GET /listening/stats`'s answer. It is present
+  when a session changed and on every reset, and `null` otherwise
+  (reading 4).
+- **`reset: true`.** The answer is the profile's **whole** state up to
+  `as_of`, and `deleted` is empty. The client replaces what it holds.
+  `reset_reason` says why (reading 1): `no_cursor`, `other_version`,
+  `scope_changed`, `expired` or `ahead`.
+- **A no-op.** An answer with nothing new has every list empty,
+  `stats: null`, `reset: false` and a fresh cursor.
+
+**Never in the feed.**
+- **On-device state (D35):** the Up Next queue, playback speed, sleep
+  timer and skip intervals.
+- **Stream URLs:** none, and so no stream token (reading 5). A player
+  asks the book's or episode's detail for a fresh one when it plays or
+  downloads.
+- **Publisher addresses:** no feed, enclosure, chapters or transcript
+  address, since a paid feed's address can hold a private token (POD4
+  reading 6).
+- **Credentials:** no device token value, anywhere.
+
+**Who sees what.** The feed shows exactly what the per-resource
+endpoints show the same profile:
+- **Its own things.** A profile's progress, bookmarks, playlists and
+  sessions are only its own.
+- **Grants.** Books, shows and episodes count only in libraries it has
+  a grant on. Collections are those of its libraries.
+- **D41.** With the flag off, an explicit show, its episodes and their
+  progress, sessions, playlist entries and tombstones are absent, just
+  as they are 404 elsewhere.
+- **Playlist entries.** An entry the profile can't reach is left out
+  of the playlist's `items`, as the playlist page hides it.
+
+**Writes.** The feed only reads (D33): nothing a sync does writes a
+row. Progress goes back through `PUT /audiobooks/{id}/progress` and
+`PUT /podcast-episodes/{id}/progress`. There the last arrival still
+wins, `client_updated_at` is stored as sent, and `updated_at` stays the
+server's time. A write then shows up in the next sync of every
+device, the writer's own included.
+
+**Checked.**
+- **Flow test.** `sync_flow.rs` covers:
+  - the cursor walk: empty, then changes, then the next cursor, then a
+    no-op;
+  - every carried kind, with entries in order and the client's time
+    stored;
+  - a week-offline catch-up in one call;
+  - show and new-episode arrival;
+  - deletions as tombstones, cascades included, and deleted then made
+    again coming back alive;
+  - the commit-lag guard;
+  - D41 off, a grant taken away, a video grant (no effect), a
+    grant-less profile, a revoked token and a disabled user;
+  - read-only;
+  - pruning;
+  - no token values in any answer.
+
+  The commit-lag check was also run once with the guard switched off,
+  and it failed there as it should: the late write was lost.
+- **Unit tests.** Cursor encoding and decoding, garbage cursors, where
+  an answer starts (each reset reason, the 90-day edge), the scope
+  key, and the tombstone rules.
+
+#### Readings made in CL2 — for the owner's veto
+
+1. **The cursor is a server-time horizon plus a key of the profile's
+   reach.**
+   - **Shape.** It is URL-safe base64 of `1.<µs since 1970>.<16 hex>`.
+     The `1` is the format version. The time is the answer's `as_of`.
+     The hex is the *scope key*: a hash of the profile, the audio
+     libraries it has a grant on, and the explicit shows D41 hides from
+     it. Clients treat the whole thing as opaque.
+   - **No tiebreak, and no sequence.** An answer holds the rows stamped
+     in `[cursor, as_of)`, and the next answer starts at `as_of`, so a
+     row is never sent twice or skipped.
+   - **The horizon.** `as_of` is 1 s before now (`SETTLE_MS`), or the
+     start of the oldest transaction still open on the database,
+     whichever is earlier. Rows are stamped with their transaction's
+     start (`now()`), so nothing can still commit with a stamp before
+     the horizon.
+   - **Why not a sequence.** A plain timestamp or sequence cursor
+     loses a write that took its stamp before the cursor but committed
+     after it. A sequence has the same gap, because its numbers are
+     handed out at write time, not at commit.
+   - **The cost.** A change appears about a second late. A
+     long-running transaction holds the horizon back: the feed lags,
+     but it never loses a write. Background workers (autovacuum) are
+     not waited for.
+   - **A cursor the server can't honour gets `reset: true`**, never an
+     error:
+     - absent (`no_cursor`);
+     - another format version (`other_version`);
+     - another scope (`scope_changed`, reading 6), which includes
+       another profile's cursor;
+     - older than the tombstones kept (`expired`, reading 2);
+     - later than the server's horizon (`ahead`): a database restored
+       or moved, or the clock gone back.
+   - **Garbage** (not base64, not this shape) is a **400**.
+   - *If vetoed:* a commit-ordered counter (one locked row bumped by
+     every carried write), at the cost of serialising those writes.
+2. **Tombstones are a table, written by triggers, kept 90 days.**
+   - **The row.** `sync_tombstones` holds kind, entity id, an owning
+     profile *or* library, the show's explicit flag, and `deleted_at`.
+   - **Why triggers.** Most deletes here are cascades (a scan removing
+     a book takes its progress, bookmarks and sessions), and only a
+     trigger sees those.
+   - **Deleted with its parent.** Something deleted together with its
+     parent leaves no tombstone of its own. An episode deleted with its
+     show is covered by the show's tombstone. Anything deleted with its
+     profile has no one left to tell. A shared thing deleted with its
+     library is covered by the grant going, which is a resync.
+   - **Lifetime.** Tombstones are kept **90 days** (`TOMBSTONE_DAYS`)
+     and pruned on the server's 15-minute tick, together with
+     tombstones whose profile or library is gone. A cursor older than
+     90 days is an `expired` reset, so the client is never left holding
+     something deleted. A tombstone never outlives that.
+   - **Why not `deleted_at` on the rows.** Every existing query would
+     need a filter, and cascades still delete.
+   - *If vetoed:* another lifetime is one constant.
+3. **One call, no paging.** An answer carries every change up to its
+   horizon, however long the gap: a week offline, or a first sync.
+   - **Size.** The largest answers are a reset and a long gap. Each
+     episode is a few hundred bytes plus its description, so a few
+     thousand episodes are a few MB.
+   - *If vetoed:* `limit` plus `more: true`. The cursor would then
+     carry a `(stamp, kind, id)` tiebreak to resume inside one stamp.
+4. **Listening sessions ride now, and the stats with them.**
+   - **Sessions.** They exist server-side (AB8, POD5), and D35 lists
+     them, so a changed session (an open one's progress included) is
+     in the feed.
+   - **Stats.** They are an aggregate, not a list, so the feed sends
+     the whole stats answer whenever any session or session tombstone
+     is in it, and on a reset. Otherwise `stats` is `null`.
+   - **What waits for CL3.** Sessions recorded offline and uploaded
+     later.
+5. **One list per kind, each entry the thing's whole current state.**
+   One mixed change list was not chosen: the client applies each kind
+   with its own upsert. References are ids:
+   - progress names its book or episode;
+   - a playlist lists its entries in order, each with its entry id and
+     book or episode;
+   - a collection lists its books' ids in order.
+
+   What is not carried:
+   - **Books themselves** are not in D35's list. A client looks them
+     up through `/audiobooks`.
+   - **`stream_url`.** Its token lasts 6 h, and a sync answer is kept
+     far longer. The detail routes mint one when playing or
+     downloading.
+   - **Shows' counts.** Every progress write would change them, and a
+     client can count for itself.
+6. **Reach that changes is a resync, not tombstones.** If a profile
+   loses a grant, gains one, has D41 switched, or an explicit show in
+   its reach is marked or unmarked, then the scope key changes and the
+   next call is a `scope_changed` reset: the profile's whole state as
+   it now is.
+   - **Why not tombstones.** Tombstones can only name rows that were
+     deleted. A gained grant brings old rows whose stamps are before
+     the cursor, so a delta would never send them.
+   - **What doesn't count.** Video libraries' grants don't change the
+     key. Neither does `max_rating`, which nothing enforces yet.
+   - **Explicit tombstones.** A profile without explicit content never
+     gets an explicit show's or episode's tombstone.
+7. **Tombstones settle against live rows.** An answer has at most one
+   tombstone per thing, and none for a thing it carries alive. A book's
+   progress cleared and then started again is sent alive, not as
+   deleted.
+8. **The web session gets the same feed** as a token for the same
+   profile. The web doesn't use it yet.
+9. **What counts as a change.** A change is a change to what the feed
+   carries.
+   - **Not a change:** a feed check that only moves
+     `last_checked_at`.
+   - **Sent again unchanged:** a show whose admin settings changed.
+     POD4's settings write already stamped the show, so the feed sends
+     the show again, unchanged. That is harmless and was left alone.
+   - **A change:** the cached artwork arriving (`artwork_url`), an
+     episode downloaded or pruned (`downloaded`, `length_ms`), and a
+     playlist or collection losing an entry by cascade.
+
 ---
 
 ## Interplay with other phases
@@ -4421,6 +4738,10 @@ profile's settings group).
   *2026-11-29 (CL1):* `device_tokens` is left out of format v1
   **unconditionally**. A token hash is a credential and never travels,
   whatever D36 decides ("Device tokens (CL1)").
+  *2026-11-29 (CL2):* `sync_tombstones` is left out of format v1. Sync
+  state never travels, and every app resyncs from scratch against a new
+  host. `listening_sessions` gained `updated_at` and stays *Proposed*.
+  Format v1 is unchanged ("One sync endpoint (CL2)").
 - **Sidecars (Phase 8, D14).** ABS-style `metadata.json` /
   `desc.txt` / `reader.txt` next to books are a possible metadata
   input (D30). Writing sidecars into audiobook folders needs the

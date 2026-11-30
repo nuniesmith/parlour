@@ -37,3 +37,4 @@ pub mod segments;
 pub mod series;
 pub mod shelves;
 pub mod sidecars;
+pub mod sync;

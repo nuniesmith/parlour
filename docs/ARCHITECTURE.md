@@ -175,7 +175,12 @@ The owner uses subtitles on most playback.
   books only, admins make them) and bookmarks (a profile's, in a book)
   are their own tables keyed to `media_items` and `podcast_episodes`
   (POD8, D35; "Playlists, collections and bookmarks (POD8)"); the Up
-  Next queue stays on the device.
+  Next queue stays on the device. A native app catches up on all of
+  that in one call, `GET /api/v1/sync?cursor=` (CL2, "One sync
+  endpoint (CL2)"): it reads each row's server-time `updated_at`, and
+  deletes leave rows in `sync_tombstones`, written by database
+  triggers so cascades count too. This is the schema's only use of
+  triggers.
 - Segments (Phase 9, D15): `media_segments` holds intro / credits /
   recap spans per item — one row per (item, kind, source), sources
   `chapters`, `fingerprint`, `manual`, `heuristic`, each with a 0–1
