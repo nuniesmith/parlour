@@ -118,6 +118,23 @@ the plan. Podcasts and the client contract are plan only for now.
 (2026-11-26: Phase 11 has started — POD1's schema, POD2's feed
 checks and POD3's episode downloads and retention are built.)
 
+## Phase 13 — Live TV (watch-live only)
+Live TV inside Parlour, as decided in D42 (2026-11-29), which
+reversed the earlier non-goal:
+- native M3U playlist import and refresh, with channel management
+  comparable to Dispatcharr;
+- optional channel selection;
+- an XMLTV guide matched to channels, and a guide in the web UI;
+- HDHomeRun and Dispatcharr as optional extra inputs.
+
+**No DVR**: there is no recording and no timeshift storage, because
+the indexers acquire anything worth keeping. Sources are
+admin-configured, with nothing auto-discovered or auto-enabled.
+Phase 13 sits after Phase 12 and before the full review pass. The iOS
+deployment gate doesn't block it. The plan is done (LTV0,
+2026-11-30). Refresh behaviour and the playback path are open for the
+owner (proposed D43 / D44). Steps: TODO.md, Phase 13.
+
 ## Growth after that
 New library types (ebooks, music) as catalog + metadata
 additions; new hardware as a `HwBackend`;

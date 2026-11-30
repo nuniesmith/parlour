@@ -435,6 +435,9 @@ should show the same anatomy with *its* reasons
   Emby Premiere/paywall surfaces, Live TV, DLNA, Camera
   Upload, Cinema Intros, plugin store. If the owner ever
   wants one, it's a new decision, not part of Phase 7.
+  *Live TV became that new decision on 2026-11-29 (D42). It is
+  watch-live only, with no DVR, and is TODO Phase 13, not part of
+  Phase 7.*
 
 ## 4. Sequencing note
 

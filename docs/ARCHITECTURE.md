@@ -566,6 +566,14 @@ library type is a `catalog` + `metadata` addition, not a new server.
 ## 11. Growth — what "grow out" means in practice
 
 - New library types: add a kind + a metadata provider + UI section.
+  Live TV (D42, TODO Phase 13) takes that shape. The kind is
+  `livetv`, reached by the normal grants. Its sources are M3U
+  playlists, with HDHomeRun and Dispatcharr as optional inputs. Its
+  "metadata provider" is an XMLTV guide, matched to channels. Its UI
+  sections are Server → Live TV for the admin, and channels, a guide
+  and the player's live mode for viewers. It also adds a refresh job
+  kind and a live playback path; how that path serves a stream is
+  still open (proposed D44).
 - New hardware: add one `HwBackend`.
 - New clients: implement `/api/v1` + a capability profile.
 - New integrations: add a module under `integrations/`.
@@ -574,4 +582,7 @@ library type is a `catalog` + `metadata` addition, not a new server.
   boundary, not the feature.
 
 Explicitly not planned: plugin runtime, multi-node transcoding,
-Live TV / DVR, public sign-up, hosting other people's libraries.
+DVR / recording of any kind, public sign-up, hosting other people's
+libraries. (Live TV itself was on this list until 2026-11-29. D42
+brought it into scope as watch-live only, Phase 13, and kept DVR,
+recording and timeshift storage out.)
