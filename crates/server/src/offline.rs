@@ -1,0 +1,1353 @@
+//! CL4 (Phase 12; D33/D35/D41): what a native app needs to listen
+//! offline. Spec: `docs/AUDIOBOOKS-PODCASTS.md` → "Offline (CL4)".
+//!
+//! - `GET /api/v1/audiobooks/{id}/download` — a book's **download
+//!   manifest**: its track files in order, each with its size, the
+//!   SHA-256 of the whole file and a tokenised URL to fetch it with
+//!   Range, plus the chapters and a `version` that changes whenever any
+//!   file does
+//! - `GET /api/v1/podcast-episodes/{id}/download` — the same for an
+//!   episode: its one enclosure file, as the server downloaded it
+//! - `POST /api/v1/sync/progress` — the **replay** of progress the app
+//!   recorded offline: 1–100 records, each the app's state of one book
+//!   or episode at the app's own `client_updated_at`
+//!
+//! **Who sees what.** The manifests and the replay reach exactly what
+//! the per-resource routes reach for the active profile (a device
+//! token's own profile): a grant on the library, and for an episode
+//! D41's explicit flag. Anything else is the same 404 (`not_found` in a
+//! replay result) as a book or episode that doesn't exist.
+//!
+//! **The replay's rule (reading 1).** Audiobookshelf's own offline
+//! progress sync compares the two `lastUpdate`s and keeps the newer
+//! (D33, as its documentation describes that endpoint), so a replayed
+//! record is applied only when its `client_updated_at` is **newer** than
+//! the stored progress's (`client_updated_at`, else `updated_at`), and
+//! than the progress's deletion when it was cleared since. Otherwise it
+//! is `stale` and the answer carries the stored progress for the app to
+//! take. The online `PUT …/progress` stays plain last-arrival-wins.
+//!
+//! **Never.** A replay writes no listening session (CL3's upload writes
+//! no progress), no Activity line and no `user_data`.
+
+use std::collections::HashSet;
+use std::sync::OnceLock;
+
+use axum::extract::{Path, State};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use chrono::{DateTime, Duration, Utc};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use sqlx::FromRow;
+use uuid::Uuid;
+
+use crate::audiobooks::{
+    active_profile, apply_write, clamp_position, track_offsets, FinishRule, FinishedAt,
+    NextProgress, ProgressDto, ProgressWrite, StoredProgress,
+};
+use crate::auth::AuthUser;
+use crate::error::AppError;
+use crate::http::AppState;
+use crate::listening::Target;
+use crate::playback::{content_type_for, make_token};
+
+/// The most progress records one replay may carry.
+pub const REPLAY_MAX_RECORDS: usize = 100;
+
+/// How old (by its `client_updated_at`) a replayed record may be. It is
+/// CL2's tombstone window on purpose: a progress cleared since the
+/// listen is known by its tombstone only for that long, so an older
+/// record could bring back progress someone cleared.
+pub const REPLAY_MAX_AGE_DAYS: i64 = crate::sync::TOMBSTONE_DAYS;
+
+/// How far ahead of the server's clock an app's clock may run before
+/// its record counts as being in the future (CL3's allowance). A record
+/// from the future would win every later comparison.
+pub const REPLAY_CLOCK_SKEW_SECS: i64 = crate::listening::UPLOAD_CLOCK_SKEW_SECS;
+
+/// How many files are hashed at once, server-wide: a first manifest of
+/// a large book reads every byte of it once.
+const HASHING_AT_ONCE: usize = 2;
+
+/// The stream token's lifetime, which the manifest's URLs share.
+const URL_TTL_SECS: i64 = 6 * 3600;
+
+// =============================================================== manifest
+
+/// Why a manifest has no files to fetch right now. The app keeps the
+/// copy it has, and asks again later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotDownloadable {
+    /// The book is unavailable, or has no track the last scan found.
+    Unavailable,
+    /// The episode isn't downloaded on the server: it plays through the
+    /// redirect to its publisher (D32 as amended), which has no size or
+    /// hash to check a copy against.
+    NotDownloaded,
+    /// A file on disk no longer matches the catalog (another size, or
+    /// gone or unreadable since the last scan); the next scan settles it.
+    Changing,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ManifestFile {
+    /// The id the URL serves: a book track's media file, or for an
+    /// episode the episode itself.
+    pub file_id: Uuid,
+    /// The track's place in the book (0 for an episode's enclosure).
+    pub index: i32,
+    /// `track` (a book's) or `enclosure` (an episode's).
+    pub role: &'static str,
+    /// The file's own name, without any folder.
+    pub name: String,
+    /// Book-global start, as the detail's tracks have it.
+    pub start_ms: i64,
+    pub duration_ms: Option<i64>,
+    pub size_bytes: i64,
+    /// SHA-256 of the whole file, lowercase hex.
+    pub sha256: String,
+    pub content_type: &'static str,
+    pub container: Option<String>,
+    pub codec: Option<String>,
+    /// Where to fetch it, with HTTP Range: the original file, never the
+    /// AAC copy. It holds a stream token (6 h; revoked with the device
+    /// token).
+    pub url: String,
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct ManifestChapter {
+    #[sqlx(rename = "chapter_index")]
+    pub index: i32,
+    pub title: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Manifest {
+    /// `book` or `episode`.
+    pub kind: &'static str,
+    pub id: Uuid,
+    pub library_id: Uuid,
+    /// The episode's show; null for a book.
+    pub podcast_id: Option<Uuid>,
+    pub title: String,
+    pub duration_ms: Option<i64>,
+    pub downloadable: bool,
+    /// Why not, when `downloadable` is false.
+    pub reason: Option<NotDownloadable>,
+    /// Changes whenever a file is added, removed, reordered or changed.
+    /// The app keeps it with its copy: another version means the copy
+    /// is stale. Null when not downloadable.
+    pub version: Option<String>,
+    pub total_bytes: i64,
+    pub files: Vec<ManifestFile>,
+    /// A book's chapters (book-global times); an episode's come from
+    /// `GET /podcast-episodes/{id}/chapters`, so this is empty for one.
+    pub chapters: Vec<ManifestChapter>,
+    /// When the URLs' tokens run out.
+    pub urls_expire_at: DateTime<Utc>,
+}
+
+/// A manifest's version: SHA-256 over its kind, its id and every file's
+/// id, size and hash in order, lowercase hex.
+pub fn manifest_version(kind: &str, id: Uuid, files: &[(Uuid, i64, String)]) -> String {
+    let mut h = Sha256::new();
+    h.update(format!("parlour-offline-1 {kind} {id}\n"));
+    for (file_id, size, sha) in files {
+        h.update(format!("{file_id} {size} {sha}\n"));
+    }
+    hex(&h.finalize())
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A file's own name: the last part of its path.
+pub fn file_name(path: &str) -> String {
+    path.rsplit(['/', '\\']).next().unwrap_or(path).to_string()
+}
+
+fn hashing_gate() -> &'static tokio::sync::Semaphore {
+    static GATE: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
+    GATE.get_or_init(|| tokio::sync::Semaphore::new(HASHING_AT_ONCE))
+}
+
+/// The file's size and modification time (ns since 1970) on disk now.
+async fn stat(path: &str) -> Option<(i64, i64)> {
+    let meta = tokio::fs::metadata(path).await.ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let mtime = meta.modified().ok()?;
+    let ns = match mtime.duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => i64::try_from(d.as_nanos()).ok()?,
+        Err(e) => -i64::try_from(e.duration().as_nanos()).ok()?,
+    };
+    Some((i64::try_from(meta.len()).ok()?, ns))
+}
+
+fn sha256_file(path: &str) -> std::io::Result<[u8; 32]> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path)?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(h.finalize().into())
+}
+
+/// The SHA-256 of the file at `path`, when it is the `size` bytes the
+/// catalog says: from the cache while the file's size and time are the
+/// ones it was hashed at, else read now (and cached). `None` when the
+/// file is gone, unreadable, another size, or changed while being read.
+pub async fn file_sha256(
+    pool: &parlour_db::PgPool,
+    path: &str,
+    size: i64,
+) -> Result<Option<String>, AppError> {
+    let Some((on_disk, mtime_ns)) = stat(path).await else {
+        return Ok(None);
+    };
+    if on_disk != size {
+        return Ok(None);
+    }
+    let cached: Option<(Vec<u8>,)> = sqlx::query_as(
+        "SELECT sha256 FROM offline_file_hashes
+         WHERE path = $1 AND size_bytes = $2 AND mtime_ns = $3",
+    )
+    .bind(path)
+    .bind(size)
+    .bind(mtime_ns)
+    .fetch_optional(pool)
+    .await
+    .map_err(AppError::from)?;
+    if let Some((sha,)) = cached {
+        return Ok(Some(hex(&sha)));
+    }
+    let _permit = hashing_gate()
+        .acquire()
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let owned = path.to_string();
+    let digest = tokio::task::spawn_blocking(move || sha256_file(&owned))
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let Ok(digest) = digest else {
+        return Ok(None);
+    };
+    // Changed while it was read: this hash describes neither version.
+    if stat(path).await != Some((size, mtime_ns)) {
+        return Ok(None);
+    }
+    sqlx::query(
+        "INSERT INTO offline_file_hashes (path, size_bytes, mtime_ns, sha256, hashed_at)
+         VALUES ($1, $2, $3, $4, now())
+         ON CONFLICT (path) DO UPDATE SET
+             size_bytes = $2, mtime_ns = $3, sha256 = $4, hashed_at = now()",
+    )
+    .bind(path)
+    .bind(size)
+    .bind(mtime_ns)
+    .bind(digest.as_slice())
+    .execute(pool)
+    .await
+    .map_err(AppError::from)?;
+    Ok(Some(hex(&digest)))
+}
+
+/// Drop cached hashes whose path no book track or downloaded episode
+/// names any more. Run by the server's 15-minute tick.
+pub async fn prune_hashes(pool: &parlour_db::PgPool) -> u64 {
+    let done = sqlx::query(
+        "DELETE FROM offline_file_hashes h
+         WHERE NOT EXISTS (SELECT 1 FROM media_files f WHERE f.path = h.path)
+           AND NOT EXISTS (SELECT 1 FROM podcast_episodes e WHERE e.file_path = h.path)",
+    )
+    .execute(pool)
+    .await;
+    match done {
+        Ok(d) => d.rows_affected(),
+        Err(e) => {
+            tracing::warn!(error = %e, "could not prune offline file hashes");
+            0
+        }
+    }
+}
+
+fn parse_id(id: &str, what: &str) -> Result<Uuid, AppError> {
+    Uuid::parse_str(id).map_err(|_| AppError::NotFound(format!("no such {what}")))
+}
+
+fn urls_expire_at() -> DateTime<Utc> {
+    Utc::now() + Duration::seconds(URL_TTL_SECS)
+}
+
+#[derive(FromRow)]
+struct BookHead {
+    id: Uuid,
+    library_id: Uuid,
+    title: String,
+    available: bool,
+}
+
+#[derive(FromRow)]
+struct TrackFile {
+    id: Uuid,
+    track_index: i32,
+    relative_path: String,
+    path: String,
+    duration_ms: Option<i64>,
+    size_bytes: i64,
+    container: Option<String>,
+    codec: Option<String>,
+}
+
+/// `GET /api/v1/audiobooks/{id}/download`: the book's download manifest.
+async fn book_manifest(
+    State(app): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<Manifest>, AppError> {
+    let profile_id = active_profile(&user)?;
+    let book_id = parse_id(&id, "book")?;
+    let book: BookHead = sqlx::query_as(
+        "SELECT i.id, i.library_id, i.title, i.available
+         FROM media_items i
+         JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $1
+         WHERE i.id = $2 AND i.kind = 'audiobook'",
+    )
+    .bind(profile_id)
+    .bind(book_id)
+    .fetch_optional(&app.pool)
+    .await
+    .map_err(AppError::from)?
+    .ok_or_else(|| AppError::NotFound("no such book".into()))?;
+    // The detail's own tracks: available files with a place in the book.
+    let tracks: Vec<TrackFile> = sqlx::query_as(
+        "SELECT f.id, f.track_index, f.relative_path, f.path, f.duration_ms, f.size_bytes,
+                f.container,
+                (SELECT s.codec FROM media_streams s
+                 WHERE s.file_id = f.id AND s.kind = 'audio'
+                 ORDER BY s.is_default DESC, s.stream_index LIMIT 1) AS codec
+         FROM media_files f
+         WHERE f.item_id = $1 AND f.available AND f.track_index IS NOT NULL
+         ORDER BY f.track_index",
+    )
+    .bind(book.id)
+    .fetch_all(&app.pool)
+    .await
+    .map_err(AppError::from)?;
+    let chapters: Vec<ManifestChapter> = sqlx::query_as(
+        "SELECT chapter_index, title, start_ms, end_ms FROM book_chapters
+         WHERE item_id = $1 ORDER BY chapter_index",
+    )
+    .bind(book.id)
+    .fetch_all(&app.pool)
+    .await
+    .map_err(AppError::from)?;
+    let duration: i64 = tracks.iter().filter_map(|t| t.duration_ms).sum();
+    let mut manifest = Manifest {
+        kind: "book",
+        id: book.id,
+        library_id: book.library_id,
+        podcast_id: None,
+        title: book.title,
+        duration_ms: Some(duration).filter(|d| *d > 0),
+        downloadable: false,
+        reason: None,
+        version: None,
+        total_bytes: 0,
+        files: Vec::new(),
+        chapters,
+        urls_expire_at: urls_expire_at(),
+    };
+    if !book.available || tracks.is_empty() {
+        manifest.reason = Some(NotDownloadable::Unavailable);
+        return Ok(Json(manifest));
+    }
+    let offsets = track_offsets(&tracks.iter().map(|t| t.duration_ms).collect::<Vec<_>>());
+    let mut files = Vec::with_capacity(tracks.len());
+    for (t, start_ms) in tracks.into_iter().zip(offsets) {
+        let Some(sha256) = file_sha256(&app.pool, &t.path, t.size_bytes).await? else {
+            manifest.reason = Some(NotDownloadable::Changing);
+            return Ok(Json(manifest));
+        };
+        let token = make_token(&app.playback, t.id, profile_id, user.device_id());
+        files.push(ManifestFile {
+            file_id: t.id,
+            index: t.track_index,
+            role: "track",
+            name: file_name(&t.relative_path),
+            start_ms,
+            duration_ms: t.duration_ms,
+            size_bytes: t.size_bytes,
+            sha256,
+            content_type: content_type_for(t.container.as_deref(), &t.path),
+            container: t.container,
+            codec: t.codec,
+            url: format!("/api/v1/stream/{}?token={token}", t.id),
+        });
+    }
+    Ok(Json(finish(manifest, files)))
+}
+
+fn finish(mut manifest: Manifest, files: Vec<ManifestFile>) -> Manifest {
+    let keyed: Vec<(Uuid, i64, String)> = files
+        .iter()
+        .map(|f| (f.file_id, f.size_bytes, f.sha256.clone()))
+        .collect();
+    manifest.version = Some(manifest_version(manifest.kind, manifest.id, &keyed));
+    manifest.total_bytes = files.iter().map(|f| f.size_bytes).sum();
+    manifest.downloadable = true;
+    manifest.files = files;
+    manifest
+}
+
+#[derive(FromRow)]
+struct EpisodeHead {
+    id: Uuid,
+    podcast_id: Uuid,
+    library_id: Uuid,
+    title: String,
+    duration_ms: Option<i64>,
+    file_path: Option<String>,
+    file_size_bytes: Option<i64>,
+    file_duration_ms: Option<i64>,
+    file_container: Option<String>,
+    file_codec: Option<String>,
+}
+
+/// `GET /api/v1/podcast-episodes/{id}/download`: the episode's download
+/// manifest — its one file, as the server downloaded it.
+async fn episode_manifest(
+    State(app): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<Manifest>, AppError> {
+    let profile_id = active_profile(&user)?;
+    let episode_id = parse_id(&id, "episode")?;
+    // POD5's reach: the grant on the show's library, and D41's flag.
+    let e: EpisodeHead = sqlx::query_as(
+        "SELECT e.id, e.podcast_id, p.library_id, e.title, e.duration_ms, e.file_path,
+                e.file_size_bytes, e.file_duration_ms, e.file_container, e.file_codec
+         FROM podcast_episodes e
+         JOIN podcasts p ON p.id = e.podcast_id
+         JOIN library_access a ON a.library_id = p.library_id AND a.profile_id = $1
+         JOIN profiles pr ON pr.id = $1
+         WHERE e.id = $2 AND (NOT p.explicit OR pr.allow_explicit)",
+    )
+    .bind(profile_id)
+    .bind(episode_id)
+    .fetch_optional(&app.pool)
+    .await
+    .map_err(AppError::from)?
+    .ok_or_else(|| AppError::NotFound("no such episode".into()))?;
+    let length = e.file_duration_ms.or(e.duration_ms).filter(|d| *d > 0);
+    let mut manifest = Manifest {
+        kind: "episode",
+        id: e.id,
+        library_id: e.library_id,
+        podcast_id: Some(e.podcast_id),
+        title: e.title,
+        duration_ms: length,
+        downloadable: false,
+        reason: None,
+        version: None,
+        total_bytes: 0,
+        files: Vec::new(),
+        chapters: Vec::new(),
+        urls_expire_at: urls_expire_at(),
+    };
+    let Some(path) = e.file_path else {
+        manifest.reason = Some(NotDownloadable::NotDownloaded);
+        return Ok(Json(manifest));
+    };
+    let size = e.file_size_bytes.unwrap_or(0);
+    let Some(sha256) = file_sha256(&app.pool, &path, size).await? else {
+        manifest.reason = Some(NotDownloadable::Changing);
+        return Ok(Json(manifest));
+    };
+    let token = make_token(&app.playback, e.id, profile_id, user.device_id());
+    let file = ManifestFile {
+        file_id: e.id,
+        index: 0,
+        role: "enclosure",
+        name: file_name(&path),
+        start_ms: 0,
+        duration_ms: length,
+        size_bytes: size,
+        sha256,
+        content_type: content_type_for(e.file_container.as_deref(), &path),
+        container: e.file_container,
+        codec: e.file_codec,
+        url: format!("/api/v1/podcast-episodes/{}/stream?token={token}", e.id),
+    };
+    Ok(Json(finish(manifest, vec![file])))
+}
+
+// ================================================================= replay
+
+/// One progress record the app kept while offline: its state of one
+/// book or episode at `client_updated_at`, by its own clock.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ReplayRecord {
+    /// The book, or…
+    #[serde(default)]
+    pub item_id: Option<Uuid>,
+    /// …the podcast episode (exactly one of the two).
+    #[serde(default)]
+    pub episode_id: Option<Uuid>,
+    /// Where the app was, book-global for a book. Required.
+    pub position_ms: i64,
+    /// The app's finished flag. Without it the library's finish rule
+    /// decides from the position, as for an online write.
+    #[serde(default)]
+    pub finished: Option<bool>,
+    /// Hidden from Continue Listening. Without it, a moved position
+    /// clears the flag and an unmoved one keeps it.
+    #[serde(default)]
+    pub hidden: Option<bool>,
+    /// When the app made this state, by its own clock. Required: it is
+    /// what the rule compares.
+    pub client_updated_at: DateTime<Utc>,
+}
+
+/// A record that passed [`validate_replay`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ValidReplay {
+    pub target: Target,
+    pub position_ms: i64,
+    pub finished: Option<bool>,
+    pub hidden: Option<bool>,
+    /// Cut to the microsecond the database keeps, so a retry compares
+    /// equal to what its first send stored.
+    pub at: DateTime<Utc>,
+}
+
+/// What happened to one replayed record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplayStatus {
+    /// Newer than the stored progress: written.
+    Applied,
+    /// Already stored, as sent (a retry): nothing written.
+    Unchanged,
+    /// The stored progress is newer (or was cleared after it): nothing
+    /// written. The answer carries the stored progress, `null` when it
+    /// was cleared, for the app to take.
+    Stale,
+    /// Not taken. Retrying it as it is would only be refused again.
+    Rejected,
+}
+
+/// Why a record was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplayReject {
+    /// No target or two, a negative position, or a time in the future.
+    Invalid,
+    /// Made more than [`REPLAY_MAX_AGE_DAYS`] ago.
+    TooOld,
+    /// Its book or episode is gone, or out of this profile's reach now.
+    NotFound,
+}
+
+/// Check one record against the rules that need no database, at the
+/// server's time `now`.
+pub fn validate_replay(
+    r: &ReplayRecord,
+    now: DateTime<Utc>,
+) -> Result<ValidReplay, (ReplayReject, String)> {
+    use ReplayReject::{Invalid, TooOld};
+    let target = match (r.item_id, r.episode_id) {
+        (Some(book), None) => Target::Book(book),
+        (None, Some(episode)) => Target::Episode(episode),
+        (Some(_), Some(_)) => return Err((Invalid, "send item_id or episode_id, not both".into())),
+        (None, None) => return Err((Invalid, "send item_id or episode_id".into())),
+    };
+    if r.position_ms < 0 {
+        return Err((Invalid, "position_ms must not be negative".into()));
+    }
+    let at = DateTime::from_timestamp_micros(r.client_updated_at.timestamp_micros())
+        .unwrap_or(r.client_updated_at);
+    if at > now + Duration::seconds(REPLAY_CLOCK_SKEW_SECS) {
+        return Err((Invalid, "client_updated_at is in the future".into()));
+    }
+    if at < now - Duration::days(REPLAY_MAX_AGE_DAYS) {
+        return Err((
+            TooOld,
+            format!("progress older than {REPLAY_MAX_AGE_DAYS} days is not taken"),
+        ));
+    }
+    Ok(ValidReplay {
+        target,
+        position_ms: r.position_ms,
+        finished: r.finished,
+        hidden: r.hidden,
+        at,
+    })
+}
+
+/// The batch as a whole: 1 to [`REPLAY_MAX_RECORDS`] records, each book
+/// or episode once. A batch that fails this is a 400 and nothing in it
+/// is applied.
+pub fn check_replay_batch(records: &[ReplayRecord]) -> Result<(), AppError> {
+    if records.is_empty() || records.len() > REPLAY_MAX_RECORDS {
+        return Err(AppError::BadRequest(format!(
+            "send 1 to {REPLAY_MAX_RECORDS} progress records"
+        )));
+    }
+    let mut seen = HashSet::new();
+    for r in records {
+        let key = (r.item_id, r.episode_id);
+        if (key.0.is_some() || key.1.is_some()) && !seen.insert(key) {
+            let id = key.0.or(key.1).unwrap_or_default();
+            return Err(AppError::BadRequest(format!(
+                "{id} is in the batch twice: send the app's latest state once"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The stored progress a record is judged against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoredClocked {
+    pub progress: StoredProgress,
+    /// The stored write's own time: its `client_updated_at`, else the
+    /// server's `updated_at` (a row from before AB11).
+    pub at: DateTime<Utc>,
+}
+
+/// D33's rule for a replayed record (reading 1): the newer client time
+/// wins. `position_ms` is the record's position already clamped onto the
+/// book. `cleared_at` is when this progress was last deleted, if it has
+/// a tombstone.
+pub fn judge_replay(
+    stored: Option<StoredClocked>,
+    cleared_at: Option<DateTime<Utc>>,
+    rec: &ValidReplay,
+    position_ms: i64,
+) -> ReplayStatus {
+    match stored {
+        None => match cleared_at {
+            Some(cleared) if cleared >= rec.at => ReplayStatus::Stale,
+            _ => ReplayStatus::Applied,
+        },
+        Some(s) if rec.at > s.at => ReplayStatus::Applied,
+        Some(s) => {
+            let same = s.progress.position_ms == position_ms
+                && rec.finished.is_none_or(|f| f == s.progress.finished)
+                && rec.hidden.is_none_or(|h| h == s.progress.hidden);
+            if rec.at == s.at && same {
+                ReplayStatus::Unchanged
+            } else {
+                ReplayStatus::Stale
+            }
+        }
+    }
+}
+
+/// The row an applied record leaves. A record is the app's **state**,
+/// not an action, so it takes the online write's rules
+/// ([`apply_write`]) with one exception: `finished: false` on a book
+/// stored as finished keeps the record's position, where an online
+/// un-finish by hand goes back to 0. And `listened` (the
+/// `last_listened_at` stamp, here the app's time) is set only when the
+/// position moved.
+pub fn apply_replay(
+    stored: StoredProgress,
+    position_ms: i64,
+    finished: Option<bool>,
+    hidden: Option<bool>,
+    duration_ms: Option<i64>,
+    rule: FinishRule,
+) -> NextProgress {
+    let write = ProgressWrite {
+        position_ms: Some(position_ms),
+        finished,
+        hidden,
+    };
+    let mut next = apply_write(stored, write, duration_ms, rule);
+    if finished == Some(false) && stored.finished {
+        next.position_ms = position_ms;
+        next.hidden = hidden.unwrap_or(stored.hidden && position_ms == stored.position_ms);
+    }
+    next.listened = next.position_ms != stored.position_ms;
+    next
+}
+
+/// What a record's target is, when the profile can reach it: its
+/// library (for the finish rule) and length (to clamp and finish
+/// against).
+#[derive(FromRow)]
+struct Reached {
+    library_id: Uuid,
+    length_ms: Option<i64>,
+}
+
+async fn reach(
+    app: &AppState,
+    profile_id: Uuid,
+    target: Target,
+) -> Result<Option<Reached>, AppError> {
+    let row: Option<Reached> = match target {
+        Target::Book(id) => sqlx::query_as(
+            "SELECT i.library_id,
+                    (SELECT SUM(f.duration_ms) FROM media_files f
+                     WHERE f.item_id = i.id AND f.available)::bigint AS length_ms
+             FROM media_items i
+             JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $1
+             WHERE i.id = $2 AND i.kind = 'audiobook'",
+        )
+        .bind(profile_id)
+        .bind(id)
+        .fetch_optional(&app.pool)
+        .await
+        .map_err(AppError::from)?,
+        Target::Episode(id) => sqlx::query_as(
+            "SELECT p.library_id, COALESCE(e.file_duration_ms, e.duration_ms) AS length_ms
+             FROM podcast_episodes e
+             JOIN podcasts p ON p.id = e.podcast_id
+             JOIN library_access a ON a.library_id = p.library_id AND a.profile_id = $1
+             JOIN profiles pr ON pr.id = $1
+             WHERE e.id = $2 AND (NOT p.explicit OR pr.allow_explicit)",
+        )
+        .bind(profile_id)
+        .bind(id)
+        .fetch_optional(&app.pool)
+        .await
+        .map_err(AppError::from)?,
+    };
+    Ok(row.map(|r| Reached {
+        library_id: r.library_id,
+        length_ms: r.length_ms.filter(|d| *d > 0),
+    }))
+}
+
+#[derive(FromRow)]
+struct ProgressRow {
+    position_ms: i64,
+    duration_ms: Option<i64>,
+    finished: bool,
+    finished_at: Option<DateTime<Utc>>,
+    last_listened_at: Option<DateTime<Utc>>,
+    updated_at: DateTime<Utc>,
+    hidden: bool,
+    client_updated_at: Option<DateTime<Utc>>,
+}
+
+impl From<ProgressRow> for ProgressDto {
+    fn from(r: ProgressRow) -> Self {
+        ProgressDto {
+            position_ms: r.position_ms,
+            duration_ms: r.duration_ms,
+            finished: r.finished,
+            finished_at: r.finished_at,
+            last_listened_at: r.last_listened_at,
+            updated_at: Some(r.updated_at),
+            hidden: r.hidden,
+            client_updated_at: r.client_updated_at,
+        }
+    }
+}
+
+const STORED_SQL: &str = "
+    SELECT position_ms, duration_ms, finished, finished_at, last_listened_at, updated_at,
+           hidden, client_updated_at
+    FROM book_progress
+    WHERE profile_id = $1 AND ($2::uuid IS NULL OR item_id = $2)
+      AND ($3::uuid IS NULL OR episode_id = $3)
+    FOR UPDATE";
+
+// The guard in each `DO UPDATE … WHERE` repeats the rule, so a write
+// that slipped in between the read and this upsert is never overwritten
+// by an older record.
+const UPSERT_BOOK_SQL: &str = "
+    INSERT INTO book_progress
+        (profile_id, item_id, position_ms, duration_ms, finished, finished_at,
+         last_listened_at, updated_at, hidden, client_updated_at)
+    VALUES ($1, $2, $3, $4, $5, CASE WHEN $6 = 'now' THEN $9 END,
+            CASE WHEN $7 THEN $9 END, now(), $8, $9)
+    ON CONFLICT (profile_id, item_id) DO UPDATE SET
+        position_ms = $3,
+        duration_ms = COALESCE($4, book_progress.duration_ms),
+        finished = $5,
+        finished_at = CASE $6 WHEN 'now' THEN $9
+                              WHEN 'clear' THEN NULL
+                              ELSE book_progress.finished_at END,
+        last_listened_at = CASE WHEN $7 THEN $9 ELSE book_progress.last_listened_at END,
+        updated_at = now(),
+        hidden = $8,
+        client_updated_at = $9
+    WHERE COALESCE(book_progress.client_updated_at, book_progress.updated_at) < $9
+    RETURNING position_ms, duration_ms, finished, finished_at, last_listened_at,
+              updated_at, hidden, client_updated_at";
+
+const UPSERT_EPISODE_SQL: &str = "
+    INSERT INTO book_progress
+        (profile_id, episode_id, position_ms, duration_ms, finished, finished_at,
+         last_listened_at, updated_at, hidden, client_updated_at)
+    VALUES ($1, $2, $3, $4, $5, CASE WHEN $6 = 'now' THEN $9 END,
+            CASE WHEN $7 THEN $9 END, now(), $8, $9)
+    ON CONFLICT (profile_id, episode_id) DO UPDATE SET
+        position_ms = $3,
+        duration_ms = COALESCE($4, book_progress.duration_ms),
+        finished = $5,
+        finished_at = CASE $6 WHEN 'now' THEN $9
+                              WHEN 'clear' THEN NULL
+                              ELSE book_progress.finished_at END,
+        last_listened_at = CASE WHEN $7 THEN $9 ELSE book_progress.last_listened_at END,
+        updated_at = now(),
+        hidden = $8,
+        client_updated_at = $9
+    WHERE COALESCE(book_progress.client_updated_at, book_progress.updated_at) < $9
+    RETURNING position_ms, duration_ms, finished, finished_at, last_listened_at,
+              updated_at, hidden, client_updated_at";
+
+/// Judge and, when it is newer, apply one checked record for
+/// `profile_id`. Returns the outcome and the progress stored after it.
+async fn store_replay(
+    app: &AppState,
+    profile_id: Uuid,
+    v: &ValidReplay,
+    reached: &Reached,
+) -> Result<(ReplayStatus, Option<ProgressDto>), AppError> {
+    let mut tx = app.pool.begin().await.map_err(AppError::from)?;
+    let (remaining_s, percent): (i32, Option<i32>) = sqlx::query_as(
+        "SELECT finish_remaining_seconds, finish_percent FROM libraries WHERE id = $1",
+    )
+    .bind(reached.library_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(AppError::from)?;
+    let rule = FinishRule {
+        remaining_ms: i64::from(remaining_s) * 1000,
+        percent,
+    };
+    let stored: Option<ProgressRow> = sqlx::query_as(STORED_SQL)
+        .bind(profile_id)
+        .bind(v.target.item_id())
+        .bind(v.target.episode_id())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(AppError::from)?;
+    let (kind, id) = match v.target {
+        Target::Book(id) => ("book_progress", id),
+        Target::Episode(id) => ("episode_progress", id),
+    };
+    let cleared_at: Option<DateTime<Utc>> = if stored.is_none() {
+        let (at,): (Option<DateTime<Utc>>,) = sqlx::query_as(
+            "SELECT max(deleted_at) FROM sync_tombstones
+             WHERE profile_id = $1 AND kind = $2 AND entity_id = $3",
+        )
+        .bind(profile_id)
+        .bind(kind)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(AppError::from)?;
+        at
+    } else {
+        None
+    };
+    let position = clamp_position(v.position_ms, reached.length_ms);
+    let clocked = stored.as_ref().map(|s| StoredClocked {
+        progress: StoredProgress {
+            position_ms: s.position_ms,
+            finished: s.finished,
+            hidden: s.hidden,
+        },
+        at: s.client_updated_at.unwrap_or(s.updated_at),
+    });
+    let status = judge_replay(clocked, cleared_at, v, position);
+    if status != ReplayStatus::Applied {
+        tx.commit().await.map_err(AppError::from)?;
+        return Ok((status, stored.map(ProgressDto::from)));
+    }
+    let next = apply_replay(
+        clocked.map(|c| c.progress).unwrap_or_default(),
+        position,
+        v.finished,
+        v.hidden,
+        reached.length_ms,
+        rule,
+    );
+    let finished_at = match next.finished_at {
+        FinishedAt::Keep => "keep",
+        FinishedAt::Now => "now",
+        FinishedAt::Clear => "clear",
+    };
+    let sql = match v.target {
+        Target::Book(_) => UPSERT_BOOK_SQL,
+        Target::Episode(_) => UPSERT_EPISODE_SQL,
+    };
+    let row: Option<ProgressRow> = sqlx::query_as(sql)
+        .bind(profile_id)
+        .bind(id)
+        .bind(next.position_ms)
+        .bind(reached.length_ms)
+        .bind(next.finished)
+        .bind(finished_at)
+        .bind(next.listened)
+        .bind(next.hidden)
+        .bind(v.at)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(AppError::from)?;
+    let outcome = match row {
+        Some(row) => (ReplayStatus::Applied, Some(row.into())),
+        None => {
+            // Lost to a newer write that landed meanwhile: as stale.
+            let now: Option<ProgressRow> = sqlx::query_as(STORED_SQL)
+                .bind(profile_id)
+                .bind(v.target.item_id())
+                .bind(v.target.episode_id())
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(AppError::from)?;
+            (ReplayStatus::Stale, now.map(ProgressDto::from))
+        }
+    };
+    tx.commit().await.map_err(AppError::from)?;
+    Ok(outcome)
+}
+
+#[derive(Deserialize)]
+struct ReplayBody {
+    progress: Vec<ReplayRecord>,
+}
+
+#[derive(Debug, Serialize)]
+struct ReplayResult {
+    item_id: Option<Uuid>,
+    episode_id: Option<Uuid>,
+    status: ReplayStatus,
+    /// Why, when `rejected`; null otherwise.
+    reason: Option<ReplayReject>,
+    error: Option<String>,
+    /// The progress stored after this record: what the app takes as
+    /// its own. Null when rejected, or when `stale` because the
+    /// progress was cleared after the record was made.
+    progress: Option<ProgressDto>,
+}
+
+#[derive(Debug, Serialize)]
+struct ReplayAnswer {
+    /// One per record, in the order sent.
+    results: Vec<ReplayResult>,
+}
+
+/// `POST /api/v1/sync/progress` (CL4): replay progress the app recorded
+/// offline, for the active profile (a device token's own profile). Each
+/// record gets its own outcome; the answer is 200 whenever the batch
+/// itself could be read.
+async fn replay_progress(
+    State(app): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<ReplayBody>,
+) -> Result<Json<ReplayAnswer>, AppError> {
+    let profile_id = active_profile(&user)?;
+    check_replay_batch(&body.progress)?;
+    let now = Utc::now();
+    let mut results = Vec::with_capacity(body.progress.len());
+    for r in &body.progress {
+        let rejected = |reason, error: String| ReplayResult {
+            item_id: r.item_id,
+            episode_id: r.episode_id,
+            status: ReplayStatus::Rejected,
+            reason: Some(reason),
+            error: Some(error),
+            progress: None,
+        };
+        let v = match validate_replay(r, now) {
+            Ok(v) => v,
+            Err((reason, error)) => {
+                results.push(rejected(reason, error));
+                continue;
+            }
+        };
+        let Some(reached) = reach(&app, profile_id, v.target).await? else {
+            results.push(rejected(
+                ReplayReject::NotFound,
+                "no such book or episode".into(),
+            ));
+            continue;
+        };
+        let (status, progress) = store_replay(&app, profile_id, &v, &reached).await?;
+        results.push(ReplayResult {
+            item_id: r.item_id,
+            episode_id: r.episode_id,
+            status,
+            reason: None,
+            error: None,
+            progress,
+        });
+    }
+    Ok(Json(ReplayAnswer { results }))
+}
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/api/v1/audiobooks/{id}/download", get(book_manifest))
+        .route(
+            "/api/v1/podcast-episodes/{id}/download",
+            get(episode_manifest),
+        )
+        .route("/api/v1/sync/progress", post(replay_progress))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: &str = "2026-11-30T12:00:00Z";
+
+    fn at(s: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+    }
+
+    fn book(n: u128) -> Uuid {
+        Uuid::from_u128(n)
+    }
+
+    fn record(position_ms: i64, when: &str) -> ReplayRecord {
+        ReplayRecord {
+            item_id: Some(book(1)),
+            episode_id: None,
+            position_ms,
+            finished: None,
+            hidden: None,
+            client_updated_at: at(when),
+        }
+    }
+
+    fn reason(r: &ReplayRecord) -> ReplayReject {
+        validate_replay(r, at(NOW)).unwrap_err().0
+    }
+
+    #[test]
+    fn replay_validation_refuses_what_is_not_progress() {
+        assert!(validate_replay(&record(0, "2026-11-30T11:00:00Z"), at(NOW)).is_ok());
+        let mut r = record(5, "2026-11-30T11:00:00Z");
+        r.episode_id = Some(book(2));
+        assert_eq!(reason(&r), ReplayReject::Invalid, "two targets");
+        r.item_id = None;
+        r.episode_id = None;
+        assert_eq!(reason(&r), ReplayReject::Invalid, "no target");
+        assert_eq!(
+            reason(&record(-1, "2026-11-30T11:00:00Z")),
+            ReplayReject::Invalid
+        );
+        // The future: 5 min of skew is allowed, a moment more isn't.
+        let edge = at(NOW) + Duration::seconds(REPLAY_CLOCK_SKEW_SECS);
+        assert!(validate_replay(&record(0, &edge.to_rfc3339()), at(NOW)).is_ok());
+        let past_edge = edge + Duration::milliseconds(1);
+        assert_eq!(
+            reason(&record(0, &past_edge.to_rfc3339())),
+            ReplayReject::Invalid
+        );
+        // 90 days back is taken; a moment older isn't.
+        let oldest = at(NOW) - Duration::days(REPLAY_MAX_AGE_DAYS);
+        assert!(validate_replay(&record(0, &oldest.to_rfc3339()), at(NOW)).is_ok());
+        let older = oldest - Duration::milliseconds(1);
+        assert_eq!(
+            reason(&record(0, &older.to_rfc3339())),
+            ReplayReject::TooOld
+        );
+        assert_eq!(REPLAY_MAX_AGE_DAYS, crate::sync::TOMBSTONE_DAYS);
+    }
+
+    #[test]
+    fn replay_times_are_cut_to_the_databases_microsecond() {
+        let v = validate_replay(&record(0, "2026-11-30T11:00:00.123456789Z"), at(NOW)).unwrap();
+        assert_eq!(v.at, at("2026-11-30T11:00:00.123456Z"));
+    }
+
+    #[test]
+    fn a_replay_batch_is_one_to_a_hundred_records_each_target_once() {
+        assert!(check_replay_batch(&[]).is_err());
+        let many: Vec<ReplayRecord> = (1..=REPLAY_MAX_RECORDS as u128)
+            .map(|n| ReplayRecord {
+                item_id: Some(book(n)),
+                ..record(0, NOW)
+            })
+            .collect();
+        assert!(check_replay_batch(&many).is_ok());
+        let mut too_many = many.clone();
+        too_many.push(ReplayRecord {
+            item_id: Some(book(999)),
+            ..record(0, NOW)
+        });
+        assert!(check_replay_batch(&too_many).is_err());
+        // The same book twice is refused; a book and an episode that
+        // share an id are two targets.
+        assert!(check_replay_batch(&[record(0, NOW), record(5, NOW)]).is_err());
+        let episode = ReplayRecord {
+            item_id: None,
+            episode_id: Some(book(1)),
+            ..record(0, NOW)
+        };
+        assert!(check_replay_batch(&[record(0, NOW), episode]).is_ok());
+        // A record with no target is the record's own refusal, not the
+        // batch's.
+        let none = ReplayRecord {
+            item_id: None,
+            ..record(0, NOW)
+        };
+        assert!(check_replay_batch(&[none.clone(), none]).is_ok());
+    }
+
+    fn stored(position_ms: i64, finished: bool, hidden: bool, when: &str) -> StoredClocked {
+        StoredClocked {
+            progress: StoredProgress {
+                position_ms,
+                finished,
+                hidden,
+            },
+            at: at(when),
+        }
+    }
+
+    fn valid(position_ms: i64, when: &str) -> ValidReplay {
+        validate_replay(&record(position_ms, when), at(NOW)).unwrap()
+    }
+
+    #[test]
+    fn the_newer_client_time_wins() {
+        let s = stored(50_000, false, false, "2026-11-29T10:00:00Z");
+        // Newer: applied, even backwards (a deliberate rewind).
+        assert_eq!(
+            judge_replay(
+                Some(s),
+                None,
+                &valid(10_000, "2026-11-29T10:00:01Z"),
+                10_000
+            ),
+            ReplayStatus::Applied
+        );
+        // Older: the rewind hazard — stale, whatever its position.
+        assert_eq!(
+            judge_replay(
+                Some(s),
+                None,
+                &valid(10_000, "2026-11-22T10:00:00Z"),
+                10_000
+            ),
+            ReplayStatus::Stale
+        );
+        assert_eq!(
+            judge_replay(
+                Some(s),
+                None,
+                &valid(90_000, "2026-11-22T10:00:00Z"),
+                90_000
+            ),
+            ReplayStatus::Stale,
+            "the server doesn't compare positions"
+        );
+        // The same time and state: a retry, nothing to write.
+        assert_eq!(
+            judge_replay(
+                Some(s),
+                None,
+                &valid(50_000, "2026-11-29T10:00:00Z"),
+                50_000
+            ),
+            ReplayStatus::Unchanged
+        );
+        // The same time but another state: the stored write keeps it.
+        assert_eq!(
+            judge_replay(
+                Some(s),
+                None,
+                &valid(60_000, "2026-11-29T10:00:00Z"),
+                60_000
+            ),
+            ReplayStatus::Stale
+        );
+        let mut v = valid(50_000, "2026-11-29T10:00:00Z");
+        v.finished = Some(true);
+        assert_eq!(judge_replay(Some(s), None, &v, 50_000), ReplayStatus::Stale);
+        v.finished = Some(false);
+        v.hidden = Some(false);
+        assert_eq!(
+            judge_replay(Some(s), None, &v, 50_000),
+            ReplayStatus::Unchanged
+        );
+    }
+
+    #[test]
+    fn progress_cleared_after_the_listen_stays_cleared() {
+        let v = valid(10_000, "2026-11-25T10:00:00Z");
+        assert_eq!(judge_replay(None, None, &v, 10_000), ReplayStatus::Applied);
+        assert_eq!(
+            judge_replay(None, Some(at("2026-11-26T00:00:00Z")), &v, 10_000),
+            ReplayStatus::Stale,
+            "cleared after the offline listen: not brought back"
+        );
+        assert_eq!(
+            judge_replay(None, Some(at("2026-11-25T10:00:00Z")), &v, 10_000),
+            ReplayStatus::Stale,
+            "a tie goes to the clearing"
+        );
+        assert_eq!(
+            judge_replay(None, Some(at("2026-11-24T00:00:00Z")), &v, 10_000),
+            ReplayStatus::Applied,
+            "listened after it was cleared: a new start"
+        );
+    }
+
+    const TEN_S: FinishRule = FinishRule {
+        remaining_ms: 10_000,
+        percent: None,
+    };
+
+    fn sp(position_ms: i64, finished: bool, hidden: bool) -> StoredProgress {
+        StoredProgress {
+            position_ms,
+            finished,
+            hidden,
+        }
+    }
+
+    #[test]
+    fn a_replay_is_the_apps_state_not_an_action() {
+        let d = Some(100_000);
+        // Unfinished on the app, finished on the server: the app's
+        // position stands (an online un-finish would go back to 0).
+        let n = apply_replay(
+            sp(100_000, true, false),
+            40_000,
+            Some(false),
+            None,
+            d,
+            TEN_S,
+        );
+        assert_eq!(
+            (n.position_ms, n.finished, n.finished_at),
+            (40_000, false, FinishedAt::Clear)
+        );
+        assert!(n.listened);
+        // Finished on the app: finished, position as sent.
+        let n = apply_replay(sp(40_000, false, false), 60_000, Some(true), None, d, TEN_S);
+        assert_eq!(
+            (n.position_ms, n.finished, n.finished_at),
+            (60_000, true, FinishedAt::Now)
+        );
+        // No flag: the library's rule decides, as online.
+        let n = apply_replay(sp(40_000, false, false), 95_000, None, None, d, TEN_S);
+        assert!(n.finished);
+        let n = apply_replay(sp(95_000, true, false), 20_000, None, None, d, TEN_S);
+        assert!(!n.finished, "moved back before the point");
+        // Unmoved: not a listen (`last_listened_at` stays).
+        let n = apply_replay(sp(40_000, false, false), 40_000, Some(true), None, d, TEN_S);
+        assert!(!n.listened);
+    }
+
+    #[test]
+    fn the_hide_flag_on_replay_follows_the_online_rule() {
+        let d = Some(100_000);
+        // Sent: taken, both ways.
+        assert!(apply_replay(sp(5_000, false, false), 5_000, None, Some(true), d, TEN_S).hidden);
+        assert!(!apply_replay(sp(5_000, false, true), 5_000, None, Some(false), d, TEN_S).hidden);
+        // Not sent: a move clears it, no move keeps it.
+        assert!(!apply_replay(sp(5_000, false, true), 6_000, None, None, d, TEN_S).hidden);
+        assert!(apply_replay(sp(5_000, false, true), 5_000, None, None, d, TEN_S).hidden);
+        // The un-finish exception keeps the same hide rule.
+        assert!(
+            apply_replay(
+                sp(100_000, true, true),
+                100_000,
+                Some(false),
+                None,
+                d,
+                TEN_S
+            )
+            .hidden
+        );
+        assert!(!apply_replay(sp(100_000, true, true), 3_000, Some(false), None, d, TEN_S).hidden);
+        assert!(
+            apply_replay(
+                sp(100_000, true, false),
+                3_000,
+                Some(false),
+                Some(true),
+                d,
+                TEN_S
+            )
+            .hidden
+        );
+    }
+
+    #[test]
+    fn manifest_versions_change_with_any_file() {
+        let a = Uuid::from_u128(10);
+        let b = Uuid::from_u128(11);
+        let files = vec![(a, 100, "aa".to_string()), (b, 200, "bb".to_string())];
+        let v = manifest_version("book", book(1), &files);
+        assert_eq!(v.len(), 64);
+        assert_eq!(v, manifest_version("book", book(1), &files), "stable");
+        let mut changed = files.clone();
+        changed[1].2 = "bc".into();
+        assert_ne!(v, manifest_version("book", book(1), &changed), "a hash");
+        let mut resized = files.clone();
+        resized[0].1 = 101;
+        assert_ne!(v, manifest_version("book", book(1), &resized), "a size");
+        let swapped = vec![files[1].clone(), files[0].clone()];
+        assert_ne!(v, manifest_version("book", book(1), &swapped), "the order");
+        assert_ne!(
+            v,
+            manifest_version("book", book(1), &files[..1]),
+            "a file gone"
+        );
+        assert_ne!(v, manifest_version("episode", book(1), &files), "the kind");
+    }
+
+    #[test]
+    fn file_names_drop_every_folder() {
+        assert_eq!(
+            file_name("Author/Book/01 - Opening.mp3"),
+            "01 - Opening.mp3"
+        );
+        assert_eq!(file_name("/podcasts/show/ep 12.mp3"), "ep 12.mp3");
+        assert_eq!(file_name("single.m4b"), "single.m4b");
+    }
+
+    #[test]
+    fn hashes_are_whole_file_sha256_in_lowercase_hex() {
+        let dir = std::env::temp_dir().join(format!("parlour-cl4-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("a.bin");
+        std::fs::write(&p, b"abc").unwrap();
+        let got = hex(&sha256_file(p.to_str().unwrap()).unwrap());
+        assert_eq!(
+            got,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn outcomes_read_as_snake_case() {
+        let j = |v: serde_json::Value| v.as_str().unwrap().to_string();
+        assert_eq!(j(serde_json::json!(ReplayStatus::Applied)), "applied");
+        assert_eq!(j(serde_json::json!(ReplayStatus::Stale)), "stale");
+        assert_eq!(j(serde_json::json!(ReplayReject::TooOld)), "too_old");
+        assert_eq!(j(serde_json::json!(ReplayReject::NotFound)), "not_found");
+        assert_eq!(
+            j(serde_json::json!(NotDownloadable::NotDownloaded)),
+            "not_downloaded"
+        );
+    }
+}

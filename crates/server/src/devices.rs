@@ -120,6 +120,11 @@ pub const BEARER_ROUTES: &[(&str, &[&str])] = &[
     ("/api/v1/collections/{id}", &["GET"]),
     // The one sync call (CL2): a native app's catch-up.
     ("/api/v1/sync", &["GET"]),
+    // Offline (CL4): download manifests, and the replay of progress
+    // recorded offline.
+    ("/api/v1/audiobooks/{id}/download", &["GET"]),
+    ("/api/v1/podcast-episodes/{id}/download", &["GET"]),
+    ("/api/v1/sync/progress", &["POST"]),
 ];
 
 /// Whether a device token may be used for `method` on the route

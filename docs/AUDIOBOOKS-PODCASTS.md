@@ -4029,7 +4029,7 @@ against a private instance of this branch on oryx's loopback:
 
 ---
 
-## Phase 12 — Audio clients: the sync contract (API design; CL1's device tokens, CL2's sync endpoint and CL3's listening sessions built 2026-11-29)
+## Phase 12 — Audio clients: the sync contract (API design; CL1's device tokens, CL2's sync endpoint and CL3's listening sessions built 2026-11-29, CL4's offline downloads and replay 2026-11-30)
 
 The iOS app is still Phase 6 and Android/Fire TV is Phase 3. This
 phase fixes the **server API** those apps will sync against, so the
@@ -4112,6 +4112,9 @@ D33/D35 …", read the decisions above.
    book or episode (files, sizes, hashes), and replay of progress
    recorded offline, carrying the client's own timestamps under the
    D33 conflict rule.
+   *CL4 (2026-11-30) built both: "Offline (CL4)" below. The replay keeps
+   the newer client time, as ABS's own offline sync does; the online
+   write stays last-arrival-wins.*
 5. **Audio capability profiles** (CL5): which codecs AVPlayer,
    ExoPlayer (Fire OS) and browsers play directly, so the server can
    fall back to an AAC stream only when it must. This is the same
@@ -4569,6 +4572,9 @@ row. Progress goes back through `PUT /audiobooks/{id}/progress` and
 wins, `client_updated_at` is stored as sent, and `updated_at` stays the
 server's time. A write then shows up in the next sync of every
 device, the writer's own included.
+*CL4 (2026-11-30): progress recorded offline goes back through
+`POST /api/v1/sync/progress` instead, where the newer client time wins
+and `updated_at` is again the server's ("Offline (CL4)").*
 
 **Checked.**
 - **Flow test.** `sync_flow.rs` covers:
@@ -4948,6 +4954,8 @@ for a live session; the change only adds a field.
      arrival wins, a replayed old write would still move a newer
      position back. Whether CL4 compares `client_updated_at` is CL4's
      reading, not this one.
+     *CL4 (2026-11-30): it compares. The replay keeps the newer client
+     time ("Offline (CL4)", reading 1).*
 4. **Validation and reach are judged at upload time.**
    - **Refused as `invalid`:**
      - no target or both;
@@ -5020,6 +5028,392 @@ for a live session; the change only adds a field.
     so an app or the web can tell an offline listen from a live one.
     Additive; nothing else changes shape.
 
+### Offline (CL4, built 2026-11-30)
+
+CL4 is what a native app needs to listen offline: a **download
+manifest** for a book or an episode, and the **replay** of the progress
+it recorded while offline. It is the server side only: no app code, no
+web page, and no `docs/API-AUDIO.md` (CL6 writes the contract from this
+section). The decisions that bind it are these:
+- **D33:** mirror Audiobookshelf's offline behaviour. The app downloads;
+  the client's own time is stored.
+- **D35:** progress, finished and the hide flag sync; so do bookmarks.
+- **D41**, **POD5's grant rule**, and **CL1's token rules**.
+- **CL2's feed** and **CL3's rule** that a session upload never writes
+  progress.
+
+The judgment calls they leave open are readings below, for veto.
+
+One migration, `20261209000000_cl4_offline.sql`. The timestamp is only
+an ordering key; the migration was written on 2026-11-30. It adds one
+table, `offline_file_hashes`: a cache of whole-file SHA-256s, keyed by
+the file's path on the server, with the size and modification time each
+hash was taken at. It is left out of format v1 (`coverage.rs`), so format
+v1 is unchanged. The replay writes `book_progress` through its existing
+columns (AB11's `client_updated_at` included), so it needs no schema of
+its own.
+
+Code: `crates/server/src/offline.rs`; the three routes are on
+`crate::devices::BEARER_ROUTES`. The 15-minute tick prunes cached hashes
+whose path no track or episode names any more.
+
+**The download manifests.**
+
+```http
+GET /api/v1/audiobooks/{id}/download
+GET /api/v1/podcast-episodes/{id}/download
+Authorization: Bearer <the device token>
+```
+
+A book's answer (200), two tracks:
+
+```json
+{
+  "kind": "book", "id": "5d0c…", "library_id": "a71e…", "podcast_id": null,
+  "title": "Dune", "duration_ms": 3600000,
+  "downloadable": true, "reason": null,
+  "version": "0d5f9c1e…(64 hex)",
+  "total_bytes": 500000,
+  "files": [
+    {"file_id": "8c1b…", "index": 0, "role": "track", "name": "01 - Part 1.mp3",
+     "start_ms": 0, "duration_ms": 1800000, "size_bytes": 300000,
+     "sha256": "3a7bd3e2…(64 hex)", "content_type": "audio/mpeg",
+     "container": "mp3", "codec": "mp3",
+     "url": "/api/v1/stream/8c1b…?token=…"},
+    {"file_id": "f02e…", "index": 1, "role": "track", "name": "02 - Part 2.mp3",
+     "start_ms": 1800000, "duration_ms": 1800000, "size_bytes": 200000,
+     "sha256": "9e4c…", "content_type": "audio/mpeg",
+     "container": "mp3", "codec": "mp3",
+     "url": "/api/v1/stream/f02e…?token=…"}
+  ],
+  "chapters": [
+    {"index": 0, "title": "Book One", "start_ms": 0, "end_ms": 1800000},
+    {"index": 1, "title": "Book Two", "start_ms": 1800000, "end_ms": 3600000}
+  ],
+  "urls_expire_at": "2026-11-30T18:00:00Z"
+}
+```
+
+An episode's answer has `"kind": "episode"`, its `podcast_id`, one file
+with `"role": "enclosure"` whose `file_id` is the episode's own id and
+whose `url` is `/api/v1/podcast-episodes/{id}/stream?token=…`, and
+`"chapters": []` (an episode's chapters come from
+`GET /podcast-episodes/{id}/chapters`).
+
+| Field | |
+|---|---|
+| `files` | In play order. Each is one original file, never the AAC copy |
+| `file_id` | The id the URL serves: a track's media file, or the episode |
+| `name` | The file's own name, with no folder: no server path is ever in a manifest |
+| `start_ms` | Book-global, as the detail's tracks have it |
+| `size_bytes` | What the URL serves, which is the size the catalog holds and the file has on disk now |
+| `sha256` | SHA-256 of the whole file, lowercase hex |
+| `url` | Fetch it with HTTP Range (a download can resume). It carries a stream token: 6 h, and it stops at once when the device token is revoked |
+| `version` | A hash over the kind, the id, and every file's id, size and SHA-256 in order. It changes when any file is added, removed, reordered or changed |
+| `downloadable`, `reason` | `false` with a reason when there is nothing to fetch now: `unavailable` (the book is unavailable, or the scan found no track), `not_downloaded` (the episode isn't on the server: it plays through the redirect to its publisher, which has no size or hash), `changing` (a file on disk no longer matches the catalog: gone, unreadable, or another size since the last scan). `files` is then empty and `version` null |
+| `urls_expire_at` | When the URLs' tokens run out. After that, ask for the manifest again |
+
+**What the app does with it.**
+- **Download.** It fetches each file, checks the bytes against `sha256`,
+  and keeps `version` with its copy.
+- **A hash that doesn't match.** It fetches the file again. If it still
+  doesn't match, the file changed while it was downloading: the app asks
+  for the manifest again and starts over from it.
+- **Stale copy.** When online, the app asks for the manifest of what it
+  holds. Another `version` means the copy is stale. It fetches only the
+  files whose `sha256` it doesn't have, and drops the ones the manifest
+  no longer lists. An episode's change also shows in the CL2 feed (its
+  `size_bytes`, `downloaded`, `updated_at`). A book's files don't, since
+  books aren't in the feed (CL2 reading 5), so the manifest is the check.
+- **`downloadable: false`.** The app keeps the copy it has and asks
+  again later.
+- **404.** The book or episode is gone or out of reach: no grant, or an
+  explicit show while D41 is off. The answer doesn't say which, as
+  everywhere. The app removes its copy.
+
+**Cost.** The first manifest of a file reads it once, at most two files
+at a time server-wide. After that a manifest is one `stat` per file, and
+the cached hash is used while the file keeps its size and modification
+time. A file that changes while it is read gets no hash, so its manifest
+is `changing`.
+
+**Reach.** It is the per-resource routes' own. A book is reached through
+a grant on its library; an episode through a grant on its show's
+library, plus D41's flag. Anything else is a 404. With no credential, a
+revoked token or a disabled user, it is a 401. A web session gets the
+same manifest for its selected profile.
+
+**The replay of offline progress.** An app keeps its own state of each
+book or episode it played offline, with the time it made it, and sends
+it when it is back.
+
+```http
+POST /api/v1/sync/progress
+Authorization: Bearer <the device token>
+Content-Type: application/json
+```
+
+```json
+{
+  "progress": [
+    {"item_id": "5d0c…", "position_ms": 1000000,
+     "client_updated_at": "2026-11-23T08:10:00Z"},
+    {"item_id": "0f4a…", "position_ms": 2400000, "finished": true,
+     "client_updated_at": "2026-11-29T21:00:00Z"},
+    {"episode_id": "e3b9…", "position_ms": 600000, "hidden": true,
+     "client_updated_at": "2026-11-29T21:30:00Z"}
+  ]
+}
+```
+
+| Field | |
+|---|---|
+| `item_id` / `episode_id` | The book or the podcast episode: exactly one |
+| `position_ms` | Where the app was, book-global for a book. Required, not negative; clamped onto the book or episode |
+| `finished` | Optional; the app's finished flag. Without it, the library's finish rule decides from the position, as for an online write |
+| `hidden` | Optional; hidden from Continue Listening. Without it, a moved position clears the flag and an unmoved one keeps it (AB11) |
+| `client_updated_at` | Required. When the app made this state, by its own clock, RFC 3339. It is what the rule compares |
+
+**Answer** (200). One result per record, in the order sent:
+
+```json
+{
+  "results": [
+    {"item_id": "5d0c…", "episode_id": null, "status": "stale",
+     "reason": null, "error": null,
+     "progress": {"position_ms": 3000000, "duration_ms": 3600000, "finished": false,
+                  "finished_at": null, "last_listened_at": "2026-11-30T10:00:00Z",
+                  "updated_at": "2026-11-30T10:00:00.4Z", "hidden": false,
+                  "client_updated_at": "2026-11-30T10:00:00Z"}},
+    {"item_id": "0f4a…", "episode_id": null, "status": "applied",
+     "reason": null, "error": null, "progress": {"position_ms": 2400000, "finished": true, "…": "…"}},
+    {"item_id": null, "episode_id": "e3b9…", "status": "rejected",
+     "reason": "not_found", "error": "no such book or episode", "progress": null}
+  ]
+}
+```
+
+- **`status`:**
+  - `applied`: newer than what was stored, and written.
+  - `unchanged`: already stored as sent (a retry). Nothing was written.
+  - `stale`: what is stored is newer, or the progress was cleared after
+    this record was made. Nothing was written.
+  - `rejected`: not taken. `reason` says why: `invalid`, `too_old` or
+    `not_found` (reading 4).
+- **`progress`:** the progress stored after the record, which the app
+  takes as its own. For a `stale` record it is the newer progress, and it
+  is `null` when the progress was cleared. It is `null` for `rejected`.
+- **What the app does with it.** Any status takes the record out of its
+  outbox.
+- **Errors for the whole call:**
+  - **400:** the batch can't be taken: no records, more than 100, or the
+    same book or episode twice. Nothing in it is applied.
+  - **422:** a record that doesn't parse (a missing `position_ms` or
+    `client_updated_at`, or a time that isn't RFC 3339) refuses the
+    whole batch.
+  - **401:** no credential, or a revoked token or disabled user's.
+    Nothing is applied.
+  - **400 "select a profile first":** a web session with no profile.
+  - **A network error or 5xx:** the app resends the same batch. A
+    record already applied comes back `unchanged`.
+
+**Where a replay differs from an online `PUT …/progress`.** It uses
+AB11's rules (`audiobooks::apply_write`: the library's finish rule,
+clamping, the hide flag) except where noted here:
+
+| | `PUT …/progress` (online) | `POST /sync/progress` (replay) |
+|---|---|---|
+| Conflict rule | Last arrival wins | Newer client time wins (reading 1) |
+| `client_updated_at` | Optional (the server's time when absent) | Required |
+| `position_ms` | Optional | Required: a record is the app's state |
+| `finished: false` on a finished book | Un-finishing by hand: the position goes to 0 | The app's state: the position stays as sent |
+| `last_listened_at`, `finished_at` | The server's time | The app's `client_updated_at`. `last_listened_at` moves only when the position did |
+| `updated_at` | The server's time | The server's time (so the feed carries it) |
+| Shape | One book or episode per call | 1–100 records, one result each |
+
+**Checked.**
+- **Flow test.** `offline_flow.rs` covers:
+  - manifests under a token for a two-track book with chapters and for a
+    downloaded episode: sizes, hashes of the bytes, the files fetched
+    through their URLs with the token alone, and Range;
+  - the hash cache, and stale-copy detection: a file changed in place is
+    a new `version`, with only its hash changed. A file grown on disk
+    before a scan, or gone, is `changing`; an unavailable book is
+    `unavailable`; an episode not on the server is `not_downloaded`;
+  - reach: no grant, D41 off, a deleted book, wrong kinds and garbage
+    ids, no credential, a web session, and a revoked token with its
+    manifest's URLs;
+  - the replay's rule, with the rewind hazard (a week-old record against
+    newer progress from another device is `stale` and hands the newer
+    progress back), a newer deliberate rewind, the finished and hide
+    flags both ways, the shelf, and a book and an episode;
+  - progress cleared after the listen staying cleared, and a later
+    listen starting it again;
+  - validation and whole-batch refusals, each storing nothing; D41 off
+    and then on again; a revoked token; a web session; one profile's
+    replay leaving another's progress alone;
+  - an idempotent retry, also with nanoseconds below the database's
+    microsecond;
+  - the replay in the CL2 feed at replay time, and stale and unchanged
+    records absent from it;
+  - one offline listen sent both as a session and as progress: no
+    session from the replay, no progress from the upload, no Activity
+    line;
+  - a retried offline bookmark;
+  - pruning the hash cache.
+- **Negative control.** The flow was run once with the rule switched off
+  (every record applied, the SQL guard removed). It failed at the rewind
+  check, as it should: the week-old record moved the book back.
+- **Unit tests.** Validation (each refusal, the 5-minute skew and the
+  90-day edges, the cut to microseconds), the batch rules, the conflict
+  rule (newer, older, tie, retry, cleared), the replay's state rules,
+  manifest versions, file names, the whole-file hash, and the outcome
+  names.
+
+#### Readings made in CL4 — for the owner's veto
+
+1. **The replay keeps the newer client time. The online write stays
+   last-arrival-wins.**
+   - **The rule.** A replayed record is applied only when its
+     `client_updated_at` is strictly later than the stored progress's
+     time: its `client_updated_at`, or `updated_at` for a row written
+     before AB11 stored one. An equal time is `unchanged` if the record
+     matches what is stored, and `stale` if not, so the stored write
+     keeps it. An older record is `stale`. Positions are never compared,
+     so a newer deliberate rewind applies, and an older record further
+     ahead does not.
+   - **Why compare.** Audiobookshelf's own offline progress sync works
+     this way (reading 2), and D33 is "mirror ABS's offline behaviour".
+     D33's sentence "the server doesn't compare positions or times"
+     describes ABS's ordinary progress write. That is Parlour's
+     `PUT …/progress`, which is unchanged. It also meets the Phase 12
+     "done when": a client back from a week offline doesn't clobber
+     newer progress from another device.
+   - **The record is whole.** `finished` and `hidden` ride with their
+     record, so they win or lose together with its time:
+     - A replayed `finished: true` finishes a book only if it was made
+       after the stored write. It does **not** finish a book another
+       device un-finished later.
+     - A newer `finished: false` on a finished book keeps the app's
+       position (the table above), because it is the app's state, not
+       an un-finish by hand.
+     - A replayed `hidden: true` takes the book or episode off Continue
+       Listening only when newer. An older `hidden: false` doesn't put
+       it back.
+     - Without `hidden`, a moved position clears the flag (AB11).
+   - **Cleared progress.** A record for progress that is gone is judged
+     against its CL2 tombstone. Cleared at or after the record's time:
+     `stale`, and it stays cleared. Cleared before: a new start.
+   - **Clocks.** The comparison mixes devices' clocks, as
+     `client_updated_at` always has. The 5-minute allowance into the
+     future (CL3's) bounds how far a fast clock can win. A cleared row's
+     time is the server's.
+   - **Races.** The upsert repeats the comparison in SQL, so a write
+     that lands between the read and the write is never overwritten by
+     an older record. The record then comes back `stale`.
+   - *If vetoed:* "pure last arrival" is the one-line rule `applied`
+     always, with the rewind hazard that the negative control shows.
+2. **The D33 ambiguity: established from ABS's documentation, as far as
+   it goes.** No app source was read. Audiobookshelf's own public API
+   documentation (the `audiobookshelf-slate` docs, "Sync Local Media
+   Progress" and "Sync Local Sessions"; read as behaviour, nothing
+   copied) says:
+   - **The progress sync.** A client sends its local progress to a
+     dedicated sync endpoint. The server compares each item's local
+     `lastUpdate` with its own and keeps the newer. Its answer lists the
+     items the client must update locally because the server's are
+     newer. The docs mark that endpoint "soon deprecated", and the docs
+     as a whole "out of date".
+   - **The session sync.** Uploading local sessions in a batch reports
+     per session whether the item's progress was synced too. The
+     condition isn't documented.
+   - **The ordinary progress write** has no comparison documented.
+
+   So the server does the merge, and the client hands it the local
+   state and takes the answer back. Whether the app also reads the
+   server's progress first (on opening a book, say) can't be
+   established without its source. **The replay rule assumes the app
+   pushes blind.** It is safe either way, since the server compares and
+   hands the newer progress back (`progress` on `stale`). ABS's session
+   sync may also move progress. Parlour's doesn't (reading 6).
+3. **Two manifest routes, one shape.**
+   - **Routes.** `GET /audiobooks/{id}/download` and
+     `GET /podcast-episodes/{id}/download` sit beside each kind's other
+     routes, and the path says the kind. The shape is shared, with
+     `kind`, and `role` on each file: `track` for a book's chapter
+     files, `enclosure` for an episode's one file.
+   - **What identifies a file.** `file_id` (stable for a track's row, the
+     episode's id for an enclosure), `size_bytes` and `sha256`.
+   - **The hash.** A whole-file SHA-256, so the app can verify every
+     byte it downloaded. It is not SEG3's partial `file_hash` (the size
+     plus the first and last 4 MiB), which can't catch a corrupt middle.
+     It is computed on the first manifest and cached by path, size and
+     modification time.
+   - **What it leaves out.** Progress (the sync feed and
+     `GET …/progress` carry it), the AAC copy (CL5 decides what a client
+     can't play), and any server path or publisher address.
+   - **Gone, out of reach, or explicit with D41 off.** A 404, the same
+     as everywhere, and the app removes its copy (above).
+   - *If vetoed:* one `GET /api/v1/downloads/{kind}/{id}` route.
+4. **Replay limits.**
+   - **Age.** A record more than **90 days** old (by its
+     `client_updated_at`) is `too_old`. That is CL2's tombstone window
+     on purpose: the rule for cleared progress (reading 1) needs the
+     tombstone, which is kept 90 days. An older record could bring back
+     progress someone cleared after it. It is also CL3's session limit;
+     an app away that long resyncs from scratch anyway.
+   - **The future.** A record more than 5 minutes ahead of the server's
+     clock is `invalid`: it would win every later comparison.
+   - **Batch.** 1–**100** records per call (CL3's size). Each book or
+     episode appears once, because the app sends its latest state, not
+     a history.
+   - **Out of reach: `not_found`, nothing stored.** That covers gone,
+     no grant, an explicit show's episode with D41 off, a video item,
+     and the wrong kind. It is CL3's rule, judged at replay time, so a
+     record refused for reach is taken if it is sent again once in
+     reach.
+   - **Idempotent.** A retry is `unchanged` and writes nothing. The
+     time is cut to the microsecond the database keeps before it is
+     compared and stored, so a time sent in nanoseconds still matches.
+5. **The sync feed: confirmed.**
+   - **Stamping.** An applied record stamps `updated_at` with the
+     server's time, so the CL2 feed carries it in the next sync of
+     every device, the replaying one's included, however old the listen
+     is. The entry's `client_updated_at` is the app's time.
+   - **Silent records.** `stale` and `unchanged` records write nothing,
+     so the feed doesn't send them again.
+   - **Tombstones.** A replay never resurrects a tombstone. Progress
+     cleared after the offline listen stays cleared, and the feed keeps
+     its tombstone. A listen made after the clearing is a new start,
+     and the feed carries it alive (CL2 reading 7).
+6. **Sessions stay apart from progress: confirmed.**
+   - **Each path writes its own rows.** The replay writes only
+     `book_progress`. It writes no `listening_sessions` row, no Activity
+     line and no `user_data`. CL3's upload writes no progress.
+   - **One listen sent both ways.** A listen uploaded as a session and
+     replayed as progress is one session, from the upload, and one
+     progress write, under the rule. The session's end position never
+     moves the progress.
+7. **Offline bookmarks: no new path in CL4.** POD8's routes are on the
+   token allowlist and already safe to replay:
+   - `POST …/bookmarks` at a time the book already has a bookmark answers
+     that bookmark (200), so a retry makes no duplicate.
+   - `PATCH` renames.
+   - A `DELETE` retried after a lost answer is a 404, which the app
+     reads as done.
+
+   An app sends what it bookmarked offline through those routes when it
+   is back, and the CL2 feed carries the result. Bookmarks have no
+   client time, so there is no conflict rule: a bookmark another device
+   deleted comes back if an offline device adds it again.
+   - *Later step, if wanted:* a batch replay with the client's times and
+     tombstone checks, like reading 1.
+8. **Episodes as well as books: confirmed.** The manifest and the
+   replay both work under a token for a book with chapter files and
+   for an episode. An episode not downloaded on the server has no
+   manifest files (`not_downloaded`), but its progress replays like any
+   other. Its length is the feed's.
+
 ---
 
 ## Interplay with other phases
@@ -5056,6 +5450,10 @@ for a live session; the change only adds a field.
   state never travels, and every app resyncs from scratch against a new
   host. `listening_sessions` gained `updated_at` and stays *Proposed*.
   Format v1 is unchanged ("One sync endpoint (CL2)").
+  *2026-11-30 (CL4):* `offline_file_hashes` (the download manifests'
+  hash cache) is left out of format v1: a cache, rebuilt from the files
+  on the new host. The replay writes `book_progress` through existing
+  columns. Format v1 is unchanged ("Offline (CL4)").
 - **Sidecars (Phase 8, D14).** ABS-style `metadata.json` /
   `desc.txt` / `reader.txt` next to books are a possible metadata
   input (D30). Writing sidecars into audiobook folders needs the

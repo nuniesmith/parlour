@@ -27,6 +27,7 @@ pub mod limiter;
 pub mod listening;
 pub mod metadata;
 pub mod notices;
+pub mod offline;
 pub mod playback;
 pub mod playlists;
 pub mod podcast_admin;
