@@ -37,6 +37,13 @@ cancelled); otherwise mirror Audiobookshelf where it has an
 equivalent, and defer what it doesn't until the owner asks
 (D28–D35). Audio UI spec from his Audiobooth / Overcast
 screenshots: `docs/UI-AUDIO-REFERENCE.md`.
+**2026-11-29:** owner put **Live TV** in scope (**D42**, reversing
+D13's and ARCHITECTURE §11's non-goal): **Phase 13**, native M3U
+first, optional channel selection, an XMLTV guide, and HDHomeRun /
+Dispatcharr as optional inputs. It is watch-live only, since **DVR is
+decided out**. The plan (LTV0) was written 2026-11-30. Two questions
+are open for the owner: refresh behaviour and the playback path
+(proposed D43 / D44).
 
 ---
 
@@ -118,6 +125,8 @@ screenshots: `docs/UI-AUDIO-REFERENCE.md`.
   code/assets/wording no). Spec: `docs/WEBUI-EMBY-NOTES.md`.
   Explicit non-goals: Premiere/paywall, Live TV, DLNA,
   Camera Upload, Cinema Intros, plugin store.
+  *Live TV reversed 2026-11-29 by **D42**: in scope as Phase 13,
+  watch-live only (DVR stays out).*
 - [x] **D14 — Import/export everything, plus sidecar metadata.
   DECIDED 2026-11-11:** one integrated system: a versioned
   export bundle (users/logins, profiles, library definitions
@@ -1765,6 +1774,414 @@ Phases 3 and 6; app shape and order is **D34**.
   everything it needs in one sync call after a week offline,
   and push its progress back without clobbering newer progress
   from another device.
+
+---
+
+## Phase 13 — Live TV, watch-live only (`catalog`, `jobs`, `server`, `playback`, `web`; D42 decided 2026-11-29)
+
+**2026-11-29 (owner, D42):** Live TV is **in scope**, reversing the
+non-goal in D13 and ARCHITECTURE §11. What D42 settles:
+- **Native M3U is the primary path:** playlist import and refresh and
+  channel management inside Parlour, with depth comparable to
+  Dispatcharr. It is not a Dispatcharr front-end; the owner doesn't
+  really use Dispatcharr.
+- **Channel selection is optional:** a playlist can be carried whole,
+  or only the channels the admin picks.
+- **EPG:** XMLTV guide data matched to channels, and a guide in the
+  client.
+- **External inputs are optional:** Dispatcharr and/or HDHomeRun can be
+  added alongside native M3U. Neither is required, and neither is the
+  primary path.
+- **Watch-live only. DVR is decided OUT:** no recording, no DVR, no
+  timeshift storage. Anything worth keeping comes through the indexers
+  (Prowlarr and the *arr apps).
+- **Admin-configured:** the admin adds sources when they are wanted.
+  Nothing is auto-discovered and nothing is auto-enabled.
+
+**Placement.** After Phase 12 and before the full review pass, so the
+review covers it. The iOS deployment gate does not block it. The
+remaining work after LTV0 is the build (LTV1–LTV9), the review/fix
+loop, and the oryx test deploy.
+
+**Grounding.** The feature surface was read from Dispatcharr's public
+docs (README; docs pages *M3U & EPG Manager*, *Channels*, *System*,
+*Connect*), and from SiliconDust's public HDHomeRun pages (*HTTP API*,
+*XMLTV Guide Data*). Only behaviour was taken, never code or wording
+(clean-room rule). The Parlour side is the code as it stands on `main`
+at d1c33c9:
+- **Library kinds** are a CHECK list on `libraries.kind` (movies,
+  shows, audiobooks, ebooks, music, podcasts). A library is reached by
+  the normal `library_access` grants. ARCHITECTURE §11: a new library
+  type is "a kind + a metadata provider + UI section".
+- **The job queue** stores kinds as text, so a new `JobKind` needs no
+  migration. Slow network work gets a worker of its own, as
+  `RefreshPodcasts` does.
+- **Podcast feed checks (POD2)** are the nearest thing to a playlist
+  refresh. Each show has a cron schedule, hourly by default (D32). A
+  once-a-minute tick queues one `refresh_podcasts` job when a show is
+  due. The fetch is a conditional GET (ETag / Last-Modified).
+  `consecutive_failures` raises a Dashboard notice at 3 and turns the
+  schedule off at 24. A feed's address never appears in a log, a job's
+  errors or a notice.
+- **The scanner (C8)** never deletes rows. A file that vanished is
+  marked unavailable, and only under a root that walked cleanly, so an
+  unmounted disk can't mass-mark a library missing.
+- **The 15-minute tick** closes stale listening sessions, prunes CL2's
+  tombstones and CL4's hash cache, and runs the nightly scan and
+  backup.
+- **Playback** has two paths today, direct play and remux:
+  - *Direct play* is Range over a file, with a 6-hour HMAC stream token
+    (file + profile + expiry) or the session cookie.
+  - *Remux* is `ffmpeg -c copy` into a **VOD** HLS playlist in the
+    cache dir. The playlist answers 503 + `Retry-After` until FFmpeg
+    has finished the **whole file**, so it can't carry an endless
+    stream.
+  - *Transcode* is not built (Phase 2, T1–T18 open). A transcode plan
+    falls back to the file URL.
+  - The web player plays HLS (native, else hls.js ^1.7.4) or a plain
+    file. It has no player for MPEG-TS over HTTP.
+- **Now Playing and the admin stop** run on the shared session registry
+  and on revoking stream tokens.
+- **Device tokens (CL1)** reach only the audio routes on
+  `BEARER_ROUTES`.
+
+### Steps
+
+- [x] LTV0 (S) **Planning**: this spec, D42, and the two open
+  questions below.
+  *Done 2026-11-30:* a docs task. There is no server change, no
+  migration and no test, and format v1 is unchanged.
+  - **What it records.** D42 is in `docs/DECISIONS.md`.
+    ARCHITECTURE §11 no longer lists Live TV as not planned (DVR still
+    is), and its growth list has the Live TV shape. ROADMAP has
+    Phase 13. D13's non-goal (here and in DECISIONS) and
+    WEBUI-EMBY-NOTES §3 point to D42.
+  - **What it leaves open.** Readings 1 and 2 below are DECISION
+    NEEDED for the owner. They take D43 and D44 when answered. LTV3,
+    LTV5 and LTV6 wait on them.
+- [ ] LTV1 (M) **Schema and the `livetv` library kind.** A migration
+  that widens the `libraries.kind` CHECK with `livetv`. The bundle's
+  `check_constraints` and `validate_library`'s message change with it.
+  A Live TV library has no root paths and is reached by the normal
+  grants (reading 3). Tables, as a starting shape:
+  - `livetv_sources`: per library. Holds the kind (`m3u`, `hdhomerun`;
+    Dispatcharr is a preset, see LTV8), the name, and the address
+    (secret-bearing, reading 5). Also the User-Agent, the max
+    concurrent streams (0 = no limit), the refresh schedule (per D43),
+    the ETag / Last-Modified validators, and the refresh state
+    (`last_checked_at`, `last_error`, `consecutive_failures`, as
+    POD1). Also the selection mode: `all` or `chosen`.
+  - `livetv_streams`: what a source lists, one row per entry. Holds
+    the identity key (per D43), `tvg-id`, `tvg-name`, `tvg-chno`,
+    `tvg-logo`, `group-title`, the name and the URL, and `available`
+    with `last_seen_at`.
+  - `livetv_channels`: what the library carries. Holds the number,
+    name, group, cached logo, hidden flag and guide link. It has an
+    ordered list of streams (`livetv_channel_streams`), so one channel
+    can fail over across sources, as in Dispatcharr.
+  - `livetv_guide_sources`, `livetv_guide_channels` and
+    `livetv_programmes`: XMLTV sources, the channels they list, and
+    the programmes in the kept window (LTV5).
+
+  Each table's bundle fate goes in `coverage.rs` and IMPORT-EXPORT.md
+  (reading 12). Flow: `livetv_schema_flow.rs`.
+- [ ] LTV2 (M) **M3U parsing**, pure and fixture-tested like POD2's
+  feed parser.
+  - **What it reads.** The `#EXTM3U` header with `url-tvg` /
+    `x-tvg-url`. `#EXTINF` lines with their duration (`-1` for live),
+    the attributes `tvg-id`, `tvg-name`, `tvg-logo`, `tvg-chno` and
+    `group-title`, and the display name after the comma. `#EXTGRP`.
+    `#EXTVLCOPT:http-user-agent` / `http-referrer`, carried per
+    stream.
+  - **How it reads.** It tolerates a BOM, CRLF, unquoted or empty
+    attributes and blank lines. A URL is kept only when it is `http`
+    or `https` (reading 11). A file that isn't an M3U is an error, not
+    an empty list (LTV3's guard).
+- [ ] LTV3 (M) **Source refresh**, built to **D43**. A
+  `RefreshLiveTv` job kind with its own worker, like `RefreshPodcasts`.
+  The schedule is per source, on a tick, with a "refresh now" button.
+  - **The fetch.** A conditional GET with the source's User-Agent,
+    gzip accepted, and a size cap. An upload of a playlist file is
+    also accepted.
+  - **The guard.** A failed, empty or unparseable fetch changes no
+    channel. It only records the failure (C8's rule).
+  - **Failures.** `consecutive_failures` raises the Dashboard notice
+    at the same threshold as podcasts. Activity gets an entry for each
+    refresh.
+  - **Never leaked.** The source's address and its credentials never
+    appear in a log, a job's errors, a notice, Activity or web UI
+    error text (reading 5).
+  - **On refresh.** New, removed and changed entries are handled as
+    D43 decides.
+
+  Flow: `livetv_refresh_flow.rs`, against a local fixture server.
+- [ ] LTV4 (M) **Channel management** (admin), Server → Live TV.
+  - **Sources.** Add, edit and remove sources. Each shows its refresh
+    state and channel counts.
+  - **Selection** (optional). `all` carries every available entry.
+    `chosen` carries only what the admin ticks, with
+    tick-all-in-group and ordered include/exclude filters (a regex on
+    group, name or URL, as Dispatcharr's are).
+  - **Numbering.** The provider's `tvg-chno`, a manual number, or "next
+    free from N".
+  - **Editing.** Rename, regroup, reorder and hide a channel. Bulk
+    actions work over a selection.
+  - **Failover.** The admin can merge streams from several sources into
+    one channel, in failover order.
+  - **Logos.** Fetched into the artwork cache, as POD6 does. Pages
+    never load the provider's address.
+
+  Flow: `livetv_channels_flow.rs`.
+- [ ] LTV5 (M) **EPG (XMLTV)**, built to **D43** for its refresh.
+  - **Sources.** An XMLTV source is a URL (`.xml` or `.xml.gz`; `flate2`
+    becomes a direct dependency) or an uploaded file. A playlist's
+    `url-tvg` is offered as a suggestion and is never added by itself
+    (D42).
+  - **Parsing.** A streaming quick-xml parse of `<channel>`
+    (id, display names, icon) and `<programme>`: start and stop with
+    their offsets, title, sub-title, desc, category, episode-num,
+    icon. It is fixture-tested on a large file.
+  - **The window.** The kept window is about 6 hours back and the
+    source's days ahead. The 15-minute tick prunes what has passed. A
+    failed refresh keeps the old guide.
+  - **Matching.** First `tvg-id` to the XMLTV channel id. Then a
+    normalised display name, ignoring case, punctuation and quality
+    suffixes such as `HD` and `FHD`. The admin can override any
+    channel by hand. Unmatched channels are listed. With several
+    sources, the admin sets their priority.
+
+  Flow: `livetv_guide_flow.rs`.
+- [ ] LTV6 (L) **Live playback**, built to **D44**.
+  - **Session.** A channel's playback-info and stream routes are under
+    a channel-scoped stream token, the same HMAC with a channel in
+    place of a file. Sessions are in Now Playing and Activity, with a
+    `channel_id`, as POD5 gave sessions an `episode_id`. The admin stop
+    works on them.
+  - **No watch state.** A live session writes no `user_data`: no
+    position, no Continue Watching.
+  - **Limits.** Each source has its max streams; an HDHomeRun's is its
+    `TunerCount`. At the limit the viewer gets a clear "all tuners /
+    connections in use" answer. An HDHomeRun's own 503 / error 805
+    reads the same.
+  - **Failover.** When a stream fails to start, the next stream in the
+    channel's order is tried.
+  - **Codecs.** A channel whose codecs the client can't decode says so,
+    with the reason. There is no transcode until Phase 2's T3 (reading
+    9).
+  - **If D44 is proxied.** One upstream per channel is shared by its
+    viewers. FFmpeg runs as a **live** runner, separate from the VOD
+    remux cache: a sliding-window playlist, scratch space in the cache
+    dir, stopped after an idle grace period. The full FFmpeg command
+    is logged with the address redacted.
+
+  Flow: `livetv_playback_flow.rs`.
+- [ ] LTV7 (L) **Web: channels, guide and the live player.**
+  - **Sidebar.** A Live TV section for profiles with a grant.
+  - **Channels.** A list with what's on now and next.
+  - **Guide.** A grid of channels down and time across, with "now"
+    marked, a day picker, and programme detail.
+  - **Live mode** in the player. It has no seek bar beyond the live
+    window. There is no autoplay-next, no skip, no still-watching
+    prompt and no progress. Channel up/down and a now/next overlay.
+
+  Checked in headless Chromium against a private instance with a
+  fixture playlist and guide.
+- [ ] LTV8 (M) **Optional external inputs**, both off unless the admin
+  adds them (D42).
+  - **HDHomeRun.** Added by IP or host name, with no broadcast
+    discovery (reading 7). It reads `discover.json` (`DeviceID`,
+    `TunerCount`, `LineupURL`) and `lineup.json` (`GuideNumber`,
+    `GuideName`, `URL`, `Tags` with `drm` / `favorite`). Streams come
+    from the lineup's URLs (`:5004/auto/v<GuideNumber>`, MPEG-TS).
+    Channels tagged `drm` are listed as unplayable. The guide comes
+    from any XMLTV source the admin adds (reading 8).
+  - **Dispatcharr.** A preset, not a client of its API. Dispatcharr
+    publishes an M3U, an XMLTV guide and HDHomeRun emulation per
+    channel profile. So "add Dispatcharr" asks for its M3U and EPG
+    links and creates an `m3u` source and a guide source. Or the
+    admin points the HDHomeRun input at Dispatcharr's HDHR link.
+
+  Flow: `livetv_inputs_flow.rs` against fixture endpoints.
+- [ ] LTV9 (S) **`docs/LIVE-TV.md`**: the admin guide and the API
+  contract, written when LTV6 lands.
+- **Done when:** the admin adds a playlist and picks channels (or
+  carries them all), and adds a guide that matches them. A profile
+  with a grant opens the guide, picks a channel and watches it live in
+  the web player. Nothing is recorded, and nothing was set up that the
+  admin didn't add.
+
+### Readings
+
+1. **DECISION NEEDED (takes D43 when answered): playlist and guide
+   refresh.** How often a source and its guide are re-fetched, and
+   what a refresh does.
+
+   *How Parlour does this today.* Podcasts: a per-show cron schedule,
+   hourly by default, a once-a-minute tick, a conditional GET, a notice
+   at 3 failures and the schedule off at 24 (POD2/D32). Files: a
+   watcher, plus a nightly full scan on the 15-minute tick. Rows are
+   never deleted, and missing-marking only happens after a clean walk
+   (C8). Dispatcharr refreshes each account and guide source on its own
+   interval or cron. It keeps a removed stream for N days of "stale
+   retention" (0 = at once), and tells entries apart by a chosen hash
+   key (name, URL, `tvg-id`…). SiliconDust asks guide clients to
+   refresh every 20–28 hours, at random.
+
+   *The parts to answer:*
+   - **(a) Cadence.**
+     - Options: (i) a per-source cron, as podcasts have it, with a
+       default; (ii) one server-wide interval; (iii) manual only.
+       There could be separate defaults for playlists and guides.
+     - Trade-off: a playlist is small and changes rarely. An XMLTV
+       file can be hundreds of MB, and providers rate-limit.
+     - *The repo points to the shape:* (i), on the existing tick, plus
+       a "refresh now". It does **not** settle the default numbers;
+       daily for both is common, but that is the owner's call.
+   - **(b) What makes an entry "the same" across refreshes.**
+     - Options: (i) `tvg-id`; (ii) the URL; (iii) the name within its
+       group; (iv) two keys, as POD2 matches an episode by guid **or**
+       enclosure URL.
+     - Trade-off: keyed on the URL, a provider rotating its URLs looks
+       like every channel removed and re-added, which loses picks,
+       numbers and guide links. Keyed on the name, a rename looks the
+       same way.
+     - *The repo points to* (iv): `tvg-id` when present, else the name
+       within its group, with the URL as the second match.
+   - **(c) New entries.**
+     - Options: (i) always arrive unpicked, for the admin to pick; (ii)
+       follow the source's mode (`all` carries them, `chosen` lists
+       them as new and unpicked); (iii) auto-include per group, as
+       Dispatcharr's "auto channel sync" does.
+     - *Recommended:* (ii), because selection is optional in the
+       owner's own words ("channel selection if i want as optional").
+   - **(d) Removed entries.**
+     - Options: (i) delete at once; (ii) mark unavailable and keep the
+       channel's number, name, guide link and pick, and bring it back
+       if it returns; (iii) as (ii), then delete after N days.
+     - In every option, a failed or empty fetch removes nothing.
+     - *The repo points to* (ii): C8 never deletes, and POD3 keeps
+       rows. Whether (iii)'s clean-up is wanted is open.
+   - **(e) A channel's URL changes while someone is watching.**
+     - Options: (i) leave the running viewer alone, and use the new
+       URL from the next start or reconnect; (ii) cut the viewer over
+       at once.
+     - Under a direct path (D44 (a)) only (i) is possible: the client
+       holds the old URL.
+     - *Recommended:* (i). A refresh should never interrupt a viewer.
+
+2. **DECISION NEEDED (takes D44 when answered): the live-stream
+   playback path.**
+
+   *What a channel's URL can be.* HLS (`.m3u8`, over http or https).
+   MPEG-TS over HTTP, which is common for IPTV and is the only form an
+   HDHomeRun serves. Rarely `udp://` or `rtmp://`. Provider URLs often
+   carry the account's user name and password in the path or query.
+
+   *What Parlour can do today.* Direct play and the VOD-only remux
+   (see Grounding). No live runner. No transcode.
+
+   *What the web player can play.* HLS (native or hls.js) or a plain
+   file. It is served over `https://parlour.7gram.xyz`. Browsers block
+   `http://` media on an https page (mixed content). hls.js fetches by
+   XHR, so a direct HLS URL also needs the provider's CORS headers.
+   MPEG-TS over HTTP plays in neither path without a new player
+   library.
+
+   *Options:*
+   - **(a) Direct.** The client gets the channel's own URL, or a
+     redirect to it as D32 (amended) does for undownloaded episodes.
+     - For: no server CPU or bandwidth, and the least code.
+     - Against, in the web player: an `http://` channel won't play
+       (mixed content); HLS without CORS won't play; MPEG-TS won't
+       play.
+     - Against, anywhere: an HDHomeRun is a LAN address, unreachable
+       away from home. The provider's credentials go to every viewer.
+       There is no connection limit or upstream sharing. The admin
+       stop can't cut a stream the client already holds.
+   - **(b) Proxied relay.** Parlour fetches the stream and re-serves
+     the bytes unchanged, rewriting HLS playlists to its own segment
+     URLs.
+     - For: mixed content, CORS, credentials, limits, sharing and the
+       admin stop are all solved.
+     - Against: raw MPEG-TS still won't play in the web player.
+   - **(c) Proxied remux.** `ffmpeg -c copy` from the channel into a
+     live, sliding-window HLS stream, one per channel, shared by its
+     viewers and served under a channel token.
+     - For: it plays in the existing web player for H.264/AAC, and has
+       everything (b) gives.
+     - Against: a new live runner (the existing remux is VOD-only),
+       one FFmpeg per watched channel, and a few seconds more latency.
+       It still can't play codecs that need a transcode (reading 9).
+   - **(d) Per source or per client.** Proxied for the web player,
+     with a direct option for native apps or the LAN.
+
+   *Recommendation.* For the **web player**, the repo's facts point
+   one way. It plays only HLS or a file, from an https page, so
+   most channels (any `http://` one and all MPEG-TS) can't play there
+   directly. Recommended: **(c)**. Whether native apps should also get
+   a direct option, (d), the repo does **not** settle: no native video
+   client exists yet (Phases 3 and 6). The counterweight is D32's
+   accepted redirect. Its consequences (credentials handed on, the
+   viewer's IP seen, no plan) are the same ones (a) carries.
+
+3. **A `livetv` library, reached by grants.** Channels are not
+   `media_items`, since they have no file; they live in LTV1's own
+   tables. The D31 model applies: a library, the normal grants, and
+   admin-only management. There is no per-channel access beyond the
+   library grant (Dispatcharr has per-channel user levels). A profile
+   that should see fewer channels gets a second library.
+4. **Xtream Codes API: not in the first build.** A provider's M3U link
+   (Xtream panels publish one) works as an `m3u` source. Xtream VOD
+   and series are out: Parlour's libraries and the indexers cover
+   them.
+5. **Source addresses are secrets.** A source's URL and an XMLTV URL
+   are treated like D32's enclosure URLs. They never appear in a log,
+   a job's errors, a notice, Activity or web UI error text. The admin
+   page shows the host and whether credentials are present, not the
+   full value. They are left out of the bundle (D14: server secrets
+   are never carried).
+6. **Logos** go through the artwork cache (POD6). Viewers' browsers
+   never contact the provider.
+7. **Nothing is auto-discovered or auto-enabled (D42).** An HDHomeRun
+   is added by address; its `discover.json` answers on an IP. There is
+   no UDP broadcast discovery. A playlist's `url-tvg` is offered,
+   never added. A new source starts with no channels picked in
+   `chosen` mode.
+8. **HDHomeRun guide.** The device serves no guide. SiliconDust's cloud
+   XMLTV (`api.hdhomerun.com/api/xmltv`) needs the tuner's
+   `DeviceAuth`, which rotates every 16–24 hours. The first build
+   leaves it out; the admin adds any XMLTV source. A built-in fetch
+   is a later add if wanted.
+9. **Codecs the browser can't play.** US over-the-air ATSC 1.0 is
+   MPEG-2 video with AC-3 audio. That comes from the ATSC A/53
+   standard; SiliconDust's pages are silent on codecs. No browser
+   decodes MPEG-2 video. So HDHomeRun OTA channels in the web player
+   wait for Phase 2's transcode (T3), or an HDHomeRun EXTEND model's
+   own `transcode=`. The same holds for any HEVC or AC-3 channel on a
+   browser without them.
+10. **Native apps.** CL1's bearer allowlist is audio only. Live TV
+    routes take a web session (and the stream token) until a native
+    video client exists (Phases 3 and 6). A native app then adds its
+    routes to `BEARER_ROUTES`.
+11. **Out of scope.**
+    - Recording, DVR, timeshift storage, catch-up and provider
+      archives (D42). The player may pause and rewind only within the
+      live window it already holds.
+    - `udp://` and `rtmp://` stream URLs.
+    - Publishing Parlour's own M3U, XMLTV or HDHomeRun emulation,
+      which are Dispatcharr's outputs.
+    - Schedules Direct.
+    - Per-profile channel favourites (Emby has them; not asked for).
+12. **Bundle.** Format v1 is unchanged. The Live TV tables are left out
+    (sources hold secrets, and the guide is re-fetched) or proposed for
+    format v2 (channels, numbers and picks are an admin's work, like
+    D40's match). LTV1 writes which, for veto.
+13. **ARCHITECTURE §11's boundary.** "None of those should touch
+    playback decisions, watch state, or the job queue." Live TV adds a
+    job kind, which is the queue's designed extension (kinds are text).
+    It also adds a live playback path, which is new playback code by
+    nature. This is flagged so the review pass looks at that boundary
+    on purpose.
 
 ---
 

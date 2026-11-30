@@ -158,6 +158,8 @@ directions, 2026-11-11 evening.
   tree: Premiere/paywall, Live TV, DLNA, Camera Upload,
   Cinema Intros, plugin store. Spec + gap analysis:
   `docs/WEBUI-EMBY-NOTES.md`; tasks: TODO Phase 7.
+  *(Live TV reversed 2026-11-29 by D42: in scope, watch-live
+  only, Phase 13; DVR stays out.)*
 - **D14 Import/export everything + sidecar metadata:** one
   integrated system with two halves. (1) A versioned export
   bundle carrying users/logins (hashes, behind an explicit
@@ -933,3 +935,49 @@ on 2026-11-20, which is still open and isn't touched here.)
   `max_rating` is superseded by this decision. (`library_access.
   max_rating` itself is stored but not enforced anywhere — a known gap
   outside POD5, noted for the review loop.)
+
+## 2026-11-29 — Live TV, watch-live only (Phase 13)
+
+- **D42 — DECIDED 2026-11-29 (owner): Live TV is in scope, watch-live
+  only.** It is the owner's own call, raised in the main chat,
+  not a question an agent put. It **reverses** two recorded non-goals:
+  D13's list ("Explicit non-goals: Premiere/paywall, Live TV, …") and
+  ARCHITECTURE §11's "Explicitly not planned: … Live TV / DVR …".
+  What it settles:
+  - **(a) In scope.** Live TV becomes Phase 13 (TODO.md). It sits
+    after Phase 12 and before the full review pass, so the review
+    covers it. The iOS deployment gate does not block it.
+  - **(b) Native M3U is the primary path.** Full M3U support inside
+    Parlour: playlist import and refresh, and channel management with
+    feature depth comparable to Dispatcharr. It is not a Dispatcharr
+    front-end; the owner doesn't really use Dispatcharr. **Dispatcharr
+    and/or HDHomeRun** are optional extra inputs, never required.
+  - **(c) Channel selection is optional.** The admin may carry a whole
+    playlist, or choose which of its channels to carry.
+  - **(d) EPG.** XMLTV guide data is matched to channels, with a guide
+    in the client.
+  - **(e) DVR is decided out.** Live TV is watch-live only: no
+    recording, no DVR, no timeshift storage. Anything worth keeping is
+    acquired through the indexers (Prowlarr and the *arr apps), so
+    recording would add nothing.
+  - **(f) Admin-configured.** Live TV sources are set up by the admin
+    when they are wanted. Nothing is auto-discovered or auto-enabled.
+
+  Two questions are **not** settled by D42. LTV0 recorded them as
+  DECISION NEEDED: (1) playlist and guide refresh behaviour, and
+  (2) the live-stream playback path, direct or server-proxied. They
+  take **D43** and **D44** when the owner answers. Options, trade-offs
+  and recommendations are in TODO.md, Phase 13, readings 1–2. D40
+  stays open and is untouched by this entry.
+
+  *Question as put (owner, main chat, 2026-11-29):* no question was
+  put. These are the owner's own words.
+  - 07:02 EST: "i want to add live tv support via m3u and to have full
+    featured options like dispatcharr and also have options for
+    external support for options like dispatcharr and/or home run, but
+    i don't really use dispatcharr and i would like to have full m3u
+    support inside parlour with channel selection if i want as
+    optional and support for the guide EPG".
+  - 07:05 EST, on recording: "i don't really need dvr recording,
+    eveything is setup with indexers, livetv options available for
+    when i want to set it up".
