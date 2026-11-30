@@ -180,7 +180,11 @@ The owner uses subtitles on most playback.
   endpoint (CL2)"): it reads each row's server-time `updated_at`, and
   deletes leave rows in `sync_tombstones`, written by database
   triggers so cascades count too. This is the schema's only use of
-  triggers.
+  triggers. An app uploads the listening sessions it recorded offline
+  with `POST /api/v1/listening/sessions` (CL3, "Listening sessions
+  (CL3)"). They become ordinary `listening_sessions` rows, with the
+  app's own times and a server-time `updated_at`, so the sync feed and
+  the stats take them as live ones. An upload never writes progress.
 - Segments (Phase 9, D15): `media_segments` holds intro / credits /
   recap spans per item — one row per (item, kind, source), sources
   `chapters`, `fingerprint`, `manual`, `heuristic`, each with a 0–1

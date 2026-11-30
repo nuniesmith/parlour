@@ -408,6 +408,9 @@ struct SessionEntry {
     client_name: Option<String>,
     client_version: Option<String>,
     device_name: Option<String>,
+    /// CL3: when an app uploaded it after listening offline; null for a
+    /// session the player reported live.
+    uploaded_at: Option<DateTime<Utc>>,
     updated_at: DateTime<Utc>,
 }
 
@@ -545,7 +548,8 @@ const EPISODES_SQL: &str = "
 const SESSIONS_SQL: &str = "
     SELECT s.id, s.item_id, s.episode_id, e.podcast_id, s.started_at, s.last_seen_at,
            s.ended_at, s.end_reason, s.start_position_ms, s.position_ms, s.duration_ms,
-           s.listened_ms, s.client_name, s.client_version, s.device_name, s.updated_at
+           s.listened_ms, s.client_name, s.client_version, s.device_name, s.uploaded_at,
+           s.updated_at
     FROM listening_sessions s
     JOIN profiles pr ON pr.id = s.profile_id
     LEFT JOIN media_items i ON i.id = s.item_id

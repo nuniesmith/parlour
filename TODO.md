@@ -1629,12 +1629,39 @@ Phases 3 and 6; app shape and order is **D34**.
 
   Flow: `sync_flow.rs`. Spec: AUDIOBOOKS-PODCASTS.md "One sync
   endpoint (CL2)" (9 readings for veto).
-- [ ] CL3 (S) **Listening sessions**: start/progress/stop for
+- [x] CL3 (S) **Listening sessions**: start/progress/stop for
   audio into the P8 registry (Now Playing, Activity);
   listening-time stats only if **D35** wants them.
   *AB8 (2026-11-26) built the server side and the web player's use of
   it; CL3 is what a native client needs on top (its token, offline
   sessions uploaded later, the CL6 contract).*
+  *Done 2026-11-29:* built to **D29**, **D33** (the client's time
+  stored; last arrival wins), **D35** and **D41**. Server side only:
+  no app code, no web page, no `docs/API-AUDIO.md` (CL6). Migration
+  `20261208000000_cl3_uploaded_sessions.sql`: one column,
+  `listening_sessions.uploaded_at`, and no table (format v1 unchanged).
+  - **Under a device token.** CL1's allowlist already held the three
+    reports, the history and the stats, so this part was verification.
+    A token's session is its profile's, in Now Playing, Activity, the
+    history and the stats, for books and episodes.
+  - **Revoked tokens.** A revoked token's next report is a 401. Its
+    open session isn't closed: it leaves Now Playing after 90 s and the
+    hour's timeout closes it.
+  - **Offline upload.** `POST /api/v1/listening/sessions` takes a batch
+    of 1–100 closed sessions, each under an id the app made. Each
+    session gets its own outcome: `created`, `updated` (last arrival
+    wins), `unchanged` (a retry, nothing written) or `rejected` (with
+    `invalid` / `too_old` / `not_found` / `conflict`).
+  - **What an upload is.** The app's times are stored as sent. The
+    session counts in the history, the stats (on the app's day) and
+    Activity, and is in the CL2 feed at upload time.
+  - **What it never does.** It writes no progress, so it can't rewind
+    newer progress from another device. It leaves live sessions alone.
+  - **Reach.** The grant and D41 are judged at upload time. A revoked
+    token's upload is a 401, and nothing is stored.
+
+  Flow: `listening_sessions_flow.rs`. Spec: AUDIOBOOKS-PODCASTS.md
+  "Listening sessions (CL3)" (12 readings for veto).
 - [ ] CL4 (M) **Offline**: download manifests + replay of
   offline progress with client timestamps under **D33**'s
   conflict rule — only if **D33** says clients download.

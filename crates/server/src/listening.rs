@@ -27,8 +27,23 @@
 //! An episode's session is listed with its show, and counts in the
 //! stats' totals and days (the per-book list stays books).
 //!
-//! The native-client session API (device tokens, sessions recorded
-//! offline and uploaded later, the documented contract) is CL3/CL6.
+//! CL3 is what a native app needs on top:
+//! - **Its device token (CL1).** The three reports, the history and the
+//!   stats are all on the bearer allowlist, and they answer for the
+//!   token's profile.
+//! - **Sessions recorded offline and uploaded later**, through
+//!   `POST /api/v1/listening/sessions` ([`upload_sessions`]). This is a
+//!   batch of closed sessions, each under an id the app made, with the
+//!   app's own clock stored (D33).
+//!
+//!   An uploaded session is an ordinary row: the same history, stats,
+//!   Activity line and CL2 sync feed as a live one. It **never writes
+//!   progress**. Sessions are history, and the book's or episode's
+//!   position is current state, written only by its own `PUT …/progress`
+//!   (last arrival wins). So a late upload can't rewind newer progress
+//!   from another device.
+//!
+//! The written contract is CL6's `docs/API-AUDIO.md`.
 
 use axum::extract::{Query, State};
 use axum::routing::get;
@@ -115,7 +130,7 @@ impl Target {
 }
 
 /// What a player said about itself when it opened a session.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ClientLabels {
     pub name: Option<String>,
     pub version: Option<String>,
@@ -311,6 +326,419 @@ pub async fn close_stale(pool: &parlour_db::PgPool) -> u64 {
     }
 }
 
+// ------------------------------------------------------- offline upload
+
+/// CL3: the most sessions one upload may carry.
+pub const UPLOAD_MAX_SESSIONS: usize = 100;
+
+/// CL3: how old (by its start) an uploaded session may be. It matches
+/// the Activity feed's retention and CL2's tombstones: an app offline
+/// longer than that resyncs from scratch anyway.
+pub const UPLOAD_MAX_AGE_DAYS: i64 = 90;
+
+/// CL3: how far ahead of the server's clock an app's clock may run
+/// before its session counts as being in the future.
+pub const UPLOAD_CLOCK_SKEW_SECS: i64 = 300;
+
+/// One session an app recorded while offline (CL3). Every time is the
+/// app's own clock, and is stored as sent (D33).
+#[derive(Debug, Clone, Deserialize)]
+pub struct UploadedSession {
+    /// Made by the app, once per session, and kept until the upload
+    /// succeeds: a retry with the same id finds the session again.
+    pub id: Uuid,
+    /// The book, or…
+    #[serde(default)]
+    pub item_id: Option<Uuid>,
+    /// …the podcast episode (exactly one of the two).
+    #[serde(default)]
+    pub episode_id: Option<Uuid>,
+    pub started_at: DateTime<Utc>,
+    pub ended_at: DateTime<Utc>,
+    pub start_position_ms: i64,
+    /// Where the session ended.
+    pub position_ms: i64,
+    #[serde(default)]
+    pub duration_ms: Option<i64>,
+    /// Listening time in the session, pauses excluded. When absent, it
+    /// is how far the position moved forward. Either way it is capped by
+    /// `ended_at − started_at`.
+    #[serde(default)]
+    pub listened_ms: Option<i64>,
+    #[serde(default)]
+    pub client_name: Option<String>,
+    #[serde(default)]
+    pub client_version: Option<String>,
+    #[serde(default)]
+    pub device_name: Option<String>,
+}
+
+/// An uploaded session that passed [`validate_upload`]: what is stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidUpload {
+    pub id: Uuid,
+    pub target: Target,
+    pub started_at: DateTime<Utc>,
+    pub ended_at: DateTime<Utc>,
+    pub start_position_ms: i64,
+    pub position_ms: i64,
+    pub duration_ms: Option<i64>,
+    pub listened_ms: i64,
+    pub client: ClientLabels,
+}
+
+/// What happened to one uploaded session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UploadStatus {
+    /// Stored for the first time.
+    Created,
+    /// Uploaded before and stored again, since it differed (last
+    /// arrival wins).
+    Updated,
+    /// Uploaded before, identically: nothing was written.
+    Unchanged,
+    /// Not stored. Retrying it as it is would only be refused again.
+    Rejected,
+}
+
+/// Why an uploaded session was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RejectReason {
+    /// Its fields don't make a session: times out of order or in the
+    /// future, a negative position, no target or two.
+    Invalid,
+    /// It started more than [`UPLOAD_MAX_AGE_DAYS`] ago.
+    TooOld,
+    /// Its book or episode is gone, or out of this profile's reach now
+    /// (a grant, or D41's flag), as it would be 404 anywhere else.
+    NotFound,
+    /// Its id is already taken by another profile's session, by a
+    /// session the player reported live, or by a session on another book
+    /// or episode.
+    Conflict,
+}
+
+/// A refused session: the reason, and a sentence for a log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rejection {
+    pub reason: RejectReason,
+    pub message: String,
+}
+
+impl Rejection {
+    fn new(reason: RejectReason, message: impl Into<String>) -> Self {
+        Rejection {
+            reason,
+            message: message.into(),
+        }
+    }
+}
+
+/// The listening time an uploaded session is credited with. It is the
+/// app's own measure, or without one how far the position moved forward.
+/// Either way it is never negative and never more than the session's
+/// own span: there is no slack here, since both ends are the app's clock.
+pub fn uploaded_listened(reported: Option<i64>, position_delta_ms: i64, span_ms: i64) -> i64 {
+    reported
+        .unwrap_or(position_delta_ms)
+        .clamp(0, span_ms.max(0))
+}
+
+/// Check one uploaded session against the rules that need no database,
+/// at the server's time `now`.
+pub fn validate_upload(s: &UploadedSession, now: DateTime<Utc>) -> Result<ValidUpload, Rejection> {
+    use RejectReason::{Invalid, TooOld};
+    if s.id.is_nil() {
+        return Err(Rejection::new(Invalid, "id must be a UUID the app made"));
+    }
+    let target = match (s.item_id, s.episode_id) {
+        (Some(book), None) => Target::Book(book),
+        (None, Some(episode)) => Target::Episode(episode),
+        (Some(_), Some(_)) => {
+            return Err(Rejection::new(
+                Invalid,
+                "send item_id or episode_id, not both",
+            ))
+        }
+        (None, None) => return Err(Rejection::new(Invalid, "send item_id or episode_id")),
+    };
+    if s.ended_at < s.started_at {
+        return Err(Rejection::new(Invalid, "ended_at is before started_at"));
+    }
+    if s.ended_at > now + chrono::Duration::seconds(UPLOAD_CLOCK_SKEW_SECS) {
+        return Err(Rejection::new(Invalid, "ended_at is in the future"));
+    }
+    if s.started_at < now - chrono::Duration::days(UPLOAD_MAX_AGE_DAYS) {
+        return Err(Rejection::new(
+            TooOld,
+            format!("sessions older than {UPLOAD_MAX_AGE_DAYS} days are not taken"),
+        ));
+    }
+    if s.start_position_ms < 0 || s.position_ms < 0 {
+        return Err(Rejection::new(Invalid, "positions must not be negative"));
+    }
+    let span_ms = (s.ended_at - s.started_at).num_milliseconds();
+    let label = |raw: &Option<String>, max| crate::playback::clean_label(raw.as_deref(), max);
+    Ok(ValidUpload {
+        id: s.id,
+        target,
+        started_at: s.started_at,
+        ended_at: s.ended_at,
+        start_position_ms: s.start_position_ms,
+        position_ms: s.position_ms,
+        duration_ms: s.duration_ms.filter(|d| *d > 0),
+        listened_ms: uploaded_listened(s.listened_ms, s.position_ms - s.start_position_ms, span_ms),
+        // The same bounds as the live reports' labels.
+        client: ClientLabels {
+            name: label(&s.client_name, 80),
+            version: label(&s.client_version, 40),
+            device: label(&s.device_name, 80),
+        },
+    })
+}
+
+/// The batch as a whole: 1 to [`UPLOAD_MAX_SESSIONS`] sessions, no id
+/// twice. A batch that fails this is a 400 and nothing in it is stored.
+pub fn check_batch(sessions: &[UploadedSession]) -> Result<(), AppError> {
+    if sessions.is_empty() || sessions.len() > UPLOAD_MAX_SESSIONS {
+        return Err(AppError::BadRequest(format!(
+            "send 1 to {UPLOAD_MAX_SESSIONS} sessions"
+        )));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for s in sessions {
+        if !seen.insert(s.id) {
+            return Err(AppError::BadRequest(format!(
+                "session {} is in the batch twice",
+                s.id
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The stored session an upload's id already names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Existing {
+    pub profile_id: Uuid,
+    pub target: Target,
+    /// Uploaded before (`uploaded_at` set), not reported live.
+    pub uploaded: bool,
+}
+
+/// Whether an upload may take the place of the stored session with its
+/// id. Only this profile's own earlier upload of the same book or
+/// episode may be replaced (last arrival wins). Anything else is a
+/// conflict, and the stored session is left as it is.
+pub fn may_replace(existing: Existing, profile_id: Uuid, target: Target) -> Result<(), Rejection> {
+    let conflict = |m: &str| Err(Rejection::new(RejectReason::Conflict, m));
+    if existing.profile_id != profile_id {
+        return conflict("that id is another session's");
+    }
+    if !existing.uploaded {
+        return conflict("that id is a session the player reported live");
+    }
+    if existing.target != target {
+        return conflict("that id is a session on another book or episode");
+    }
+    Ok(())
+}
+
+/// Whether `profile_id` can reach the book or episode now: the reports'
+/// own rule (a grant on its library; for an episode, D41's flag too).
+async fn reachable(app: &AppState, profile_id: Uuid, target: Target) -> Result<bool, AppError> {
+    match target {
+        Target::Book(id) => {
+            let row: Option<(bool,)> = sqlx::query_as(
+                "SELECT true FROM media_items i
+                 JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $1
+                 WHERE i.id = $2 AND i.kind = 'audiobook'",
+            )
+            .bind(profile_id)
+            .bind(id)
+            .fetch_optional(&app.pool)
+            .await
+            .map_err(AppError::from)?;
+            Ok(row.is_some())
+        }
+        Target::Episode(id) => {
+            match crate::podcast_api::require_episode_access(app, profile_id, id).await {
+                Ok(()) => Ok(true),
+                Err(AppError::NotFound(_)) => Ok(false),
+                Err(e) => Err(e),
+            }
+        }
+    }
+}
+
+/// Store one checked upload for `profile_id`: insert it, or replace
+/// this profile's earlier upload of it when it differs. A new session
+/// writes its Activity line, as a closed live one does; a replaced one
+/// doesn't write another.
+pub async fn store_upload(
+    pool: &parlour_db::PgPool,
+    profile_id: Uuid,
+    v: &ValidUpload,
+) -> Result<Result<UploadStatus, Rejection>, AppError> {
+    let mut tx = pool.begin().await.map_err(AppError::from)?;
+    let inserted: Option<(Uuid,)> = sqlx::query_as(
+        "INSERT INTO listening_sessions
+             (id, profile_id, item_id, episode_id, started_at, last_seen_at, ended_at,
+              end_reason, start_position_ms, position_ms, duration_ms, listened_ms,
+              client_name, client_version, device_name, updated_at, uploaded_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $6, 'stopped', $7, $8, $9, $10, $11, $12, $13,
+                 now(), now())
+         ON CONFLICT (id) DO NOTHING
+         RETURNING id",
+    )
+    .bind(v.id)
+    .bind(profile_id)
+    .bind(v.target.item_id())
+    .bind(v.target.episode_id())
+    .bind(v.started_at)
+    .bind(v.ended_at)
+    .bind(v.start_position_ms)
+    .bind(v.position_ms)
+    .bind(v.duration_ms)
+    .bind(v.listened_ms)
+    .bind(&v.client.name)
+    .bind(&v.client.version)
+    .bind(&v.client.device)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(AppError::from)?;
+    if inserted.is_some() {
+        tx.commit().await.map_err(AppError::from)?;
+        record_closed(pool, v.id).await;
+        return Ok(Ok(UploadStatus::Created));
+    }
+    let stored: Option<(Uuid, Option<Uuid>, Option<Uuid>, bool)> = sqlx::query_as(
+        "SELECT profile_id, item_id, episode_id, uploaded_at IS NOT NULL
+         FROM listening_sessions WHERE id = $1 FOR UPDATE",
+    )
+    .bind(v.id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(AppError::from)?;
+    let Some((owner, item_id, episode_id, uploaded)) = stored else {
+        // Deleted between the two statements (its book went): as gone.
+        return Ok(Err(Rejection::new(
+            RejectReason::NotFound,
+            "its book or episode is gone",
+        )));
+    };
+    let target = match (item_id, episode_id) {
+        (Some(book), _) => Target::Book(book),
+        (None, Some(episode)) => Target::Episode(episode),
+        (None, None) => unreachable!("listening_sessions_one_target_check"),
+    };
+    let existing = Existing {
+        profile_id: owner,
+        target,
+        uploaded,
+    };
+    if let Err(rejection) = may_replace(existing, profile_id, v.target) {
+        return Ok(Err(rejection));
+    }
+    // Compared in SQL, so a time is compared as stored (to the µs).
+    let changed: Option<(Uuid,)> = sqlx::query_as(
+        "UPDATE listening_sessions SET
+             started_at = $2, last_seen_at = $3, ended_at = $3, end_reason = 'stopped',
+             start_position_ms = $4, position_ms = $5, duration_ms = $6, listened_ms = $7,
+             client_name = $8, client_version = $9, device_name = $10,
+             updated_at = now(), uploaded_at = now()
+         WHERE id = $1
+           AND (started_at, ended_at, start_position_ms, position_ms, duration_ms,
+                listened_ms, client_name, client_version, device_name)
+               IS DISTINCT FROM
+               ($2::timestamptz, $3::timestamptz, $4::bigint, $5::bigint, $6::bigint,
+                $7::bigint, $8::text, $9::text, $10::text)
+         RETURNING id",
+    )
+    .bind(v.id)
+    .bind(v.started_at)
+    .bind(v.ended_at)
+    .bind(v.start_position_ms)
+    .bind(v.position_ms)
+    .bind(v.duration_ms)
+    .bind(v.listened_ms)
+    .bind(&v.client.name)
+    .bind(&v.client.version)
+    .bind(&v.client.device)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(AppError::from)?;
+    tx.commit().await.map_err(AppError::from)?;
+    Ok(Ok(if changed.is_some() {
+        UploadStatus::Updated
+    } else {
+        UploadStatus::Unchanged
+    }))
+}
+
+#[derive(Deserialize)]
+struct UploadBody {
+    sessions: Vec<UploadedSession>,
+}
+
+#[derive(Debug, Serialize)]
+struct UploadResult {
+    id: Uuid,
+    status: UploadStatus,
+    /// Why, when `rejected`; null otherwise.
+    reason: Option<RejectReason>,
+    error: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct UploadAnswer {
+    /// One per uploaded session, in the order sent.
+    results: Vec<UploadResult>,
+}
+
+/// `POST /api/v1/listening/sessions` (CL3): store sessions an app
+/// recorded while offline, for the active profile (a device token's own
+/// profile). Each session gets its own outcome, so one that is refused
+/// doesn't hold back the rest. The answer is 200 whenever the batch
+/// itself could be read.
+async fn upload_sessions(
+    State(app): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<UploadBody>,
+) -> Result<Json<UploadAnswer>, AppError> {
+    let profile_id = crate::audiobooks::active_profile(&user)?;
+    check_batch(&body.sessions)?;
+    let now = Utc::now();
+    let mut results = Vec::with_capacity(body.sessions.len());
+    for s in &body.sessions {
+        let outcome = match validate_upload(s, now) {
+            Err(rejection) => Err(rejection),
+            Ok(v) if !reachable(&app, profile_id, v.target).await? => Err(Rejection::new(
+                RejectReason::NotFound,
+                "no such book or episode",
+            )),
+            Ok(v) => store_upload(&app.pool, profile_id, &v).await?,
+        };
+        results.push(match outcome {
+            Ok(status) => UploadResult {
+                id: s.id,
+                status,
+                reason: None,
+                error: None,
+            },
+            Err(r) => UploadResult {
+                id: s.id,
+                status: UploadStatus::Rejected,
+                reason: Some(r.reason),
+                error: Some(r.message),
+            },
+        });
+    }
+    Ok(Json(UploadAnswer { results }))
+}
+
 /// The Activity line for a closed session (D29: closed sessions feed
 /// the Activity feed). Never fails the caller.
 async fn record_closed(pool: &parlour_db::PgPool, session_id: Uuid) {
@@ -329,6 +757,7 @@ async fn record_closed(pool: &parlour_db::PgPool, session_id: Uuid) {
         started_at: DateTime<Utc>,
         ended_at: Option<DateTime<Utc>>,
         end_reason: Option<String>,
+        uploaded_at: Option<DateTime<Utc>>,
     }
     let row = sqlx::query_as::<_, Closed>(
         "SELECT s.profile_id, s.item_id, s.episode_id,
@@ -336,7 +765,7 @@ async fn record_closed(pool: &parlour_db::PgPool, session_id: Uuid) {
                     AS podcast_id,
                 u.id AS user_id, u.username, s.start_position_ms,
                 s.position_ms, s.duration_ms, s.listened_ms, s.started_at, s.ended_at,
-                s.end_reason
+                s.end_reason, s.uploaded_at
          FROM listening_sessions s
          JOIN profiles p ON p.id = s.profile_id
          JOIN users u ON u.id = p.user_id
@@ -387,6 +816,8 @@ async fn record_closed(pool: &parlour_db::PgPool, session_id: Uuid) {
             "position_ms": row.position_ms,
             "duration_ms": row.duration_ms,
             "listened_ms": row.listened_ms,
+            // CL3: when an app uploaded it after listening offline.
+            "uploaded_at": row.uploaded_at,
         })),
     )
     .await;
@@ -442,6 +873,9 @@ struct SessionDto {
     client_name: Option<String>,
     client_version: Option<String>,
     device_name: Option<String>,
+    /// CL3: when an app uploaded it after listening offline; null for a
+    /// session the player reported live.
+    uploaded_at: Option<DateTime<Utc>>,
     /// Open and reporting within the last [`LIVE_SECS`] seconds.
     live: bool,
 }
@@ -470,7 +904,7 @@ const SESSIONS_SQL: &str = "
                      WHERE ip.item_id = i.id AND ip.role = 'author'), '{}') AS authors,
            s.started_at, s.last_seen_at, s.ended_at, s.end_reason, s.start_position_ms,
            s.position_ms, s.duration_ms, s.listened_ms, s.client_name, s.client_version,
-           s.device_name,
+           s.device_name, s.uploaded_at,
            (s.ended_at IS NULL AND s.last_seen_at > now() - make_interval(secs => $5)) AS live
     FROM listening_sessions s
     JOIN profiles p ON p.id = s.profile_id
@@ -742,7 +1176,10 @@ pub(crate) async fn stats_for(
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/v1/listening/sessions", get(my_sessions))
+        .route(
+            "/api/v1/listening/sessions",
+            get(my_sessions).post(upload_sessions),
+        )
         .route("/api/v1/listening/stats", get(my_stats))
         .route("/api/v1/admin/listening/sessions", get(all_sessions))
 }
@@ -768,6 +1205,192 @@ mod tests {
         assert_eq!(listened_increment(None, 3_600_000, 15_000), 20_000);
         // A clock that reads backwards counts as no time.
         assert_eq!(listened_increment(Some(9_000), 0, -1_000), 5_000);
+    }
+
+    fn at(s: &str) -> DateTime<Utc> {
+        s.parse().unwrap()
+    }
+
+    /// A 30-minute session on a book, five days before `NOW`.
+    fn offline_session() -> UploadedSession {
+        UploadedSession {
+            id: Uuid::from_u128(1),
+            item_id: Some(Uuid::from_u128(10)),
+            episode_id: None,
+            started_at: at("2026-11-24T20:00:00Z"),
+            ended_at: at("2026-11-24T20:30:00Z"),
+            start_position_ms: 60_000,
+            position_ms: 1_860_000,
+            duration_ms: Some(36_000_000),
+            listened_ms: Some(1_700_000),
+            client_name: Some("  Parlour iOS ".into()),
+            client_version: Some("0.1".into()),
+            device_name: Some("Phone\u{7}".into()),
+        }
+    }
+
+    const NOW: &str = "2026-11-29T12:00:00Z";
+
+    fn reason(s: &UploadedSession) -> RejectReason {
+        validate_upload(s, at(NOW)).unwrap_err().reason
+    }
+
+    #[test]
+    fn an_offline_session_is_stored_on_its_own_clock() {
+        let v = validate_upload(&offline_session(), at(NOW)).unwrap();
+        assert_eq!(v.target, Target::Book(Uuid::from_u128(10)));
+        // The app's times, as sent (D33).
+        assert_eq!(v.started_at, at("2026-11-24T20:00:00Z"));
+        assert_eq!(v.ended_at, at("2026-11-24T20:30:00Z"));
+        assert_eq!((v.start_position_ms, v.position_ms), (60_000, 1_860_000));
+        assert_eq!(v.listened_ms, 1_700_000);
+        // Labels cleaned as the live reports' are.
+        assert_eq!(v.client.name.as_deref(), Some("Parlour iOS"));
+        assert_eq!(v.client.device.as_deref(), Some("Phone"));
+        // An episode instead of a book.
+        let mut s = offline_session();
+        s.item_id = None;
+        s.episode_id = Some(Uuid::from_u128(20));
+        let v = validate_upload(&s, at(NOW)).unwrap();
+        assert_eq!(v.target, Target::Episode(Uuid::from_u128(20)));
+        // A zero or negative duration is dropped, as the reports drop it.
+        s.duration_ms = Some(0);
+        assert_eq!(validate_upload(&s, at(NOW)).unwrap().duration_ms, None);
+    }
+
+    #[test]
+    fn uploaded_listening_time_is_capped_by_the_sessions_own_span() {
+        // The app's word, within the span.
+        assert_eq!(uploaded_listened(Some(1_000), 0, 60_000), 1_000);
+        // Never more than the span itself (no slack: both ends are the
+        // app's clock).
+        assert_eq!(uploaded_listened(Some(90_000), 0, 60_000), 60_000);
+        // Without a measure: forward movement, capped the same way.
+        assert_eq!(uploaded_listened(None, 30_000, 60_000), 30_000);
+        assert_eq!(uploaded_listened(None, 3_600_000, 60_000), 60_000);
+        // Never negative: a seek back, or a negative claim.
+        assert_eq!(uploaded_listened(None, -30_000, 60_000), 0);
+        assert_eq!(uploaded_listened(Some(-1), 0, 60_000), 0);
+        // A session with no span adds nothing.
+        assert_eq!(uploaded_listened(Some(5_000), 5_000, 0), 0);
+        let mut s = offline_session();
+        s.listened_ms = Some(10 * 3_600_000);
+        assert_eq!(
+            validate_upload(&s, at(NOW)).unwrap().listened_ms,
+            30 * 60_000
+        );
+    }
+
+    #[test]
+    fn upload_validation_refuses_what_is_not_a_session() {
+        use RejectReason::{Invalid, TooOld};
+        let mut s = offline_session();
+        s.id = Uuid::nil();
+        assert_eq!(reason(&s), Invalid, "no id");
+        let mut s = offline_session();
+        s.episode_id = Some(Uuid::from_u128(20));
+        assert_eq!(reason(&s), Invalid, "a book and an episode");
+        s.item_id = None;
+        s.episode_id = None;
+        assert_eq!(reason(&s), Invalid, "neither");
+        let mut s = offline_session();
+        s.ended_at = s.started_at - chrono::Duration::seconds(1);
+        assert_eq!(reason(&s), Invalid, "ends before it starts");
+        let mut s = offline_session();
+        s.position_ms = -1;
+        assert_eq!(reason(&s), Invalid, "negative position");
+        let mut s = offline_session();
+        s.start_position_ms = -1;
+        assert_eq!(reason(&s), Invalid, "negative start");
+        // The future: the app's clock may run up to 5 min ahead.
+        let mut s = offline_session();
+        s.started_at = at(NOW);
+        s.ended_at = at(NOW) + chrono::Duration::seconds(UPLOAD_CLOCK_SKEW_SECS);
+        assert!(validate_upload(&s, at(NOW)).is_ok(), "within the skew");
+        s.ended_at += chrono::Duration::seconds(1);
+        assert_eq!(reason(&s), Invalid, "past the skew");
+        // The age limit, by the session's start.
+        let mut s = offline_session();
+        s.started_at = at(NOW) - chrono::Duration::days(UPLOAD_MAX_AGE_DAYS);
+        s.ended_at = s.started_at + chrono::Duration::minutes(30);
+        assert!(validate_upload(&s, at(NOW)).is_ok(), "exactly 90 days");
+        s.started_at -= chrono::Duration::seconds(1);
+        assert_eq!(reason(&s), TooOld);
+        // A zero-length session is still a session.
+        let mut s = offline_session();
+        s.ended_at = s.started_at;
+        assert_eq!(validate_upload(&s, at(NOW)).unwrap().listened_ms, 0);
+    }
+
+    #[test]
+    fn a_batch_is_one_to_a_hundred_sessions_each_id_once() {
+        assert!(check_batch(&[]).is_err(), "empty");
+        let many: Vec<UploadedSession> = (1..=UPLOAD_MAX_SESSIONS as u128)
+            .map(|n| UploadedSession {
+                id: Uuid::from_u128(n),
+                ..offline_session()
+            })
+            .collect();
+        assert!(check_batch(&many).is_ok(), "exactly the limit");
+        let mut too_many = many.clone();
+        too_many.push(UploadedSession {
+            id: Uuid::from_u128(1_000),
+            ..offline_session()
+        });
+        assert!(check_batch(&too_many).is_err(), "one over");
+        let twice = vec![offline_session(), offline_session()];
+        assert!(check_batch(&twice).is_err(), "the same id twice");
+    }
+
+    #[test]
+    fn only_my_own_earlier_upload_of_the_same_thing_is_replaced() {
+        let me = Uuid::from_u128(100);
+        let book = Target::Book(Uuid::from_u128(10));
+        let mine = Existing {
+            profile_id: me,
+            target: book,
+            uploaded: true,
+        };
+        // A retry or a re-upload of my own: last arrival wins.
+        assert!(may_replace(mine, me, book).is_ok());
+        let conflict = |e: Existing, target| may_replace(e, me, target).unwrap_err().reason;
+        // Another profile's id.
+        let theirs = Existing {
+            profile_id: Uuid::from_u128(200),
+            ..mine
+        };
+        assert_eq!(conflict(theirs, book), RejectReason::Conflict);
+        // A session the player reported live is never overwritten.
+        let live = Existing {
+            uploaded: false,
+            ..mine
+        };
+        assert_eq!(conflict(live, book), RejectReason::Conflict);
+        // The same id on another book, or on an episode.
+        assert_eq!(
+            conflict(mine, Target::Book(Uuid::from_u128(11))),
+            RejectReason::Conflict
+        );
+        assert_eq!(
+            conflict(mine, Target::Episode(Uuid::from_u128(10))),
+            RejectReason::Conflict
+        );
+    }
+
+    #[test]
+    fn upload_outcomes_read_as_snake_case() {
+        assert_eq!(
+            serde_json::to_value(UploadStatus::Unchanged).unwrap(),
+            "unchanged"
+        );
+        assert_eq!(
+            serde_json::to_value(RejectReason::NotFound).unwrap(),
+            "not_found"
+        );
+        assert_eq!(
+            serde_json::to_value(RejectReason::TooOld).unwrap(),
+            "too_old"
+        );
     }
 
     #[test]

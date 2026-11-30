@@ -503,6 +503,12 @@ says yes.**
   server's time of the session's last change, which the sync feed
   reads. The table stays *Proposed*. If the answer is yes, the column
   need not travel, because the new host stamps rows as it writes them.
+- **CL3 (2026-11-29) gave `listening_sessions` an `uploaded_at`**: the
+  server's time an app uploaded a session it recorded offline (null for
+  one the player reported live). The table stays *Proposed*, and no new
+  table was added, so format v1 is unchanged. If the answer is yes, the
+  column would travel with its session: it says the times are the app's
+  own clock, which is worth keeping.
 - **`book_chapters`: leave it out.** Every scan of the book rebuilds
   it from the files' tags and chapters, as it does the file rows.
 - **If the answer is yes:**

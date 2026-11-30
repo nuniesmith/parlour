@@ -269,7 +269,7 @@ fn protocol_name(version: Version) -> Option<String> {
 }
 
 /// Trim, drop control characters, cap the length; blank is `None`.
-fn clean_label(raw: Option<&str>, max: usize) -> Option<String> {
+pub(crate) fn clean_label(raw: Option<&str>, max: usize) -> Option<String> {
     let cleaned: String = raw?
         .trim()
         .chars()
