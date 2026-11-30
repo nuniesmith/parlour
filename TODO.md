@@ -1732,8 +1732,35 @@ Phases 3 and 6; app shape and order is **D34**.
   Flow: `audio_profiles_flow.rs`. Spec: AUDIOBOOKS-PODCASTS.md "Audio
   capability profiles (CL5)" (6 readings for veto; reading 6 lists the
   facts CL6 needs).
-- [ ] CL6 (S) **`docs/API-AUDIO.md`**: the contract with
+- [x] CL6 (S) **`docs/API-AUDIO.md`**: the contract with
   examples, written when CL2 lands.
+  *Done 2026-11-30:* a docs task. There is no server change, no
+  migration and no test, and format v1 is unchanged.
+  `docs/API-AUDIO.md` is the contract a native audio app is built
+  against. It covers:
+  - signing in once (CL1);
+  - the one sync call (CL2);
+  - playing, with the profile names, the per-profile table, `plan` and
+    the AAC fallback (AB10/CL5);
+  - live and uploaded listening sessions (AB8/CL3);
+  - the download manifests with a profile, and the progress replay
+    (CL4/CL5);
+  - progress, bookmarks, playlists and collections, and what stays on
+    the device (D35);
+  - errors, and the apps' first device checks.
+
+  Each part has request and response examples. Every example was
+  checked against the code, and most were run under a device token on
+  a private loopback instance. The live test instance was not touched.
+  - **Where the code and the spec differ, the doc follows the code:**
+    - a manifest file's `delivery` is `file` without a name, not null;
+    - the framework's 400 / 415 / 422 are plain text;
+    - the CL1 allowlist table predates CL3/CL4.
+  - **What the doc leaves open:** the books not being in the sync feed,
+    the Android and Apple floors, and the device checks.
+
+  Spec: AUDIOBOOKS-PODCASTS.md "Contract doc (CL6)" (9 readings for
+  veto; readings 2 and 5 are candidates for the review/fix loop).
 - **Done when:** a native client can sign in once, pull
   everything it needs in one sync call after a week offline,
   and push its progress back without clobbering newer progress

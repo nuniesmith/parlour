@@ -4037,7 +4037,7 @@ against a private instance of this branch on oryx's loopback:
 
 ---
 
-## Phase 12 — Audio clients: the sync contract (API design; CL1's device tokens, CL2's sync endpoint and CL3's listening sessions built 2026-11-29, CL4's offline downloads and replay and CL5's audio profiles 2026-11-30)
+## Phase 12 — Audio clients: the sync contract (API design; CL1's device tokens, CL2's sync endpoint and CL3's listening sessions built 2026-11-29, CL4's offline downloads and replay, CL5's audio profiles and CL6's contract doc 2026-11-30)
 
 The iOS app is still Phase 6 and Android/Fire TV is Phase 3. This
 phase fixes the **server API** those apps will sync against, so the
@@ -4139,6 +4139,9 @@ D33/D35 …", read the decisions above.
    manifests take `?client=`. The facts CL6 needs are reading 6.*
 6. **Contract doc** (CL6): `docs/API-AUDIO.md`, with request and
    response examples, written when CL2 lands.
+   *CL6 (2026-11-30) wrote it: `docs/API-AUDIO.md` is the contract a
+   native app is built against, checked against the code and a private
+   instance. What the check turned up is "Contract doc (CL6)" below.*
 
 What a client stores on its own (speed per book, sleep timer, skip
 intervals) and what syncs through the server is **D35**.
@@ -4200,6 +4203,10 @@ reading 3). A token works only on the audio listener surface:
 | playlists | `GET`/`POST /playlists`; `GET`/`PATCH`/`DELETE /playlists/{id}`; `POST`/`PUT /playlists/{id}/items`; `DELETE /playlists/{id}/items/{entry}` |
 | collections | `GET /collections`, `/collections/{id}` (read only) |
 | sync (CL2) | `GET /sync` |
+
+*CL6 (2026-11-30): CL3 and CL4 added `POST /listening/sessions`, the two
+`…/download` manifests and `POST /sync/progress` to the list; the full
+list as the code has it is in `docs/API-AUDIO.md` §3.2 (CL6 reading 6).*
 
 All the paths are under `/api/v1`. A `GET` route answers `HEAD` too.
 On every other route, a request carrying a bearer header is answered
@@ -5552,6 +5559,8 @@ profile. What the sources leave unsettled is reading 2's device list.
 detail does.
 - **Each file** gains `delivery` (`file` or `aac`) and `plan`, both
   null without a name.
+  *CL6 (2026-11-30): in the code `delivery` is never null; it is
+  `file` without a name (CL6 reading 1).*
 - **A file the profile can't play** is listed as its copy:
   - its own `size_bytes` and `sha256`;
   - `content_type: audio/mp4`;
@@ -5793,6 +5802,205 @@ not a new decision.
    - **The apps' device checks**, readings 1–2: the Android notes (MP3
      index seeking) and the Apple list (`.flac`, `.wav`, `.m4b`, URLs
      without an extension).
+
+   *CL6 (2026-11-30): all six are carried into `docs/API-AUDIO.md`
+   (§5, §7.2 and §10). One differs from the code, and the doc follows
+   the code: `delivery` on a manifest file is never null (CL6
+   reading 1).*
+
+### Contract doc (CL6, written 2026-11-30)
+
+CL6 writes the contract a native audio app is built against:
+**`docs/API-AUDIO.md`**. It is a docs task. There is no server change,
+no migration, no test and no app code, and format v1 is unchanged. The
+doc covers the whole loop the Phase 12 "Done when" names:
+- signing in once (CL1);
+- the one sync call (CL2);
+- playing, with the audio profiles and the AAC fallback (AB10, CL5);
+- listening sessions, live and uploaded (AB8, CL3);
+- offline: manifests, the progress replay and the session upload (CL4,
+  CL5);
+- progress, bookmarks, playlists and collections, and what stays on
+  the device (D35);
+- errors, and the apps' first device checks.
+
+Each part has request and response examples.
+
+**How it was checked.**
+- **Against the code.** Every route, field, enum value, status and
+  message in the doc was read against `crates/server/src/` (`devices`,
+  `auth`, `sync`, `listening`, `offline`, `playback`, `audiobooks`,
+  `podcast_api`, `playlists`, `bookmarks`, `collections`, `error`) and
+  `crates/playback/src/lib.rs`.
+- **Against a private instance.** The examples were run against a
+  private loopback instance of `main` (60869c3), with its own
+  throwaway Postgres 17 and synthetic ffmpeg fixtures: a two-track
+  Ogg/Opus book and an MP3 book. What was run, all under a device
+  token:
+  - the two-step sign-in and `me`;
+  - the 401s: off the allowlist, a malformed token, a non-Bearer
+    header, no credential, and after sign-out;
+  - the 400s: unknown and empty `?client=`, a garbage cursor, an
+    unknown `tz`;
+  - a reset sync, a delta sync and a no-op sync, with the bookmark
+    tombstone;
+  - a book detail for `ios` and `firetv`;
+  - the AAC copy: 503 with `Retry-After: 2`, then 206 with Range, with
+    no `Authorization` header;
+  - a manifest `converting`, then ready for `ios`, and without a name;
+  - the replay: `stale` against newer online progress, `applied`,
+    `rejected`, and `unchanged` on retry;
+  - the framework's 422 / 400 / 415;
+  - live start / progress / stopped;
+  - an upload with `created`, `rejected` and `unchanged` on retry;
+  - a bookmark's 201 / 200 / 204 / 404;
+  - sign-out revoking the token, and the minted URL then refused with
+    a cookie beside it.
+
+  Podcast episodes were checked in code only: a feed fixture was not
+  worth it for a docs task, and the flows cover them. The instance and
+  its database were removed afterwards. The live test instance was not
+  touched.
+- **No token value** appears in the doc. Examples use `<redacted>`, and
+  passwords appear as `…`.
+
+#### Readings made in CL6 — for the owner's veto
+
+What the check turned up, and what the doc leaves open. None is a code
+change here: where the code and the spec differ, the doc follows the
+code and the spec text above is left as written, with a pointer.
+
+1. **A manifest file's `delivery` is never null.** CL5's text ("Each
+   file gains `delivery` … and `plan`, both null without a name") is not
+   what the code does. `ManifestFile.delivery` is a plain string, so
+   without `?client=` it is `"file"`; only `plan` is null. This was
+   confirmed on the private instance.
+   - *The doc says:* always present, `file` when no name was sent.
+     That is also true, since an unnamed manifest lists originals.
+   - *If vetoed:* make it `Option<&str>` and `null` without a name, a
+     one-line change plus the flow's assertion. That change would come
+     before an app depends on it.
+2. **The framework's own rejections are plain text, not the JSON error
+   shape.** A body that isn't JSON (400), has no JSON content type
+   (415), or has a missing or mistyped field (422) is answered by
+   axum's `Json` extractor in `text/plain`, e.g. "Failed to deserialize
+   the JSON body into the target type: progress[0]: missing field
+   `position_ms` …". `error.rs` says "API errors are always JSON". The
+   statuses match CL3's and CL4's spec, but the body doesn't.
+   - *The doc says:* branch on the status, never parse these bodies.
+   - *For the review/fix loop, not done here:* a JSON rejection wrapper
+     (axum's `WithRejection`, or a custom extractor) would make them
+     `{"error": {"code": "bad_request" | "unprocessable", …}}`. That is
+     additive for clients that branch on the status. Not a bug in
+     behaviour, so not fixed in a docs task.
+3. **"One sync call" covers what D35 syncs, not the catalog.** The feed
+   carries progress, bookmarks, playlists, collections (as book ids),
+   shows, episodes, sessions and stats. It carries **no books** (CL2
+   reading 5).
+   - **What that means for an app.**
+     - A book added on the server while the app was away isn't
+       announced. The app learns of it from `GET /audiobooks`.
+     - A book removed leaves only its progress and bookmark tombstones,
+       or a 404 when the app next asks for it.
+     - Book ids in the feed (progress, playlists, collections) that the
+       app doesn't hold need a `GET /audiobooks/{id}`.
+   - *The doc says:* exactly that (§4.4). So "everything it needs in one
+     sync call" holds for the listener's state. The book catalog is a
+     separate read, as CL2 chose.
+   - *If vetoed:* a `books` list (or book tombstones) in the feed, keyed
+     as shows are. That would be a CL2 change.
+4. **A converted track's `size_bytes` in the book detail is the
+   original's.** When `?client=` sends a track to its AAC copy, the
+   detail's `stream_url` and `content_type` (`audio/mp4`) describe the
+   copy, but `size_bytes`, `container` and `codec` stay the source's.
+   The copy's size is known only once it is made, and the manifest
+   carries it.
+   - *The doc says:* so, in §5.3, and that the manifest has the copy's
+     size and hash. An app sizing a download uses the manifest.
+   - *If vetoed:* the detail could give the copy's size when the copy
+     exists, at the cost of a `stat` per track.
+5. **A failed conversion on the stream URL is a generic 500.**
+   `serve_audio_fallback` returns `AppError::Internal("this track could
+   not be converted to AAC")`, and `error.rs` hides `Internal`
+   messages. A player therefore sees 500 `internal_error`,
+   "something went wrong on the server". The manifest says
+   `conversion_failed`, but the stream route doesn't tell a failed copy
+   from any other server error.
+   - *The doc says:* a 500 on an `aac.m4a` URL means the copy can't be
+     made; check the manifest.
+   - *For the review/fix loop, if wanted:* a distinct status or code
+     (e.g. 422 or 500 `conversion_failed`). Not changed here.
+6. **The CL1 allowlist table above is out of date; the doc lists the
+   code's.** "Device tokens (CL1)"'s table predates CL3's upload and
+   CL4's routes. `BEARER_ROUTES` also holds:
+   - `POST /listening/sessions`;
+   - `GET /audiobooks/{id}/download` and
+     `GET /podcast-episodes/{id}/download`;
+   - `POST /sync/progress`.
+
+   CL3's and CL4's own sections say so, and the table is left as CL1
+   wrote it.
+   - **A related fact the spec doesn't state.** Step 1 of the app
+     sign-in (no `profile_id`) answers the account's **real**
+     `is_admin` (`UserDto::from`). Only step 2 and `GET /auth/me` under
+     the token say `false`. The doc tells apps not to read step 1's
+     flag as the token's powers.
+   - *If vetoed:* step 1 could answer `false` as well, a one-line
+     change.
+7. **The "Done when" walkthrough is coverable from the doc alone**,
+   with one part that still needs a device.
+   - **Covered and settled by the server:**
+     - signing in once (§3);
+     - one sync after a week offline (§4, with reading 3's catalog
+       caveat);
+     - pushing progress back under the newer-client-time rule, so a
+       week-old phone can't rewind newer progress (§7.3);
+     - uploading sessions (§7.4) and bookmarks (§8.2).
+
+     The private-instance run did exactly this sequence under one
+     token: a newer online `PUT`, a week-old replay answered `stale`
+     with the newer progress, then a delta sync carrying the newer
+     progress, the applied replay and the uploaded session.
+   - **Leans on a device:** step 4, downloading files the device really
+     plays. The profile table rests on vendor pages, not devices (CL5
+     readings 1–2; reading 8 here). Sync and progress don't depend on
+     it.
+8. **What the doc leaves open because the server doesn't settle it.**
+   - **The Android app's floor.** The profile covers API 21. FLAC is
+     converted because Media3 needs API 27 for it. The household
+     sticks' Fire OS versions (TODO R5) and the app's floor (Phase 3)
+     are still open.
+   - **Apple's floor.** No Apple page read gives OS versions for these
+     formats.
+   - **The Apple device list.** `.flac`, `.wav`, `.m4b`, and URLs
+     without an extension.
+     - If AVPlayer won't take an extension-less original, either the
+       app sets the type on its asset (no server change), or the server
+       adds an extension to the path.
+     - The second is a **contract change** to `API-AUDIO.md`. It is not
+       decided here.
+   - **The Android checks.** FLAC below API 27, Ogg on the household
+     Fire OS, extension-less URLs, and `FLAG_ENABLE_INDEX_SEEKING` for
+     VBR MP3 books.
+   - These are §10 of the doc, the apps' first device tests.
+9. **Stability and guidance, the doc's own wording.**
+   - **Stability.** The doc calls itself contract version 1 under
+     `/api/v1`. It says additive changes (fields, open enum values,
+     routes) may come without notice, so clients ignore unknown
+     fields. Removing, renaming or changing a status's meaning needs a
+     new contract and a DECISIONS entry. That is a reading of
+     ARCHITECTURE's "`/api/v1`" and Phase 12's "no v2 the day a native
+     client lands", not a new decision.
+     - *If vetoed:* a version field or header, and a stricter change
+       rule.
+   - **Guidance, not server rules.** Two suggestions in the doc are
+     marked as reasonable practice, with nothing on the server
+     enforcing them:
+     - writing progress every 10–30 s and on pause or stop;
+     - asking for the next track's copy before it is needed.
+
+     The rules the server does enforce are given as rules: the 90 s
+     live window, the hour's timeout, and the 6 h stream token.
 
 ---
 
