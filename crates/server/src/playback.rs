@@ -669,9 +669,15 @@ fn is_text_sub(format: Option<&str>) -> bool {
         .unwrap_or(false)
 }
 
+/// Every profile name a client may send (`?client=`), as the 400 for an
+/// unknown one lists them. `firetv` is an alias of `androidtv` (CL5,
+/// reading 3): answers name the profile `androidtv`.
+pub(crate) const CLIENT_NAMES: &str = "web, android, androidtv, firetv, ios, tvos";
+
 /// A client's capability profile by the name it sends (`?client=`):
 /// `web`, `android`, `androidtv` / `firetv`, `ios`, `tvos`. `None` for
-/// a missing or unknown name; each caller says what that means.
+/// a missing or unknown name; each caller says what that means. Names
+/// are matched exactly (lower case).
 pub(crate) fn parse_client(name: Option<&str>) -> Option<ClientKind> {
     match name? {
         "web" => Some(ClientKind::Web),
@@ -680,6 +686,59 @@ pub(crate) fn parse_client(name: Option<&str>) -> Option<ClientKind> {
         "ios" => Some(ClientKind::Ios),
         "tvos" => Some(ClientKind::TvOs),
         _ => None,
+    }
+}
+
+/// CL5: the profile an **audio** route decides with. No name keeps the
+/// answer AB3 gave (`Ok(None)`: original files, no `plan`); an unknown
+/// name is a 400, never a guess (video's playback-info reads one as
+/// `web`). One rule and one message for every audio route: the book
+/// detail, the show page, the episode, playlists and the download
+/// manifests.
+pub(crate) fn audio_client(name: Option<&str>) -> Result<Option<ClientKind>, AppError> {
+    match name {
+        None => Ok(None),
+        Some(name) => parse_client(Some(name)).map(Some).ok_or_else(|| {
+            AppError::BadRequest(format!("unknown client profile {name:?} ({CLIENT_NAMES})"))
+        }),
+    }
+}
+
+/// AB10/CL5: one audio stream decision as every audio route reports it
+/// (`plan` on a book's track, an episode, a download manifest's file).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct AudioPlanDto {
+    /// `DirectPlay` | `Remux` (AAC copied into MP4) | `Transcode` (to AAC)
+    pub action: String,
+    /// `Direct` | `ContainerUnsupported` | `CodecUnsupported`
+    pub reason: String,
+    /// `direct_play` | `copy` | `transcode`
+    pub mode: &'static str,
+    /// `file` (the original) or `aac` (the fallback copy)
+    pub delivery: &'static str,
+    /// The profile the decision was made for, by its canonical name
+    /// (`firetv` reads `androidtv`).
+    pub client: &'static str,
+}
+
+impl AudioPlanDto {
+    pub(crate) fn new(plan: parlour_core::PlaybackPlan, client: ClientKind) -> Self {
+        Self {
+            action: format!("{:?}", plan.action),
+            reason: format!("{:?}", plan.reason),
+            mode: stream_mode(plan.action),
+            delivery: audio_delivery(plan),
+            client: client_name(client),
+        }
+    }
+}
+
+/// `file` when the profile plays the original, else `aac`.
+pub(crate) fn audio_delivery(plan: parlour_core::PlaybackPlan) -> &'static str {
+    if plan.action == parlour_core::PlaybackAction::DirectPlay {
+        "file"
+    } else {
+        "aac"
     }
 }
 
@@ -1358,7 +1417,10 @@ pub(crate) struct AudioSource {
 
 /// An available book track (the fallback is for audio items only: a
 /// video file's sound is never converted this way).
-async fn load_audio_source(app: &AppState, file_id: Uuid) -> Result<AudioSource, AppError> {
+pub(crate) async fn load_audio_source(
+    app: &AppState,
+    file_id: Uuid,
+) -> Result<AudioSource, AppError> {
     sqlx::query_as::<_, AudioSource>(
         "SELECT f.id, f.path, f.size_bytes, f.mtime,
                 s.codec, s.channels
@@ -1433,6 +1495,35 @@ pub(crate) async fn prepare_audio_fallback(app: &AppState, file_id: Uuid) {
 pub(crate) fn prepare_audio_fallback_for(app: &AppState, src: &AudioSource) {
     let job = audio_fallback_job(app, src);
     ensure_job(app, job, false);
+}
+
+/// CL5: where a source's AAC copy stands, asked without starting it
+/// (the download manifests start only a few at a time).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum AudioCopy {
+    /// Made from the source as it is now; where the copy is.
+    Ready(PathBuf),
+    /// An ffmpeg is at work in its folder (perhaps still on a copy of
+    /// the source before it changed: the next start makes the new one).
+    Running,
+    /// Failed for the source as it is now; not retried until the source
+    /// changes or the server restarts (AB10).
+    Failed,
+    NotStarted,
+}
+
+pub(crate) fn audio_copy(app: &AppState, src: &AudioSource) -> AudioCopy {
+    let job = audio_fallback_job(app, src);
+    if std::fs::read_to_string(job.dir.join(".ready")).is_ok_and(|s| s == job.stamp) {
+        return AudioCopy::Ready(job.dir.join(AUDIO_FALLBACK_FILE));
+    }
+    match app.playback.remux.lock().unwrap().get(&job.dir) {
+        Some((_, RemuxStatus::Running)) => AudioCopy::Running,
+        Some((stamp, RemuxStatus::Failed(_))) if *stamp == job.stamp => AudioCopy::Failed,
+        // As `ensure_job` reads it: anything else (nothing in this run,
+        // or a record for an older source) means a new copy is due.
+        _ => AudioCopy::NotStarted,
+    }
 }
 
 /// `GET /api/v1/stream/{file_id}/aac.m4a` — a book track as AAC in
@@ -2471,6 +2562,83 @@ mod tests {
         );
         // Never the video remux's empty stamp.
         assert!(!a.is_empty());
+    }
+
+    /// CL5 (reading 3): the canonical names, the `firetv` alias, the
+    /// audio profile each one decides with, and the 400 for the rest.
+    #[test]
+    fn audio_client_names_and_their_profiles() {
+        let cases = [
+            ("web", ClientKind::Web, "web", "web"),
+            ("android", ClientKind::AndroidPhone, "android", "android"),
+            ("androidtv", ClientKind::AndroidTv, "androidtv", "android"),
+            ("firetv", ClientKind::AndroidTv, "androidtv", "android"),
+            ("ios", ClientKind::Ios, "ios", "apple"),
+            ("tvos", ClientKind::TvOs, "tvos", "apple"),
+        ];
+        for (name, kind, canonical, profile) in cases {
+            let parsed = audio_client(Some(name)).unwrap();
+            assert_eq!(parsed, Some(kind), "{name}");
+            assert_eq!(client_name(kind), canonical, "{name}");
+            assert_eq!(
+                parlour_playback::audio_profile_for(kind).name,
+                profile,
+                "{name}"
+            );
+            assert!(CLIENT_NAMES.split(", ").any(|n| n == name), "{name}");
+        }
+        assert_eq!(CLIENT_NAMES.split(", ").count(), cases.len());
+        // No name: AB3's answer. Anything else: refused, never guessed.
+        assert_eq!(audio_client(None).unwrap(), None);
+        for bad in ["", "IOS", "Android", "fire-tv", "apple", "roku", " ios"] {
+            match audio_client(Some(bad)) {
+                Err(AppError::BadRequest(msg)) => {
+                    assert!(msg.contains(CLIENT_NAMES), "{msg}")
+                }
+                other => panic!("{bad:?}: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn audio_plans_name_the_delivery_and_the_canonical_client() {
+        let direct = AudioPlanDto::new(parlour_core::PlaybackPlan::direct(), ClientKind::Ios);
+        assert_eq!(
+            (
+                direct.action.as_str(),
+                direct.mode,
+                direct.delivery,
+                direct.client
+            ),
+            ("DirectPlay", "direct_play", "file", "ios")
+        );
+        let copy = AudioPlanDto::new(
+            parlour_playback::decide_audio(Some("aac"), Some("aac"), ClientKind::AndroidTv),
+            ClientKind::AndroidTv,
+        );
+        assert_eq!(
+            (
+                copy.action.as_str(),
+                copy.reason.as_str(),
+                copy.mode,
+                copy.delivery,
+                copy.client
+            ),
+            ("Remux", "ContainerUnsupported", "copy", "aac", "androidtv")
+        );
+        let convert = AudioPlanDto::new(
+            parlour_playback::decide_audio(Some("flac"), Some("flac"), ClientKind::AndroidPhone),
+            ClientKind::AndroidPhone,
+        );
+        assert_eq!(
+            (
+                convert.action.as_str(),
+                convert.reason.as_str(),
+                convert.mode,
+                convert.delivery
+            ),
+            ("Transcode", "CodecUnsupported", "transcode", "aac")
+        );
     }
 
     #[test]

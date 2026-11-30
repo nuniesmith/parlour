@@ -194,22 +194,31 @@ pub const WEB_AUDIO: AudioProfile = AudioProfile {
 };
 
 /// Android's Media3 ExoPlayer with the platform decoders only (no FFmpeg
-/// extension): phones and Android TV / Fire TV (Fire OS 8 is Android 11).
-/// No ALAC, AC-3 or WMA; ADTS is copied because ExoPlayer seeks it only
-/// with constant-bitrate seeking switched on.
+/// or FLAC extension): phones and Android TV / Fire TV, from Android 5.0
+/// (API 21; Fire OS 5 is API 22). No ALAC, AC-3 or WMA; ADTS is copied
+/// because ExoPlayer seeks it only with constant-bitrate seeking switched
+/// on.
+///
+/// CL5: **no FLAC**, in `.flac` or in Ogg. Media3's supported-formats
+/// page says its FLAC extractor needs a platform FLAC decoder, which is
+/// "required from API level 27"; Fire OS 5 and 6 sticks are API 22 and
+/// 25, and the Android app's floor isn't set (AUDIOBOOKS-PODCASTS.md,
+/// "Audio capability profiles (CL5)", reading 1).
 pub const ANDROID_AUDIO: AudioProfile = AudioProfile {
     name: "android",
     formats: &[
         ("mov", &["aac"]),
         ("mp3", &["mp3"]),
-        ("flac", &["flac"]),
-        ("ogg", &["opus", "vorbis", "flac"]),
+        ("ogg", &["opus", "vorbis"]),
         ("wav", WAV_PCM),
     ],
 };
 
 /// Apple's AVPlayer (iOS, iPadOS, tvOS): no Ogg container at all, so
-/// Opus and Vorbis convert; ALAC plays.
+/// Opus and Vorbis convert; ALAC plays. CL5 found no Apple source that
+/// contradicts it, and none that confirms every pair for files rather
+/// than HLS: what still rests on general knowledge is the iOS app's
+/// first device check (CL5, reading 2).
 pub const APPLE_AUDIO: AudioProfile = AudioProfile {
     name: "apple",
     formats: &[
@@ -711,8 +720,10 @@ mod tests {
             ("mp3", "mp3", DIRECT, DIRECT, DIRECT),
             ("wav", "pcm_s16le", DIRECT, DIRECT, DIRECT),
             ("mov", "alac", CONVERT, CONVERT, DIRECT),
-            ("flac", "flac", CONVERT, DIRECT, DIRECT),
-            ("ogg", "flac", CONVERT, DIRECT, CONVERT_CONTAINER),
+            // CL5: FLAC converts for Android (below API 27 ExoPlayer has
+            // no platform FLAC decoder).
+            ("flac", "flac", CONVERT, CONVERT, DIRECT),
+            ("ogg", "flac", CONVERT, CONVERT, CONVERT_CONTAINER),
             ("ogg", "opus", CONVERT, DIRECT, CONVERT),
             ("ogg", "vorbis", CONVERT, DIRECT, CONVERT),
             ("aac", "aac", COPY, COPY, COPY),
@@ -744,6 +755,79 @@ mod tests {
                     "{client:?} {container}/{codec}"
                 );
             }
+        }
+    }
+
+    /// CL5 correction (reading 1): Media3's supported-formats page says
+    /// ExoPlayer's FLAC extractor relies on a platform FLAC decoder
+    /// "required from API level 27", and the Android profile covers Fire
+    /// OS 5/6 (API 22/25). So FLAC, as `.flac` or in Ogg, converts for
+    /// every Android profile name; it is a codec the profile doesn't
+    /// list anywhere, so the reason is the codec, not the container.
+    #[test]
+    fn android_converts_flac_in_either_container() {
+        for client in [ClientKind::AndroidPhone, ClientKind::AndroidTv] {
+            for container in ["flac", "ogg", "FLAC"] {
+                let plan = decide_audio(Some(container), Some("flac"), client);
+                assert_eq!(
+                    (plan.action, plan.reason),
+                    CONVERT,
+                    "{client:?} {container}/flac"
+                );
+            }
+        }
+        assert!(!ANDROID_AUDIO
+            .formats
+            .iter()
+            .any(|(_, codecs)| contains(codecs, "flac")));
+        // Opus and Vorbis in Ogg still play: Opus from Android 5.0, below
+        // every Fire OS; Vorbis on every version.
+        for codec in ["opus", "vorbis"] {
+            assert_eq!(
+                audio("ogg", codec, ClientKind::AndroidTv),
+                DIRECT,
+                "ogg/{codec}"
+            );
+        }
+        // Apple keeps FLAC (no source contradicts it; reading 2).
+        assert_eq!(audio("flac", "flac", ClientKind::Ios), DIRECT);
+    }
+
+    /// CL5 (readings 1-2): the pairs the sources left out stay out of
+    /// the native profiles — MP3, FLAC or Opus inside MP4 (Android 10+
+    /// only on the platform page), AC-3 / E-AC-3 (no platform decoder on
+    /// Android's page; HLS-only on Apple's), ALAC and WMA on Android,
+    /// 24-bit or float WAV (the platform page says 8- and 16-bit).
+    #[test]
+    fn native_profiles_leave_out_what_no_source_confirms() {
+        for client in [
+            ClientKind::AndroidPhone,
+            ClientKind::AndroidTv,
+            ClientKind::Ios,
+            ClientKind::TvOs,
+        ] {
+            for (container, codec) in [
+                ("mov", "mp3"),
+                ("mov", "flac"),
+                ("mov", "opus"),
+                ("mov", "ac3"),
+                ("mov", "eac3"),
+                ("ac3", "ac3"),
+                ("eac3", "eac3"),
+                ("asf", "wmav2"),
+                ("wav", "pcm_s24le"),
+                ("wav", "pcm_f32le"),
+                ("matroska", "opus"),
+            ] {
+                assert_ne!(
+                    decide_audio(Some(container), Some(codec), client).action,
+                    PlaybackAction::DirectPlay,
+                    "{client:?} {container}/{codec}"
+                );
+            }
+        }
+        for client in [ClientKind::AndroidPhone, ClientKind::AndroidTv] {
+            assert_eq!(audio("mov", "alac", client), CONVERT);
         }
     }
 

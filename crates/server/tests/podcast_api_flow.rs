@@ -622,10 +622,17 @@ async fn podcast_api_flow() {
     assert_eq!(d2["content_type"], "audio/mp4");
     let d2_url = d2["stream_url"].as_str().unwrap().to_string();
     assert!(d2_url.contains("/aac.m4a?token="), "{d2_url}");
+    let ios = admin
+        .get(&format!("/api/v1/podcast-episodes/{ep2}?client=ios"))
+        .await;
+    assert_eq!(ios["plan"]["action"], "DirectPlay", "FLAC plays there");
+    // CL5 (reading 1): ExoPlayer's FLAC needs a platform decoder from API
+    // 27, so the Android profile converts it.
     let android = admin
         .get(&format!("/api/v1/podcast-episodes/{ep2}?client=android"))
         .await;
-    assert_eq!(android["plan"]["action"], "DirectPlay", "FLAC plays there");
+    assert_eq!(android["plan"]["action"], "Transcode", "{android}");
+    assert_eq!(android["delivery"], "aac");
     let d3 = admin
         .get(&format!("/api/v1/podcast-episodes/{ep3}?client=web"))
         .await;

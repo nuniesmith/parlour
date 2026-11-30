@@ -419,12 +419,7 @@ struct ClientQuery {
 }
 
 fn parse_client(q: &ClientQuery) -> Result<Option<parlour_core::ClientKind>, AppError> {
-    match q.client.as_deref() {
-        None => Ok(None),
-        Some(name) => crate::playback::parse_client(Some(name))
-            .map(Some)
-            .ok_or_else(|| AppError::BadRequest(format!("unknown client profile {name:?}"))),
-    }
+    crate::playback::audio_client(q.client.as_deref())
 }
 
 async fn detail(

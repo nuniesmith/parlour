@@ -352,20 +352,6 @@ pub(crate) async fn episodes_by_ids(
         .collect())
 }
 
-/// AB10's decision for a downloaded episode, in the book track's words.
-#[derive(Debug, Serialize)]
-struct EpisodePlanDto {
-    /// `DirectPlay` | `Remux` (AAC copied into MP4) | `Transcode` (to AAC)
-    action: String,
-    /// `Direct` | `ContainerUnsupported` | `CodecUnsupported`
-    reason: String,
-    /// `direct_play` | `copy` | `transcode`
-    mode: &'static str,
-    /// `file` (the download) or `aac` (the fallback copy)
-    delivery: &'static str,
-    client: &'static str,
-}
-
 #[derive(Debug, Serialize)]
 pub(crate) struct EpisodeDto {
     id: Uuid,
@@ -405,7 +391,7 @@ pub(crate) struct EpisodeDto {
     content_type: Option<String>,
     /// With `?client=`, the decision for a downloaded episode; `null`
     /// without one, and for an enclosure (no file to decide on).
-    plan: Option<EpisodePlanDto>,
+    plan: Option<crate::playback::AudioPlanDto>,
     progress: ProgressDto,
 }
 
@@ -418,16 +404,7 @@ struct ClientQuery {
 }
 
 fn parse_client(q: &ClientQuery) -> Result<Option<parlour_core::ClientKind>, AppError> {
-    match q.client.as_deref() {
-        None => Ok(None),
-        Some(name) => crate::playback::parse_client(Some(name))
-            .map(Some)
-            .ok_or_else(|| {
-                AppError::BadRequest(format!(
-                    "unknown client profile {name:?} (web, android, androidtv, firetv, ios, tvos)"
-                ))
-            }),
-    }
+    crate::playback::audio_client(q.client.as_deref())
 }
 
 /// Turn a row into what a listener sees, deciding its stream for the
@@ -524,13 +501,7 @@ fn episode_dto(
         stream_url,
         delivery,
         content_type,
-        plan: decision.map(|(c, d)| EpisodePlanDto {
-            action: format!("{:?}", d.action),
-            reason: format!("{:?}", d.reason),
-            mode: crate::playback::stream_mode(d.action),
-            delivery,
-            client: crate::playback::client_name(c),
-        }),
+        plan: decision.map(|(c, d)| crate::playback::AudioPlanDto::new(d, c)),
         progress: row.progress(),
     };
     (dto, plan)

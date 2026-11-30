@@ -90,6 +90,14 @@ AAC-in-MP4 copy (`/api/v1/stream/{file}/aac.m4a`; an episode's is
 all: its stream is a redirect to the publisher's enclosure (D32 as
 amended 2026-11-27), so it plays whatever the publisher sends.
 
+*CL5 (2026-11-30):* the audio rule now reaches offline downloads too.
+CL4's download manifests take the same `?client=` and list the AAC
+copy of a file the profile can't play. Native apps name `ios`, `tvos`,
+`android` or `androidtv` (`firetv` is an alias of `androidtv`). A pair
+is in a profile only when a source says it plays on every OS version
+the profile covers; that is why the Android profile left FLAC out in
+CL5. See `AUDIOBOOKS-PODCASTS.md`, "Audio capability profiles (CL5)".
+
 What a profile may play is also the profile's own: D41 (2026-11-27)
 gives each profile an admin-set "explicit content" flag (on by
 default); off, the shows whose feed marks them explicit, and their
