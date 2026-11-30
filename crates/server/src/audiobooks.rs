@@ -411,22 +411,7 @@ struct TrackDto {
     /// AB10: the decision for the profile the request named
     /// (`?client=`); `null` when it named none, and `stream_url` is
     /// then the original file, as before AB10.
-    plan: Option<TrackPlanDto>,
-}
-
-/// AB10: one track's stream decision, in playback-info's words.
-#[derive(Debug, Serialize)]
-struct TrackPlanDto {
-    /// `DirectPlay` | `Remux` (AAC copied into MP4) | `Transcode` (to AAC)
-    action: String,
-    /// `Direct` | `ContainerUnsupported` | `CodecUnsupported`
-    reason: String,
-    /// `direct_play` | `copy` | `transcode`
-    mode: &'static str,
-    /// `file` (the original) or `aac` (the fallback copy)
-    delivery: &'static str,
-    /// The profile the decision was made for.
-    client: &'static str,
+    plan: Option<crate::playback::AudioPlanDto>,
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -653,14 +638,7 @@ async fn get_book(
     let book_id = parse_id(&id)?;
     // An unknown profile name is refused rather than guessed at: the
     // profile decides what plays, so a typo must not quietly pick one.
-    let client = match q.client.as_deref() {
-        None => None,
-        Some(name) => Some(crate::playback::parse_client(Some(name)).ok_or_else(|| {
-            AppError::BadRequest(format!(
-                "unknown client profile {name:?} (web, android, androidtv, firetv, ios, tvos)"
-            ))
-        })?),
-    };
+    let client = crate::playback::audio_client(q.client.as_deref())?;
     let book = load_book(&app, profile_id, book_id).await?;
     let rows = load_tracks(&app, book_id).await?;
     let offsets = track_offsets(&rows.iter().map(|r| r.duration_ms).collect::<Vec<_>>());
@@ -733,13 +711,7 @@ async fn get_book(
             codec: r.codec,
             size_bytes: r.size_bytes,
             stream_url,
-            plan: decision.map(|(c, d)| TrackPlanDto {
-                action: format!("{:?}", d.action),
-                reason: format!("{:?}", d.reason),
-                mode: crate::playback::stream_mode(d.action),
-                delivery,
-                client: crate::playback::client_name(c),
-            }),
+            plan: decision.map(|(c, d)| crate::playback::AudioPlanDto::new(d, c)),
         });
     }
     if let Some(plan) = book_plan {

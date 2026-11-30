@@ -33,7 +33,7 @@
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Duration, Utc};
@@ -89,7 +89,20 @@ pub enum NotDownloadable {
     /// A file on disk no longer matches the catalog (another size, or
     /// gone or unreadable since the last scan); the next scan settles it.
     Changing,
+    /// CL5: with `?client=`, a file the profile can't play is listed as
+    /// its AAC copy, and a copy is still being made (a few at a time,
+    /// started by these requests). Ask again, as for the stream's 503.
+    Converting,
+    /// CL5: a copy the profile needs could not be made (ffmpeg failed on
+    /// the source); it is tried again when the source changes or the
+    /// server restarts.
+    ConversionFailed,
 }
+
+/// CL5: how many AAC copies one book's manifest keeps in the making at
+/// once. A book of fifty Ogg tracks asked for by an iPhone is converted
+/// two tracks at a time, each further request starting the next.
+pub const MANIFEST_COPIES_AT_ONCE: usize = 2;
 
 #[derive(Debug, Serialize)]
 pub struct ManifestFile {
@@ -100,7 +113,8 @@ pub struct ManifestFile {
     pub index: i32,
     /// `track` (a book's) or `enclosure` (an episode's).
     pub role: &'static str,
-    /// The file's own name, without any folder.
+    /// The file's own name, without any folder; for an AAC copy, the
+    /// source's name with `.m4a` for its extension.
     pub name: String,
     /// Book-global start, as the detail's tracks have it.
     pub start_ms: i64,
@@ -109,11 +123,19 @@ pub struct ManifestFile {
     /// SHA-256 of the whole file, lowercase hex.
     pub sha256: String,
     pub content_type: &'static str,
+    /// The source's, as the detail gives them (also for an AAC copy).
     pub container: Option<String>,
     pub codec: Option<String>,
-    /// Where to fetch it, with HTTP Range: the original file, never the
-    /// AAC copy. It holds a stream token (6 h; revoked with the device
-    /// token).
+    /// CL5: `file` (the original) or `aac` (the AAC copy, `audio/mp4`):
+    /// what `url`, `size_bytes` and `sha256` describe.
+    pub delivery: &'static str,
+    /// CL5: with `?client=`, the decision for that profile, as the
+    /// detail's tracks have it; `null` without one.
+    pub plan: Option<crate::playback::AudioPlanDto>,
+    /// Where to fetch it, with HTTP Range: the original file, or with
+    /// `?client=` the AAC copy when the profile can't play the original.
+    /// It holds a stream token (6 h; revoked with the device token and
+    /// by an admin stop).
     pub url: String,
 }
 
@@ -266,12 +288,24 @@ pub async fn file_sha256(
 }
 
 /// Drop cached hashes whose path no book track or downloaded episode
-/// names any more. Run by the server's 15-minute tick.
+/// names any more. Run by the server's 15-minute tick. CL5: an AAC copy
+/// (`…/audio-aac/<id>/audio.m4a`, the download manifests hash those too)
+/// keeps its hash while the track or episode it was made from exists,
+/// so a long book's copies aren't read again every quarter hour.
 pub async fn prune_hashes(pool: &parlour_db::PgPool) -> u64 {
     let done = sqlx::query(
         "DELETE FROM offline_file_hashes h
          WHERE NOT EXISTS (SELECT 1 FROM media_files f WHERE f.path = h.path)
-           AND NOT EXISTS (SELECT 1 FROM podcast_episodes e WHERE e.file_path = h.path)",
+           AND NOT EXISTS (SELECT 1 FROM podcast_episodes e WHERE e.file_path = h.path)
+           AND NOT EXISTS (
+               SELECT 1
+               FROM (SELECT substring(h.path FROM
+                       '(?:^|/)audio-aac/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/audio[.]m4a$'
+                     ) AS id) c
+               WHERE c.id IS NOT NULL
+                 AND (EXISTS (SELECT 1 FROM media_files f WHERE f.id = c.id::uuid)
+                      OR EXISTS (SELECT 1 FROM podcast_episodes e
+                                 WHERE e.id = c.id::uuid AND e.file_path IS NOT NULL)))",
     )
     .execute(pool)
     .await;
@@ -312,14 +346,114 @@ struct TrackFile {
     codec: Option<String>,
 }
 
+#[derive(Deserialize, Default)]
+struct ManifestQuery {
+    /// CL5: the profile the app plays with (AB10's names). Without one,
+    /// every file is the original, as CL4 built it.
+    client: Option<String>,
+}
+
+/// CL5: the copy a file is fetched as, for a profile that can't play
+/// the original.
+struct CopyFile {
+    size_bytes: i64,
+    sha256: String,
+}
+
+/// CL5: what a manifest does about one source file under the profile.
+enum Fetch {
+    Original,
+    Copy(CopyFile),
+    /// Not ready yet: being made, or not started (`Some(source)`).
+    Pending(Option<crate::playback::AudioSource>),
+    Failed,
+}
+
+/// CL5: settle each file a profile can't play against its AAC copy.
+/// Copies not yet started are started in order while fewer than
+/// [`MANIFEST_COPIES_AT_ONCE`] of this manifest's are in the making.
+/// `Err` is the reason the manifest isn't downloadable yet.
+fn settle_copies(app: &AppState, fetches: &mut [Fetch]) -> Result<(), NotDownloadable> {
+    if fetches.iter().any(|f| matches!(f, Fetch::Failed)) {
+        return Err(NotDownloadable::ConversionFailed);
+    }
+    let mut making = fetches
+        .iter()
+        .filter(|f| matches!(f, Fetch::Pending(None)))
+        .count();
+    let mut pending = making > 0;
+    for f in fetches.iter_mut() {
+        if let Fetch::Pending(src) = f {
+            pending = true;
+            if let Some(src) = src.take() {
+                if making < MANIFEST_COPIES_AT_ONCE {
+                    crate::playback::prepare_audio_fallback_for(app, &src);
+                    making += 1;
+                }
+            }
+        }
+    }
+    if pending {
+        Err(NotDownloadable::Converting)
+    } else {
+        Ok(())
+    }
+}
+
+/// CL5: decide one source for the profile; when it needs the AAC copy,
+/// where that copy stands (its size and hash once it is made).
+async fn fetch_for(
+    app: &AppState,
+    plan: Option<parlour_core::PlaybackPlan>,
+    src: impl std::future::Future<Output = Result<Option<crate::playback::AudioSource>, AppError>>,
+) -> Result<Fetch, AppError> {
+    if plan.is_none_or(|p| p.action == parlour_core::PlaybackAction::DirectPlay) {
+        return Ok(Fetch::Original);
+    }
+    let Some(src) = src.await? else {
+        return Ok(Fetch::Failed);
+    };
+    Ok(match crate::playback::audio_copy(app, &src) {
+        crate::playback::AudioCopy::Ready(path) => {
+            let path = path.to_string_lossy().to_string();
+            let size = match tokio::fs::metadata(&path).await {
+                Ok(m) => m.len() as i64,
+                Err(_) => return Ok(Fetch::Pending(Some(src))),
+            };
+            match file_sha256(&app.pool, &path, size).await? {
+                Some(sha256) => Fetch::Copy(CopyFile {
+                    size_bytes: size,
+                    sha256,
+                }),
+                // Remade while it was read.
+                None => Fetch::Pending(None),
+            }
+        }
+        crate::playback::AudioCopy::Running => Fetch::Pending(None),
+        crate::playback::AudioCopy::NotStarted => Fetch::Pending(Some(src)),
+        crate::playback::AudioCopy::Failed => Fetch::Failed,
+    })
+}
+
+/// The name an AAC copy is saved under: the source's, as `.m4a`.
+pub fn copy_name(source_name: &str) -> String {
+    let stem = match source_name.rsplit_once('.') {
+        Some((stem, _)) if !stem.is_empty() => stem,
+        _ => source_name,
+    };
+    format!("{stem}.m4a")
+}
+
 /// `GET /api/v1/audiobooks/{id}/download`: the book's download manifest.
 async fn book_manifest(
     State(app): State<AppState>,
     user: AuthUser,
     Path(id): Path<String>,
+    Query(q): Query<ManifestQuery>,
 ) -> Result<Json<Manifest>, AppError> {
     let profile_id = active_profile(&user)?;
     let book_id = parse_id(&id, "book")?;
+    let client = crate::playback::audio_client(q.client.as_deref())?;
     let book: BookHead = sqlx::query_as(
         "SELECT i.id, i.library_id, i.title, i.available
          FROM media_items i
@@ -376,27 +510,80 @@ async fn book_manifest(
         return Ok(Json(manifest));
     }
     let offsets = track_offsets(&tracks.iter().map(|t| t.duration_ms).collect::<Vec<_>>());
-    let mut files = Vec::with_capacity(tracks.len());
-    for (t, start_ms) in tracks.into_iter().zip(offsets) {
-        let Some(sha256) = file_sha256(&app.pool, &t.path, t.size_bytes).await? else {
-            manifest.reason = Some(NotDownloadable::Changing);
-            return Ok(Json(manifest));
+    // CL5: each track decided for the profile named, and the copies the
+    // profile needs settled before anything is hashed.
+    let plans: Vec<Option<(parlour_core::ClientKind, parlour_core::PlaybackPlan)>> = tracks
+        .iter()
+        .map(|t| {
+            client.map(|c| {
+                (
+                    c,
+                    parlour_playback::decide_audio(t.container.as_deref(), t.codec.as_deref(), c),
+                )
+            })
+        })
+        .collect();
+    let mut fetches = Vec::with_capacity(tracks.len());
+    for (t, plan) in tracks.iter().zip(&plans) {
+        let src = async {
+            match crate::playback::load_audio_source(&app, t.id).await {
+                Ok(src) => Ok(Some(src)),
+                Err(AppError::NotFound(_)) => Ok(None),
+                Err(e) => Err(e),
+            }
         };
+        fetches.push(fetch_for(&app, plan.map(|(_, p)| p), src).await?);
+    }
+    if let Err(reason) = settle_copies(&app, &mut fetches) {
+        manifest.reason = Some(reason);
+        return Ok(Json(manifest));
+    }
+    let mut files = Vec::with_capacity(tracks.len());
+    for (((t, start_ms), plan), fetch) in tracks.into_iter().zip(offsets).zip(plans).zip(fetches) {
         let token = make_token(&app.playback, t.id, profile_id, user.device_id());
-        files.push(ManifestFile {
-            file_id: t.id,
-            index: t.track_index,
-            role: "track",
-            name: file_name(&t.relative_path),
-            start_ms,
-            duration_ms: t.duration_ms,
-            size_bytes: t.size_bytes,
-            sha256,
-            content_type: content_type_for(t.container.as_deref(), &t.path),
-            container: t.container,
-            codec: t.codec,
-            url: format!("/api/v1/stream/{}?token={token}", t.id),
-        });
+        let name = file_name(&t.relative_path);
+        let plan = plan.map(|(c, p)| crate::playback::AudioPlanDto::new(p, c));
+        let file = match fetch {
+            Fetch::Copy(copy) => ManifestFile {
+                file_id: t.id,
+                index: t.track_index,
+                role: "track",
+                name: copy_name(&name),
+                start_ms,
+                duration_ms: t.duration_ms,
+                size_bytes: copy.size_bytes,
+                sha256: copy.sha256,
+                content_type: "audio/mp4",
+                container: t.container,
+                codec: t.codec,
+                delivery: "aac",
+                plan,
+                url: format!("/api/v1/stream/{}/aac.m4a?token={token}", t.id),
+            },
+            _ => {
+                let Some(sha256) = file_sha256(&app.pool, &t.path, t.size_bytes).await? else {
+                    manifest.reason = Some(NotDownloadable::Changing);
+                    return Ok(Json(manifest));
+                };
+                ManifestFile {
+                    file_id: t.id,
+                    index: t.track_index,
+                    role: "track",
+                    name,
+                    start_ms,
+                    duration_ms: t.duration_ms,
+                    size_bytes: t.size_bytes,
+                    sha256,
+                    content_type: content_type_for(t.container.as_deref(), &t.path),
+                    container: t.container,
+                    codec: t.codec,
+                    delivery: "file",
+                    plan,
+                    url: format!("/api/v1/stream/{}?token={token}", t.id),
+                }
+            }
+        };
+        files.push(file);
     }
     Ok(Json(finish(manifest, files)))
 }
@@ -433,9 +620,11 @@ async fn episode_manifest(
     State(app): State<AppState>,
     user: AuthUser,
     Path(id): Path<String>,
+    Query(q): Query<ManifestQuery>,
 ) -> Result<Json<Manifest>, AppError> {
     let profile_id = active_profile(&user)?;
     let episode_id = parse_id(&id, "episode")?;
+    let client = crate::playback::audio_client(q.client.as_deref())?;
     // POD5's reach: the grant on the show's library, and D41's flag.
     let e: EpisodeHead = sqlx::query_as(
         "SELECT e.id, e.podcast_id, p.library_id, e.title, e.duration_ms, e.file_path,
@@ -472,25 +661,62 @@ async fn episode_manifest(
         manifest.reason = Some(NotDownloadable::NotDownloaded);
         return Ok(Json(manifest));
     };
-    let size = e.file_size_bytes.unwrap_or(0);
-    let Some(sha256) = file_sha256(&app.pool, &path, size).await? else {
-        manifest.reason = Some(NotDownloadable::Changing);
+    // CL5: the episode decided for the profile named, as its detail is.
+    let plan = client.map(|c| {
+        (
+            c,
+            parlour_playback::decide_audio(e.file_container.as_deref(), e.file_codec.as_deref(), c),
+        )
+    });
+    let src = crate::playback::load_episode_audio_source(&app, e.id);
+    let mut fetches = [fetch_for(&app, plan.map(|(_, p)| p), src).await?];
+    if let Err(reason) = settle_copies(&app, &mut fetches) {
+        manifest.reason = Some(reason);
         return Ok(Json(manifest));
-    };
+    }
+    let [fetch] = fetches;
     let token = make_token(&app.playback, e.id, profile_id, user.device_id());
-    let file = ManifestFile {
-        file_id: e.id,
-        index: 0,
-        role: "enclosure",
-        name: file_name(&path),
-        start_ms: 0,
-        duration_ms: length,
-        size_bytes: size,
-        sha256,
-        content_type: content_type_for(e.file_container.as_deref(), &path),
-        container: e.file_container,
-        codec: e.file_codec,
-        url: format!("/api/v1/podcast-episodes/{}/stream?token={token}", e.id),
+    let plan = plan.map(|(c, p)| crate::playback::AudioPlanDto::new(p, c));
+    let file = match fetch {
+        Fetch::Copy(copy) => ManifestFile {
+            file_id: e.id,
+            index: 0,
+            role: "enclosure",
+            name: copy_name(&file_name(&path)),
+            start_ms: 0,
+            duration_ms: length,
+            size_bytes: copy.size_bytes,
+            sha256: copy.sha256,
+            content_type: "audio/mp4",
+            container: e.file_container,
+            codec: e.file_codec,
+            delivery: "aac",
+            plan,
+            url: format!("/api/v1/podcast-episodes/{}/aac.m4a?token={token}", e.id),
+        },
+        _ => {
+            let size = e.file_size_bytes.unwrap_or(0);
+            let Some(sha256) = file_sha256(&app.pool, &path, size).await? else {
+                manifest.reason = Some(NotDownloadable::Changing);
+                return Ok(Json(manifest));
+            };
+            ManifestFile {
+                file_id: e.id,
+                index: 0,
+                role: "enclosure",
+                name: file_name(&path),
+                start_ms: 0,
+                duration_ms: length,
+                size_bytes: size,
+                sha256,
+                content_type: content_type_for(e.file_container.as_deref(), &path),
+                container: e.file_container,
+                codec: e.file_codec,
+                delivery: "file",
+                plan,
+                url: format!("/api/v1/podcast-episodes/{}/stream?token={token}", e.id),
+            }
+        }
     };
     Ok(Json(finish(manifest, vec![file])))
 }
@@ -1349,5 +1575,22 @@ mod tests {
             j(serde_json::json!(NotDownloadable::NotDownloaded)),
             "not_downloaded"
         );
+        assert_eq!(
+            j(serde_json::json!(NotDownloadable::Converting)),
+            "converting"
+        );
+        assert_eq!(
+            j(serde_json::json!(NotDownloadable::ConversionFailed)),
+            "conversion_failed"
+        );
+    }
+
+    #[test]
+    fn an_aac_copy_is_named_after_its_source() {
+        assert_eq!(copy_name("01 - Opening.ogg"), "01 - Opening.m4a");
+        assert_eq!(copy_name("ep 12.final.flac"), "ep 12.final.m4a");
+        assert_eq!(copy_name("Book.m4b"), "Book.m4a");
+        assert_eq!(copy_name("noext"), "noext.m4a");
+        assert_eq!(copy_name(".hidden"), ".hidden.m4a");
     }
 }

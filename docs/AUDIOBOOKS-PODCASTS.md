@@ -1057,6 +1057,10 @@ they name one for video (`?client=`):
 | ASF (`.wma`) / WMA | AAC | AAC | AAC |
 | anything else (AC-3, 24-bit WAV, MP3 inside MP4, …) | AAC | AAC | AAC |
 
+*CL5 (2026-11-30) corrected the Android column: FLAC, in `.flac` or in
+Ogg, converts (ExoPlayer's FLAC needs a platform decoder from API 27).
+The confirmed table is in "Audio capability profiles (CL5)".*
+
 **The decision** (`decide_audio`, pure, unit-tested against the table):
 a pair the profile lists plays directly; AAC in a container it doesn't
 list is **copied** into MP4 (`Remux`, reason `ContainerUnsupported`);
@@ -1164,6 +1168,8 @@ decision.
    ADTS (ExoPlayer seeks it only with constant-bitrate seeking turned
    on). ExoPlayer seeks MP3 by its Xing/VBRI index or with that same
    flag: a note for the Android app (CL5/Phase 3).
+   *CL5 (2026-11-30): confirmed against Android's pages, except FLAC,
+   which now converts (CL5 reading 1).*
 3. **The Apple profile is AVPlayer**: AAC and ALAC in MP4, MP3, FLAC,
    16/8-bit WAV; no Ogg container at all (so no Opus or Vorbis), no
    WMA. AC-3 / E-AC-3 are left out although Apple's HLS table lists
@@ -1172,6 +1178,8 @@ decision.
    cover HLS, not files; local MP3, WAV and `.flac` playback (FLAC since
    iOS 11) is from general knowledge. CL5 / S1 should confirm on a
    device.
+   *CL5 (2026-11-30): no Apple page read contradicts it. What still
+   needs a device is listed in CL5 reading 2.*
 4. **Codec and container pairs, not ABS's MIME type.** ABS decides by
    a MIME type taken from the file's extension, so an `.m4b` is
    `audio/mp4` whatever its codec and an ALAC book plays "directly" in
@@ -4029,7 +4037,7 @@ against a private instance of this branch on oryx's loopback:
 
 ---
 
-## Phase 12 — Audio clients: the sync contract (API design; CL1's device tokens, CL2's sync endpoint and CL3's listening sessions built 2026-11-29, CL4's offline downloads and replay 2026-11-30)
+## Phase 12 — Audio clients: the sync contract (API design; CL1's device tokens, CL2's sync endpoint and CL3's listening sessions built 2026-11-29, CL4's offline downloads and replay and CL5's audio profiles 2026-11-30)
 
 The iOS app is still Phase 6 and Android/Fire TV is Phase 3. This
 phase fixes the **server API** those apps will sync against, so the
@@ -4125,6 +4133,10 @@ D33/D35 …", read the decisions above.
    needs on top: naming its profile (`?client=ios` / `android` /
    `firetv`), confirming the profile contents on real devices (AB10
    readings 2–3), and the contract in CL6.*
+   *CL5 (2026-11-30) built it: "Audio capability profiles (CL5)" below.
+   The profiles were checked against the vendors' pages, since no
+   device was in hand. FLAC now converts for Android. The download
+   manifests take `?client=`. The facts CL6 needs are reading 6.*
 6. **Contract doc** (CL6): `docs/API-AUDIO.md`, with request and
    response examples, written when CL2 lands.
 
@@ -5352,6 +5364,8 @@ clamping, the hide flag) except where noted here:
    - **What it leaves out.** Progress (the sync feed and
      `GET …/progress` carry it), the AAC copy (CL5 decides what a client
      can't play), and any server path or publisher address.
+     *CL5 (2026-11-30): with `?client=`, a file the profile can't play
+     is listed as its AAC copy. See "Audio capability profiles (CL5)".*
    - **Gone, out of reach, or explicit with D41 off.** A 404, the same
      as everywhere, and the app removes its copy (above).
    - *If vetoed:* one `GET /api/v1/downloads/{kind}/{id}` route.
@@ -5414,6 +5428,372 @@ clamping, the hide flag) except where noted here:
    manifest files (`not_downloaded`), but its progress replays like any
    other. Its length is the feed's.
 
+### Audio capability profiles (CL5, built 2026-11-30)
+
+CL5 builds what a native app needs on top of AB10's profiles. The app
+names its profile and the server decides each book track, episode and
+download against it. The profile contents are checked against the
+vendors' own pages. The facts CL6 needs for `docs/API-AUDIO.md` are
+recorded here (reading 6); CL6 writes that doc.
+
+- **Scope:** server API only. There is no app code, no web page (the web
+  player already names `web` and is unchanged) and no
+  `docs/API-AUDIO.md`.
+- **Storage:** no migration and no new table; the profiles are code.
+  Format v1 is unchanged.
+- **Code:**
+  - `crates/playback/src/lib.rs`: the Android profile's correction.
+  - `crates/server/src/playback.rs`: `audio_client`, `CLIENT_NAMES`,
+    the shared `AudioPlanDto` and `audio_copy`.
+  - `crates/server/src/offline.rs`: `?client=` on the manifests and the
+    hash pruning.
+  - `audiobooks.rs`, `podcast_api.rs`, `playlists.rs`: one name rule.
+- **Flow:** `audio_profiles_flow.rs`.
+
+**Sources read on 2026-11-30.** Behaviour only; nothing copied.
+- **Android:** Media3's "Supported formats" and "Troubleshooting"
+  pages, and Android's platform "Supported media formats" page.
+- **Fire TV:** Amazon's Fire OS overview, the Fire OS 7 and 8 pages,
+  "Identify Fire TV devices" and "Requirements for multimedia apps".
+  The per-model spec pages render their tables with script, or are
+  gone, so they gave no codec rows.
+- **Apple:**
+  - the HLS authoring specification;
+  - the archived Core Audio supported-formats table (OS X 10.5);
+  - the retired iOS "Using Audio" guide;
+  - Apple's tech-spec pages for the iPhone 15 and Apple TV 4K.
+
+  The AVFoundation `AVFileType` and `kAudioFormatFLAC` reference pages
+  returned their titles only.
+
+No device was in hand. What still rests on general knowledge is listed
+for the apps' first device tests (readings 1–2).
+
+#### The profile names on the wire
+
+| `?client=` | Who sends it | Audio profile | Answers name it |
+|---|---|---|---|
+| `web` | the web UI (every browser) | browsers | `web` |
+| `ios` | the iOS / iPadOS app | Apple (AVPlayer) | `ios` |
+| `tvos` | an Apple TV app | Apple (AVPlayer) | `tvos` |
+| `android` | the Android phone / tablet app | Android (ExoPlayer) | `android` |
+| `androidtv` | the Android TV flavour (Fire TV included, D12) | Android (ExoPlayer) | `androidtv` |
+| `firetv` | alias of `androidtv` | Android (ExoPlayer) | `androidtv` |
+
+- **Matching.** Names are matched exactly, in lower case.
+- **No name.** The answer is AB3's: original files and `plan: null`.
+  The manifests are CL4's.
+- **Unknown names.** Anything else is a **400** on every audio route,
+  with one message that lists the names:
+  `unknown client profile "IOS" (web, android, androidtv, firetv, ios, tvos)`.
+  That covers a wrong case, an empty `?client=` and a made-up name.
+- **The apps send:**
+  - the iOS app: `ios`, and `tvos` for an Apple TV build;
+  - the Android app: `android` on a phone and `androidtv` on a TV,
+    whatever its brand.
+
+#### The profiles, confirmed
+
+What each profile does with a source, after CL5. *Direct* plays the
+file; *copy* puts its AAC into MP4 untouched; *AAC* converts it.
+
+| Source (container / codec) | `web` | Android (`android`, `androidtv`, `firetv`) | Apple (`ios`, `tvos`) |
+|---|---|---|---|
+| MP4 (`.m4a`/`.m4b`) / AAC | direct | direct — platform page | direct — device specs list AAC |
+| MP3 / MP3 | direct | direct — platform page | direct — iOS guide, device specs |
+| WAV / 16- or 8-bit PCM | direct | direct — platform page ("8- and 16-bit linear PCM") | direct — *general knowledge for `.wav` on iPhone* (reading 2) |
+| MP4 / ALAC | AAC | AAC — no platform decoder listed | direct — iOS guide, device specs |
+| FLAC / FLAC | AAC | **AAC (CL5 correction)** | direct — *device specs list FLAC, no container or version* |
+| Ogg / Opus, Vorbis | AAC | direct — platform page (Opus from Android 5.0) | AAC — no Apple source lists Ogg, Opus or Vorbis |
+| Ogg / FLAC | AAC | **AAC (CL5 correction)** | AAC |
+| ADTS (`.aac`) / AAC | copy | copy — "only seekable using constant bitrate seeking" | copy |
+| ASF (`.wma`) / WMA | AAC | AAC | AAC |
+| MP3, FLAC, Opus or Vorbis inside MP4 | AAC | AAC — Android 10+ only, or not listed | AAC |
+| AC-3 / E-AC-3 | AAC | AAC — not on the platform page | AAC — listed for HLS, and on the device specs with no container; left out as in AB10 |
+| 24-bit or float WAV | AAC | AAC | AAC |
+
+The web column is AB10's, unchanged.
+
+**The one correction: FLAC on Android.**
+- **What the sources say.** Media3's supported-formats page says
+  ExoPlayer's own FLAC extractor relies on a platform FLAC decoder,
+  "required from API level 27" (Android 8.1). Without Media3's FLAC
+  library extension, nothing older decodes it. AB10's profile is the
+  platform decoders only.
+- **Which devices that leaves out.** Amazon's Fire OS overview gives
+  Fire OS 5 as API 22 and Fire OS 6 as API 25. The household sticks'
+  Fire OS versions are not known (TODO R5). The Android app's floor is
+  not set (Phase 3).
+- **The result.** FLAC, in `.flac` or in Ogg, converts for every
+  Android name. Unit test: `android_converts_flac_in_either_container`.
+  POD5's flow had asserted Android FLAC as direct, and now asserts the
+  conversion. Opus stays: its decoder dates from Android 5.0 (API 21),
+  below every Fire OS.
+
+**Apple: nothing to correct.** No Apple source read contradicts the
+profile. What the sources leave unsettled is reading 2's device list.
+
+#### Every audio route, and what it decides
+
+| Route | `?client=` | What it gives with a name |
+|---|---|---|
+| `GET /audiobooks/{id}` | yes | `plan` per track; `stream_url` is the AAC copy where needed; starts the resume track's copy; remembers the plan for Now Playing |
+| `GET /podcast-episodes/{id}` | yes | `plan`; copy URL where needed; starts the copy; remembers the plan for Now Playing |
+| `GET /podcasts/{id}` | yes | each downloaded episode decided, as the episode route does it; starts nothing and remembers nothing |
+| `GET /playlists/{id}` | yes | episode entries decided, as on the show page. Book entries are the book list's shape (no tracks), so they carry no plan |
+| `GET /audiobooks/{id}/download` | **yes (new in CL5)** | each file decided; a file the profile can't play is listed as its AAC copy |
+| `GET /podcast-episodes/{id}/download` | **yes (new in CL5)** | the same for the episode's one file |
+| `GET /stream/{file}/aac.m4a`, `GET /podcast-episodes/{id}/aac.m4a` | — | the copy itself, whatever the profile (AB10 reading 13) |
+| `GET /stream/{file}`, `GET /audiobooks/{id}/tracks/{index}/stream`, `GET /podcast-episodes/{id}/stream` | — | the original, always |
+| `GET /audiobooks`, `/audiobooks/home`, the sync feed | — | no stream URLs at all |
+
+**Download manifests with a profile.**
+`GET /audiobooks/{id}/download?client=ios` decides every track as the
+detail does.
+- **Each file** gains `delivery` (`file` or `aac`) and `plan`, both
+  null without a name.
+- **A file the profile can't play** is listed as its copy:
+  - its own `size_bytes` and `sha256`;
+  - `content_type: audio/mp4`;
+  - its `name` with `.m4a` for the extension;
+  - its `url` on the `aac.m4a` route.
+
+  `codec` and `container` stay the source's, as on the detail. The
+  `version` therefore differs between profiles, and it changes when a
+  copy is made again.
+- **While copies are made** the answer is `downloadable: false`,
+  `reason: converting`. Each request starts the next copies, so that
+  no more than **two** of this manifest's copies are in the making at
+  once. The app asks again, as it would after the stream's 503.
+- **A copy that can't be made** (ffmpeg failed on the source) is
+  `reason: conversion_failed`.
+- **Hashes.** A copy's hash is cached like a file's. The quarter-hour
+  pruning keeps a copy's hash while its track or episode exists.
+
+Example: a two-track Ogg book for an iPhone, once the copies are made.
+`…` marks values left out.
+
+```json
+GET /api/v1/audiobooks/7c1e…/download?client=ios
+{
+  "kind": "book", "id": "7c1e…", "downloadable": true, "reason": null,
+  "version": "5b0f…", "total_bytes": 3145728,
+  "files": [
+    {"file_id": "a1…", "index": 0, "role": "track", "name": "01.m4a",
+     "start_ms": 0, "duration_ms": 1800000, "size_bytes": 1572864,
+     "sha256": "9e…", "content_type": "audio/mp4",
+     "container": "ogg", "codec": "opus", "delivery": "aac",
+     "plan": {"action": "Transcode", "reason": "CodecUnsupported",
+              "mode": "transcode", "delivery": "aac", "client": "ios"},
+     "url": "/api/v1/stream/a1…/aac.m4a?token=…"},
+    …
+  ],
+  "chapters": […], "urls_expire_at": "…"
+}
+```
+
+The same request while the copies are made:
+
+```json
+{"kind": "book", "downloadable": false, "reason": "converting",
+ "version": null, "total_bytes": 0, "files": [], …}
+```
+
+**A book track for a named profile** (the detail's `tracks[]`; the
+episode route's fields are the same, beside `delivery`):
+
+```json
+GET /api/v1/audiobooks/7c1e…?client=firetv
+{"index": 0, "file_id": "a1…", "container": "flac", "codec": "flac",
+ "content_type": "audio/mp4", "stream_url": "/api/v1/stream/a1…/aac.m4a?token=…",
+ "plan": {"action": "Transcode", "reason": "CodecUnsupported",
+          "mode": "transcode", "delivery": "aac", "client": "androidtv"}, …}
+```
+
+The fallback stream behaves as AB10 built it. `GET` the URL; while the
+copy is made the answer is `503` with `Retry-After: 2`; then `200` or
+`206` with `Content-Type: audio/mp4`, Range included.
+
+#### Readings made in CL5 — for the owner's veto
+
+Each is a reading inside TODO CL5, AB10's readings and ARCHITECTURE §4,
+not a new decision.
+
+1. **The Android profile, confirmed — with one correction.**
+   - **Confirmed by Android's pages:**
+     - AAC in MP4;
+     - MP3;
+     - 8- and 16-bit WAV;
+     - Vorbis in Ogg;
+     - Opus in Ogg, from Android 5.0.
+   - **Left out, as AB10 had them:**
+     - ALAC, WMA and AC-3 / E-AC-3: the platform page lists no decoder
+       for them.
+     - MP3 and Vorbis inside MP4: "Android 10+" on that page. FLAC and
+       Opus inside MP4: the page lists MP4 without a version, but
+       ExoPlayer's page doesn't, so they stay converted (harmless).
+     - ADTS: "only seekable using constant bitrate seeking", off by
+       default, so it is copied into MP4.
+   - **Corrected:** FLAC, as above. The profile's floor is now stated:
+     Android 5.0 (API 21) and later. Every Fire OS meets it: Fire OS 5
+     is API 22, 6 is 25, 7 is 28, and 8 is 29/30 (the owner's Ember TV
+     reports Fire OS 8.1.8.5). Media3's own minimum SDK was not on the
+     pages read.
+   - *If vetoed:* set the Android app's floor at API 27, which TODO R5
+     has to allow for the sticks, or bundle Media3's FLAC extension.
+     Then FLAC goes back in, a one-line change to the table.
+   - **`firetv` doesn't get its own profile.** Amazon's pages give no
+     codec rows: the model spec tables don't render, and the
+     multimedia requirements list no codecs. The one audio fact found
+     is that encoded Dolby can be passed through HDMI without being
+     decoded, which depends on the TV or receiver. Nothing makes a
+     Fire TV play differently from another Android 5.0+ device under
+     the platform decoders. If R5 finds the household sticks are all
+     Fire OS 7+, that still doesn't split the profile: phones below
+     API 27 would remain.
+   - **For the Android app** (Phase 3), not the server:
+     - **Exact MP3 seeking.** ExoPlayer's troubleshooting page says
+       VBR MP3 seeking by the Xing header is "often imprecise". An
+       exact seek needs `FLAG_ENABLE_INDEX_SEEKING`, which scans the
+       file. A book resumed in a VBR MP3 may land seconds off unless
+       the app sets that flag.
+     - **ADTS.** An ADTS stream is only seekable with constant-bitrate
+       seeking. The server never serves raw ADTS to any profile.
+   - **To check on the first Android device:**
+     - FLAC in Ogg and in `.flac` fails without the extension below
+       API 27;
+     - Opus and Vorbis in Ogg play and seek on the household Fire OS
+       version;
+     - `audio/ogg`, `audio/wav` and `audio/mpeg` responses with no file
+       extension in the URL play.
+2. **The Apple profile: nothing contradicted, some things unconfirmed.**
+   - **Confirmed by Apple's pages:**
+     - MP3, ALAC and AAC: the iOS guide's decoder table, and the
+       iPhone 15 and Apple TV 4K spec lines.
+     - FLAC as a format: both spec lines list it.
+     - AC-3 / E-AC-3: listed for HLS, and on both spec lines with no
+       container. They stay converted, as AB10 left them: no book uses
+       them, and converting is harmless.
+     - Neither line lists Opus, Vorbis or WMA.
+   - **Still general knowledge**, so the iOS app's first device test
+     (Phase 6, or whenever an iPhone is in hand) must check:
+     - **`.flac` files.** AVPlayer plays a `.flac` file and seeks in
+       it. Apple's pages list FLAC with no container and no OS
+       version; FLAC "since iOS 11" is not from an Apple page.
+     - **`.wav` files.** AVPlayer plays 16- and 8-bit `.wav`. The
+       iPhone line lists no WAV. The Apple TV line lists "WAV", and
+       the iOS guide lists linear PCM decoding.
+     - **`.m4b` books and AAC/ALAC in `.m4a`.** These play as MP4
+       audio. `.m4b` is on no Apple page read.
+     - **URLs without an extension.** AVPlayer picks a parser from the
+       `Content-Type` when the URL has no extension. The original's
+       URL (`/api/v1/stream/{id}?token=…`) has none, and the server
+       sends `audio/flac`, `audio/wav`, `audio/mpeg` or `audio/mp4`.
+       If AVPlayer refuses one, the app sets the type on its asset, or
+       the server adds an extension to the URL path. That would be a
+       CL6 contract change. The copy's URL already ends in `.m4a`.
+     - **Ogg.** Ogg, Opus and Vorbis really don't play in AVPlayer.
+       No Apple page lists them, and Safari 18.4's Ogg support doesn't
+       settle it for AVPlayer. If they do play, they could move to
+       direct.
+   - **Until a device says otherwise, the table stands.** A failure
+     found on the device is a one-line move from direct to AAC, plus a
+     unit test, as reading 1's correction was.
+3. **The canonical names are the six above.**
+   - **`firetv`** is an alias of `androidtv` and is answered as
+     `androidtv`. D12 makes the TV app the Android TV flavour, so the
+     plan, Now Playing and video's playback-info all use one name for
+     it. A Fire TV build should send `androidtv`; `firetv` stays
+     accepted because the spec line named it.
+   - **`tvos`** stays apart from `ios`. The audio profile is the same
+     one, but video's profiles and Now Playing tell them apart (D12).
+   - **The 400** comes from one function, `playback::audio_client`,
+     everywhere. The playlist route's message used to be shorter.
+   - **Matching is exact.** A name in any other case is a 400, as a
+     typo is (AB10 reading 5).
+   - Unit tests: `audio_client_names_and_their_profiles`,
+     `audio_plans_name_the_delivery_and_the_canonical_client`.
+4. **Every route where a native app plays audio.**
+   - **Already decided** (AB10, POD5, POD8): the book detail, the
+     episode, the show page and playlist episode entries. Confirmed
+     under a device token for all six names.
+   - **The gap closed: download manifests.** CL4's manifests listed
+     originals only (CL4 reading 3). An iPhone downloading an Ogg book
+     for offline would have stored files it can't play, which defeats
+     D33 for those books. They now take `?client=`, as above. Without
+     a name they are CL4's, unchanged.
+   - **Documented limits:**
+     - **Book entries in a playlist** carry no tracks, so they have no
+       plan. The app opens the book detail to play, which it needs
+       anyway for the tracks.
+     - **Now Playing's plan** is the one the item's own detail decided:
+       the book detail, or the episode route. It is kept 6 hours per
+       (profile, item), as AB10 built it. The show page and playlists
+       decide without remembering: one list could hold hundreds of
+       episodes, and starting a copy for each would mean hundreds of
+       ffmpegs. An app that plays straight from a list shows "no plan"
+       in Now Playing until it opens the detail.
+     - **The plan is per profile, not per device.** A phone and the web
+       on one profile, opening the same book, leave the later plan.
+       That matters only for Now Playing's card.
+     - **Original-file routes** ignore `?client=`, by design: the
+       detail or the manifest picks the URL.
+5. **The fallback under a token: confirmed, no change.**
+   - **The token.** A copy URL carries the same stream token as a
+     file's: 6 hours, for that profile and file, and stamped with the
+     device token it was minted under. The flow decodes it. It needs no
+     `Authorization` header, as a player can't send one.
+   - **Revocation.**
+     - Revoking the device refuses the copy URL and the file URL alike
+       (401).
+     - An admin stop of the session refuses every track's copy (401).
+       A new detail mints a working one.
+   - **Waiting.** A token client waiting on a copy gets the web
+     player's `503` with `Retry-After: 2`, then the copy with Range.
+   - **Reach.** A token whose profile has no grant gets no copy without
+     a stream token. D41 off makes an explicit show's episode a 404
+     with a name too, on the episode, its manifest and the show page.
+6. **What CL6 must carry into `docs/API-AUDIO.md`.**
+   - **The names:**
+     - `web`, `ios`, `tvos`, `android`, `androidtv`, with `firetv` as
+       an alias answered `androidtv`;
+     - exact match;
+     - no name gives AB3's / CL4's answer;
+     - an unknown name is a 400, with the list in the message.
+   - **The table:** the per-profile table above, with *direct*, *copy*
+     and *AAC* per pair, plus the rule that a pair is in only when a
+     source says it plays on every OS version the profile covers.
+     Android's floor is API 21; Apple's is not stated (reading 2).
+   - **`plan`:**
+     - fields:
+       - `action`: `DirectPlay` | `Remux` | `Transcode`;
+       - `reason`: `Direct` | `ContainerUnsupported` |
+         `CodecUnsupported`;
+       - `mode`: `direct_play` | `copy` | `transcode`;
+       - `delivery`: `file` | `aac`;
+       - `client`: the canonical name.
+     - where it appears: on book tracks, episodes (null for one not
+       downloaded, `delivery: enclosure`), show-page and playlist
+       episodes, and manifest files.
+     - `codec` / `container` beside it are the source's.
+   - **The fallback:**
+     - URLs: `/api/v1/stream/{file_id}/aac.m4a` (a book track) and
+       `/api/v1/podcast-episodes/{id}/aac.m4a` (an episode);
+     - AAC-LC in MP4 with its index first, served with Range;
+     - `503` + `Retry-After: 2` until made;
+     - 6-hour stream token in the URL, revoked by device revocation and
+       by an admin stop;
+     - the first wait is about 40 s per hour of audio (AB10).
+   - **The manifests with a profile:**
+     - `delivery` and `plan` per file;
+     - the copy's size, hash, `.m4a` name and URL;
+     - reasons `converting` and `conversion_failed` beside CL4's
+       `unavailable`, `not_downloaded` and `changing`;
+     - two copies at a time.
+   - **The apps' device checks**, readings 1–2: the Android notes (MP3
+     index seeking) and the Apple list (`.flac`, `.wav`, `.m4b`, URLs
+     without an extension).
+
 ---
 
 ## Interplay with other phases
@@ -5454,6 +5834,9 @@ clamping, the hide flag) except where noted here:
   hash cache) is left out of format v1: a cache, rebuilt from the files
   on the new host. The replay writes `book_progress` through existing
   columns. Format v1 is unchanged ("Offline (CL4)").
+  *2026-11-30 (CL5):* no new table. The AAC copies' hashes join
+  `offline_file_hashes`, which is already left out. Format v1 is
+  unchanged ("Audio capability profiles (CL5)").
 - **Sidecars (Phase 8, D14).** ABS-style `metadata.json` /
   `desc.txt` / `reader.txt` next to books are a possible metadata
   input (D30). Writing sidecars into audiobook folders needs the

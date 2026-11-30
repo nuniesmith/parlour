@@ -1699,13 +1699,39 @@ Phases 3 and 6; app shape and order is **D34**.
 
   Flow: `offline_flow.rs`. Spec: AUDIOBOOKS-PODCASTS.md "Offline
   (CL4)" (8 readings for veto).
-- [ ] CL5 (S) **Audio capability profiles** (AVPlayer,
+- [x] CL5 (S) **Audio capability profiles** (AVPlayer,
   ExoPlayer on Fire OS, browsers) → direct play vs AAC
   fallback.
   *AB10 (2026-11-26) built the profiles and the fallback on the server,
   used by the web player; CL5 is what a native client needs on top: it
   names its profile (`?client=`), the profile contents are confirmed on
   real devices (AB10 readings 2–3), and the CL6 contract.*
+  *Done 2026-11-30:* server side only. There is no app code, no web
+  change, no migration and no `docs/API-AUDIO.md` (that is CL6).
+  - **Names.** The apps send `ios`, `tvos`, `android` or `androidtv`.
+    `firetv` is an alias, answered `androidtv`; `web` is the browsers'.
+    No name gives AB3's answer. An unknown name is the same 400 on every
+    audio route, and the message lists the names.
+  - **Profiles, checked against the vendors' pages** (no device in
+    hand):
+    - *Android:* FLAC, in `.flac` or in Ogg, now converts. Media3 says
+      ExoPlayer's FLAC needs a platform decoder from API 27, and Fire
+      OS 5/6 are API 22/25. The rest of the profile is confirmed.
+    - *Apple:* nothing contradicted. What still rests on general
+      knowledge (`.flac`, `.wav` and `.m4b` files, URLs without an
+      extension) is listed for the iOS app's first device test.
+  - **Download manifests.** CL4's manifests take `?client=`. A file the
+    profile can't play is listed as its AAC copy, with the copy's size
+    and SHA-256. Copies are made two at a time, and the manifest answers
+    `converting` until they are done, or `conversion_failed`.
+  - **Under a device token, confirmed:**
+    - the fallback stream: the same 6-hour token, 503 + `Retry-After`,
+      revoked with the device and by an admin stop;
+    - Now Playing's plan for a book and an episode.
+
+  Flow: `audio_profiles_flow.rs`. Spec: AUDIOBOOKS-PODCASTS.md "Audio
+  capability profiles (CL5)" (6 readings for veto; reading 6 lists the
+  facts CL6 needs).
 - [ ] CL6 (S) **`docs/API-AUDIO.md`**: the contract with
   examples, written when CL2 lands.
 - **Done when:** a native client can sign in once, pull
