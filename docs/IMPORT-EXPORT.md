@@ -371,12 +371,13 @@ must be accounted for, and the mirrored CHECK sets must match. A
 migration that adds a table, a column or a value fails that test
 until the format and this doc say where it goes.
 
-At 2026-11-29 the schema has 45 tables, counting sqlx's own
+At 2026-11-30 the schema has 46 tables, counting sqlx's own
 `_sqlx_migrations` (AB6 added `book_metadata` and `book_sidecars`,
 AB7 `series` and `book_series`, AB8 `listening_sessions`, POD1
 `podcasts` and `podcast_episodes`, POD8 `playlists`,
 `playlist_items`, `collections`, `collection_items` and
-`bookmarks`, CL1 `device_tokens`, CL2 `sync_tombstones`), 13 of them
+`bookmarks`, CL1 `device_tokens`, CL2 `sync_tombstones`, CL4
+`offline_file_hashes`), 13 of them
 carried:
 
 | table | lands in |
@@ -438,6 +439,7 @@ the Activity feed. The rest of the schema stays on the old host:
 | `bookmarks` | each profile's bookmarks in its books, a time and a title (POD8, D35). Per-profile audio state like `book_progress`, so they wait on **D36** and the format-v2 step; not in format v1 |
 | `device_tokens` | native apps' sign-ins (CL1): each token's hash, label, profile and last use. A hash is a credential, so it **never** travels, in any format and whatever D36 decides (§6); the apps sign in again on the new host |
 | `sync_tombstones` | what the CL2 sync feed tells apps was deleted, kept 90 days. Sync state never travels, as `book_progress` doesn't under D36: every app resyncs from scratch against the new host. Format v1 is unchanged |
+| `offline_file_hashes` | the CL4 download manifests' cache of whole-file SHA-256s, keyed by each file's path on this host, with the size and modification time each was taken at. A cache: the new host hashes its own files on their first manifest, and the paths mean nothing there. Format v1 is unchanged |
 
 ## 9. Proposed — needs the owner's yes: the audio tables
 

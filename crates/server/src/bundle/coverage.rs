@@ -554,6 +554,12 @@ pub const SCHEMA: &[Table] = &[
               scratch against the new host",
     },
     Table::LeftOut {
+        name: "offline_file_hashes",
+        why: "the CL4 download manifests' cache of whole-file SHA-256s, keyed by the \
+              file's path on this server; a cache, rebuilt from the files on the next \
+              manifest, and the paths mean nothing on another host",
+    },
+    Table::LeftOut {
         name: "_sqlx_migrations",
         why: "the new host keeps its own migration ledger",
     },

@@ -1662,9 +1662,43 @@ Phases 3 and 6; app shape and order is **D34**.
 
   Flow: `listening_sessions_flow.rs`. Spec: AUDIOBOOKS-PODCASTS.md
   "Listening sessions (CL3)" (12 readings for veto).
-- [ ] CL4 (M) **Offline**: download manifests + replay of
+- [x] CL4 (M) **Offline**: download manifests + replay of
   offline progress with client timestamps under **D33**'s
   conflict rule — only if **D33** says clients download.
+  *Done 2026-11-30:* built to **D33** (ABS's offline behaviour),
+  **D35** and **D41**. Server side only: no app code, no web page, no
+  `docs/API-AUDIO.md` (CL6). Migration `20261209000000_cl4_offline.sql`:
+  one table, `offline_file_hashes`, a hash cache left out of format v1
+  (format v1 unchanged).
+  - **Download manifests.** `GET /api/v1/audiobooks/{id}/download` and
+    `GET /api/v1/podcast-episodes/{id}/download` list the files in
+    order, each with:
+    - its size and the SHA-256 of the whole file (cached by path, size
+      and modification time);
+    - a tokenised URL to fetch it with Range.
+
+    Each manifest also has a `version` that changes with any file, so
+    the app can tell its copy is stale. When there is nothing to fetch
+    now, the answer is `downloadable: false` with a reason:
+    `unavailable`, `not_downloaded` (the episode isn't on the server)
+    or `changing`. Gone or out of reach (a grant, D41) is a 404.
+  - **Replay.** `POST /api/v1/sync/progress` takes 1–100 records, each
+    the app's state of one book or episode at its own
+    `client_updated_at`. The **newer client time wins**, as ABS's own
+    offline sync does, so a week-old replay can't rewind newer progress
+    from another device. Each record comes back `applied`,
+    `unchanged` (a retry), `stale` (with the newer progress for the
+    app) or `rejected` (`invalid` / `too_old` past 90 days /
+    `not_found`).
+  - **Unchanged and kept apart.** The online `PUT …/progress` stays
+    last-arrival-wins. Cleared progress isn't brought back by an older
+    replay. Applied records are in the CL2 feed at replay time. A
+    replay writes no session, and an upload no progress.
+  - **Token routes.** All three routes are on `BEARER_ROUTES`. Offline
+    bookmarks use POD8's routes, which are already safe to retry.
+
+  Flow: `offline_flow.rs`. Spec: AUDIOBOOKS-PODCASTS.md "Offline
+  (CL4)" (8 readings for veto).
 - [ ] CL5 (S) **Audio capability profiles** (AVPlayer,
   ExoPlayer on Fire OS, browsers) → direct play vs AAC
   fallback.

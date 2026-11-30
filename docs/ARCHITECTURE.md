@@ -185,6 +185,14 @@ The owner uses subtitles on most playback.
   (CL3)"). They become ordinary `listening_sessions` rows, with the
   app's own times and a server-time `updated_at`, so the sync feed and
   the stats take them as live ones. An upload never writes progress.
+  For offline listening (CL4, "Offline (CL4)") an app asks a book's or
+  an episode's download manifest (`GET …/download`): the files, their
+  sizes and whole-file SHA-256s, cached in `offline_file_hashes` by
+  path, size and modification time. It replays the progress it
+  recorded offline with `POST /api/v1/sync/progress`, which keeps the
+  newer of the app's and the stored client time (the online `PUT`
+  stays last-arrival-wins) and stamps the server's `updated_at`, so
+  the sync feed carries it.
 - Segments (Phase 9, D15): `media_segments` holds intro / credits /
   recap spans per item — one row per (item, kind, source), sources
   `chapters`, `fingerprint`, `manual`, `heuristic`, each with a 0–1
