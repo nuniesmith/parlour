@@ -1,0 +1,38 @@
+﻿#EXTM3U url-tvg="https://guide.example.test/a.xml,udp://@1.1.1.1:1" x-tvg-url="https://guide.example.test/a.xml, https://guide.example.test/b.xml"
+# A comment, and blank lines with spaces in them.
+   
+
+#EXTINF:-1 tvg-id=one.example tvg-chno=7 group-title=Local tvg-logo=,Unquoted One
+http://streams.example.test/one
+#EXTINF:0 tvg-id="" tvg-logo="" group-title="Talk, Late",Quiet, Please
+https://streams.example.test/quiet
+#EXTINF:-1,Multicast
+udp://@239.1.1.1:5000
+#EXTGRP:Films
+#EXTINF:abc,Grouped By EXTGRP
+https://streams.example.test/films
+#EXTINF:-1,Ungrouped After EXTGRP
+https://streams.example.test/ungrouped
+#EXTINF:-1,Orphan Without A URL
+#EXTINF:3600.5 tvg-name="tvg-name Only",
+https://streams.example.test/tvg-name-only
+#EXTINF:-1,Flash
+rtmp://streams.example.test/live/flash
+#EXTINF:tvg-id="only.id.example"
+https://streams.example.test/only-id
+http://streams.example.test/bare-url-has-no-name
+#EXTINF:-1,Relative
+relative/path.ts
+#EXTGRP:Ignored
+#EXTVLCOPT:network-caching=1000
+#KODIPROP:inputstream=inputstream.adaptive
+#EXTINF:-1 group-title='Wins Over EXTGRP',Single Quotes
+https://streams.example.test/single
+#extinf:-1 TVG-ID="lower.example",Lowercase Tags
+#extvlcopt:HTTP-USER-AGENT=Lower Agent
+#EXTVLCOPT:http-referer=https://ref.example.test/
+HTTPS://streams.example.test/lower
+mms://streams.example.test/bare-mms
+#EXTINF:-1 tvg-id="half.example" tvg-name="Half Quoted" tvg-logo="https://logos.example.test/h.png,Oops
+https://streams.example.test/half
+#EXTINF:-1,Last Orphan

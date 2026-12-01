@@ -41,6 +41,9 @@
 //!   cache, never hot-linked (POD6).
 //! - `podcast_chapters` — an episode's chapters, from its download or
 //!   the feed's Podcasting 2.0 chapter list, read server-side (POD6).
+//! - `livetv_m3u` — Live TV M3U playlists read into LTV1's
+//!   `livetv_streams` shape, with the header's guide address (LTV2).
+//!   Pure, fixture-tested.
 //!
 //! Matching files to TMDB/TVDB metadata is `metadata_sync`
 //! (Milestone 1.4, providers in `parlour-metadata`); artwork
@@ -53,6 +56,7 @@ pub mod book_meta;
 pub mod book_sync;
 pub mod emby;
 pub mod fingerprint;
+pub mod livetv_m3u;
 pub mod metadata_sync;
 pub mod opml;
 pub mod parse;
