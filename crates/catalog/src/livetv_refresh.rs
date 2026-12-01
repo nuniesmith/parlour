@@ -19,7 +19,10 @@
 //!   stream no other entry claimed. See [`plan_refresh`].
 //! - **New entries (D43 (c)).** Each gets a stream row. In `all` mode
 //!   each also gets a channel (with its one `livetv_channel_streams`
-//!   row); in `chosen` mode it stays unpicked, listed as new.
+//!   row); in `chosen` mode it stays unpicked, listed as new. (LTV4:
+//!   in `all` mode any other available stream on no channel, such as
+//!   one that returned unpicked, gets one too; see
+//!   `livetv_channels::backfill_in`.)
 //! - **Removed entries (D43 (d)).** A stream the playlist no longer
 //!   lists is marked unavailable and kept, with every pick on it, so
 //!   its channel keeps its number, name, guide link and place. It is
@@ -912,54 +915,13 @@ async fn apply_in(
         .await?;
     }
 
-    // 5. In `all` mode each new stream becomes a channel (D43 (c)),
-    //    numbered by its `tvg-chno` when that is a free number of
-    //    LTV1's form. In `chosen` mode it waits, unpicked.
-    if mode == "all" && !fresh.ids.is_empty() {
-        let taken: Vec<(String,)> = sqlx::query_as(
-            "SELECT number FROM livetv_channels WHERE library_id = $1 AND number IS NOT NULL",
-        )
-        .bind(library_id)
-        .fetch_all(&mut **tx)
-        .await?;
-        let mut taken: HashSet<String> = taken.into_iter().map(|(n,)| n).collect();
-        let mut channel_ids = Vec::with_capacity(fresh.ids.len());
-        let mut numbers: Vec<Option<String>> = Vec::with_capacity(fresh.ids.len());
-        for chno in &fresh.tvg_chno {
-            let number = chno
-                .as_deref()
-                .and_then(channel_number)
-                .filter(|n| !taken.contains(*n))
-                .map(str::to_string);
-            if let Some(n) = &number {
-                taken.insert(n.clone());
-            }
-            numbers.push(number);
-            channel_ids.push(Uuid::new_v4());
-        }
-        sqlx::query(
-            "INSERT INTO livetv_channels (id, library_id, number, name, group_name)
-             SELECT u.id, $1, u.number, u.name, u.group_name
-             FROM UNNEST($2::uuid[], $3::text[], $4::text[], $5::text[])
-                  AS u(id, number, name, group_name)",
-        )
-        .bind(library_id)
-        .bind(&channel_ids)
-        .bind(&numbers)
-        .bind(&fresh.name)
-        .bind(&fresh.group_title)
-        .execute(&mut **tx)
-        .await?;
-        sqlx::query(
-            "INSERT INTO livetv_channel_streams (channel_id, stream_id, position)
-             SELECT u.channel_id, u.stream_id, 0
-             FROM UNNEST($1::uuid[], $2::uuid[]) AS u(channel_id, stream_id)",
-        )
-        .bind(&channel_ids)
-        .bind(&fresh.ids)
-        .execute(&mut **tx)
-        .await?;
-        report.channels_added = channel_ids.len();
+    // 5. In `all` mode every available stream on no channel gets one
+    //    (D43 (c)): the new ones, and (LTV4) any that returned unpicked.
+    //    It is numbered by its `tvg-chno` when that is a free number of
+    //    LTV1's form. In `chosen` mode a new stream waits, unpicked.
+    if mode == "all" {
+        report.channels_added =
+            crate::livetv_channels::backfill_in(tx, library_id, source_id).await?;
     }
     Ok(Some(report))
 }

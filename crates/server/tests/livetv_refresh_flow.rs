@@ -447,7 +447,7 @@ async fn run_queued_job(pool: &PgPool, http: &reqwest::Client) -> Value {
         .unwrap()
         .expect("a queued refresh_livetv job");
     let id = job.id;
-    parlour_server::livetv::run_refresh_job_claimed(pool, http, job).await;
+    parlour_server::livetv::run_refresh_job_claimed(pool, http, job, None).await;
     serde_json::to_value(parlour_jobs::get(pool, id).await.unwrap().unwrap()).unwrap()
 }
 

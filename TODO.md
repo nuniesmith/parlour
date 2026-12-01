@@ -44,8 +44,8 @@ Dispatcharr as optional inputs. It is watch-live only, since **DVR is
 decided out**. The plan (LTV0) was written 2026-11-30. The owner
 answered its two questions on 2026-12-01: refresh is per source,
 daily by default (**D43**), and playback is a server-side proxied
-remux (**D44**). LTV1 (the schema), LTV2 (M3U parsing) and LTV3
-(source refresh) are built.
+remux (**D44**). LTV1 (the schema), LTV2 (M3U parsing), LTV3
+(source refresh) and LTV4 (channel management) are built.
 
 ---
 
@@ -2196,7 +2196,7 @@ at d1c33c9:
     14. *Applies in one library take turns.* The apply locks the
         library's row (`FOR NO KEY UPDATE`), so a refresh and an upload
         can't race for a channel number.
-- [ ] LTV4 (M) **Channel management** (admin), Server → Live TV.
+- [x] LTV4 (M) **Channel management** (admin), Server → Live TV.
   - **Sources.** Add, edit and remove sources. Each shows its refresh
     state and channel counts.
   - **Selection** (optional). `all` carries every available entry.
@@ -2213,6 +2213,146 @@ at d1c33c9:
     never load the provider's address.
 
   Flow: `livetv_channels_flow.rs`.
+
+  *Done 2026-12-01:* `parlour_catalog::livetv_channels` (the rules:
+  numbers, filters, carrying streams, the address summary, logos; its
+  module comment is the spec) and `parlour_server::livetv_admin` (the
+  routes), with three admin pages under Server → Live TV. There is no
+  migration and no new job kind, and format v1 is unchanged. LTV3's
+  `all`-mode step now calls `livetv_channels::backfill_in`.
+  - **The routes** (admins only; everyone else gets the admin 404).
+    Sources: `GET`/`POST /api/v1/admin/livetv/libraries/{id}/sources`
+    (the list with refresh state and counts; add, 201, which queues the
+    first refresh), `GET`/`PUT`/`DELETE
+    /api/v1/admin/livetv/sources/{id}` (detail with streams and groups;
+    edit; remove), and `POST …/sources/{id}/selection` (`tick`,
+    `untick` or `preview`, by stream ids, whole groups and/or ordered
+    filters, with a numbering choice). Channels: `GET
+    …/libraries/{id}/channels`, `PATCH /api/v1/admin/livetv/channels/{id}`
+    (name, group, number, hidden), `PUT …/channels/{id}/streams` (the
+    failover order), `POST …/channels/{id}/merge`, `POST
+    …/libraries/{id}/channels/bulk` (hide, show, group, `number_from`,
+    `provider_numbers`, `clear_numbers`, remove), `POST
+    …/libraries/{id}/channels/order` (reorder) and `POST
+    …/libraries/{id}/logos` (queue a logos pass, 202). A cached logo is
+    served at `GET /api/v1/livetv/channels/{id}/logo`.
+  - **The pages.** `/admin/livetv` lists a library's sources (host,
+    mode, counts, last refresh, status and last error, next refresh,
+    "Refresh now" wired to LTV3's route, Remove) and the add form,
+    whose mode radios start unpicked. `/admin/livetv/sources/{id}` has
+    the settings (the address is write-only), "Refresh now", the file
+    upload, and in `chosen` mode the ticking: per stream, per group,
+    and an ordered filter list with Preview. `/admin/livetv/channels`
+    has the channel table with cached logos, the inline editor
+    (number, name, group, hidden, failover order), up/down, and the
+    bulk bar with merge. The sidebar links Live TV, and the failing
+    source notice links its source.
+  - **Logos.** The `refresh_livetv` worker caches them: after each
+    applied refresh, and in a `{"logos": <library>}` job that the
+    upload, a tick, a switch to `all`, a merge, a new failover order
+    and "Fetch logos" queue. A logo is kept at
+    `ARTWORK_DIR/livetv/<channel>/logo-<16 hex>.<ext>`. A failure is
+    listed on the job by the channel's name, never the address.
+  - **Tests.** 11 unit tests in `livetv_channels` (number form and
+    sort, next free, reorder, provider numbers, numbering modes,
+    filter order and semantics, refused filters, the address summary,
+    logo keys and routes, a logo error with no address) and 4 in
+    `livetv_admin` (the source DTO hides the address, next refresh,
+    input checks, `null` against absent). `livetv_channels_flow.rs`
+    runs against a stub host. It covers the add form's checks; the
+    first refresh; ticking by stream and group; filter preview and
+    tick; untick; a manual number (`007` is `7`, a taken one is a
+    409); next free from N; provider numbers; clearing; two reorders;
+    rename, regroup, hide; bulk show, hide, group and remove; an
+    admin's rename surviving a refresh while an untouched channel
+    follows; both mode changes; a merge across two sources, a new
+    failover order, and availability from the other stream; a logo
+    cached, served and not fetched again; an SVG refused by name; an
+    upload queueing logos; removing a source; and no token or stub
+    address in any response, job or Activity entry.
+  - **Readings made in LTV4, for the owner's veto:**
+    1. *A change of mode* (LTV3 reading 6). `chosen` → `all` gives a
+       channel to every available stream of the source that is on
+       none, in playlist order, numbered by its free `tvg-chno`.
+       Unavailable ones wait until they return. `all` → `chosen`
+       keeps every channel and pick; from then on new entries arrive
+       unpicked. In `all` mode a refresh now also back-fills any
+       available stream on no channel (a returning one included),
+       not only the entries new in it. That replaces LTV3 reading 6.
+    2. *`all` mode unticks nothing.* An untick, a bulk remove or a
+       failover edit that would leave an available stream of an `all`
+       source on no channel is refused (409, saying to hide the
+       channel or switch to `chosen`). Ticking in `all` mode is a 409
+       too; Preview still works.
+    3. *Filters are a way of ticking, not a stored rule.* They are
+       applied when the admin ticks, unticks or previews, and are not
+       saved, so new entries in `chosen` mode still arrive unpicked
+       (D43 (c)). The first filter that matches decides. A stream no
+       filter matches is left out when the list has an include, and
+       taken when it has only excludes. Patterns ignore case and match
+       anywhere unless anchored; no group matches as `""`. The limits
+       are 50 filters and 500 bytes a pattern, with Rust's `regex`
+       (no backtracking). An error names the filter by its position,
+       never its pattern.
+    4. *Numbers are normalised.* The major part loses its leading
+       zeros (`007` is `7`, `05.1` is `5.1`), and the minor part is
+       kept as written (`5.10` and `5.1` differ). A manual number
+       that is taken is a 409 naming its holder. "Next free from N"
+       counts in whole numbers, and `5.1` doesn't take `5`.
+    5. *The order is the number.* There is no sort column. A reorder
+       deals the moved channels' own numbers out again in the new
+       order, so no other channel moves. An unnumbered channel in a
+       reorder takes the next free whole number after the highest one
+       dealt (from 1). The page's ↑/↓ swaps two neighbours.
+    6. *"Use provider numbers"* gives each selected channel its first
+       stream's `tvg-chno` when that is free. Otherwise it keeps its
+       own number while that is still free, else it is unnumbered. A
+       changed `tvg-chno` still never renumbers on its own (LTV3
+       reading 4).
+    7. *An admin's rename or regroup sticks with no "set by hand"
+       flag.* LTV3's rule (follow only while the channel's value
+       equals the stream's old one) is enough; the flow shows it. An
+       admin who sets a channel back to the provider's current value
+       hands it back to the provider.
+    8. *A merge* puts the other channels' streams after the target's
+       own, in the order named, and removes those channels (their
+       numbers are freed, their logos deleted). One stream may sit on
+       more than one channel. A channel fails over across at most 50
+       streams. Removing a source deletes only the channels it leaves
+       with no stream.
+    9. *A channel's logo* is the `tvg-logo` of its first stream, in
+       failover order, that names one. It is fetched with Parlour's
+       User-Agent, not the source's. POD6's size cap and image types
+       apply, so an SVG is refused. A copy is fetched again only when
+       the address changes or the file is gone. A failed fetch keeps
+       the old copy, and a channel whose streams name no logo loses
+       it. The logo route serves admins, and profiles with a grant
+       when the channel isn't hidden.
+    10. *Logos ride the refresh worker.* There is no new job kind. A
+        logos job is a `refresh_livetv` job with a `logos` payload, so
+        while one waits the scheduled tick holds off for a minute, as
+        it does for any waiting refresh.
+    11. *What a page shows of an address* is its host (and port), and
+        "credentials present" when it has a user name, password or a
+        query string. A token in the path can't be told apart, so it
+        isn't flagged. The address is write-only on the edit form. A
+        new address clears the validators, the last error and the
+        failure count, which restarts a stopped schedule.
+    12. *Add and remove.* `selection_mode` must be sent (400
+        otherwise) and the form's radios start unpicked. A tuner
+        (`hdhomerun`) source is refused until LTV8. Adding queues the
+        first refresh at once. Source names are unique in a library
+        (409).
+    13. *Activity.* Adding, changing and removing a source each write
+        an entry (`livetv.source_added`, `livetv.source_changed`,
+        `livetv.source_removed`). A change names only the fields that
+        differ. Channel edits and ticks write none: they are frequent
+        and say nothing about the provider.
+    14. *Ticking.* An unavailable stream isn't ticked (it is counted
+        and left). An untick takes the stream off every channel it is
+        on and removes the channels left with none. A tick numbers by
+        the provider's `tvg-chno` unless the admin picks "next free
+        from N" or none.
 - [ ] LTV5 (M) **EPG (XMLTV)**, built to **D43** for its refresh.
   - **Sources.** An XMLTV source is a URL (`.xml` or `.xml.gz`; `flate2`
     becomes a direct dependency) or an uploaded file. A playlist's

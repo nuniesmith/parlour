@@ -20,6 +20,14 @@
 //!   `livetv.failed`, or `livetv.uploaded` for a file an admin sent.
 //! - **The notice** for sources failing repeatedly is reconciled with
 //!   the others (`notices.rs`).
+//! - **Logos** (LTV4). After a source's playlist is applied, the job
+//!   brings its library's channel logos into the artwork cache
+//!   (`parlour_catalog::livetv_channels::cache_logos`). A job queued
+//!   with `{"logos": <library id>}` does only that, for one library:
+//!   the admin routes queue one when channels are made or their first
+//!   stream changes, and the sources page's "Fetch logos" does too. A
+//!   logo that can't be cached is listed on the job by the channel's
+//!   name, never by its address.
 //!
 //! Routes (admins only; everyone else gets the admin surface's 404):
 //! - `POST /api/v1/admin/livetv/sources/{id}/refresh` — "refresh now":
@@ -36,6 +44,7 @@
 //! streams' URLs are never logged, never put in a job, a notice,
 //! Activity or an error. Everything here names a source by its name.
 
+use std::path::{Path as FsPath, PathBuf};
 use std::time::Duration;
 
 use axum::body::Bytes;
@@ -106,6 +115,10 @@ pub struct RunSummary {
     pub gone_streams: usize,
     pub returned_streams: usize,
     pub channels_added: usize,
+    /// LTV4: channel logos fetched into the artwork cache, and those
+    /// that couldn't be.
+    pub logos_cached: usize,
+    pub logos_failed: usize,
 }
 
 /// A source's name and its library's, for sentences.
@@ -212,12 +225,84 @@ fn activity_entry(
     })
 }
 
-/// Run one claimed `refresh_livetv` job.
+/// The payload key of a logos-only job (LTV4).
+pub const LOGOS: &str = "logos";
+
+/// Queue a logos-only job for a library, unless one is already waiting
+/// (that one is returned).
+pub async fn queue_logos(pool: &parlour_db::PgPool, library_id: Uuid) -> Result<Uuid, sqlx::Error> {
+    let waiting: Option<(Uuid,)> = sqlx::query_as(
+        "SELECT id FROM jobs
+         WHERE kind = 'refresh_livetv' AND status = 'queued' AND payload->>'logos' = $1
+         ORDER BY created_at LIMIT 1",
+    )
+    .bind(library_id.to_string())
+    .fetch_optional(pool)
+    .await?;
+    if let Some((id,)) = waiting {
+        return Ok(id);
+    }
+    parlour_jobs::enqueue(
+        pool,
+        parlour_jobs::JobKind::RefreshLiveTv,
+        None,
+        serde_json::json!({ LOGOS: library_id }),
+    )
+    .await
+}
+
+/// Cache one library's logos, listing each failure on the job by the
+/// channel's name.
+async fn logos_for(
+    pool: &parlour_db::PgPool,
+    http: &reqwest::Client,
+    artwork_dir: &FsPath,
+    library_id: Uuid,
+    job_id: Uuid,
+    summary: &mut RunSummary,
+) -> Result<(), sqlx::Error> {
+    let report =
+        parlour_catalog::livetv_channels::cache_logos(pool, http, artwork_dir, library_id).await?;
+    summary.logos_cached += report.cached;
+    summary.logos_failed += report.failed;
+    for (channel, why) in &report.failures {
+        let message = format!("the logo wasn't cached: {why}");
+        let _ = parlour_jobs::add_error(pool, job_id, Some(channel), &message).await;
+    }
+    Ok(())
+}
+
+/// Run one claimed `refresh_livetv` job. `artwork_dir` is where logos
+/// are cached; `None` leaves them alone (tests that don't look at them).
 pub async fn run_refresh_job_claimed(
     pool: &parlour_db::PgPool,
     http: &reqwest::Client,
     job: parlour_jobs::Job,
+    artwork_dir: Option<&FsPath>,
 ) {
+    if let Some(library) = job.payload.get(LOGOS) {
+        let Some(library_id) = library.as_str().and_then(|s| Uuid::parse_str(s).ok()) else {
+            let _ = parlour_jobs::fail(pool, job.id, "the job names no valid library").await;
+            return;
+        };
+        let mut summary = RunSummary::default();
+        let result = match artwork_dir {
+            Some(dir) => logos_for(pool, http, dir, library_id, job.id, &mut summary).await,
+            None => Ok(()),
+        };
+        match result {
+            Ok(()) => {
+                let value = serde_json::to_value(&summary).unwrap_or(serde_json::Value::Null);
+                let _ = parlour_jobs::set_result(pool, job.id, value).await;
+                let _ = parlour_jobs::complete(pool, job.id).await;
+            }
+            Err(e) => {
+                tracing::warn!(job_id = %job.id, error = %e, "live tv logos failed");
+                let _ = parlour_jobs::fail(pool, job.id, &e.to_string()).await;
+            }
+        }
+        return;
+    }
     let trigger = if job.payload.get("source_id").is_some() {
         "manual"
     } else {
@@ -239,7 +324,7 @@ pub async fn run_refresh_job_claimed(
         None => livetv_refresh::due_sources(pool, Utc::now()).await,
     };
     let result = match sources {
-        Ok(sources) => refresh_sources(pool, http, &sources, job.id, trigger).await,
+        Ok(sources) => refresh_sources(pool, http, &sources, job.id, trigger, artwork_dir).await,
         Err(e) => Err(e),
     };
     match result {
@@ -267,8 +352,10 @@ async fn refresh_sources(
     sources: &[(Uuid, String)],
     job_id: Uuid,
     trigger: &str,
+    artwork_dir: Option<&FsPath>,
 ) -> Result<RunSummary, sqlx::Error> {
     let mut summary = RunSummary::default();
+    let mut libraries: Vec<Uuid> = Vec::new();
     let total = i32::try_from(sources.len()).unwrap_or(i32::MAX);
     let _ = parlour_jobs::set_progress(pool, job_id, 0, total).await;
     for (done, (id, name)) in sources.iter().enumerate() {
@@ -280,6 +367,16 @@ async fn refresh_sources(
             RefreshOutcome::NotModified => summary.not_modified += 1,
             RefreshOutcome::Applied(r) => {
                 summary.applied += 1;
+                let library: Option<(Uuid,)> =
+                    sqlx::query_as("SELECT library_id FROM livetv_sources WHERE id = $1")
+                        .bind(id)
+                        .fetch_optional(pool)
+                        .await?;
+                if let Some((library,)) = library {
+                    if !libraries.contains(&library) {
+                        libraries.push(library);
+                    }
+                }
                 summary.new_streams += r.new;
                 summary.changed_streams += r.changed;
                 summary.gone_streams += r.gone;
@@ -309,18 +406,26 @@ async fn refresh_sources(
         let done = i32::try_from(done + 1).unwrap_or(i32::MAX);
         let _ = parlour_jobs::set_progress(pool, job_id, done, total).await;
     }
+    // LTV4: the applied libraries' logos follow their streams.
+    if let Some(dir) = artwork_dir {
+        for library in libraries {
+            logos_for(pool, http, dir, library, job_id, &mut summary).await?;
+        }
+    }
     Ok(summary)
 }
 
 /// Start the refresh worker. Called once from `main`; the schedule
 /// rides the podcast tick (`crate::podcasts::spawn`), and tests drive
 /// both by hand.
-pub fn spawn_worker(pool: parlour_db::PgPool) {
+pub fn spawn_worker(pool: parlour_db::PgPool, artwork_dir: PathBuf) {
     tokio::spawn(async move {
         let http = parlour_catalog::podcasts::http_client();
         loop {
             match parlour_jobs::claim_next(&pool, parlour_jobs::JobKind::RefreshLiveTv).await {
-                Ok(Some(job)) => run_refresh_job_claimed(&pool, &http, job).await,
+                Ok(Some(job)) => {
+                    run_refresh_job_claimed(&pool, &http, job, Some(&artwork_dir)).await
+                }
                 Ok(None) => tokio::time::sleep(Duration::from_secs(3)).await,
                 Err(e) => {
                     tracing::warn!(error = %e, "live tv job claim failed");
@@ -347,6 +452,34 @@ async fn source_kind(state: &AppState, id: Uuid) -> Result<String, AppError> {
         .ok_or_else(|| AppError::NotFound("no such source".into()))
 }
 
+/// Queue "refresh now" for a source, unless one is already waiting
+/// (that one is returned). LTV4's add-a-source queues one too.
+pub async fn queue_refresh(
+    pool: &parlour_db::PgPool,
+    source_id: Uuid,
+) -> Result<Uuid, sqlx::Error> {
+    let waiting: Option<(Uuid,)> = sqlx::query_as(
+        "SELECT id FROM jobs
+         WHERE kind = 'refresh_livetv' AND status = 'queued' AND payload->>'source_id' = $1
+         ORDER BY created_at LIMIT 1",
+    )
+    .bind(source_id.to_string())
+    .fetch_optional(pool)
+    .await?;
+    match waiting {
+        Some((job,)) => Ok(job),
+        None => {
+            parlour_jobs::enqueue(
+                pool,
+                parlour_jobs::JobKind::RefreshLiveTv,
+                None,
+                serde_json::json!({ "source_id": source_id }),
+            )
+            .await
+        }
+    }
+}
+
 async fn refresh_now(
     State(state): State<AppState>,
     _admin: AdminUser,
@@ -358,26 +491,9 @@ async fn refresh_now(
             "Only M3U sources are refreshed so far.".into(),
         ));
     }
-    let waiting: Option<(Uuid,)> = sqlx::query_as(
-        "SELECT id FROM jobs
-         WHERE kind = 'refresh_livetv' AND status = 'queued' AND payload->>'source_id' = $1
-         ORDER BY created_at LIMIT 1",
-    )
-    .bind(id.to_string())
-    .fetch_optional(&state.pool)
-    .await
-    .map_err(AppError::from)?;
-    let job_id = match waiting {
-        Some((job,)) => job,
-        None => parlour_jobs::enqueue(
-            &state.pool,
-            parlour_jobs::JobKind::RefreshLiveTv,
-            None,
-            serde_json::json!({ "source_id": id }),
-        )
+    let job_id = queue_refresh(&state.pool, id)
         .await
-        .map_err(AppError::from)?,
-    };
+        .map_err(AppError::from)?;
     let job = parlour_jobs::get(&state.pool, job_id)
         .await
         .map_err(AppError::from)?
@@ -424,6 +540,19 @@ async fn upload_playlist(
                 })),
             )
             .await;
+            // LTV4: the library's logos follow the applied file, as
+            // after a fetched refresh.
+            let library: Option<(Uuid,)> =
+                sqlx::query_as("SELECT library_id FROM livetv_sources WHERE id = $1")
+                    .bind(id)
+                    .fetch_optional(&state.pool)
+                    .await
+                    .map_err(AppError::from)?;
+            if let Some((library,)) = library {
+                queue_logos(&state.pool, library)
+                    .await
+                    .map_err(AppError::from)?;
+            }
             Ok(Json(report))
         }
     }
