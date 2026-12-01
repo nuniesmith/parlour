@@ -44,6 +44,9 @@
 //! - `livetv_m3u` — Live TV M3U playlists read into LTV1's
 //!   `livetv_streams` shape, with the header's guide address (LTV2).
 //!   Pure, fixture-tested.
+//! - `livetv_refresh` — a Live TV source's refresh (LTV3, D43): the
+//!   conditional fetch, the guard, and the playlist applied to its
+//!   streams and channels.
 //!
 //! Matching files to TMDB/TVDB metadata is `metadata_sync`
 //! (Milestone 1.4, providers in `parlour-metadata`); artwork
@@ -57,6 +60,7 @@ pub mod book_sync;
 pub mod emby;
 pub mod fingerprint;
 pub mod livetv_m3u;
+pub mod livetv_refresh;
 pub mod metadata_sync;
 pub mod opml;
 pub mod parse;

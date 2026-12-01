@@ -44,7 +44,8 @@ Dispatcharr as optional inputs. It is watch-live only, since **DVR is
 decided out**. The plan (LTV0) was written 2026-11-30. The owner
 answered its two questions on 2026-12-01: refresh is per source,
 daily by default (**D43**), and playback is a server-side proxied
-remux (**D44**). LTV1 (the schema) is built.
+remux (**D44**). LTV1 (the schema), LTV2 (M3U parsing) and LTV3
+(source refresh) are built.
 
 ---
 
@@ -2063,7 +2064,7 @@ at d1c33c9:
         and guide addresses. Errors quote nothing from the file.
         Dropped lines are counted, never quoted. Logo URLs are shown
         in `Debug`.
-- [ ] LTV3 (M) **Source refresh**, built to **D43**. A
+- [x] LTV3 (M) **Source refresh**, built to **D43**. A
   `RefreshLiveTv` job kind with its own worker, like `RefreshPodcasts`.
   The schedule is per source, on a tick, with a "refresh now" button.
   - **The fetch.** A conditional GET with the source's User-Agent,
@@ -2081,6 +2082,120 @@ at d1c33c9:
     D43 decides.
 
   Flow: `livetv_refresh_flow.rs`, against a local fixture server.
+
+  *Done 2026-12-01:* `parlour_catalog::livetv_refresh` (the fetch, the
+  guard, the matching and the apply; its module comment is the
+  rule-by-rule spec) and `parlour_server::livetv` (the job, the tick,
+  Activity and two admin routes). There is no migration, and format
+  v1 is unchanged. No sources page exists yet, so the "refresh now"
+  button is LTV4's; its route is here.
+  - **The job.** `refresh_livetv` (`JobKind::RefreshLiveTv`) has a
+    worker of its own. The once-a-minute podcast tick also queues one
+    `{"trigger": "schedule"}` job when an `m3u` source is due (its
+    cron, `0 9 * * *` by default, fired since `last_checked_at`),
+    unless one is waiting or running. `{"source_id"}` refreshes one
+    source whatever its schedule.
+  - **The routes** (admins only).
+    `POST /api/v1/admin/livetv/sources/{id}/refresh` queues the job
+    (202; a second click returns the waiting job).
+    `POST /api/v1/admin/livetv/sources/{id}/playlist` takes a file as
+    the body (plain or gzip, 64 MB) and applies it at once (200, what
+    it changed; 400 for a file the guard refuses).
+  - **The fetch.** A conditional GET (`If-None-Match` /
+    `If-Modified-Since`) with the source's User-Agent (else Parlour's),
+    `Accept-Encoding: gzip`, 60 s, and a 64 MB cap on the wire and
+    unpacked. Validators are stored only from a 200 that was applied.
+  - **The apply** runs in one transaction. New entries get stream rows,
+    and in `all` mode a channel each, with its one pick. Gone entries
+    are marked unavailable and kept. Matched ones take the playlist's
+    values and are `available` again. A channel follows its first
+    stream's new name or group (reading 4).
+  - **Failures.** A failed fetch, `NotM3u`, `HlsPlaylist` and an empty
+    playlist only stamp `last_checked_at`, `last_error` and
+    `consecutive_failures`. The Dashboard notice
+    (`livetv_source_failing:{id}`) is a warning from 3 in a row and an
+    error from 24, POD2's numbers (`FEED_FAILING_NOTICE_AT`,
+    `MAX_FAILED_CHECKS`). Activity gets `livetv.refreshed`,
+    `livetv.failed` or `livetv.uploaded` for each refresh. The web's
+    Activity filter and job labels name Live TV; nothing else in the
+    web changed.
+  - **Tests.** 16 unit tests in `livetv_refresh` cover identity
+    matching (shared `tvg-id`s, the URL as the second match, the key
+    winning over the URL), new, gone and returning entries, what
+    counts as a change, the guard, gzip and its cap, channel numbers,
+    and errors that never carry an address. Three server unit tests
+    cover the Activity and notice sentences. `livetv_refresh_flow.rs`
+    runs against a stub playlist host. It covers the tick and job; a
+    refresh that adds channels in both modes; a 304; one that drops,
+    changes and adds entries; a returning entry; a failed, an
+    unparseable (`NotM3u`), an HLS and an empty fetch, each leaving
+    every stream, channel and pick byte-for-byte as it was; the
+    notice at 3 and 24 and its clearing; "refresh now"; the upload;
+    and that the token and the addresses appear in no job, notice,
+    Activity entry or `last_error`.
+  - **Readings made in LTV3, for the owner's veto:**
+    1. *The schedule stops at 24 by the count, not a flag* (LTV1
+       reading 13). A source with 24 or more failures in a row isn't
+       due. "Refresh now" and an upload still work, and a refresh that
+       succeeds resets the count, which restarts the schedule. That
+       avoids a migration, and a switch with no page to turn it back
+       on.
+    2. *A channel's "unavailable" is derived, not stored.* A channel is
+       unavailable when none of its streams is available. There is no
+       column on `livetv_channels`, so a channel failing over across
+       sources stays available while any stream is.
+    3. *Matching within a shared key.* Among the streams with an
+       entry's identity key, the one with the same URL is taken first,
+       then the same name, then the first in stored order (available
+       before unavailable, then position). The URL match comes after
+       every key match, and only takes streams no entry has claimed.
+       An entry's key wins over another stream's URL.
+    4. *A channel follows the provider until an admin changes it.* When
+       a stream's name or group changes, the channels it is first on
+       take the new value only where theirs still equals the old one.
+       So an admin's rename (LTV4) sticks with no "set by hand" flag.
+       A changed `tvg-chno` never renumbers a channel, and a changed
+       logo is LTV4's (`logo_path` is untouched).
+    5. *New channels' numbers.* `tvg-chno` is used when it has LTV1's
+       `N` / `N.N` form and is free in the library; otherwise the
+       channel is unnumbered. LTV4 brings the numbering choices.
+    6. *Only entries new in a refresh become channels* in `all` mode.
+       Streams already stored and unpicked aren't back-filled, and a
+       returning stream keeps the channel it had. A change of mode is
+       LTV4's to handle.
+    7. *"Listed as new" in `chosen` mode* is a stream with no pick. Its
+       `created_at` says which refresh brought it. There is no "new"
+       flag.
+    8. *What counts as a failure.* An empty playlist (no entries, or
+       every entry dropped), `NotM3u` and `HlsPlaylist` count toward
+       the 3 and the 24, like a failed fetch. A 304 is a success and
+       resets the count.
+    9. *The upload* is applied in the request, not queued. A refused
+       file is a 400. It changes nothing, isn't counted as a failure,
+       and has no Activity entry. An applied file clears the
+       validators, so the next fetch reads the whole playlist rather
+       than a 304 keeping the upload's listing. It leaves the refresh
+       state alone, since it says nothing about the address.
+    10. *POD2's fetch numbers.* 64 MB cap, 60 s timeout, 15 s to
+        connect. Gzip is unpacked (by `flate2`, already in the lock)
+        when it is sent `Content-Encoding: gzip` or the body starts
+        with gzip's magic number (a `.m3u.gz`). Other encodings are
+        refused. Fetch errors are fixed sentences: reqwest's error is
+        read only for its kind, never for its text. That is stricter
+        than POD2's `without_url()`.
+    11. *Activity volume.* Every refresh writes one entry per source,
+        a 304 and a daily scheduled one included. Job entries are
+        system entries: the job doesn't record who clicked "refresh
+        now" (`trigger: manual` in the detail).
+    12. *Tuner sources* (`hdhomerun`, LTV8) aren't refreshed. The
+        schedule skips them, "refresh now" and the upload answer 400,
+        and a job naming one lists it as not refreshed yet.
+    13. *The header's guide addresses aren't stored* (there is no
+        column for them). LTV5 reads them from the source when it
+        offers them.
+    14. *Applies in one library take turns.* The apply locks the
+        library's row (`FOR NO KEY UPDATE`), so a refresh and an upload
+        can't race for a channel number.
 - [ ] LTV4 (M) **Channel management** (admin), Server → Live TV.
   - **Sources.** Add, edit and remove sources. Each shows its refresh
     state and channel counts.

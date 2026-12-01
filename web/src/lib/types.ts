@@ -592,6 +592,7 @@ export const JOB_KIND_LABELS: Record<string, string> = {
   export_bundle: 'Server export',
   import_bundle: 'Server import',
   refresh_podcasts: 'Podcast check and download',
+  refresh_livetv: 'Live TV refresh',
 };
 
 export function jobKindLabel(kind: string): string {
