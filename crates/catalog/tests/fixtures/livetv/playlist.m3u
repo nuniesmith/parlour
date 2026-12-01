@@ -1,0 +1,12 @@
+#EXTM3U url-tvg="https://guide.example.test/epg.xml.gz"
+#EXTINF:-1 tvg-id="harbournews.example" tvg-name="Harbour News" tvg-chno="101" tvg-logo="https://logos.example.test/harbour.png" group-title="News",Harbour News HD
+https://streams.example.test/live/harbour-hd.m3u8
+#EXTINF:-1 tvg-id="harbournews.example" tvg-name="Harbour News" tvg-chno="102" group-title="News",Harbour News SD
+http://streams.example.test/live/harbour-sd.ts
+
+#EXTVLCOPT:http-user-agent=ParlourTest/1.0 (X11; Linux)
+#EXTINF:-1 tvg-id="lighthouse.sports" tvg-name="Lighthouse Sports" group-title="Sports",Lighthouse Sports
+#EXTVLCOPT:http-referrer=https://portal.example.test/watch?id=7
+https://streams.example.test/live/sports.m3u8
+#EXTINF:-1 tvg-name="Meadow Kids" tvg-chno="5.1" group-title="Kids",Meadow Kids
+https://streams.example.test/live/kids.m3u8

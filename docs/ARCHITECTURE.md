@@ -222,6 +222,10 @@ The owner uses subtitles on most playback.
   The migration's header comment is the column-by-column spec. The
   build is TODO.md Phase 13: refresh is per source and daily by
   default (D43), and playback is a server-side proxied remux (D44).
+  A playlist is read by `parlour_catalog::livetv_m3u` (LTV2). It is
+  pure and fixture-tested, as POD2's feed parser is, and returns
+  entries shaped as `livetv_streams` rows plus the header's guide
+  address. A file that isn't an M3U is an error, never an empty list.
 - Segments (Phase 9, D15): `media_segments` holds intro / credits /
   recap spans per item — one row per (item, kind, source), sources
   `chapters`, `fingerprint`, `manual`, `heuristic`, each with a 0–1

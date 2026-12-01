@@ -1,0 +1,8 @@
+#EXTM3U
+#EXT-X-VERSION:3
+#EXT-X-TARGETDURATION:6
+#EXT-X-MEDIA-SEQUENCE:1042
+#EXTINF:6.000,
+https://streams.example.test/live/seg1042.ts
+#EXTINF:6.000,
+https://streams.example.test/live/seg1043.ts

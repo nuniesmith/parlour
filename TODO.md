@@ -1970,7 +1970,7 @@ at d1c33c9:
         admin's work like D40's match. They would be keyed by
         (source name, identity key) and (guide source name, XMLTV
         id), since the rows they point at stay behind.
-- [ ] LTV2 (M) **M3U parsing**, pure and fixture-tested like POD2's
+- [x] LTV2 (M) **M3U parsing**, pure and fixture-tested like POD2's
   feed parser.
   - **What it reads.** The `#EXTM3U` header with `url-tvg` /
     `x-tvg-url`. `#EXTINF` lines with their duration (`-1` for live),
@@ -1982,6 +1982,87 @@ at d1c33c9:
     attributes and blank lines. A URL is kept only when it is `http`
     or `https` (reading 11). A file that isn't an M3U is an error, not
     an empty list (LTV3's guard).
+
+  *Done 2026-12-01:* `parlour_catalog::livetv_m3u`. Its module
+  comment is the rule-by-rule spec. Parsing only: no fetch, no job,
+  no database write, no API and no UI. There is no migration, and
+  format v1 is unchanged.
+  - **The shape.** `parse_m3u_bytes` / `parse_m3u` return an
+    `M3uPlaylist`. It holds `guide_urls` (the header's, for LTV5),
+    `entries` and `skipped` (counts by reason). Each `M3uEntry`
+    maps onto a `livetv_streams` row: `identity_key` (D43 (b), as
+    LTV1 writes it), `tvg_id`, `tvg_name`, `tvg_chno`, `tvg_logo`,
+    `group_title`, `name`, `url`, `user_agent`, `referrer` and
+    `position`. It also has the `#EXTINF` `duration`, which has no
+    column. `identity_key()` is public, so LTV3 builds the same key.
+  - **The errors.** `M3uError::NotM3u` is LTV3's guard. There is also
+    `M3uError::HlsPlaylist` (reading 3).
+  - **Tests.** Eleven unit tests over five fixtures in
+    `crates/catalog/tests/fixtures/livetv/`: a typical playlist, an
+    odd one (BOM and CRLF throughout), a headerless one, an HTML
+    error page and an HLS media playlist. They cover the tolerances,
+    the http/https rule, `#EXTGRP`, `#EXTVLCOPT`, the `-1` duration,
+    the name fallbacks, the skip counts and both errors. Another test
+    checks that `Debug` and the errors never show an address. The
+    work touches neither the server nor the database, so there is no
+    flow test.
+  - **Readings made in LTV2, for the owner's veto:**
+    1. *Where it lives.* In `catalog`, beside POD2's
+       `podcast_feed`, not in `server`. LTV3's refresh goes beside it,
+       as POD2's `podcasts` check does.
+    2. *What counts as an M3U.* The first non-blank line must be
+       `#EXTM3U` or `#EXTINF`, in any case. A headerless `#EXTINF`
+       list is read. A bare list of URLs, or a file whose first line
+       is a comment, is `NotM3u`. A bare URL list has no names to keep
+       (reading 7), and accepting it would let any plain-text error
+       body pass as an empty playlist.
+    3. *An HLS playlist is its own error.* A file with
+       `#EXT-X-TARGETDURATION`, `-MEDIA-SEQUENCE`, `-STREAM-INF` or
+       `-ENDLIST` is one stream's playlist, not a channel list. It
+       would otherwise read as one "channel" per segment. This error
+       wasn't in the step's text.
+    4. *An empty M3U is an empty list, not an error.* That covers a
+       header with no entries, and a file whose entries were all
+       dropped. LTV3 treats either as an empty fetch, which changes
+       nothing.
+    5. *`#EXTGRP` applies to the next entry only*, as VLC reads it, not
+       to every entry after it. A `group-title` on the entry's own
+       `#EXTINF` wins over it.
+    6. *`#EXTVLCOPT` applies to the next entry only*, whether it comes
+       before or after its `#EXTINF`. The `http-referer` spelling is
+       also accepted. Other options, `#KODIPROP` and `#EXTHTTP` are
+       ignored.
+    7. *The name.* The display name, else `tvg-name`, else `tvg-id`.
+       An entry with none of them is dropped and counted (`unnamed`).
+       The URL is never used as a name, because it often carries
+       credentials. So a bare URL line with no `#EXTINF` is dropped.
+    8. *`position` counts kept entries only*: dense, from 0. A dropped
+       `udp://` entry takes no number.
+    9. *The URL rule.* It must be an absolute `http` or `https` URL
+       with a host. The scheme is matched in any case (`HTTPS://` is
+       kept). Relative, `udp`, `rtmp`, `rtsp`, `mms` and `file` URLs
+       are dropped and counted (`not_http`). The text is kept as
+       listed, not normalised, so LTV3's `md5(url)` match sees what
+       the provider wrote.
+    10. *Guide addresses.* `url-tvg` comes first, then `x-tvg-url`.
+        Each is split on commas, only http/https addresses are kept,
+        and each address is kept once. A second `#EXTM3U` line (from
+        playlists joined end to end) adds its addresses too. They are
+        secret-bearing like stream URLs (Xtream guides carry the
+        account in the query), offered and never added (reading 7).
+    11. *Values.* Values are trimmed, and an empty value is no value.
+        The first of a repeated attribute wins. Attribute names match
+        in any case. `tvg-id` and `tvg-chno` are kept as listed: LTV4
+        checks a number against `N` / `N.N` when it numbers a channel.
+        An unterminated quote runs to the line's end. Text that isn't
+        UTF-8 is read as Latin-1, through POD2's `decode_feed_text`.
+    12. *The duration is read, not used.* There is no column for it,
+        and no entry is dropped for a positive duration (a VOD-style
+        entry).
+    13. *Secrets.* The `Debug` forms print `<redacted>` for stream
+        and guide addresses. Errors quote nothing from the file.
+        Dropped lines are counted, never quoted. Logo URLs are shown
+        in `Debug`.
 - [ ] LTV3 (M) **Source refresh**, built to **D43**. A
   `RefreshLiveTv` job kind with its own worker, like `RefreshPodcasts`.
   The schedule is per source, on a tick, with a "refresh now" button.
