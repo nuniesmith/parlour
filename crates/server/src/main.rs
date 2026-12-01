@@ -97,7 +97,8 @@ async fn main() {
     // LTV3: the same tick queues Live TV playlist refreshes (D43);
     // they have a worker of their own too.
     parlour_server::podcasts::spawn(pool.clone(), metadata.artwork_dir.clone());
-    parlour_server::livetv::spawn_worker(pool.clone());
+    // LTV4: the same worker keeps channel logos in the artwork cache.
+    parlour_server::livetv::spawn_worker(pool.clone(), metadata.artwork_dir.clone());
     // UI5: keep the Dashboard's notices in line with reality.
     parlour_server::notices::spawn(
         pool.clone(),

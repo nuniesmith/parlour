@@ -134,8 +134,9 @@ Phase 13 sits after Phase 12 and before the full review pass. The iOS
 deployment gate doesn't block it. The plan is done (LTV0,
 2026-11-30). The owner decided refresh behaviour (D43: per source,
 daily by default) and the playback path (D44: a server-side proxied
-remux) on 2026-12-01. LTV1's schema and LTV2's M3U parser are
-built. Steps: TODO.md, Phase 13.
+remux) on 2026-12-01. LTV1's schema, LTV2's M3U parser, LTV3's
+source refresh and LTV4's channel management are built. Steps:
+TODO.md, Phase 13.
 
 ## Growth after that
 New library types (ebooks, music) as catalog + metadata

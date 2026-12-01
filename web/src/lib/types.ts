@@ -1191,6 +1191,12 @@ export function noticeLink(n: Notice): { href: string; label: string } | null {
       return { href: '/admin/metadata', label: 'Review matches' };
     case 'sidecars_unwritable':
       return { href: '/admin/library', label: 'Open libraries' };
+    case 'livetv_source_failing': {
+      const id = n.detail?.source_id;
+      return typeof id === 'string' && id
+        ? { href: `/admin/livetv/sources/${encodeURIComponent(id)}`, label: 'Open the source' }
+        : { href: '/admin/livetv', label: 'Open Live TV' };
+    }
     case 'podcast_feed_failing': {
       const id = n.detail?.podcast_id;
       return typeof id === 'string' && id
@@ -1398,4 +1404,144 @@ export interface Bookmark {
   title: string;
   created_at: string;
   updated_at: string;
+}
+
+// ------------------------------------------------------- live tv admin
+// LTV4: Server → Live TV (channel management). A source's address is
+// never sent back: only its host, and whether it holds credentials.
+
+export type SelectionMode = 'all' | 'chosen';
+
+/** A source (`GET /api/v1/admin/livetv/libraries/{id}/sources`). */
+export interface LiveTvSource {
+  id: string;
+  library_id: string;
+  kind: string;
+  name: string;
+  host: string | null;
+  credentials: boolean;
+  user_agent: string | null;
+  max_streams: number;
+  selection_mode: SelectionMode;
+  refresh_schedule: string;
+  last_checked_at: string | null;
+  last_error: string | null;
+  consecutive_failures: number;
+  schedule_stopped: boolean;
+  next_refresh_at: string | null;
+  streams: number;
+  available_streams: number;
+  carried_streams: number;
+  channels: number;
+  created_at: string;
+}
+
+/** A stream a source lists (never its URL). */
+export interface LiveTvStream {
+  id: string;
+  name: string;
+  group: string | null;
+  tvg_id: string | null;
+  tvg_chno: string | null;
+  has_logo: boolean;
+  available: boolean;
+  position: number;
+  created_at: string;
+  last_seen_at: string;
+  /** The channels it is on; none = not carried. */
+  channel_ids: string[];
+}
+
+export interface LiveTvGroup {
+  group: string | null;
+  streams: number;
+  carried: number;
+}
+
+export interface LiveTvSourceDetail {
+  source: LiveTvSource;
+  streams: LiveTvStream[];
+  groups: LiveTvGroup[];
+}
+
+export type FilterAction = 'include' | 'exclude';
+export type FilterField = 'group' | 'name' | 'url';
+
+export interface LiveTvFilter {
+  action: FilterAction;
+  field: FilterField;
+  pattern: string;
+}
+
+export type LiveTvNumbering =
+  | { mode: 'provider' }
+  | { mode: 'next_free'; from: number }
+  | { mode: 'none' };
+
+export interface SelectionReport {
+  matched: string[];
+  ticked: number;
+  unticked: number;
+  channels_added: number;
+  channels_removed: number;
+  unchanged: number;
+  unavailable: number;
+}
+
+export interface LiveTvChannelStream {
+  stream_id: string;
+  source_id: string;
+  source: string;
+  name: string;
+  group: string | null;
+  tvg_chno: string | null;
+  available: boolean;
+}
+
+/** A channel (`GET /api/v1/admin/livetv/libraries/{id}/channels`). */
+export interface LiveTvChannel {
+  id: string;
+  number: string | null;
+  name: string;
+  group: string | null;
+  hidden: boolean;
+  /** Derived: any of its streams is available. */
+  available: boolean;
+  /** Parlour's cached copy; never the provider's address. */
+  logo_url: string | null;
+  provider_number: string | null;
+  guide_channel_id: string | null;
+  /** In failover order. */
+  streams: LiveTvChannelStream[];
+}
+
+export type BulkAction =
+  | 'hide'
+  | 'show'
+  | 'group'
+  | 'number_from'
+  | 'provider_numbers'
+  | 'clear_numbers'
+  | 'remove';
+
+export interface BulkReport {
+  channels: number;
+  changed: number;
+  unnumbered: number;
+}
+
+/** "Refreshed 3 h ago · next 09:00" style facts for a source. */
+export function sourceState(s: LiveTvSource): { text: string; bad: boolean } {
+  if (s.schedule_stopped) {
+    return {
+      text: `Stopped after ${s.consecutive_failures} failed refreshes in a row`,
+      bad: true,
+    };
+  }
+  if (s.consecutive_failures > 0) {
+    const n = s.consecutive_failures;
+    return { text: `Failing (${n} refresh${n === 1 ? '' : 'es'} in a row)`, bad: true };
+  }
+  if (!s.last_checked_at) return { text: 'Not refreshed yet', bad: false };
+  return { text: 'OK', bad: false };
 }

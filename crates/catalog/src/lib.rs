@@ -59,6 +59,7 @@ pub mod book_meta;
 pub mod book_sync;
 pub mod emby;
 pub mod fingerprint;
+pub mod livetv_channels;
 pub mod livetv_m3u;
 pub mod livetv_refresh;
 pub mod metadata_sync;

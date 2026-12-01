@@ -233,6 +233,14 @@ The owner uses subtitles on most playback.
   empty playlist changes no row. An applied one matches entries by
   D43's identity key, then by URL. Gone streams are marked
   unavailable and kept, with their channels and picks.
+  Channel management (LTV4) is `parlour_catalog::livetv_channels`
+  (the rules) and `parlour_server::livetv_admin` (the admin routes,
+  Server → Live TV): sources, ticking in `chosen` mode with ordered
+  include/exclude filters, numbering, editing, merging streams from
+  several sources into one channel in failover order, and logos
+  cached in the artwork dir (`livetv/<channel>/`) and served by
+  Parlour. No page or API answer carries a source's address or a
+  stream's URL; a source shows only its host.
 - Segments (Phase 9, D15): `media_segments` holds intro / credits /
   recap spans per item — one row per (item, kind, source), sources
   `chapters`, `fingerprint`, `manual`, `heuristic`, each with a 0–1
