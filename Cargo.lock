@@ -1185,6 +1185,7 @@ name = "parlour-catalog"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "flate2",
  "parlour-core",
  "parlour-db",
  "parlour-jobs",
@@ -1263,6 +1264,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "dotenvy",
+ "flate2",
  "hmac 0.12.1",
  "libc",
  "mime_guess",

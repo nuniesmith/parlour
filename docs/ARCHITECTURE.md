@@ -226,6 +226,13 @@ The owner uses subtitles on most playback.
   pure and fixture-tested, as POD2's feed parser is, and returns
   entries shaped as `livetv_streams` rows plus the header's guide
   address. A file that isn't an M3U is an error, never an empty list.
+  A source is refreshed by a `refresh_livetv` job on the Postgres
+  queue, with a worker of its own, queued by the podcast checks'
+  once-a-minute tick on the source's cron or by "refresh now"
+  (LTV3, `parlour_catalog::livetv_refresh`). A failed, unreadable or
+  empty playlist changes no row. An applied one matches entries by
+  D43's identity key, then by URL. Gone streams are marked
+  unavailable and kept, with their channels and picks.
 - Segments (Phase 9, D15): `media_segments` holds intro / credits /
   recap spans per item — one row per (item, kind, source), sources
   `chapters`, `fingerprint`, `manual`, `heuristic`, each with a 0–1

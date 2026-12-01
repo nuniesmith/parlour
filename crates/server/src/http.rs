@@ -120,6 +120,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::sidecars::routes())
         .merge(crate::podcast_admin::routes())
         .merge(crate::podcast_api::routes())
+        .merge(crate::livetv::routes())
         .merge(crate::playlists::routes())
         .merge(crate::collections::routes())
         .merge(crate::bookmarks::routes())

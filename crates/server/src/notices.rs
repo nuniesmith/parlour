@@ -26,6 +26,11 @@
 //! error once the 24th has turned its schedule off (D32). A successful
 //! check resets the count, and the next pass clears the notice.
 //!
+//! LTV3 adds Live TV sources failing repeatedly, at the same numbers:
+//! a warning from the 3rd failed refresh in a row, an error from the
+//! 24th, when the source's schedule stops. The source is named, never
+//! its address.
+//!
 //! - `GET /api/v1/admin/notices` — active notices this admin has
 //!   not dismissed, newest first
 //! - `POST /api/v1/admin/notices/{id}/dismiss` — per-admin dismiss
@@ -171,6 +176,7 @@ fn failed_job_summary(kind: &str, library: Option<&str>, trigger: Option<&str>) 
         ("detect_segments", Some(name)) => format!("Segment detection for {name} failed"),
         ("detect_segments", None) => "Segment detection failed".to_string(),
         ("refresh_podcasts", _) => "Podcast check and download failed".to_string(),
+        ("refresh_livetv", _) => "Live TV refresh failed".to_string(),
         (other, _) => format!("A {} job failed", other.replace('_', " ")),
     }
 }
@@ -185,6 +191,19 @@ fn feed_failing_summary(title: &str, failures: i32, schedule_off: bool) -> Strin
         )
     } else {
         format!("The feed for {title} has failed {failures} checks in a row")
+    }
+}
+
+/// How a failing Live TV source reads: the source, its library, the
+/// count, and whether its schedule has stopped.
+fn source_failing_summary(source: &str, library: &str, failures: i32, stopped: bool) -> String {
+    if stopped {
+        format!(
+            "Live TV source {source} ({library}) has failed {failures} refreshes in a row; \
+             its scheduled refresh has stopped"
+        )
+    } else {
+        format!("Live TV source {source} ({library}) has failed {failures} refreshes in a row")
     }
 }
 
@@ -470,7 +489,55 @@ pub async fn reconcile_with(
     .execute(pool)
     .await?;
 
-    // 6. Housekeeping.
+    // 6. Live TV sources failing repeatedly (LTV3): POD2's numbers. One
+    //    notice per source, a warning from the 3rd failure in a row, an
+    //    error from the 24th, when its schedule stops. The address stays
+    //    out of it (it can carry the account's credentials).
+    type FailingSource = (Uuid, String, String, i32, Option<String>);
+    let failing: Vec<FailingSource> = sqlx::query_as(
+        "SELECT s.id, s.name, l.name, s.consecutive_failures, s.last_error
+         FROM livetv_sources s JOIN libraries l ON l.id = s.library_id
+         WHERE s.consecutive_failures >= $1
+         ORDER BY l.name, s.name, s.id",
+    )
+    .bind(FEED_FAILING_NOTICE_AT)
+    .fetch_all(pool)
+    .await?;
+    let mut failing_keys: Vec<String> = Vec::new();
+    for (source_id, source, library, failures, error) in failing {
+        let key = format!("livetv_source_failing:{source_id}");
+        let stopped = failures >= parlour_catalog::livetv_refresh::MAX_FAILED_REFRESHES;
+        raise(
+            pool,
+            &key,
+            "livetv_source_failing",
+            if stopped {
+                Severity::Error
+            } else {
+                Severity::Warning
+            },
+            &source_failing_summary(&source, &library, failures, stopped),
+            serde_json::json!({
+                "source_id": source_id,
+                "source": source,
+                "library": library,
+                "failures": failures,
+                "error": error,
+                "schedule_stopped": stopped,
+            }),
+        )
+        .await?;
+        failing_keys.push(key);
+    }
+    sqlx::query(
+        "UPDATE notices SET resolved_at = now()
+         WHERE kind = 'livetv_source_failing' AND resolved_at IS NULL AND NOT (key = ANY($1))",
+    )
+    .bind(&failing_keys)
+    .execute(pool)
+    .await?;
+
+    // 7. Housekeeping.
     sqlx::query(
         "DELETE FROM notices
          WHERE resolved_at < now() - make_interval(days => $1)
@@ -624,6 +691,23 @@ mod tests {
         assert_eq!(
             failed_job_summary("refresh_podcasts", None, Some("schedule")),
             "Podcast check and download failed"
+        );
+    }
+
+    #[test]
+    fn failing_live_tv_sources_read_as_sentences() {
+        assert_eq!(
+            source_failing_summary("Harbour IPTV", "Live TV", 3, false),
+            "Live TV source Harbour IPTV (Live TV) has failed 3 refreshes in a row"
+        );
+        assert_eq!(
+            source_failing_summary("Harbour IPTV", "Live TV", 24, true),
+            "Live TV source Harbour IPTV (Live TV) has failed 24 refreshes in a row; \
+             its scheduled refresh has stopped"
+        );
+        assert_eq!(
+            failed_job_summary("refresh_livetv", None, Some("schedule")),
+            "Live TV refresh failed"
         );
     }
 

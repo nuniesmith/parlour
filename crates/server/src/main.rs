@@ -94,7 +94,10 @@ async fn main() {
     // POD2: podcast feed checks on their schedule (D32), with a
     // worker of their own so a slow feed never holds up a scan.
     // POD6: the same checks keep each show's artwork cached.
+    // LTV3: the same tick queues Live TV playlist refreshes (D43);
+    // they have a worker of their own too.
     parlour_server::podcasts::spawn(pool.clone(), metadata.artwork_dir.clone());
+    parlour_server::livetv::spawn_worker(pool.clone());
     // UI5: keep the Dashboard's notices in line with reality.
     parlour_server::notices::spawn(
         pool.clone(),
