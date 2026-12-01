@@ -137,6 +137,20 @@ fn options_name_bundle_libraries_and_absolute_folders() {
         let err = with("Films", path).check(&bundle).unwrap_err();
         assert!(err.contains("must be absolute"), "{err}");
     }
+    // LTV1: a Live TV library has no folders, so none can be named
+    // for it (an empty list is no folder at all).
+    let mut live = fixture();
+    let mut library = live.libraries.libraries[0].clone();
+    library.name = "Live TV".into();
+    library.kind = crate::bundle::LibraryKind::LiveTv;
+    library.paths.clear();
+    live.libraries.libraries.push(library);
+    let err = with("Live TV", "/srv/tv").check(&live).unwrap_err();
+    assert!(err.contains("Live TV library, which has no paths"), "{err}");
+    let none = ImportOptions {
+        library_paths: [("Live TV".to_string(), Vec::new())].into(),
+    };
+    assert!(none.check(&live).is_ok());
     // The request body is strict, like the export's.
     assert!(serde_json::from_str::<ImportOptions>(r#"{"library_path": {}}"#).is_err());
     let parsed: ImportOptions =

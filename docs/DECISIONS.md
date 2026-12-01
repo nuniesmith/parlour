@@ -965,10 +965,10 @@ on 2026-11-20, which is still open and isn't touched here.)
 
   Two questions are **not** settled by D42. LTV0 recorded them as
   DECISION NEEDED: (1) playlist and guide refresh behaviour, and
-  (2) the live-stream playback path, direct or server-proxied. They
-  take **D43** and **D44** when the owner answers. Options, trade-offs
-  and recommendations are in TODO.md, Phase 13, readings 1–2. D40
-  stays open and is untouched by this entry.
+  (2) the live-stream playback path, direct or server-proxied. The
+  owner answered both on 2026-12-01: they are **D43** and **D44**
+  below. The options and trade-offs as put are in TODO.md, Phase 13,
+  readings 1–2. D40 stays open and is untouched by this entry.
 
   *Question as put (owner, main chat, 2026-11-29):* no question was
   put. These are the owner's own words.
@@ -981,3 +981,52 @@ on 2026-11-20, which is still open and isn't touched here.)
   - 07:05 EST, on recording: "i don't really need dvr recording,
     eveything is setup with indexers, livetv options available for
     when i want to set it up".
+
+## 2026-12-01 — Live TV refresh and the live playback path (Phase 13)
+
+- **D43 — DECIDED 2026-12-01 (owner): playlist and guide refresh.**
+  It answers TODO.md, Phase 13, reading 1 (LTV0's DECISION NEEDED).
+  Its five parts:
+  - **(a) Cadence.** Each source has its own cron schedule, run on
+    the existing tick (option (i), as podcasts have it), plus a
+    "refresh now". The **EPG guide refresh defaults to daily** (the
+    owner's word). The playlist refresh defaults to daily too.
+  - **(b) What makes an entry "the same" across refreshes.** Option
+    (iv): `tvg-id` when present, else the name within its group, with
+    the URL as the second match.
+  - **(c) New entries.** Option (ii): they follow the source's mode.
+    `all` carries them; `chosen` lists them as new and unpicked.
+  - **(d) Removed entries.** Option (ii): mark them unavailable and
+    keep the channel's number, name, guide link and pick; bring them
+    back if they return. There is no auto-delete, so (iii)'s
+    clean-up after N days is not taken up. In every case a failed or
+    empty fetch removes nothing.
+  - **(e) A channel's URL changes mid-view.** Option (i): the running
+    viewer is left alone. The new URL applies from the next start or
+    reconnect.
+
+  Built in LTV3 (playlists) and LTV5 (guides). LTV1 gives the schema
+  its shape. LTV1 chose the time of day for "daily", which D43
+  doesn't fix: 09:00 UTC for playlists and 09:30 UTC for guides
+  (TODO.md Phase 13, LTV1's readings, for veto).
+
+- **D44 — DECIDED 2026-12-01 (owner): the live-stream playback path
+  is a server-side proxied remux.** It answers TODO.md, Phase 13,
+  reading 2 (LTV0's DECISION NEEDED) with planning option **(c)**.
+  The server handles the stream end to end: `ffmpeg -c copy` from
+  the channel into a live, sliding-window HLS stream, one per
+  channel, shared by its viewers and served under a channel token.
+  Clients get HLS. **The first build has no direct path:** option
+  (a) is not taken, and the per-client direct option (d) is not
+  taken up. Built in LTV6, as its "If D44 is proxied" part says.
+
+  *Question as put (LTV0, 2026-11-30):* readings 1 and 2 of TODO.md
+  Phase 13 gave the options, trade-offs and recommendations. The
+  recommendations were (a)(i), (b)(iv), (c)(ii), (d)(ii) and (e)(i)
+  for D43, with the default numbers left to the owner, and (c) for
+  D44, with (d) left open.
+
+  *Answer (owner, main chat, 2026-12-01 06:16 EST), verbatim:* "not
+  sure on what good defaults are, I would think epg guide refresh
+  would be good at daily and for live streams, server side should
+  handle this all and make it easy to stream to the client side".

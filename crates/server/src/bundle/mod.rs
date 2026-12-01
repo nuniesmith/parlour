@@ -103,6 +103,7 @@ wire_enum!(
         Ebooks => "ebooks",
         Music => "music",
         Podcasts => "podcasts",
+        LiveTv => "livetv",
     }
 );
 

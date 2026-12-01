@@ -652,6 +652,25 @@ fn keys_are_unique() {
 }
 
 #[test]
+fn a_live_tv_library_travels_without_paths() {
+    // LTV1: the library itself, with its grants, is in format v1 like
+    // any other kind; its channels and sources are not (coverage.rs).
+    let mut bundle = fixture();
+    let mut live = bundle.libraries.libraries[0].clone();
+    live.name = "Live TV".into();
+    live.kind = LibraryKind::LiveTv;
+    live.paths.clear();
+    bundle.libraries.libraries.push(live);
+    assert_eq!(bundle.problems(), Vec::<Problem>::new());
+    let (_, back) = open(write(&bundle)).expect("opens");
+    assert_eq!(back, bundle);
+
+    let last = bundle.libraries.libraries.last_mut().unwrap();
+    last.paths.push("/media/tv".into());
+    assert_problem(&bundle, "library 'Live TV': a Live TV library has no paths");
+}
+
+#[test]
 fn references_between_documents_lead_somewhere() {
     let mut bundle = fixture();
     bundle.profiles.profiles[3].username = "dora".into();
@@ -846,6 +865,14 @@ fn closed_sets_match_the_rest_of_the_server() {
     for kind in LibraryKind::ALL {
         assert!(parlour_catalog::kind_from_str(kind.as_str()).is_some());
     }
+    assert_eq!(
+        LibraryKind::ALL
+            .iter()
+            .map(|k| k.as_str())
+            .collect::<Vec<_>>(),
+        crate::libraries::LIBRARY_KINDS,
+        "the library API accepts exactly the bundle's kinds"
+    );
     let names = |all: &[&'static str]| all.to_vec();
     assert_eq!(
         SubtitleMode::ALL

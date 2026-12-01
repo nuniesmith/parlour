@@ -59,8 +59,11 @@ impl ImportOptions {
     /// absolute (the rule `POST /api/v1/admin/libraries` applies).
     pub fn check(&self, bundle: &Bundle) -> Result<(), String> {
         for (name, paths) in &self.library_paths {
-            if !bundle.libraries.libraries.iter().any(|l| &l.name == name) {
+            let Some(library) = bundle.libraries.libraries.iter().find(|l| &l.name == name) else {
                 return Err(format!("the bundle has no library named '{name}'"));
+            };
+            if library.kind == LibraryKind::LiveTv && !paths.is_empty() {
+                return Err(format!("'{name}' is a Live TV library, which has no paths"));
             }
             for path in paths {
                 if path.trim().is_empty() || !path.trim().starts_with('/') {

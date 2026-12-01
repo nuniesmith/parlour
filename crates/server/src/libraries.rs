@@ -197,18 +197,54 @@ fn refuse_sidecar_flag(present: bool) -> Result<(), AppError> {
     Ok(())
 }
 
+/// `libraries.kind`'s CHECK, in its order. The bundle's
+/// `LibraryKind` is held to this list by a unit test.
+pub const LIBRARY_KINDS: &[&str] = &[
+    "movies",
+    "shows",
+    "audiobooks",
+    "ebooks",
+    "music",
+    "podcasts",
+    "livetv",
+];
+
+/// The kind with no root folders: a Live TV library's channels come
+/// from its sources (LTV1, Phase 13 reading 3).
+pub const LIVETV: &str = "livetv";
+
 fn validate_library(name: &str, kind: &str) -> Result<(), AppError> {
     if name.trim().is_empty() || name.len() > 80 {
         return Err(AppError::BadRequest(
             "library name must be 1-80 characters".into(),
         ));
     }
-    if !matches!(
-        kind,
-        "movies" | "shows" | "audiobooks" | "ebooks" | "music" | "podcasts"
-    ) {
+    if !LIBRARY_KINDS.contains(&kind) {
         return Err(AppError::BadRequest(
-            "kind must be movies, shows, audiobooks, ebooks, music or podcasts".into(),
+            "kind must be movies, shows, audiobooks, ebooks, music, podcasts or livetv".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// A Live TV library has no root folders (LTV1): there is nothing on
+/// disk for it to scan or watch.
+fn validate_kind_paths(kind: &str, paths: &[String]) -> Result<(), AppError> {
+    if kind == LIVETV && !paths.is_empty() {
+        return Err(AppError::BadRequest(
+            "a Live TV library has no folders: its channels come from its sources".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// A library doesn't become, or stop being, a Live TV library (LTV1):
+/// a Live TV library's sources and channels mean nothing to another
+/// kind, and another kind's items mean nothing to Live TV.
+fn validate_kind_change(from: &str, to: &str) -> Result<(), AppError> {
+    if from != to && (from == LIVETV || to == LIVETV) {
+        return Err(AppError::BadRequest(
+            "a library can't change to or from livetv; create a new library instead".into(),
         ));
     }
     Ok(())
@@ -260,6 +296,7 @@ async fn create_library(
     refuse_sidecar_flag(body.write_sidecars.is_some())?;
     validate_library(&body.name, &body.kind)?;
     validate_paths(&body.paths)?;
+    validate_kind_paths(&body.kind, &body.paths)?;
     let row = sqlx::query_as::<_, LibraryDto>(
         "INSERT INTO libraries (name, kind) VALUES ($1, $2) RETURNING id, name, kind, created_at",
     )
@@ -310,9 +347,11 @@ async fn update_library(
     let name = body.name.as_deref().unwrap_or(&current.name);
     let kind = body.kind.as_deref().unwrap_or(&current.kind);
     validate_library(name, kind)?;
+    validate_kind_change(&current.kind, kind)?;
     if let Some(paths) = &body.paths {
         validate_paths(paths)?;
     }
+    validate_kind_paths(kind, body.paths.as_ref().unwrap_or(&current.paths))?;
     sqlx::query("UPDATE libraries SET name = $2, kind = $3 WHERE id = $1")
         .bind(id)
         .bind(name.trim())
@@ -520,6 +559,20 @@ mod tests {
             std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_live_tv_library_has_no_folders_and_keeps_its_kind() {
+        assert!(validate_library("Live", LIVETV).is_ok());
+        assert!(validate_library("Live", "tv").is_err());
+        assert!(validate_kind_paths(LIVETV, &[]).is_ok());
+        assert!(validate_kind_paths(LIVETV, &["/media/tv".to_string()]).is_err());
+        assert!(validate_kind_paths("movies", &["/media/films".to_string()]).is_ok());
+        assert!(validate_kind_change(LIVETV, LIVETV).is_ok());
+        assert!(validate_kind_change("movies", "shows").is_ok());
+        assert!(validate_kind_change("movies", LIVETV).is_err());
+        assert!(validate_kind_change(LIVETV, "podcasts").is_err());
+        assert!(!SIDECAR_KINDS.contains(&LIVETV));
     }
 
     #[test]

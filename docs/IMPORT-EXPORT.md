@@ -90,7 +90,7 @@ Rules for the zip itself:
   - an artwork `file` is `null` when there is no file.
 - **Closed value sets** travel as their database names:
   - library `kind`: `movies` `shows` `audiobooks` `ebooks` `music`
-    `podcasts`
+    `podcasts` `livetv` (`livetv` added by LTV1, §17)
   - item `kind`: `movie` `series` `season` `episode` `audiobook`
   - `metadata_status`: `unmatched` `matched` `needs_review` `failed`
   - segment `kind`: `intro` `credits` `recap`
@@ -440,6 +440,10 @@ the Activity feed. The rest of the schema stays on the old host:
 | `device_tokens` | native apps' sign-ins (CL1): each token's hash, label, profile and last use. A hash is a credential, so it **never** travels, in any format and whatever D36 decides (§6); the apps sign in again on the new host |
 | `sync_tombstones` | what the CL2 sync feed tells apps was deleted, kept 90 days. Sync state never travels, as `book_progress` doesn't under D36: every app resyncs from scratch against the new host. Format v1 is unchanged |
 | `offline_file_hashes` | the CL4 download manifests' cache of whole-file SHA-256s, keyed by each file's path on this host, with the size and modification time each was taken at. A cache: the new host hashes its own files on their first manifest, and the paths mean nothing there. Format v1 is unchanged |
+| `livetv_sources` | a Live TV library's playlists and tuners (LTV1, D42/D43): kind, name, address, User-Agent, stream limit, selection mode, schedule, refresh state. An address may carry a provider's credentials (Phase 13 reading 5), and server secrets never travel (§6, D14): the admin adds the sources again on the new host (§17) |
+| `livetv_streams` | what each Live TV source lists (LTV1). The new host's first refresh rebuilds them, and their URLs may carry credentials (§17) |
+| `livetv_channels`, `livetv_channel_streams` | a Live TV library's channels (numbers, names, groups, hidden flags, guide links) and each channel's streams in failover order: an admin's work. **Proposed for format v2** (§17), like D40's match; not in format v1 |
+| `livetv_guide_sources`, `livetv_guide_channels`, `livetv_programmes` | a Live TV library's XMLTV guides, the channels they list and the programmes in the kept window (LTV1, LTV5). Guide addresses may carry credentials; the rest is re-fetched from the guide on the new host (§17) |
 
 ## 9. Proposed — needs the owner's yes: the audio tables
 
@@ -2247,3 +2251,61 @@ out:
     need a decision before they join it).
 12. **The audio proposal (§9, D36) is still open.** Nothing here
     carries audiobook progress or chapters.
+
+## 17. Live TV (LTV1)
+
+LTV1 (TODO.md Phase 13, built 2026-12-01) adds the `livetv` library
+kind and seven `livetv_*` tables
+(`migrations/20261210000000_ltv1_livetv.sql`). Phase 13 reading 12
+says format v1 is unchanged: each Live TV table is either left out or
+proposed for format v2. LTV1 writes which, for the owner's veto. The
+machine-checked twin is `crates/server/src/bundle/coverage.rs`.
+
+### 17.1 The library itself travels
+
+A Live TV library is a `libraries` row like any other. Its name,
+`kind: "livetv"`, its `created_at` and its access grants are in
+`libraries.json`. It has no `paths`, because a Live TV library has
+none:
+- the bundle check (§4) reports a Live TV library with paths as a
+  problem;
+- the import's `library_paths` option refuses folders for one;
+- an import creates it with no folders.
+
+**Reading (for veto):** `livetv` is a new *value* in v1's closed set
+of library kinds, not a new shape, so the version stays 1. It had to
+be either carried or skipped: the export refuses a kind outside the
+set, so a Live TV library would otherwise fail every export and
+nightly backup. Carrying it was chosen, since a library and its
+grants are an admin's settings, which travel. A server from before
+LTV1 refuses a bundle holding a Live TV library with an unknown-kind
+error. It never drops the library silently, which is §3's strict
+rule. If the owner reads §3's "every change bumps the version" as
+covering new values too, the alternative is to skip Live TV
+libraries and their grants in v1 and carry them in v2.
+
+### 17.2 The tables
+
+| table | fate | why |
+|---|---|---|
+| `livetv_sources` | left out | an address may carry a provider's user name and password (reading 5); server secrets never travel (§6, D14) |
+| `livetv_streams` | left out | rebuilt by the new host's first refresh; URLs may carry credentials |
+| `livetv_guide_sources` | left out | guide addresses may carry credentials |
+| `livetv_guide_channels` | left out | re-fetched from the guide |
+| `livetv_programmes` | left out | re-fetched from the guide, and stale within a day |
+| `livetv_channels` | **proposed, format v2** | numbers, names, groups, hidden flags and guide links are an admin's work, like D40's match |
+| `livetv_channel_streams` | **proposed, format v2** | the picks and the failover order; they go with the channels |
+
+**The v2 proposal (not built).** The rows a channel points at stay
+behind, so a v2 bundle would name them:
+- a stream as (source name, identity key), the D43 key LTV3 keeps;
+- a guide link as (guide source name, XMLTV channel id).
+
+On import, a channel whose source hasn't been added and refreshed
+yet would wait unlinked until it has. Whether this joins the format
+bump that D40 and D36 would cause is the owner's call.
+
+Until then, migrating a Live TV setup means:
+1. add the library (it travels);
+2. add its sources and guides again;
+3. pick and number its channels again.

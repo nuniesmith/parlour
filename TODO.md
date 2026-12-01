@@ -41,9 +41,10 @@ screenshots: `docs/UI-AUDIO-REFERENCE.md`.
 D13's and ARCHITECTURE §11's non-goal): **Phase 13**, native M3U
 first, optional channel selection, an XMLTV guide, and HDHomeRun /
 Dispatcharr as optional inputs. It is watch-live only, since **DVR is
-decided out**. The plan (LTV0) was written 2026-11-30. Two questions
-are open for the owner: refresh behaviour and the playback path
-(proposed D43 / D44).
+decided out**. The plan (LTV0) was written 2026-11-30. The owner
+answered its two questions on 2026-12-01: refresh is per source,
+daily by default (**D43**), and playback is a server-side proxied
+remux (**D44**). LTV1 (the schema) is built.
 
 ---
 
@@ -1856,10 +1857,11 @@ at d1c33c9:
     is), and its growth list has the Live TV shape. ROADMAP has
     Phase 13. D13's non-goal (here and in DECISIONS) and
     WEBUI-EMBY-NOTES §3 point to D42.
-  - **What it leaves open.** Readings 1 and 2 below are DECISION
+  - **What it leaves open.** Readings 1 and 2 below were DECISION
     NEEDED for the owner. They take D43 and D44 when answered. LTV3,
-    LTV5 and LTV6 wait on them.
-- [ ] LTV1 (M) **Schema and the `livetv` library kind.** A migration
+    LTV5 and LTV6 wait on them. *(Answered 2026-12-01: D43 and D44
+    are decided.)*
+- [x] LTV1 (M) **Schema and the `livetv` library kind.** A migration
   that widens the `libraries.kind` CHECK with `livetv`. The bundle's
   `check_constraints` and `validate_library`'s message change with it.
   A Live TV library has no root paths and is reached by the normal
@@ -1885,6 +1887,89 @@ at d1c33c9:
 
   Each table's bundle fate goes in `coverage.rs` and IMPORT-EXPORT.md
   (reading 12). Flow: `livetv_schema_flow.rs`.
+
+  *Done 2026-12-01:* migration `20261210000000_ltv1_livetv.sql`.
+  Its header comment is the column-by-column spec.
+  - **The kind.** `livetv` is in the `libraries.kind` CHECK, in
+    `parlour_core::LibraryKind`, in the bundle's `LibraryKind`
+    (and so its `check_constraints`) and in the library API
+    (`LIBRARY_KINDS`, which a unit test holds to the bundle's list).
+  - **The rules.** The library API refuses folders for a Live TV
+    library, and refuses changing a library's kind to or from
+    `livetv`. The scanner skips a Live TV library as it skips a
+    podcasts one: an empty report, with no "no paths" error. The
+    bundle check and the import's options refuse paths for one.
+  - **The tables.** The seven tables in the list above. Bundle fates
+    are in `coverage.rs` and `docs/IMPORT-EXPORT.md` §17.
+  - **Tests.** Unit tests cover the library rules and the bundle and
+    import checks. `livetv_schema_flow.rs` checks the shapes and
+    defaults, the kind's API rules, the grants, the scanner skip,
+    the keys, checks and cascades, that a database error's message
+    doesn't carry the address, and that an export carries the
+    library and its grants but nothing from the `livetv_*` tables.
+    It also checks that the export's dry-run import creates the
+    library.
+  - **Readings made in LTV1, for the owner's veto:**
+    1. *`livetv` in format v1.* The value joins v1's closed set of
+       library kinds, so a Live TV library (its name, no paths, its
+       grants) travels like any other library. The export refuses a
+       kind outside its set, so a Live TV library had to be either
+       carried or skipped. Carrying it was chosen. An older server
+       refuses such a bundle with an unknown-kind error rather than
+       dropping the library. This is read as a new value, not a new
+       shape, so no version bump. §3 says every change after XFER2
+       bumps the version, so this is the reading most open to veto.
+    2. *The kind is fixed.* A library can't change to or from
+       `livetv`; the admin makes a new library instead.
+    3. *No folders* is enforced by the API, the bundle check and the
+       import options, not by a database constraint.
+    4. *"Daily" is 09:00 UTC* for playlists and *09:30 UTC* for guides
+       (about 04:00 and 04:30 EST), so the guide follows the
+       channels. Cron in UTC, as podcasts.
+    5. *`selection_mode` has no default.* LTV4's add form asks.
+       Reading 7's "no channels picked" is `chosen`'s starting state.
+    6. *The identity key* is written `tvg-id:<id>` or
+       `name:<group>` LF `<name>`. It is not unique, because playlists
+       often give an HD and an SD entry one `tvg-id`. The URL match
+       uses an index on `md5(url)`, since long URLs outgrow a btree
+       entry.
+    7. *Beyond the starting shape:* `livetv_streams` also has
+       `user_agent` and `referrer` (LTV2 carries `#EXTVLCOPT` per
+       stream) and `position` (the playlist order).
+       `livetv_guide_sources` has `priority` (LTV5: lower first) and
+       the same refresh state as a playlist source.
+       `livetv_guide_channels` has `available` / `last_seen_at`, so a
+       refresh keeps guide links.
+    8. *A channel number* is text, `N` or `N.N` (up to 6 and 4
+       digits), so `5.10` and `5.1` stay apart. It is unique in its
+       library, and NULL is unnumbered. Sort it as
+       `string_to_array(number, '.')::int[]`.
+    9. *A pick* is a stream being on a channel
+       (`livetv_channel_streams`). A stream may feed several channels.
+       Keeping a channel and its streams in one library is LTV4's
+       check, not a constraint.
+    10. *Guide links.* Removing a guide source clears its channels'
+        links (`ON DELETE SET NULL`). No "set by hand" flag yet:
+        LTV5 adds what its manual override needs.
+    11. *`address` is NOT NULL.* LTV3's and LTV5's "upload a file"
+        is read as refreshing an existing source from a file. An
+        upload-only source would relax it.
+    12. *Database errors.* A failed CHECK's message never quotes a
+        value, but its detail quotes the whole row, address included.
+        Code writing these tables checks its input first and never
+        logs a database error's detail or Debug form. `AppError`
+        already logs only the message.
+    13. *No on/off flag on a source.* Whether 24 failures stop a
+        source's schedule, as podcasts turn off `auto_download`, is
+        LTV3's call.
+    14. *Bundle fates* (reading 12). `livetv_sources`,
+        `livetv_streams`, `livetv_guide_sources`,
+        `livetv_guide_channels` and `livetv_programmes` are left out:
+        they hold secrets or are re-fetched. `livetv_channels` and
+        `livetv_channel_streams` are *proposed* for format v2, as an
+        admin's work like D40's match. They would be keyed by
+        (source name, identity key) and (guide source name, XMLTV
+        id), since the rows they point at stay behind.
 - [ ] LTV2 (M) **M3U parsing**, pure and fixture-tested like POD2's
   feed parser.
   - **What it reads.** The `#EXTM3U` header with `url-tvg` /
@@ -1951,7 +2036,8 @@ at d1c33c9:
     sources, the admin sets their priority.
 
   Flow: `livetv_guide_flow.rs`.
-- [ ] LTV6 (L) **Live playback**, built to **D44**.
+- [ ] LTV6 (L) **Live playback**, built to **D44** (proxied remux,
+  no direct path).
   - **Session.** A channel's playback-info and stream routes are under
     a channel-scoped stream token, the same HMAC with a channel in
     place of a file. Sessions are in Now Playing and Activity, with a
@@ -1968,7 +2054,7 @@ at d1c33c9:
   - **Codecs.** A channel whose codecs the client can't decode says so,
     with the reason. There is no transcode until Phase 2's T3 (reading
     9).
-  - **If D44 is proxied.** One upstream per channel is shared by its
+  - **D44 is proxied.** One upstream per channel is shared by its
     viewers. FFmpeg runs as a **live** runner, separate from the VOD
     remux cache: a sliding-window playlist, scratch space in the cache
     dir, stopped after an idle grace period. The full FFmpeg command
@@ -2012,9 +2098,12 @@ at d1c33c9:
 
 ### Readings
 
-1. **DECISION NEEDED (takes D43 when answered): playlist and guide
-   refresh.** How often a source and its guide are re-fetched, and
-   what a refresh does.
+1. **DECIDED 2026-12-01 as D43: playlist and guide refresh.** How
+   often a source and its guide are re-fetched, and what a refresh
+   does. *The answer:* (a)(i) a per-source cron on the tick plus
+   "refresh now", daily by default for guides and playlists;
+   (b)(iv); (c)(ii); (d)(ii), with no auto-delete; (e)(i). See
+   `docs/DECISIONS.md` D43. The question as put follows.
 
    *How Parlour does this today.* Podcasts: a per-show cron schedule,
    hourly by default, a once-a-minute tick, a conditional GET, a notice
@@ -2069,8 +2158,10 @@ at d1c33c9:
        holds the old URL.
      - *Recommended:* (i). A refresh should never interrupt a viewer.
 
-2. **DECISION NEEDED (takes D44 when answered): the live-stream
-   playback path.**
+2. **DECIDED 2026-12-01 as D44: the live-stream playback path.**
+   *The answer:* (c), a server-side proxied remux serving clients
+   HLS. The first build has no direct path, and (d) is not taken up.
+   See `docs/DECISIONS.md` D44. The question as put follows.
 
    *What a channel's URL can be.* HLS (`.m3u8`, over http or https).
    MPEG-TS over HTTP, which is common for IPTV and is the only form an

@@ -132,8 +132,10 @@ the indexers acquire anything worth keeping. Sources are
 admin-configured, with nothing auto-discovered or auto-enabled.
 Phase 13 sits after Phase 12 and before the full review pass. The iOS
 deployment gate doesn't block it. The plan is done (LTV0,
-2026-11-30). Refresh behaviour and the playback path are open for the
-owner (proposed D43 / D44). Steps: TODO.md, Phase 13.
+2026-11-30). The owner decided refresh behaviour (D43: per source,
+daily by default) and the playback path (D44: a server-side proxied
+remux) on 2026-12-01. LTV1's schema is built. Steps: TODO.md,
+Phase 13.
 
 ## Growth after that
 New library types (ebooks, music) as catalog + metadata
