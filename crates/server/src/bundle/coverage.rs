@@ -560,6 +560,47 @@ pub const SCHEMA: &[Table] = &[
               manifest, and the paths mean nothing on another host",
     },
     Table::LeftOut {
+        name: "livetv_sources",
+        why: "a Live TV library's playlists and tuners (LTV1, D42/D43); each address may \
+              carry a provider's credentials (Phase 13 reading 5), and server secrets never \
+              travel (D14), so the admin adds the sources again on the new host",
+    },
+    Table::LeftOut {
+        name: "livetv_streams",
+        why: "what each Live TV source lists (LTV1); the new host's first refresh rebuilds \
+              them from the source, and their URLs may carry credentials (reading 5)",
+    },
+    Table::LeftOut {
+        name: "livetv_guide_sources",
+        why: "a Live TV library's XMLTV guides (LTV1, LTV5); their addresses may carry \
+              credentials (reading 5) and never travel (D14)",
+    },
+    Table::LeftOut {
+        name: "livetv_guide_channels",
+        why: "the channels each XMLTV guide lists (LTV1); re-fetched from the guide on the \
+              new host",
+    },
+    Table::LeftOut {
+        name: "livetv_programmes",
+        why: "the guide's programmes in the kept window (LTV1, LTV5); re-fetched from the \
+              guide, and stale within a day anyway",
+    },
+    Table::Proposed {
+        name: "livetv_channels",
+        proposal: "a Live TV library's channels — numbers, names, groups, hidden flags and \
+                   guide links — an admin's work, like D40's match (LTV1, reading 12); not \
+                   in format v1. Carrying them is the format-v2 step: a guide link would \
+                   travel as (guide source name, XMLTV id), since guide rows stay behind. \
+                   The library itself and its grants do travel (libraries.json)",
+    },
+    Table::Proposed {
+        name: "livetv_channel_streams",
+        proposal: "a channel's streams in failover order — the picks (LTV1, reading 12); \
+                   they go with livetv_channels in the format-v2 step, each stream named \
+                   by (source name, identity key) since streams stay behind; not in \
+                   format v1",
+    },
+    Table::LeftOut {
         name: "_sqlx_migrations",
         why: "the new host keeps its own migration ledger",
     },

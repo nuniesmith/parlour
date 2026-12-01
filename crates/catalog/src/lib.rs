@@ -98,6 +98,7 @@ pub fn kind_from_str(kind: &str) -> Option<LibraryKind> {
         "ebooks" => Some(LibraryKind::Ebooks),
         "music" => Some(LibraryKind::Music),
         "podcasts" => Some(LibraryKind::Podcasts),
+        "livetv" => Some(LibraryKind::LiveTv),
         _ => None,
     }
 }

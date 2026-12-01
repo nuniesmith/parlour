@@ -19,6 +19,9 @@ pub enum LibraryKind {
     Ebooks,
     Music,
     Podcasts,
+    /// Live TV channels (Phase 13, D42): no root folders and no
+    /// `media_items`; its channels live in the `livetv_*` tables.
+    LiveTv,
 }
 
 /// A client family, as an explicit capability profile.

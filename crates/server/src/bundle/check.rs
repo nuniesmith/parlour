@@ -10,8 +10,9 @@ use std::fmt;
 use argon2::password_hash::PasswordHash;
 
 use super::{
-    parse_artwork_name, Bundle, Manifest, Profile, SegmentSource, CATALOG_JSON, FORMAT_NAME,
-    FORMAT_VERSION, LIBRARIES_JSON, MANIFEST_JSON, PROFILES_JSON, USERS_JSON, USER_DATA_JSON,
+    parse_artwork_name, Bundle, LibraryKind, Manifest, Profile, SegmentSource, CATALOG_JSON,
+    FORMAT_NAME, FORMAT_VERSION, LIBRARIES_JSON, MANIFEST_JSON, PROFILES_JSON, USERS_JSON,
+    USER_DATA_JSON,
 };
 
 /// One thing wrong with a bundle, located by document.
@@ -245,6 +246,12 @@ fn libraries<'a>(
             p.add(
                 LIBRARIES_JSON,
                 format!("library '{name}' appears more than once"),
+            );
+        }
+        if library.kind == LibraryKind::LiveTv && !library.paths.is_empty() {
+            p.add(
+                LIBRARIES_JSON,
+                format!("library '{name}': a Live TV library has no paths"),
             );
         }
         let mut paths = HashSet::new();

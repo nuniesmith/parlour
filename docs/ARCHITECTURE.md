@@ -150,7 +150,7 @@ The owner uses subtitles on most playback.
 ## 7. Catalog and scanning
 
 - Libraries are typed (`movies`, `shows`, later `audiobooks`,
-  `ebooks`, `music`, `podcasts`) but share one catalog:
+  `ebooks`, `music`, `podcasts`, `livetv`) but share one catalog:
   `media_items` (deterministic content ID, so rescans are idempotent)
   + `media_files` (one item : many files) +
   `media_streams` (ffprobe output, incl. subtitle streams).
@@ -203,6 +203,25 @@ The owner uses subtitles on most playback.
   newer of the app's and the stored client time (the online `PUT`
   stays last-arrival-wins) and stamps the server's `updated_at`, so
   the sync feed carries it.
+  *Live TV is the other exception (LTV1, 2026-12-01; D42):* a
+  channel has no file, so it is not a `media_items` row. A `livetv`
+  library has no root folders. The library API refuses them, its
+  kind can't change, and the scanner leaves it alone. It is reached
+  through the normal grants, with no per-channel access. Its rows
+  live in seven tables:
+  - `livetv_sources`: playlists and tuners, with secret-bearing
+    addresses;
+  - `livetv_streams`: each source's entries, kept across refreshes
+    by D43's identity key, and marked unavailable rather than
+    deleted;
+  - `livetv_channels`, with `livetv_channel_streams`: what the
+    library carries, each channel with its streams in failover order;
+  - `livetv_guide_sources`, `livetv_guide_channels` and
+    `livetv_programmes`: the XMLTV guide.
+
+  The migration's header comment is the column-by-column spec. The
+  build is TODO.md Phase 13: refresh is per source and daily by
+  default (D43), and playback is a server-side proxied remux (D44).
 - Segments (Phase 9, D15): `media_segments` holds intro / credits /
   recap spans per item — one row per (item, kind, source), sources
   `chapters`, `fingerprint`, `manual`, `heuristic`, each with a 0–1
@@ -572,8 +591,9 @@ library type is a `catalog` + `metadata` addition, not a new server.
   "metadata provider" is an XMLTV guide, matched to channels. Its UI
   sections are Server → Live TV for the admin, and channels, a guide
   and the player's live mode for viewers. It also adds a refresh job
-  kind and a live playback path; how that path serves a stream is
-  still open (proposed D44).
+  kind and a live playback path. D44 (2026-12-01) makes that path a
+  server-side proxied remux: one live, sliding-window HLS stream
+  per watched channel, shared by its viewers.
 - New hardware: add one `HwBackend`.
 - New clients: implement `/api/v1` + a capability profile.
 - New integrations: add a module under `integrations/`.
