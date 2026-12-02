@@ -2526,7 +2526,7 @@ at d1c33c9:
         (`has_icon` only); the host and "credentials present" are
         shown, as LTV4 reading 11 has it. Every failure is a fixed
         sentence. The priority is 0–1000.
-- [ ] LTV6 (L) **Live playback**, built to **D44** (proxied remux,
+- [x] LTV6 (L) **Live playback**, built to **D44** (proxied remux,
   no direct path).
   - **Session.** A channel's playback-info and stream routes are under
     a channel-scoped stream token, the same HMAC with a channel in
@@ -2551,6 +2551,117 @@ at d1c33c9:
     is logged with the address redacted.
 
   Flow: `livetv_playback_flow.rs`.
+
+  *Done 2026-12-01:* `parlour_server::live_runner` (the live runner:
+  one run per watched channel, failover, limits, the upstream, ffmpeg's
+  lifecycle and scratch space) and `parlour_server::livetv_play` (the
+  routes), with the sessions in `parlour_server::playback` and the codec
+  rule in `parlour_playback::live_refusal`. Each module comment is its
+  rule-by-rule spec. No migration (sessions are the in-memory registry,
+  as video's are), no new dependency, no new job kind. Format v1 is
+  unchanged. Web: the Now Playing card shows a live session (its
+  number, name and logo, "Watching · live TV", no position, the plan
+  as "Live HLS (copied)"); it was not tried in a browser. There is no
+  viewer page yet: LTV7 builds the player, the channel list and the
+  guide route.
+  - **The routes** (a profile with a grant to the channel's library, the
+    channel not hidden; an admin, any channel; everyone else a 404):
+    `GET /api/v1/livetv/channels/{id}/playback-info?client=&network=`
+    starts the channel or joins its run, waits for its first playlist,
+    and answers `{channel_id, name, number, logo_url, stream_kind:
+    "hls", stream_url, live, window_secs, video, audio}`; `GET
+    /api/v1/livetv/channels/{id}/hls/{playlist.m3u8 | seg-N.ts}?token=`
+    serves the live window. The answers that aren't a stream: **503
+    `all_tuners_in_use`** ("All tuners / connections for this channel
+    are in use…"), **422 `unplayable`** (the codecs, named, and why),
+    502 (nothing started), 409 (no stream), 503 `unavailable` (still
+    starting after 45 s). The HLS is 503 with `Retry-After` while a run
+    starts and 404 once it has stopped.
+  - **Sessions:** `POST /api/v1/playback/{start,progress,stopped}` take
+    `channel_id` in place of `item_id`. Now Playing lists the session
+    with `item_kind: "livetv_channel"`, `channel_id` and
+    `channel_number`; Activity has `playback.start`, `playback.stop`
+    and `playback.stopped_by_admin`, each with `channel_id` in its
+    detail. No `user_data` row is written.
+  - **Tests:** unit tests for the token scope, the no-watch-state rule,
+    the failover order, the limits and busy answers, the ffmpeg command
+    and its redaction, the reading of ffmpeg's output, the codec rule,
+    and the runner's lifecycle against a local upstream and a stand-in
+    ffmpeg (failover → live → idle stop → scratch removed; a full source
+    and an 805 read busy; a stall ends a run; nothing to play). `livetv_playback_flow.rs`
+    runs the real ffmpeg on MPEG-TS made at the start, streamed slowly
+    by a local stub (`.example.test` for the dead host): access,
+    failover, the scoped token, one shared upstream, sessions, the admin
+    stop, codecs, both limits, the idle stop, an HLS upstream, hidden
+    channels, and no address in any answer, Activity entry or log line.
+  - **Readings made in LTV6, for the owner's veto:**
+    1. *Parlour opens the upstream, not ffmpeg.* It reads the status
+       itself (so a busy tuner is told from a dead link) and pipes an
+       MPEG-TS body into ffmpeg's stdin: one connection, so one tuner,
+       and the address never reaches ffmpeg's command line. A body that
+       starts `#EXTM3U` (an HLS upstream) is handed to ffmpeg by
+       address instead, since ffmpeg fetches its segments; the logged
+       command shows `<address>` and `<referrer>` there. ffmpeg's own
+       output is read for the codecs and never logged.
+    2. *The live HLS* is MPEG-TS segments (not the VOD remux's fMP4,
+       since live sources are TS already and the copy keeps their
+       packets as they came), 4 seconds each, 6 in the window: 24
+       seconds to pause or rewind into (D42). Segments are deleted as
+       they leave the window.
+    3. *playback-info waits* for the first playlist (up to 45 s), so the
+       URL it gives plays at once. Each stream gets 10 s to answer and
+       20 s to a first segment before the next is tried.
+    4. *What "fails to start" means:* the stream can't be reached,
+       answers anything but 2xx, sends nothing, or ffmpeg stops or
+       writes no first segment in time. Unavailable streams (D43 (d))
+       and non-http(s) ones are skipped.
+    5. *Busy* is a source at its `max_streams` (it isn't asked), a 503,
+       or `X-HDHomeRun-Error: 805` on any status. A busy stream is
+       skipped and failover goes on; when nothing started and anything
+       was busy, the answer is "all tuners / connections in use",
+       otherwise "none of its streams could be started". Other provider
+       statuses (403, 429, the 458 some panels use for "too many
+       connections") read as plain failures. The limit is counted in
+       the server's memory: one connection per running channel.
+    6. *An HDHomeRun's limit* is its source's `max_streams`. LTV8 fills
+       it from `discover.json`'s `TunerCount`; until then the admin
+       sets it.
+    7. *Codecs.* The web player gets H.264 with AAC or MP3, narrower than
+       the VOD web profile, because TS segments go through hls.js on
+       every browser. MPEG-2, HEVC and AC-3 are refused with the reason
+       (reading 9). A native client (`?client=`) gets the native sets.
+       The codecs are read from ffmpeg's report of its input, with no
+       separate probe (a second connection a tuner may not have). A run
+       started only for a refused viewer is stopped at once.
+    8. *The idle grace* is 60 seconds since the last playlist or
+       segment request: a server constant, not a setting (tests shorten
+       it). A run handed out but not yet fetched has the same grace.
+    9. *No automatic reconnect.* An upstream that ends ends the run, and
+       so does one that stalls (no new segment for 30 seconds, while
+       viewers would otherwise poll a frozen playlist for ever); the HLS
+       then answers 404 and the player asks playback-info again, which
+       starts a new run (so a changed URL applies, D43 (e)).
+    10. *The admin stop* revokes that profile's channel tokens; the
+        channel plays on for others and stops after the idle grace when
+        nobody is left. The served playlist puts the token on every
+        segment line, so a stopped viewer's segments are refused too.
+        A session cookie with access also opens the HLS, as for video.
+    11. *Access* is the library grant and the channel not hidden; an
+        admin plays any channel (LTV4's logo route rule). The routes
+        take a web session; no native bearer routes yet (reading 10).
+    12. *Sessions are the video registry's*, in memory, not
+        `listening_sessions`. A channel isn't a media item, so Activity
+        carries `channel_id` in the detail, not as the item. Progress
+        reports keep the session alive and their position is ignored.
+    13. *The token's scope* is a new `scope: "channel"` claim. A file's
+        token has none, so every token minted before LTV6 still works,
+        and neither kind opens the other's routes.
+    14. *Scratch space* is `<cache>/live/<channel>/<run>`, emptied before
+        each attempt and removed when the run ends; `<cache>/live` is
+        cleared when the server starts.
+    15. *The request* sends the stream's own `#EXTVLCOPT` User-Agent,
+        else its source's, else Parlour's, and its Referer; it follows
+        up to 5 redirects.
 - [ ] LTV7 (L) **Web: channels, guide and the live player.**
   - **Sidebar.** A Live TV section for profiles with a grant.
   - **Channels.** A list with what's on now and next.

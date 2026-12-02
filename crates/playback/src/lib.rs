@@ -291,6 +291,72 @@ pub fn decide_audio(
 }
 
 // ---------------------------------------------------------------------
+// Live TV (LTV6, D44): which channels a client can watch
+
+/// What the browser's live player decodes from Parlour's live stream:
+/// HLS with MPEG-TS segments, its streams copied, never converted (D44;
+/// there is no transcode until Phase 2's T3). Narrower than
+/// [`WEB_CAPS`] on purpose: those name what *some* browser plays in a
+/// file, while a live channel copied into TS segments has to play in
+/// hls.js on every browser the web player supports. So H.264 video, and
+/// AAC or MP3 audio; MPEG-2 video (US over-the-air TV), HEVC and AC-3
+/// are refused with the reason (TODO.md Phase 13, reading 9).
+pub const LIVE_WEB_VIDEO: &[&str] = &["h264"];
+pub const LIVE_WEB_AUDIO: &[&str] = &["aac", "mp3"];
+
+/// A friendly name for a codec as ffmpeg reports it.
+pub fn codec_label(codec: &str) -> String {
+    match codec.to_ascii_lowercase().as_str() {
+        "h264" => "H.264".into(),
+        "hevc" => "HEVC (H.265)".into(),
+        "mpeg2video" => "MPEG-2".into(),
+        "mpeg4" => "MPEG-4 Part 2".into(),
+        "vc1" => "VC-1".into(),
+        "ac3" => "AC-3 (Dolby Digital)".into(),
+        "eac3" => "E-AC-3 (Dolby Digital Plus)".into(),
+        "mp2" => "MPEG audio layer II".into(),
+        "aac_latm" => "AAC in LATM".into(),
+        other => other.to_ascii_uppercase(),
+    }
+}
+
+/// Why `client` can't watch a live channel whose first video and audio
+/// streams are `video` and `audio` (ffmpeg's codec names), or `None`
+/// when it can. A stream the input lacks (a radio channel's video)
+/// passes. The web player uses [`LIVE_WEB_VIDEO`] / [`LIVE_WEB_AUDIO`];
+/// a native client declares its kind, and gets [`NATIVE_CAPS`]' sets.
+pub fn live_refusal(
+    video: Option<&str>,
+    audio: Option<&str>,
+    client: ClientKind,
+) -> Option<String> {
+    let (video_ok, audio_ok, player): (&[&str], &[&str], &str) = match client {
+        ClientKind::Web => (LIVE_WEB_VIDEO, LIVE_WEB_AUDIO, "the web player"),
+        _ => (
+            NATIVE_CAPS.video_codecs,
+            NATIVE_CAPS.audio_codecs,
+            "this app",
+        ),
+    };
+    let bad_video = video.filter(|c| !contains(video_ok, c));
+    let bad_audio = audio.filter(|c| !contains(audio_ok, c));
+    let what = match (bad_video, bad_audio) {
+        (None, None) => return None,
+        (Some(v), None) => format!("video is {}", codec_label(v)),
+        (None, Some(a)) => format!("sound is {}", codec_label(a)),
+        (Some(v), Some(a)) => format!(
+            "video is {} and its sound is {}",
+            codec_label(v),
+            codec_label(a)
+        ),
+    };
+    Some(format!(
+        "This channel's {what}, which {player} can't decode. Parlour copies live channels as \
+         they are and can't convert them until transcoding arrives (Phase 2)."
+    ))
+}
+
+// ---------------------------------------------------------------------
 // Subtitle auto-pick (P6)
 
 /// The subtitle-relevant facts of one track.
@@ -433,6 +499,37 @@ mod tests {
             audio_codec: Some(audio.into()),
             bitrate_kbps: None,
         }
+    }
+
+    #[test]
+    fn live_channels_the_web_player_can_and_cannot_watch() {
+        assert_eq!(
+            live_refusal(Some("h264"), Some("aac"), ClientKind::Web),
+            None
+        );
+        assert_eq!(
+            live_refusal(Some("H264"), Some("mp3"), ClientKind::Web),
+            None
+        );
+        // A radio channel: no video.
+        assert_eq!(live_refusal(None, Some("aac"), ClientKind::Web), None);
+        // US over-the-air (reading 9): MPEG-2 and AC-3, both named.
+        let why = live_refusal(Some("mpeg2video"), Some("ac3"), ClientKind::Web).unwrap();
+        assert!(why.contains("MPEG-2") && why.contains("AC-3"), "{why}");
+        assert!(
+            why.contains("web player") && why.contains("transcoding"),
+            "{why}"
+        );
+        let why = live_refusal(Some("hevc"), Some("aac"), ClientKind::Web).unwrap();
+        assert!(why.starts_with("This channel's video is HEVC"), "{why}");
+        let why = live_refusal(Some("h264"), Some("eac3"), ClientKind::Web).unwrap();
+        assert!(why.starts_with("This channel's sound is E-AC-3"), "{why}");
+        // A native client declares itself and gets the native sets.
+        assert_eq!(
+            live_refusal(Some("mpeg2video"), Some("ac3"), ClientKind::AndroidTv),
+            None
+        );
+        assert!(live_refusal(Some("theora"), None, ClientKind::Ios).is_some());
     }
 
     #[test]

@@ -25,6 +25,18 @@ pub enum AppError {
     /// so it must not repeat a query or an address.
     #[error("upstream error: {0}")]
     Upstream(String),
+    /// LTV6: every tuner or connection a live channel could use is
+    /// taken (a source at its limit, a 503, HDHomeRun error 805). A
+    /// 503 with its own code, so a player can say so plainly.
+    #[error("all tuners in use: {0}")]
+    TunersBusy(String),
+    /// LTV6: not ready yet (a live channel still starting): 503.
+    #[error("unavailable: {0}")]
+    Unavailable(String),
+    /// LTV6: the client can't decode what it asked for; the message says
+    /// why. 422.
+    #[error("unplayable: {0}")]
+    Unplayable(String),
     #[error("database error")]
     Db(#[from] parlour_db::DbError),
     #[error("internal error: {0}")]
@@ -44,6 +56,17 @@ impl AppError {
                 format!("too many failed attempts — retry in {secs} seconds"),
             ),
             AppError::Upstream(why) => (StatusCode::BAD_GATEWAY, "upstream_error", why.clone()),
+            AppError::TunersBusy(why) => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "all_tuners_in_use",
+                why.clone(),
+            ),
+            AppError::Unavailable(why) => {
+                (StatusCode::SERVICE_UNAVAILABLE, "unavailable", why.clone())
+            }
+            AppError::Unplayable(why) => {
+                (StatusCode::UNPROCESSABLE_ENTITY, "unplayable", why.clone())
+            }
             AppError::Db(_) => (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "database_error",

@@ -33,6 +33,14 @@
 //! (`crate::podcast_api`), and its position is written through
 //! `PUT /api/v1/podcast-episodes/{id}/progress`.
 //!
+//! LTV6: a live channel's viewing is a session too. The reports name it
+//! with `channel_id`; it sits in the registry (Now Playing) and
+//! Activity, the admin stop revokes its channel-scoped stream token
+//! (`make_channel_token`: the same HMAC with the channel in place of a
+//! file, and a `scope` neither kind of token crosses), and it writes no
+//! `user_data` at all. The live routes and runner are
+//! `crate::livetv_play` and `crate::live_runner`.
+//!
 //! Media URLs carry a short-lived HMAC stream token (file +
 //! profile + expiry) so a leaked URL is neither permanent nor a
 //! skeleton key; a valid session cookie + library access also
@@ -117,6 +125,10 @@ pub struct SessionInfo {
     /// episode; `item_id` then holds the episode's id, and an admin
     /// stop revokes the episode's stream token.
     pub episode: bool,
+    /// LTV6: a live TV session; `item_id` then holds the channel's id.
+    /// It writes no `user_data` (no position, no Continue Watching),
+    /// and an admin stop revokes the channel's stream token.
+    pub channel: bool,
 }
 
 /// First video stream: codec, width, height, HDR format.
@@ -196,6 +208,41 @@ impl StreamPlan {
                 channels,
                 is_default: true,
                 mode: stream_mode(plan.action),
+            }),
+            decided_at: Utc::now(),
+        }
+    }
+}
+
+impl StreamPlan {
+    /// LTV6: a live channel's plan as Now Playing shows it: the input's
+    /// streams copied into Parlour's live HLS (D44), delivery "live".
+    pub(crate) fn for_live(
+        client: ClientKind,
+        network: NetworkKind,
+        input: &crate::live_runner::InputFacts,
+    ) -> Self {
+        Self {
+            action: format!("{:?}", parlour_core::PlaybackAction::Remux),
+            reason: "Live".to_string(),
+            delivery: "live",
+            client: client_name(client),
+            network: network_name(network),
+            container: input.container.clone(),
+            bitrate_kbps: None,
+            video: input.video.as_ref().map(|codec| VideoPlan {
+                codec: Some(codec.clone()),
+                width: input.width,
+                height: input.height,
+                hdr_format: None,
+                mode: "copy",
+            }),
+            audio: input.audio.as_ref().map(|codec| AudioPlan {
+                codec: Some(codec.clone()),
+                language: None,
+                channels: input.audio_channels,
+                is_default: true,
+                mode: "copy",
             }),
             decided_at: Utc::now(),
         }
@@ -305,6 +352,9 @@ pub struct PlaybackState {
     /// Cached ffmpeg jobs (P3's remux, AB10's audio fallback) by output
     /// folder: the stamp each was started for, and where it stands.
     remux: std::sync::Arc<Mutex<HashMap<PathBuf, (String, RemuxStatus)>>>,
+    /// LTV6 (D44): the live runs, one per watched channel, apart from
+    /// the remux cache above.
+    pub live: crate::live_runner::LiveRuns,
 }
 
 impl PlaybackState {
@@ -319,10 +369,12 @@ impl PlaybackState {
             plans: Mutex::new(HashMap::new()),
             revoked: Mutex::new(HashMap::new()),
             remux: std::sync::Arc::new(Mutex::new(HashMap::new())),
+            live: crate::live_runner::LiveRuns::new(std::path::Path::new("cache")),
         }
     }
 
     pub fn configure(&mut self, cache_dir: PathBuf, secret: Option<String>) {
+        self.live.configure(&cache_dir);
         self.cache_dir = cache_dir;
         if let Some(s) = secret {
             if !s.is_empty() {
@@ -355,7 +407,15 @@ struct TokenClaims {
     /// device token is revoked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     dev: Option<Uuid>,
+    /// LTV6: what `fid` names. Absent on a file's (or an episode's)
+    /// token, as every token minted before LTV6 is; `"channel"` on a
+    /// live channel's, so neither kind opens the other's routes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scope: Option<String>,
 }
+
+/// LTV6: the scope a live channel's stream token carries.
+const CHANNEL_SCOPE: &str = "channel";
 
 enum TokenCheck {
     /// Genuine and current: the profile it was issued to, and the
@@ -376,12 +436,40 @@ pub(crate) fn make_token(
     profile_id: Uuid,
     device: Option<Uuid>,
 ) -> String {
+    sign_token(state, file_id, profile_id, device, None)
+}
+
+/// LTV6: a stream token for a live channel, the same HMAC with the
+/// channel in place of a file. Only the channel's own routes take it.
+pub(crate) fn make_channel_token(
+    state: &PlaybackState,
+    channel_id: Uuid,
+    profile_id: Uuid,
+    device: Option<Uuid>,
+) -> String {
+    sign_token(
+        state,
+        channel_id,
+        profile_id,
+        device,
+        Some(CHANNEL_SCOPE.to_string()),
+    )
+}
+
+fn sign_token(
+    state: &PlaybackState,
+    id: Uuid,
+    profile_id: Uuid,
+    device: Option<Uuid>,
+    scope: Option<String>,
+) -> String {
     let claims = TokenClaims {
-        fid: file_id,
+        fid: id,
         pid: profile_id,
         exp: Utc::now().timestamp() + TOKEN_TTL_SECS,
         iat: Utc::now().timestamp_millis(),
         dev: device,
+        scope,
     };
     let payload = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims).unwrap_or_default());
     let mut mac = HmacSha256::new_from_slice(&state.secret).expect("hmac key");
@@ -400,10 +488,16 @@ fn decode_token(state: &PlaybackState, token: &str) -> Option<TokenClaims> {
 }
 
 fn verify_token(state: &PlaybackState, token: &str, file_id: Uuid) -> TokenCheck {
+    verify_scoped(state, token, file_id, None)
+}
+
+/// A token is good for `id` only under its own scope: a file's (no
+/// scope) or a channel's (LTV6).
+fn verify_scoped(state: &PlaybackState, token: &str, id: Uuid, scope: Option<&str>) -> TokenCheck {
     let Some(claims) = decode_token(state, token) else {
         return TokenCheck::Invalid;
     };
-    if claims.fid != file_id || claims.exp < Utc::now().timestamp() {
+    if claims.fid != id || claims.scope.as_deref() != scope || claims.exp < Utc::now().timestamp() {
         return TokenCheck::Invalid;
     }
     let revoked_at = state
@@ -453,6 +547,23 @@ pub(crate) async fn token_profile(
     id: Uuid,
 ) -> Result<Option<Uuid>, AppError> {
     match token.map(|t| verify_token(&app.playback, t, id)) {
+        Some(TokenCheck::Valid(pid, dev)) => {
+            check_device(app, dev).await?;
+            Ok(Some(pid))
+        }
+        Some(TokenCheck::Revoked) => Err(AppError::Unauthorized("this stream was stopped".into())),
+        Some(TokenCheck::Invalid) | None => Ok(None),
+    }
+}
+
+/// LTV6: what a channel-scoped stream token says about `channel_id`,
+/// by [`token_profile`]'s rules.
+pub(crate) async fn channel_token_profile(
+    app: &AppState,
+    token: Option<&str>,
+    channel_id: Uuid,
+) -> Result<Option<Uuid>, AppError> {
+    match token.map(|t| verify_scoped(&app.playback, t, channel_id, Some(CHANNEL_SCOPE))) {
         Some(TokenCheck::Valid(pid, dev)) => {
             check_device(app, dev).await?;
             Ok(Some(pid))
@@ -1594,6 +1705,8 @@ struct ReportBody {
     item_id: Uuid,
     /// POD5: the podcast episode listened to, instead of `item_id`.
     episode_id: Option<Uuid>,
+    /// LTV6: the live channel watched, instead of `item_id`.
+    channel_id: Option<Uuid>,
     file_id: Option<Uuid>,
     position_ms: Option<i64>,
     duration_ms: Option<i64>,
@@ -1640,9 +1753,20 @@ fn find_session<'a>(
 /// `body.item_id` for the rest of the report's handling.
 async fn report_kind(
     app: &AppState,
+    user: &AuthUser,
     profile_id: Uuid,
     body: &mut ReportBody,
 ) -> Result<String, AppError> {
+    if let Some(channel_id) = body.channel_id {
+        if (!body.item_id.is_nil() && body.item_id != channel_id) || body.episode_id.is_some() {
+            return Err(AppError::BadRequest(
+                "send one of item_id, episode_id or channel_id".into(),
+            ));
+        }
+        crate::livetv_play::require_channel(app, user.is_admin, profile_id, channel_id).await?;
+        body.item_id = channel_id;
+        return Ok(LIVETV_CHANNEL.to_string());
+    }
     if let Some(episode_id) = body.episode_id {
         if !body.item_id.is_nil() && body.item_id != episode_id {
             return Err(AppError::BadRequest(
@@ -1661,6 +1785,30 @@ async fn report_kind(
 
 /// What [`report_kind`] calls a podcast episode.
 const PODCAST_EPISODE: &str = "podcast_episode";
+/// ...and a live channel (LTV6).
+pub(crate) const LIVETV_CHANNEL: &str = "livetv_channel";
+
+/// What a report of this kind writes (LTV6's rule is the third).
+#[derive(Debug, PartialEq, Eq)]
+enum ReportTarget {
+    /// A video item: `user_data` (position, play count, Continue
+    /// Watching) and the registry.
+    Video,
+    /// A book or an episode: a listening session (AB8, POD5).
+    Listen(crate::listening::Target),
+    /// A live channel: the registry and Activity only. No watch state.
+    Live,
+}
+
+fn report_target(kind: &str, id: Uuid) -> ReportTarget {
+    if kind == LIVETV_CHANNEL {
+        return ReportTarget::Live;
+    }
+    match listen_target(kind, id) {
+        Some(t) => ReportTarget::Listen(t),
+        None => ReportTarget::Video,
+    }
+}
 
 /// A listening session's target for a report of this kind: a book or
 /// an episode (AB8, POD5); `None` for a video item.
@@ -1768,10 +1916,16 @@ async fn report_start(
     Json(mut body): Json<ReportBody>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     let profile_id = active_profile(&user)?;
-    let kind = report_kind(&app, profile_id, &mut body).await?;
+    let kind = report_kind(&app, &user, profile_id, &mut body).await?;
     let (client, remote) = client_and_remote(&body, ip, version, &headers);
-    if let Some(target) = listen_target(&kind, body.item_id) {
-        return listen_start(&app, profile_id, target, body, client, remote).await;
+    match report_target(&kind, body.item_id) {
+        ReportTarget::Listen(target) => {
+            return listen_start(&app, profile_id, target, body, client, remote).await
+        }
+        ReportTarget::Live => {
+            return live_start(&app, &user, profile_id, body, client, remote).await
+        }
+        ReportTarget::Video => {}
     }
     upsert_position(&app, profile_id, &body, true).await?;
     let plan = body.file_id.and_then(|file_id| {
@@ -1803,6 +1957,7 @@ async fn report_start(
                 stopped: false,
                 book: false,
                 episode: false,
+                channel: false,
             },
         );
     }
@@ -1832,12 +1987,18 @@ async fn report_progress(
     Json(mut body): Json<ReportBody>,
 ) -> Result<Response, AppError> {
     let profile_id = active_profile(&user)?;
-    let kind = report_kind(&app, profile_id, &mut body).await?;
-    if let Some(target) = listen_target(&kind, body.item_id) {
-        let (client, remote) = client_and_remote(&body, ip, version, &headers);
-        return listen_progress(&app, profile_id, target, body, client, remote).await;
+    let kind = report_kind(&app, &user, profile_id, &mut body).await?;
+    match report_target(&kind, body.item_id) {
+        ReportTarget::Listen(target) => {
+            let (client, remote) = client_and_remote(&body, ip, version, &headers);
+            return listen_progress(&app, profile_id, target, body, client, remote).await;
+        }
+        // LTV6: a live session keeps its place in Now Playing; nothing
+        // is written.
+        ReportTarget::Live => {}
+        ReportTarget::Video => upsert_position(&app, profile_id, &body, false).await?,
     }
-    upsert_position(&app, profile_id, &body, false).await?;
+    let live = kind == LIVETV_CHANNEL;
     let mut sessions = app.playback.sessions.lock().unwrap();
     if let Some(s) = find_session(&mut sessions, profile_id, &body) {
         if s.stopped {
@@ -1848,9 +2009,11 @@ async fn report_progress(
             ));
         }
         s.last_seen = Utc::now();
-        s.position_ms = body.position_ms.unwrap_or(s.position_ms);
-        if let Some(d) = body.duration_ms.filter(|d| *d > 0) {
-            s.duration_ms = Some(d);
+        if !live {
+            s.position_ms = body.position_ms.unwrap_or(s.position_ms);
+            if let Some(d) = body.duration_ms.filter(|d| *d > 0) {
+                s.duration_ms = Some(d);
+            }
         }
     }
     Ok(StatusCode::NO_CONTENT.into_response())
@@ -1890,9 +2053,13 @@ async fn report_stopped(
     Json(mut body): Json<ReportBody>,
 ) -> Result<StatusCode, AppError> {
     let profile_id = active_profile(&user)?;
-    let kind = report_kind(&app, profile_id, &mut body).await?;
-    if let Some(target) = listen_target(&kind, body.item_id) {
-        return listen_stopped(&app, profile_id, target, body).await;
+    let kind = report_kind(&app, &user, profile_id, &mut body).await?;
+    match report_target(&kind, body.item_id) {
+        ReportTarget::Listen(target) => {
+            return listen_stopped(&app, profile_id, target, body).await
+        }
+        ReportTarget::Live => return live_stopped(&app, &user, profile_id, body).await,
+        ReportTarget::Video => {}
     }
     upsert_position(&app, profile_id, &body, false).await?;
     // Whether a session that was still playing ended here. Players
@@ -1986,6 +2153,7 @@ async fn listen_start(
             stopped: false,
             book: true,
             episode: matches!(target, crate::listening::Target::Episode(_)),
+            channel: false,
         },
     );
     Ok(Json(serde_json::json!({ "session_id": session_id })))
@@ -2069,6 +2237,7 @@ async fn listen_progress(
             stopped: false,
             book: true,
             episode: matches!(target, crate::listening::Target::Episode(_)),
+            channel: false,
         });
         entry.last_seen = now;
         entry.position_ms = session.position_ms;
@@ -2093,6 +2262,91 @@ async fn listen_stopped(
     Ok(StatusCode::NO_CONTENT)
 }
 
+// ---------------------------------------------------------------------
+// LTV6: live TV sessions through the same reports
+
+/// A live channel's start report: a session in the registry (Now
+/// Playing) and a `playback.start` line in Activity naming the channel.
+/// No `user_data`: a live session has no position and no Continue
+/// Watching. The plan is the one the channel's playback-info handed
+/// this profile.
+async fn live_start(
+    app: &AppState,
+    user: &AuthUser,
+    profile_id: Uuid,
+    body: ReportBody,
+    client: ClientInfo,
+    remote: RemoteInfo,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let channel_id = body.item_id;
+    let now = Utc::now();
+    let session_id = Uuid::new_v4();
+    {
+        let mut sessions = app.playback.sessions.lock().unwrap();
+        sessions.retain(|_, s| (now - s.last_seen).num_seconds() <= SESSION_FORGET_SECS);
+        sessions.insert(
+            session_id,
+            SessionInfo {
+                profile_id,
+                item_id: channel_id,
+                file_id: None,
+                started_at: now,
+                last_seen: now,
+                position_ms: 0,
+                duration_ms: None,
+                plan: book_plan(&app.playback, profile_id, channel_id),
+                client,
+                remote,
+                stopped: false,
+                book: false,
+                episode: false,
+                channel: true,
+            },
+        );
+    }
+    let title = crate::livetv_play::channel_label(&app.pool, channel_id).await;
+    crate::activity::record(
+        &app.pool,
+        crate::activity::Entry::by_user(
+            "playback.start",
+            user.user_id,
+            &user.username,
+            format!("{} started watching {title} (live TV)", user.username),
+        )
+        .profile(profile_id)
+        .detail(serde_json::json!({ "session_id": session_id, "channel_id": channel_id })),
+    )
+    .await;
+    Ok(Json(serde_json::json!({ "session_id": session_id })))
+}
+
+/// A live channel's stopped report: out of the registry, and one
+/// `playback.stop` line when it was still playing. Nothing is written
+/// for the profile.
+async fn live_stopped(
+    app: &AppState,
+    user: &AuthUser,
+    profile_id: Uuid,
+    body: ReportBody,
+) -> Result<StatusCode, AppError> {
+    if end_registry_sessions(app, profile_id, &body) {
+        let title = crate::livetv_play::channel_label(&app.pool, body.item_id).await;
+        crate::activity::record(
+            &app.pool,
+            crate::activity::Entry::by_user(
+                "playback.stop",
+                user.user_id,
+                &user.username,
+                format!("{} stopped watching {title}", user.username),
+            )
+            .profile(profile_id)
+            .detail(serde_json::json!({ "channel_id": body.item_id })),
+        )
+        .await;
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[derive(Serialize)]
 struct SessionDto {
     session_id: Uuid,
@@ -2112,6 +2366,10 @@ struct SessionDto {
     /// (`/podcast/{podcast_id}`), and the show's cached artwork.
     podcast_id: Option<Uuid>,
     artwork_url: Option<String>,
+    /// LTV6: a live session's channel (its id is `item_id` too) and the
+    /// channel's number; `artwork_url` is then its cached logo.
+    channel_id: Option<Uuid>,
+    channel_number: Option<String>,
     started_at: DateTime<Utc>,
     last_seen: DateTime<Utc>,
     position_ms: i64,
@@ -2134,6 +2392,8 @@ struct SessionRow {
     file_duration_ms: Option<i64>,
     podcast_id: Option<Uuid>,
     show_image_path: Option<String>,
+    channel_number: Option<String>,
+    logo_path: Option<String>,
 }
 
 async fn list_sessions(
@@ -2153,6 +2413,30 @@ async fn list_sessions(
     active.sort_by_key(|(id, s)| (s.started_at, *id));
     let mut out = Vec::new();
     for (session_id, s) in active {
+        if s.channel {
+            // LTV6: a live channel, by its name and number, with its logo.
+            let row = sqlx::query_as::<_, SessionRow>(
+                "SELECT u.username, p.name AS profile_name, c.name AS item_title,
+                        'livetv_channel' AS item_kind, NULL::int AS season_number,
+                        NULL::int AS episode_number, NULL::text AS series_title,
+                        NULL::uuid AS poster_item_id, NULL::bigint AS file_duration_ms,
+                        NULL::uuid AS podcast_id, NULL::text AS show_image_path,
+                        c.number AS channel_number, c.logo_path
+                 FROM profiles p
+                 JOIN users u ON u.id = p.user_id
+                 JOIN livetv_channels c ON c.id = $2
+                 WHERE p.id = $1",
+            )
+            .bind(s.profile_id)
+            .bind(s.item_id)
+            .fetch_optional(&app.pool)
+            .await
+            .map_err(AppError::from)?;
+            if let Some(row) = row {
+                out.push(session_dto(session_id, s, row));
+            }
+            continue;
+        }
         if s.episode {
             // POD5: a podcast episode's listen — the show stands where a
             // series would; POD6: with the show's cached artwork.
@@ -2162,7 +2446,8 @@ async fn list_sessions(
                         e.episode_number, pc.title AS series_title,
                         NULL::uuid AS poster_item_id,
                         COALESCE(e.file_duration_ms, e.duration_ms) AS file_duration_ms,
-                        pc.id AS podcast_id, pc.image_path AS show_image_path
+                        pc.id AS podcast_id, pc.image_path AS show_image_path,
+                        NULL::text AS channel_number, NULL::text AS logo_path
                  FROM profiles p
                  JOIN users u ON u.id = p.user_id
                  JOIN podcast_episodes e ON e.id = $2
@@ -2191,7 +2476,8 @@ async fn list_sessions(
                                        AND im.path <> '' AND im.path NOT LIKE 'pending:%')
                       ORDER BY (c.id = sr.id) DESC LIMIT 1) AS poster_item_id,
                     (SELECT f.duration_ms FROM media_files f WHERE f.id = $3) AS file_duration_ms,
-                    NULL::uuid AS podcast_id, NULL::text AS show_image_path
+                    NULL::uuid AS podcast_id, NULL::text AS show_image_path,
+                    NULL::text AS channel_number, NULL::text AS logo_path
              FROM profiles p
              JOIN users u ON u.id = p.user_id
              JOIN media_items i ON i.id = $2
@@ -2213,6 +2499,9 @@ async fn list_sessions(
 }
 
 fn session_dto(session_id: Uuid, s: SessionInfo, row: SessionRow) -> SessionDto {
+    let channel_id = s.channel.then_some(s.item_id);
+    let logo = channel_id
+        .and_then(|id| parlour_catalog::livetv_channels::logo_route(id, row.logo_path.as_deref()));
     SessionDto {
         session_id,
         username: row.username,
@@ -2224,10 +2513,15 @@ fn session_dto(session_id: Uuid, s: SessionInfo, row: SessionRow) -> SessionDto 
         season_number: row.season_number,
         episode_number: row.episode_number,
         poster_item_id: row.poster_item_id,
-        artwork_url: row.podcast_id.and_then(|id| {
-            parlour_catalog::podcast_artwork::artwork_route(id, row.show_image_path.as_deref())
-        }),
+        artwork_url: row
+            .podcast_id
+            .and_then(|id| {
+                parlour_catalog::podcast_artwork::artwork_route(id, row.show_image_path.as_deref())
+            })
+            .or(logo),
         podcast_id: row.podcast_id,
+        channel_id,
+        channel_number: row.channel_number,
         started_at: s.started_at,
         last_seen: s.last_seen,
         position_ms: s.position_ms,
@@ -2254,16 +2548,30 @@ async fn stop_session(
         match sessions.get_mut(&session_id) {
             Some(s) if !s.stopped => {
                 s.stopped = true;
-                Some((s.profile_id, s.file_id, s.item_id, s.book, s.episode))
+                Some((
+                    s.profile_id,
+                    s.file_id,
+                    s.item_id,
+                    s.book,
+                    s.episode,
+                    s.channel,
+                ))
             }
             _ => None,
         }
     };
-    let Some((profile_id, file_id, item_id, book, episode)) = target else {
+    let Some((profile_id, file_id, item_id, book, episode, channel)) = target else {
         return Err(AppError::NotFound("no such session".into()));
     };
     if let Some(file_id) = file_id {
         revoke_tokens(&app.playback, profile_id, file_id);
+    }
+    if channel {
+        // LTV6: the channel's stream token goes; its playlist and
+        // segments are refused from the next request. The channel's run
+        // goes on for anyone else watching, and stops after the idle
+        // grace when nobody is.
+        revoke_tokens(&app.playback, profile_id, item_id);
     }
     if episode {
         // POD5: an episode's stream token is minted for the episode's
@@ -2294,7 +2602,9 @@ async fn stop_session(
     let viewer = viewer
         .map(|(name,)| name)
         .unwrap_or_else(|| "someone".into());
-    let title = if episode {
+    let title = if channel {
+        crate::livetv_play::channel_label(&app.pool, item_id).await
+    } else if episode {
         crate::listening::episode_label(&app.pool, item_id).await
     } else {
         crate::activity::item_label(&app.pool, item_id).await
@@ -2309,7 +2619,9 @@ async fn stop_session(
         ),
     )
     .profile(profile_id);
-    entry = if episode {
+    entry = if channel {
+        entry.detail(serde_json::json!({ "session_id": session_id, "channel_id": item_id }))
+    } else if episode {
         entry.detail(serde_json::json!({ "session_id": session_id, "episode_id": item_id }))
     } else {
         entry
@@ -2518,6 +2830,74 @@ mod tests {
             .position(|a| a == flag)
             .and_then(|i| args.get(i + 1))
             .map(|s| s.as_str())
+    }
+
+    #[test]
+    fn a_channel_token_opens_only_its_channel_and_a_file_token_only_its_file() {
+        let state = PlaybackState::new();
+        let (id, profile) = (Uuid::new_v4(), Uuid::new_v4());
+        let channel = make_channel_token(&state, id, profile, None);
+        let file = make_token(&state, id, profile, None);
+        // Even for the same id, neither scope stands in for the other.
+        assert!(matches!(
+            verify_scoped(&state, &channel, id, Some(CHANNEL_SCOPE)),
+            TokenCheck::Valid(p, None) if p == profile
+        ));
+        assert!(matches!(
+            verify_token(&state, &channel, id),
+            TokenCheck::Invalid
+        ));
+        assert!(matches!(
+            verify_token(&state, &file, id),
+            TokenCheck::Valid(..)
+        ));
+        assert!(matches!(
+            verify_scoped(&state, &file, id, Some(CHANNEL_SCOPE)),
+            TokenCheck::Invalid
+        ));
+        // Another channel, or a forged one: refused.
+        assert!(matches!(
+            verify_scoped(&state, &channel, Uuid::new_v4(), Some(CHANNEL_SCOPE)),
+            TokenCheck::Invalid
+        ));
+        let other = PlaybackState::new();
+        assert!(matches!(
+            verify_scoped(&other, &channel, id, Some(CHANNEL_SCOPE)),
+            TokenCheck::Invalid
+        ));
+        // An admin stop revokes the channel's tokens for that profile;
+        // a token minted after it works.
+        revoke_tokens(&state, profile, id);
+        assert!(matches!(
+            verify_scoped(&state, &channel, id, Some(CHANNEL_SCOPE)),
+            TokenCheck::Revoked
+        ));
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let fresh = make_channel_token(&state, id, profile, None);
+        assert!(matches!(
+            verify_scoped(&state, &fresh, id, Some(CHANNEL_SCOPE)),
+            TokenCheck::Valid(..)
+        ));
+    }
+
+    #[test]
+    fn a_live_report_writes_no_watch_state() {
+        let id = Uuid::new_v4();
+        assert_eq!(report_target(LIVETV_CHANNEL, id), ReportTarget::Live);
+        assert_eq!(report_target("movie", id), ReportTarget::Video);
+        assert_eq!(report_target("episode", id), ReportTarget::Video);
+        assert_eq!(
+            report_target("audiobook", id),
+            ReportTarget::Listen(crate::listening::Target::Book(id))
+        );
+        assert_eq!(
+            report_target(PODCAST_EPISODE, id),
+            ReportTarget::Listen(crate::listening::Target::Episode(id))
+        );
+        let body: ReportBody =
+            serde_json::from_value(serde_json::json!({ "channel_id": id })).unwrap();
+        assert_eq!(body.channel_id, Some(id));
+        assert!(body.item_id.is_nil());
     }
 
     #[test]

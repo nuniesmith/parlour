@@ -123,6 +123,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::livetv::routes())
         .merge(crate::livetv_admin::routes())
         .merge(crate::livetv_guide::routes())
+        .merge(crate::livetv_play::routes())
         .merge(crate::playlists::routes())
         .merge(crate::collections::routes())
         .merge(crate::bookmarks::routes())

@@ -252,6 +252,20 @@ The owner uses subtitles on most playback.
   `parlour_server::livetv_guide` holds the job, Activity and the admin
   routes (Server → Live TV → Guide). A playlist's `url-tvg` is only
   ever offered, by host, and added by the admin.
+  Playback (LTV6, D44) is a server-side proxied remux with no direct
+  path. `parlour_server::live_runner` keeps one run per watched
+  channel: it tries the channel's streams in failover order, within
+  each source's `max_streams` (a 503 or HDHomeRun error 805 reads as
+  busy), opens the upstream itself and pipes it into one
+  `ffmpeg -c copy` writing a sliding-window HLS (MPEG-TS segments,
+  24 s) in `<cache>/live/<channel>/<run>`, shared by every viewer and
+  stopped after an idle grace or a 30-second stall. It is separate from the VOD remux
+  cache. `parlour_server::livetv_play` holds the routes:
+  playback-info (which waits for the first playlist and refuses
+  codecs the client can't decode, `parlour_playback::live_refusal`)
+  and the HLS, under a channel-scoped stream token. Live sessions
+  ride the playback reports with `channel_id`: Now Playing, Activity
+  and the admin stop, and no `user_data`.
 - Segments (Phase 9, D15): `media_segments` holds intro / credits /
   recap spans per item — one row per (item, kind, source), sources
   `chapters`, `fingerprint`, `manual`, `heuristic`, each with a 0–1

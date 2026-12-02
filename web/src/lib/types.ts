@@ -289,8 +289,9 @@ export interface Job {
 export interface StreamPlan {
   action: string;
   reason: string;
-  /** 'aac': AB10's audio fallback copy of a book track. */
-  delivery: 'file' | 'hls' | 'aac';
+  /** 'aac': AB10's audio fallback copy of a book track; 'live': LTV6's
+   *  live channel, copied into Parlour's live HLS. */
+  delivery: 'file' | 'hls' | 'aac' | 'live';
   client: string;
   network: string;
   container: string | null;
@@ -322,9 +323,13 @@ export interface PlaybackSession {
   season_number: number | null;
   episode_number: number | null;
   poster_item_id: string | null;
-  /** POD6: a podcast episode's show, and its cached artwork. */
+  /** POD6: a podcast episode's show, and its cached artwork (LTV6: a
+   *  live channel's cached logo). */
   podcast_id: string | null;
   artwork_url: string | null;
+  /** LTV6: a live TV session's channel (also `item_id`) and its number. */
+  channel_id: string | null;
+  channel_number: string | null;
   started_at: string;
   last_seen: string;
   position_ms: number;
@@ -619,6 +624,7 @@ const CONTAINER_LABELS: Record<string, string> = {
   matroska: 'MKV',
   mov: 'MP4/MOV',
   mpegts: 'TS',
+  hls: 'HLS',
   avi: 'AVI',
   webm: 'WebM',
 };
