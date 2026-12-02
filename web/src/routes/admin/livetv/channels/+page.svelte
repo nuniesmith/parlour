@@ -267,7 +267,8 @@
                   <strong>{c.name}</strong>
                   <div class="dim small">
                     {c.group ?? 'No group'}{#if c.hidden} · hidden{/if}{#if !c.available}
-                      · <span class="bad">unavailable</span>{/if}
+                      · <span class="bad">unavailable</span>{:else if c.streams.every((s) => !s.available || s.drm)}
+                      · <span class="bad">copy-protected (DRM), can't be played</span>{/if}
                   </div>
                 </div>
               </div>
@@ -276,7 +277,9 @@
               <ol class="failover">
                 {#each c.streams as s (s.stream_id)}
                   <li class:gone={!s.available}>
-                    {s.name} <span class="dim small">({s.source}{s.available ? '' : ', unavailable'})</span>
+                    {s.name} <span class="dim small"
+                      >({s.source}{s.available ? '' : ', unavailable'}{s.drm ? ', DRM' : ''})</span
+                    >
                   </li>
                 {/each}
               </ol>

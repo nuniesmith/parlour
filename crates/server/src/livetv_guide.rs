@@ -590,7 +590,7 @@ impl From<GuideSourceRead> for GuideSourceDto {
     }
 }
 
-async fn load_source(state: &AppState, id: Uuid) -> Result<GuideSourceDto, AppError> {
+pub(crate) async fn load_source(state: &AppState, id: Uuid) -> Result<GuideSourceDto, AppError> {
     let row: Option<GuideSourceRead> = sqlx::query_as(guide_source_select!("WHERE s.id = $1"))
         .bind(id)
         .fetch_optional(&state.pool)
@@ -660,7 +660,7 @@ struct CreatedGuideSource {
     refresh_job_id: Uuid,
 }
 
-async fn name_taken(
+pub(crate) async fn name_taken(
     state: &AppState,
     library_id: Uuid,
     name: &str,

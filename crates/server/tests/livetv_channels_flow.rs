@@ -389,7 +389,7 @@ async fn livetv_channels_flow() {
         .await;
     assert_eq!(status, 400);
     assert_no_secrets("a refused address", &err.to_string(), &stub_host);
-    // A tuner isn't built yet.
+    // A tuner (LTV8) is added by address; one with a query string is refused.
     let (status, _) = app
         .req(
             Method::POST,

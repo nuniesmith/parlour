@@ -307,6 +307,8 @@ async fn livetv_schema_flow() {
             ("consecutive_failures", "integer", false),
             ("created_at", ts, false),
             ("updated_at", ts, false),
+            // LTV8: a tuner's DeviceID.
+            ("device_id", "text", true),
         ],
     );
     assert_eq!(
@@ -348,9 +350,14 @@ async fn livetv_schema_flow() {
             ("last_seen_at", ts, false),
             ("created_at", ts, false),
             ("updated_at", ts, false),
+            // LTV8: a tuner lineup's `drm` and `favorite` tags.
+            ("drm", "boolean", false),
+            ("favorite", "boolean", false),
         ],
     );
     assert_eq!(default_of(&streams, "available"), Some("true"));
+    assert_eq!(default_of(&streams, "drm"), Some("false"));
+    assert_eq!(default_of(&streams, "favorite"), Some("false"));
 
     let channels = columns(&pool, "livetv_channels").await;
     assert_shape(

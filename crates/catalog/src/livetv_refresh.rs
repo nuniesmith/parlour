@@ -33,6 +33,13 @@
 //!   else. A changed URL is only stored (D43 (e)): whatever is playing
 //!   keeps running, and the next start uses the new address.
 //!
+//! - **Tuners (LTV8).** An `hdhomerun` source reads its
+//!   `discover.json` and its lineup (`crate::livetv_hdhomerun`); the
+//!   lineup is applied by every rule above. The tuner count becomes
+//!   `max_streams` on each refresh, even one whose lineup then fails.
+//!   Lineup entries tagged `drm` are kept as streams (`drm`), listed
+//!   as unplayable, and never carried (`livetv_channels::backfill_in`).
+//!
 //! The schedule is the source's own cron (`refresh_schedule`, daily at
 //! 09:00 UTC by default, D43 (a)). After [`MAX_FAILED_REFRESHES`]
 //! failures in a row the source is no longer due on its schedule; a
@@ -306,6 +313,8 @@ fn differs(a: &M3uEntry, b: &M3uEntry) -> bool {
         || a.url != b.url
         || a.user_agent != b.user_agent
         || a.referrer != b.referrer
+        || a.drm != b.drm
+        || a.favorite != b.favorite
 }
 
 /// Match a playlist against a source's stored streams (D43 (b)).
@@ -436,6 +445,9 @@ pub struct ApplyReport {
     /// Channels that followed their first stream's new name or group.
     pub channels_updated: usize,
     pub skipped: SkippedEntries,
+    /// A tuner's `TunerCount` as this refresh read it (LTV8).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tuners: Option<i32>,
 }
 
 /// How one refresh ended.
@@ -455,7 +467,7 @@ pub enum RefreshOutcome {
         /// has stopped.
         schedule_stopped: bool,
     },
-    /// Not an `m3u` source: tuners are LTV8's.
+    /// A kind of source this server doesn't refresh.
     Unsupported,
 }
 
@@ -517,7 +529,8 @@ pub fn schedule_of(expr: &str) -> CronSchedule {
     })
 }
 
-/// `m3u` sources whose scheduled refresh is due at `now`: fewer than
+/// Sources (playlists and, since LTV8, tuners) whose scheduled
+/// refresh is due at `now`: fewer than
 /// [`MAX_FAILED_REFRESHES`] failures in a row, and the schedule has
 /// fired since the last refresh, or there hasn't been one.
 /// (id, name), by name.
@@ -527,7 +540,7 @@ pub async fn due_sources(
 ) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
     let rows: Vec<(Uuid, String, String, Option<DateTime<Utc>>)> = sqlx::query_as(
         "SELECT id, name, refresh_schedule, last_checked_at FROM livetv_sources
-         WHERE kind = 'm3u' AND consecutive_failures < $1
+         WHERE kind IN ('m3u', 'hdhomerun') AND consecutive_failures < $1
          ORDER BY name, id",
     )
     .bind(MAX_FAILED_REFRESHES)
@@ -548,7 +561,8 @@ pub async fn due_sources(
 /// Refresh one source now, whatever its schedule says. `None` when
 /// there is no such source. Only a database error is an `Err`; the
 /// playlist's own trouble is a `Failed` outcome, recorded on the
-/// source.
+/// source. A tuner (`hdhomerun`, LTV8) reads its `discover.json` and
+/// its lineup; see [`refresh_tuner`].
 pub async fn refresh_source(
     pool: &parlour_db::PgPool,
     http: &reqwest::Client,
@@ -557,8 +571,10 @@ pub async fn refresh_source(
     let Some(source) = SourceRow::load(pool, source_id).await? else {
         return Ok(None);
     };
-    if source.kind != "m3u" {
-        return Ok(Some(RefreshOutcome::Unsupported));
+    match source.kind.as_str() {
+        "m3u" => {}
+        "hdhomerun" => return refresh_tuner(pool, http, &source).await,
+        _ => return Ok(Some(RefreshOutcome::Unsupported)),
     }
     let fetched = fetch_playlist(
         http,
@@ -570,17 +586,7 @@ pub async fn refresh_source(
     .await;
     match fetched {
         Err(e) => record_failure(pool, source_id, &e.to_string()).await,
-        Ok(Fetched::NotModified) => {
-            let done = sqlx::query(
-                "UPDATE livetv_sources SET last_checked_at = now(), last_error = NULL,
-                        consecutive_failures = 0
-                 WHERE id = $1",
-            )
-            .bind(source_id)
-            .execute(pool)
-            .await?;
-            Ok((done.rows_affected() == 1).then_some(RefreshOutcome::NotModified))
-        }
+        Ok(Fetched::NotModified) => record_not_modified(pool, source_id).await,
         Ok(Fetched::Body {
             bytes,
             etag,
@@ -594,27 +600,144 @@ pub async fn refresh_source(
                 // wasn't applied: a 304 must never hide a broken one.
                 Err(e) => record_failure(pool, source_id, &e).await,
                 Ok(playlist) => {
-                    let mut tx = pool.begin().await?;
-                    let Some(report) = apply_in(&mut tx, source_id, &playlist).await? else {
-                        return Ok(None);
-                    };
-                    sqlx::query(
-                        "UPDATE livetv_sources SET etag = $2, last_modified = $3,
-                                last_checked_at = now(), last_error = NULL,
-                                consecutive_failures = 0
-                         WHERE id = $1",
-                    )
-                    .bind(source_id)
-                    .bind(etag.as_deref())
-                    .bind(last_modified.as_deref())
-                    .execute(&mut *tx)
-                    .await?;
-                    tx.commit().await?;
-                    Ok(Some(RefreshOutcome::Applied(report)))
+                    apply_fetched(pool, source_id, &playlist, etag, last_modified, None).await
                 }
             }
         }
     }
+}
+
+/// A 304: a success that changes nothing.
+async fn record_not_modified(
+    pool: &parlour_db::PgPool,
+    source_id: Uuid,
+) -> Result<Option<RefreshOutcome>, sqlx::Error> {
+    let done = sqlx::query(
+        "UPDATE livetv_sources SET last_checked_at = now(), last_error = NULL,
+                consecutive_failures = 0
+         WHERE id = $1",
+    )
+    .bind(source_id)
+    .execute(pool)
+    .await?;
+    Ok((done.rows_affected() == 1).then_some(RefreshOutcome::NotModified))
+}
+
+/// Apply a fetched list that passed the guard, and keep its validators.
+async fn apply_fetched(
+    pool: &parlour_db::PgPool,
+    source_id: Uuid,
+    playlist: &M3uPlaylist,
+    etag: Option<String>,
+    last_modified: Option<String>,
+    tuners: Option<i32>,
+) -> Result<Option<RefreshOutcome>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let Some(mut report) = apply_in(&mut tx, source_id, playlist).await? else {
+        return Ok(None);
+    };
+    report.tuners = tuners;
+    sqlx::query(
+        "UPDATE livetv_sources SET etag = $2, last_modified = $3,
+                last_checked_at = now(), last_error = NULL,
+                consecutive_failures = 0
+         WHERE id = $1",
+    )
+    .bind(source_id)
+    .bind(etag.as_deref())
+    .bind(last_modified.as_deref())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Some(RefreshOutcome::Applied(report)))
+}
+
+/// Keep what a tuner's `discover.json` says (LTV8): its `TunerCount`
+/// is the source's `max_streams` (LTV6 reading 6), and its `DeviceID`
+/// is shown to the admin. Kept whatever the lineup then does, since it
+/// is the tuner's own answer.
+pub async fn keep_tuner_facts<'e, E>(
+    executor: E,
+    source_id: Uuid,
+    discover: &crate::livetv_hdhomerun::Discover,
+) -> Result<(), sqlx::Error>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    sqlx::query(
+        "UPDATE livetv_sources SET max_streams = $2, device_id = $3,
+                updated_at = CASE WHEN max_streams <> $2 OR device_id IS DISTINCT FROM $3
+                                  THEN now() ELSE updated_at END
+         WHERE id = $1",
+    )
+    .bind(source_id)
+    .bind(discover.tuner_count)
+    .bind(discover.device_id.as_deref())
+    .execute(executor)
+    .await?;
+    Ok(())
+}
+
+/// A tuner's refresh (LTV8): read `discover.json` (the tuner count and
+/// where the lineup is), then the lineup with a conditional GET, and
+/// apply it as a playlist is applied. A tuner that doesn't answer, an
+/// answer that isn't a tuner's or a lineup's, and an empty lineup are
+/// failures that change no stream and no channel (LTV3's guard).
+pub async fn refresh_tuner(
+    pool: &parlour_db::PgPool,
+    http: &reqwest::Client,
+    source: &SourceRow,
+) -> Result<Option<RefreshOutcome>, sqlx::Error> {
+    use crate::livetv_hdhomerun as hdhr;
+    let user_agent = source.user_agent.as_deref();
+    let discover = match hdhr::probe(http, &source.address, user_agent).await {
+        Ok(d) => d,
+        Err(e) => return record_failure(pool, source.id, &e.to_string()).await,
+    };
+    keep_tuner_facts(pool, source.id, &discover).await?;
+    let Some(url) = hdhr::lineup_url(&source.address, &discover) else {
+        return record_failure(pool, source.id, &hdhr::TunerError::Address.to_string()).await;
+    };
+    let fetched = hdhr::fetch_lineup(
+        http,
+        &url,
+        user_agent,
+        source.etag.as_deref(),
+        source.last_modified.as_deref(),
+    )
+    .await;
+    match fetched {
+        Err(e) => record_failure(pool, source.id, &e.to_string()).await,
+        Ok(Fetched::NotModified) => record_not_modified(pool, source.id).await,
+        Ok(Fetched::Body {
+            bytes,
+            etag,
+            last_modified,
+        }) => match read_lineup(&bytes) {
+            Err(e) => record_failure(pool, source.id, &e).await,
+            Ok(lineup) => {
+                apply_fetched(
+                    pool,
+                    source.id,
+                    &lineup,
+                    etag,
+                    last_modified,
+                    Some(discover.tuner_count),
+                )
+                .await
+            }
+        },
+    }
+}
+
+/// A lineup's bytes as the guard sees them: an error, or a lineup with
+/// at least one entry.
+pub fn read_lineup(bytes: &[u8]) -> Result<M3uPlaylist, String> {
+    let lineup = crate::livetv_hdhomerun::parse_lineup(bytes).map_err(|e| e.to_string())?;
+    if lineup.entries.is_empty() {
+        return Err(crate::livetv_hdhomerun::EMPTY_LINEUP.to_string());
+    }
+    Ok(lineup)
 }
 
 /// Apply an uploaded playlist file to a source, as a fetched one is
@@ -696,6 +819,8 @@ type StreamRow = (
     Option<String>,
     Option<String>,
     i32,
+    bool,
+    bool,
 );
 
 /// Column arrays for a bulk write, one element per stream.
@@ -713,6 +838,8 @@ struct Columns {
     user_agent: Vec<Option<String>>,
     referrer: Vec<Option<String>>,
     position: Vec<i32>,
+    drm: Vec<bool>,
+    favorite: Vec<bool>,
     changed: Vec<bool>,
 }
 
@@ -730,6 +857,8 @@ impl Columns {
         self.user_agent.push(e.user_agent.clone());
         self.referrer.push(e.referrer.clone());
         self.position.push(e.position);
+        self.drm.push(e.drm);
+        self.favorite.push(e.favorite);
         self.changed.push(changed);
     }
 }
@@ -777,7 +906,7 @@ async fn apply_in(
 
     let rows: Vec<StreamRow> = sqlx::query_as(
         "SELECT id, available, identity_key, tvg_id, tvg_name, tvg_chno, tvg_logo,
-                group_title, name, url, user_agent, referrer, position
+                group_title, name, url, user_agent, referrer, position, drm, favorite
          FROM livetv_streams WHERE source_id = $1
          ORDER BY position, id
          FOR UPDATE",
@@ -803,6 +932,8 @@ async fn apply_in(
                 referrer: r.11,
                 duration: None,
                 position: r.12,
+                drm: r.13,
+                favorite: r.14,
             },
         })
         .collect();
@@ -846,14 +977,16 @@ async fn apply_in(
                  tvg_chno = u.tvg_chno, tvg_logo = u.tvg_logo, group_title = u.group_title,
                  name = u.name, url = u.url, user_agent = u.user_agent,
                  referrer = u.referrer, position = u.position,
+                 drm = u.drm, favorite = u.favorite,
                  available = true, last_seen_at = now(),
                  updated_at = CASE WHEN u.changed OR NOT s.available
                                    THEN now() ELSE s.updated_at END
              FROM UNNEST($1::uuid[], $2::text[], $3::text[], $4::text[], $5::text[],
                          $6::text[], $7::text[], $8::text[], $9::text[], $10::text[],
-                         $11::text[], $12::int4[], $13::bool[])
+                         $11::text[], $12::int4[], $13::bool[], $15::bool[], $16::bool[])
                   AS u(id, identity_key, tvg_id, tvg_name, tvg_chno, tvg_logo,
-                       group_title, name, url, user_agent, referrer, position, changed)
+                       group_title, name, url, user_agent, referrer, position, changed,
+                       drm, favorite)
              WHERE s.id = u.id AND s.source_id = $14",
         )
         .bind(&seen.ids)
@@ -870,6 +1003,8 @@ async fn apply_in(
         .bind(&seen.position)
         .bind(&seen.changed)
         .bind(source_id)
+        .bind(&seen.drm)
+        .bind(&seen.favorite)
         .execute(&mut **tx)
         .await?;
     }
@@ -925,14 +1060,15 @@ async fn apply_in(
         sqlx::query(
             "INSERT INTO livetv_streams
                  (id, source_id, identity_key, tvg_id, tvg_name, tvg_chno, tvg_logo,
-                  group_title, name, url, user_agent, referrer, position)
+                  group_title, name, url, user_agent, referrer, position, drm, favorite)
              SELECT u.id, $1, u.identity_key, u.tvg_id, u.tvg_name, u.tvg_chno, u.tvg_logo,
-                    u.group_title, u.name, u.url, u.user_agent, u.referrer, u.position
+                    u.group_title, u.name, u.url, u.user_agent, u.referrer, u.position,
+                    u.drm, u.favorite
              FROM UNNEST($2::uuid[], $3::text[], $4::text[], $5::text[], $6::text[],
                          $7::text[], $8::text[], $9::text[], $10::text[], $11::text[],
-                         $12::text[], $13::int4[])
+                         $12::text[], $13::int4[], $14::bool[], $15::bool[])
                   AS u(id, identity_key, tvg_id, tvg_name, tvg_chno, tvg_logo,
-                       group_title, name, url, user_agent, referrer, position)",
+                       group_title, name, url, user_agent, referrer, position, drm, favorite)",
         )
         .bind(source_id)
         .bind(&fresh.ids)
@@ -947,6 +1083,8 @@ async fn apply_in(
         .bind(&fresh.user_agent)
         .bind(&fresh.referrer)
         .bind(&fresh.position)
+        .bind(&fresh.drm)
+        .bind(&fresh.favorite)
         .execute(&mut **tx)
         .await?;
     }

@@ -51,6 +51,9 @@
 //!   streaming parse kept to the window (LTV5). Pure, fixture-tested.
 //! - `livetv_guide` — a guide source's refresh (LTV5, D43), the window's
 //!   pruning, and matching channels to guide channels.
+//! - `livetv_hdhomerun` — an HDHomeRun tuner added by address (LTV8):
+//!   its `discover.json` and `lineup.json`, read into LTV2's shape so
+//!   LTV3's refresh applies a lineup as it does a playlist.
 //!
 //! Matching files to TMDB/TVDB metadata is `metadata_sync`
 //! (Milestone 1.4, providers in `parlour-metadata`); artwork
@@ -65,6 +68,7 @@ pub mod emby;
 pub mod fingerprint;
 pub mod livetv_channels;
 pub mod livetv_guide;
+pub mod livetv_hdhomerun;
 pub mod livetv_m3u;
 pub mod livetv_refresh;
 pub mod livetv_xmltv;

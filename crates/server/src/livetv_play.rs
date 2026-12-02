@@ -16,6 +16,8 @@
 //!   - **422 `unplayable`** — the channel's codecs are outside what the
 //!     client decodes (`parlour_playback::live_refusal`), with the
 //!     reason. A run started only for this answer is stopped at once.
+//!     Also (LTV8) a channel whose only available streams a tuner tags
+//!     `drm`, before any run starts.
 //!   - **502** — none of its streams started; **409** — it has no
 //!     stream; **503 `unavailable`** — still starting after
 //!     [`START_WAIT`], try again.
@@ -47,7 +49,7 @@ use uuid::Uuid;
 use crate::auth::AuthUser;
 use crate::error::AppError;
 use crate::http::AppState;
-use crate::live_runner::{failover_order, Candidate, Failure, RunState, PLAYLIST};
+use crate::live_runner::{drm_refusal, failover_order, Candidate, Failure, RunState, PLAYLIST};
 use crate::playback::MaybeUser;
 
 /// How long playback-info waits for a channel to start: long enough to
@@ -106,14 +108,15 @@ pub(crate) async fn channel_label(pool: &parlour_db::PgPool, channel_id: Uuid) -
     }
 }
 
-/// The channel's streams in failover order.
+/// The channel's streams in failover order. A channel with nothing but
+/// copy-protected streams (LTV8) is refused here, before a run starts.
 async fn attempts(
     app: &AppState,
     channel_id: Uuid,
 ) -> Result<Vec<crate::live_runner::Attempt>, AppError> {
     let rows = sqlx::query_as::<_, Candidate>(
         "SELECT s.id AS stream_id, s.source_id, src.name AS source_name, src.max_streams,
-                cs.position, s.available, s.url, s.user_agent AS stream_user_agent,
+                cs.position, s.available, s.drm, s.url, s.user_agent AS stream_user_agent,
                 src.user_agent AS source_user_agent, s.referrer
          FROM livetv_channel_streams cs
          JOIN livetv_streams s ON s.id = cs.stream_id
@@ -125,6 +128,9 @@ async fn attempts(
     .fetch_all(&app.pool)
     .await
     .map_err(db)?;
+    if let Some(why) = drm_refusal(&rows) {
+        return Err(AppError::Unplayable(why.to_string()));
+    }
     Ok(failover_order(rows))
 }
 

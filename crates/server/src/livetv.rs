@@ -3,8 +3,9 @@
 //! - **The schedule.** The once-a-minute tick that queues podcast
 //!   checks (`crate::podcasts::spawn`) also looks for Live TV sources
 //!   whose refresh is due (`parlour_catalog::livetv_refresh::
-//!   due_sources`: an `m3u` source, under 24 failures in a row, whose
-//!   cron schedule has fired since its last refresh) and, when there
+//!   due_sources`: an `m3u` source or (LTV8) a tuner, under 24
+//!   failures in a row, whose cron schedule has fired since its last
+//!   refresh) and, when there
 //!   are some, queues one `refresh_livetv` job with
 //!   `{"trigger": "schedule"}`, unless one is already waiting, or one
 //!   started within the hour is still running.
@@ -136,6 +137,20 @@ async fn names(pool: &parlour_db::PgPool, source_id: Uuid) -> (String, String) {
     }
 }
 
+/// What a source's list is called in a sentence: a tuner's is its
+/// lineup (LTV8), anything else's its playlist.
+async fn list_word(pool: &parlour_db::PgPool, source_id: Uuid) -> &'static str {
+    let kind: Option<(String,)> = sqlx::query_as("SELECT kind FROM livetv_sources WHERE id = $1")
+        .bind(source_id)
+        .fetch_optional(pool)
+        .await
+        .unwrap_or(None);
+    match kind {
+        Some((k,)) if k == "hdhomerun" => "lineup",
+        _ => "playlist",
+    }
+}
+
 /// "12 streams: 2 new, 1 changed, 1 gone, 1 back; 2 channels added".
 fn report_sentence(r: &ApplyReport) -> String {
     let mut parts = Vec::new();
@@ -163,11 +178,14 @@ fn report_sentence(r: &ApplyReport) -> String {
         };
         s.push_str(&format!("; {} {channels} added", r.channels_added));
     }
+    if let Some(n) = r.tuners {
+        s.push_str(&format!("; {n} tuner{}", if n == 1 { "" } else { "s" }));
+    }
     s
 }
 
-/// The Activity entry for one refresh. `None` for a source that
-/// doesn't refresh (a tuner, LTV8).
+/// The Activity entry for one refresh. `None` for a kind of source
+/// that doesn't refresh.
 fn activity_entry(
     source: &str,
     library: &str,
@@ -386,7 +404,10 @@ async fn refresh_sources(
             RefreshOutcome::Failed { error, .. } => {
                 summary.failed += 1;
                 tracing::info!(source_id = %id, reason = %error, "live tv source not refreshed");
-                let message = format!("the playlist wasn't refreshed: {error}");
+                let message = format!(
+                    "the {} wasn't refreshed: {error}",
+                    list_word(pool, *id).await
+                );
                 let _ = parlour_jobs::add_error(pool, job_id, Some(name), &message).await;
             }
             RefreshOutcome::Unsupported => {
@@ -394,7 +415,7 @@ async fn refresh_sources(
                     pool,
                     job_id,
                     Some(name),
-                    "only M3U sources are refreshed so far",
+                    "this kind of source isn't refreshed",
                 )
                 .await;
             }
@@ -486,9 +507,9 @@ async fn refresh_now(
     Path(id): Path<String>,
 ) -> Result<(StatusCode, Json<parlour_jobs::Job>), AppError> {
     let id = parse_source_id(&id)?;
-    if source_kind(&state, id).await? != "m3u" {
+    if !matches!(source_kind(&state, id).await?.as_str(), "m3u" | "hdhomerun") {
         return Err(AppError::BadRequest(
-            "Only M3U sources are refreshed so far.".into(),
+            "This kind of source isn't refreshed.".into(),
         ));
     }
     let job_id = queue_refresh(&state.pool, id)
@@ -600,6 +621,10 @@ mod tests {
             report_sentence(&r),
             "12 streams: 2 new, 1 changed, 1 gone, 1 back; 1 channel added"
         );
+        // LTV8: a tuner's refresh says how many tuners it read.
+        let mut r = report(5, 0, 0, 0);
+        r.tuners = Some(3);
+        assert_eq!(report_sentence(&r), "5 streams, no changes; 3 tuners");
     }
 
     #[test]

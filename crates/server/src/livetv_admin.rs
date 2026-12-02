@@ -8,15 +8,21 @@
 //!   library's sources, each with its refresh state (last refresh, last
 //!   error, failures in a row, the next scheduled refresh) and counts.
 //! - `POST   /api/v1/admin/livetv/libraries/{id}/sources` `{"name",
-//!   "address", "selection_mode", "user_agent"?, "max_streams"?,
-//!   "refresh_schedule"?}` — add an M3U source (201). `selection_mode`
-//!   has no default (LTV1 reading 5): `all` or `chosen` must be sent. A
-//!   first refresh is queued at once.
+//!   "kind"?, "address", "selection_mode", "user_agent"?, "max_streams"?,
+//!   "refresh_schedule"?}` — add a source (201): an M3U playlist
+//!   (`kind` `m3u`, the default) or, since LTV8, an HDHomeRun tuner
+//!   (`hdhomerun`: an IP address, a host name, or an http base such as
+//!   Dispatcharr's HDHR link). A tuner is read at once (its
+//!   `discover.json`): one that doesn't answer is a 400, and its
+//!   `TunerCount` is its `max_streams`, which the admin can't set.
+//!   `selection_mode` has no default (LTV1 reading 5): `all` or
+//!   `chosen` must be sent. A first refresh is queued at once.
 //! - `GET    /api/v1/admin/livetv/sources/{id}` — a source, its streams
 //!   (never their URLs) and its groups.
 //! - `PUT    /api/v1/admin/livetv/sources/{id}` — change any of the add's
-//!   fields (`user_agent: null` clears it). A new address clears the
-//!   validators and the failure count. A switch from `chosen` to `all`
+//!   fields but the kind (`user_agent: null` clears it). A new address
+//!   clears the validators and the failure count; a tuner's new address
+//!   is read at once, as on add. A switch from `chosen` to `all`
 //!   carries every available stream that isn't carried yet.
 //! - `DELETE /api/v1/admin/livetv/sources/{id}` — remove a source, its
 //!   streams, and the channels left with no stream.
@@ -25,6 +31,8 @@
 //!   "numbering"?}` — `chosen` mode's ticking: by stream, a whole group,
 //!   or ordered include/exclude filters (or any mix; the union is
 //!   taken). "preview" says what would be ticked and changes nothing.
+//!   A tuner's `drm` stream (LTV8) is never ticked: it is counted as
+//!   `drm` and left.
 //!
 //! Channels:
 //! - `GET    /api/v1/admin/livetv/libraries/{id}/channels` — every
@@ -109,7 +117,7 @@ where
 }
 
 /// The Live TV library `id`, and its name.
-async fn livetv_library(state: &AppState, id: &str) -> Result<(Uuid, String), AppError> {
+pub(crate) async fn livetv_library(state: &AppState, id: &str) -> Result<(Uuid, String), AppError> {
     let library_id = parse_id(id, "library")?;
     let row: Option<(String, String)> =
         sqlx::query_as("SELECT name, kind FROM libraries WHERE id = $1")
@@ -126,7 +134,7 @@ async fn livetv_library(state: &AppState, id: &str) -> Result<(Uuid, String), Ap
     }
 }
 
-fn clean_name(raw: &str, what: &str) -> Result<String, AppError> {
+pub(crate) fn clean_name(raw: &str, what: &str) -> Result<String, AppError> {
     let name = raw.trim();
     if name.is_empty() {
         return Err(AppError::BadRequest(format!("A {what} needs a name.")));
@@ -139,7 +147,7 @@ fn clean_name(raw: &str, what: &str) -> Result<String, AppError> {
     Ok(name.to_string())
 }
 
-fn clean_user_agent(raw: Option<&str>) -> Result<Option<String>, AppError> {
+pub(crate) fn clean_user_agent(raw: Option<&str>) -> Result<Option<String>, AppError> {
     let Some(ua) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
         return Ok(None);
     };
@@ -151,7 +159,7 @@ fn clean_user_agent(raw: Option<&str>) -> Result<Option<String>, AppError> {
     Ok(Some(ua.to_string()))
 }
 
-fn clean_address(raw: &str) -> Result<String, AppError> {
+pub(crate) fn clean_address(raw: &str) -> Result<String, AppError> {
     // Never quoted back: it can hold the account's credentials.
     if !channels::is_fetchable(raw) {
         return Err(AppError::BadRequest(
@@ -161,7 +169,7 @@ fn clean_address(raw: &str) -> Result<String, AppError> {
     Ok(raw.trim().to_string())
 }
 
-fn clean_mode(raw: &str) -> Result<String, AppError> {
+pub(crate) fn clean_mode(raw: &str) -> Result<String, AppError> {
     match raw {
         "all" | "chosen" => Ok(raw.to_string()),
         _ => Err(AppError::BadRequest(
@@ -171,7 +179,7 @@ fn clean_mode(raw: &str) -> Result<String, AppError> {
     }
 }
 
-fn clean_schedule(raw: &str) -> Result<String, AppError> {
+pub(crate) fn clean_schedule(raw: &str) -> Result<String, AppError> {
     let s = raw.trim();
     parlour_jobs::cron::CronSchedule::parse(s).map_err(|_| {
         AppError::BadRequest(
@@ -188,6 +196,46 @@ fn clean_max_streams(n: i32) -> Result<i32, AppError> {
         ));
     }
     Ok(n)
+}
+
+/// LTV8: a tuner's limit is its tuner count, read from the tuner.
+const TUNER_LIMIT: &str =
+    "A tuner's most streams at once is its tuner count, read from the tuner; it can't be set.";
+
+/// LTV8: a tuner's address, as a base URL (never quoted back).
+fn clean_tuner_address(raw: &str) -> Result<String, AppError> {
+    parlour_catalog::livetv_hdhomerun::tuner_base(raw).ok_or_else(|| {
+        AppError::BadRequest(
+            "The tuner's address must be an IP address or host name (with a port if it needs \
+             one), or a full http address such as an HDHomeRun link."
+                .into(),
+        )
+    })
+}
+
+/// LTV8: read a tuner's `discover.json` now. A fixed sentence when it
+/// can't be: never the address.
+async fn probe_tuner(
+    state: &AppState,
+    address: &str,
+    user_agent: Option<&str>,
+) -> Result<parlour_catalog::livetv_hdhomerun::Discover, AppError> {
+    parlour_catalog::livetv_hdhomerun::probe(&state.podcast_http, address, user_agent)
+        .await
+        .map_err(|e| AppError::BadRequest(format!("That tuner can't be added: {e}.")))
+}
+
+/// "HDHomeRun 1040ABCD, 3 tuners".
+fn tuner_phrase(d: &parlour_catalog::livetv_hdhomerun::Discover) -> String {
+    let tuners = format!(
+        "{} tuner{}",
+        d.tuner_count,
+        if d.tuner_count == 1 { "" } else { "s" }
+    );
+    match &d.device_id {
+        Some(id) => format!("HDHomeRun {id}, {tuners}"),
+        None => tuners,
+    }
 }
 
 // ------------------------------------------------------------- sources
@@ -209,8 +257,10 @@ struct SourceRead {
     last_error: Option<String>,
     consecutive_failures: i32,
     created_at: DateTime<Utc>,
+    device_id: Option<String>,
     streams: i64,
     available_streams: i64,
+    drm_streams: i64,
     carried_streams: i64,
     channels: i64,
 }
@@ -220,10 +270,12 @@ macro_rules! source_select {
         concat!(
             "SELECT s.id, s.library_id, s.kind, s.name, s.address, s.user_agent, s.max_streams,
                     s.selection_mode, s.refresh_schedule, s.last_checked_at, s.last_error,
-                    s.consecutive_failures, s.created_at,
+                    s.consecutive_failures, s.created_at, s.device_id,
                     (SELECT count(*) FROM livetv_streams t WHERE t.source_id = s.id) AS streams,
                     (SELECT count(*) FROM livetv_streams t
                      WHERE t.source_id = s.id AND t.available) AS available_streams,
+                    (SELECT count(*) FROM livetv_streams t
+                     WHERE t.source_id = s.id AND t.available AND t.drm) AS drm_streams,
                     (SELECT count(*) FROM livetv_streams t
                      WHERE t.source_id = s.id AND EXISTS (
                          SELECT 1 FROM livetv_channel_streams cs WHERE cs.stream_id = t.id
@@ -257,11 +309,14 @@ pub struct SourceDto {
     consecutive_failures: i32,
     /// 24 failures in a row stop the schedule (LTV3 reading 1).
     schedule_stopped: bool,
-    /// When the schedule next refreshes it: `null` once stopped, and
-    /// for a tuner (not refreshed).
+    /// When the schedule next refreshes it: `null` once stopped.
     next_refresh_at: Option<DateTime<Utc>>,
+    /// LTV8: a tuner's `DeviceID`; `null` for a playlist.
+    device_id: Option<String>,
     streams: i64,
     available_streams: i64,
+    /// LTV8: available streams a tuner tags `drm`, which can't be played.
+    drm_streams: i64,
     carried_streams: i64,
     channels: i64,
     created_at: DateTime<Utc>,
@@ -271,7 +326,8 @@ impl From<SourceRead> for SourceDto {
     fn from(s: SourceRead) -> Self {
         let summary = address_summary(&s.address);
         let stopped = s.consecutive_failures >= MAX_FAILED_REFRESHES;
-        let next_refresh_at = if s.kind != "m3u" || stopped {
+        let refreshed = matches!(s.kind.as_str(), "m3u" | "hdhomerun");
+        let next_refresh_at = if !refreshed || stopped {
             None
         } else {
             match s.last_checked_at {
@@ -296,8 +352,10 @@ impl From<SourceRead> for SourceDto {
             consecutive_failures: s.consecutive_failures,
             schedule_stopped: stopped,
             next_refresh_at,
+            device_id: s.device_id,
             streams: s.streams,
             available_streams: s.available_streams,
+            drm_streams: s.drm_streams,
             carried_streams: s.carried_streams,
             channels: s.channels,
             created_at: s.created_at,
@@ -305,7 +363,7 @@ impl From<SourceRead> for SourceDto {
     }
 }
 
-async fn load_source(state: &AppState, id: Uuid) -> Result<SourceDto, AppError> {
+pub(crate) async fn load_source(state: &AppState, id: Uuid) -> Result<SourceDto, AppError> {
     let row: Option<SourceRead> = sqlx::query_as(source_select!("WHERE s.id = $1"))
         .bind(id)
         .fetch_optional(&state.pool)
@@ -357,7 +415,7 @@ struct CreatedSource {
     refresh_job_id: Uuid,
 }
 
-async fn name_taken(
+pub(crate) async fn name_taken(
     state: &AppState,
     library_id: Uuid,
     name: &str,
@@ -383,18 +441,27 @@ async fn add_source(
     Json(body): Json<NewSource>,
 ) -> Result<(StatusCode, Json<CreatedSource>), AppError> {
     let (library_id, library) = livetv_library(&state, &id).await?;
-    match body.kind.as_deref().unwrap_or("m3u") {
-        "m3u" => {}
-        "hdhomerun" => {
+    let kind = match body.kind.as_deref().unwrap_or("m3u") {
+        "m3u" => "m3u",
+        "hdhomerun" => "hdhomerun",
+        _ => {
             return Err(AppError::BadRequest(
-                "Tuner (HDHomeRun) sources aren't built yet; add an M3U playlist.".into(),
+                "A source is an M3U playlist (\"m3u\") or an HDHomeRun tuner (\"hdhomerun\")."
+                    .into(),
             ))
         }
-        _ => return Err(AppError::BadRequest("A source is an M3U playlist.".into())),
-    }
+    };
+    let tuner = kind == "hdhomerun";
     let name = clean_name(&body.name, "source")?;
-    let address = clean_address(&body.address)?;
+    let address = if tuner {
+        clean_tuner_address(&body.address)?
+    } else {
+        clean_address(&body.address)?
+    };
     let user_agent = clean_user_agent(body.user_agent.as_deref())?;
+    if tuner && body.max_streams.is_some() {
+        return Err(AppError::BadRequest(TUNER_LIMIT.into()));
+    }
     let max_streams = clean_max_streams(body.max_streams.unwrap_or(0))?;
     let mode = clean_mode(body.selection_mode.as_deref().unwrap_or(""))?;
     let schedule = clean_schedule(
@@ -407,19 +474,28 @@ async fn add_source(
             "This library already has a source called {name}."
         )));
     }
+    // LTV8: a tuner is read now, so a wrong address is said at once, and
+    // its tuner count is its limit from the start.
+    let discover = if tuner {
+        Some(probe_tuner(&state, &address, user_agent.as_deref()).await?)
+    } else {
+        None
+    };
     let (source_id,): (Uuid,) = sqlx::query_as(
         "INSERT INTO livetv_sources
              (library_id, kind, name, address, user_agent, max_streams, selection_mode,
-              refresh_schedule)
-         VALUES ($1, 'm3u', $2, $3, $4, $5, $6, $7) RETURNING id",
+              refresh_schedule, device_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
     )
     .bind(library_id)
+    .bind(kind)
     .bind(&name)
     .bind(&address)
     .bind(&user_agent)
-    .bind(max_streams)
+    .bind(discover.as_ref().map_or(max_streams, |d| d.tuner_count))
     .bind(&mode)
     .bind(&schedule)
+    .bind(discover.as_ref().and_then(|d| d.device_id.as_deref()))
     .fetch_one(&state.pool)
     .await
     .map_err(db)?;
@@ -433,8 +509,14 @@ async fn add_source(
             admin.0.user_id,
             &admin.0.username,
             format!(
-                "{} added Live TV source {name} ({library}), carrying {}",
+                "{} added Live TV {} {name} ({library}){}, carrying {}",
                 admin.0.username,
+                if tuner { "tuner" } else { "source" },
+                discover
+                    .as_ref()
+                    .map(tuner_phrase)
+                    .map(|p| format!(" ({p})"))
+                    .unwrap_or_default(),
                 if mode == "all" {
                     "every channel"
                 } else {
@@ -446,7 +528,10 @@ async fn add_source(
             "source_id": source_id,
             "source": name,
             "library": library,
+            "kind": kind,
             "selection_mode": mode,
+            "device_id": discover.as_ref().and_then(|d| d.device_id.clone()),
+            "tuners": discover.as_ref().map(|d| d.tuner_count),
         })),
     )
     .await;
@@ -470,6 +555,10 @@ struct StreamDto {
     /// Whether the playlist names a logo (its address is never sent).
     has_logo: bool,
     available: bool,
+    /// LTV8: a tuner tags it `drm`: listed, never playable or ticked.
+    drm: bool,
+    /// LTV8: the tuner's owner marked it a favourite.
+    favorite: bool,
     position: i32,
     created_at: DateTime<Utc>,
     last_seen_at: DateTime<Utc>,
@@ -497,7 +586,7 @@ async fn source_streams(state: &AppState, source_id: Uuid) -> Result<Vec<StreamD
     sqlx::query_as(
         "SELECT t.id, t.name, t.group_title AS \"group\", t.tvg_id, t.tvg_chno,
                 (btrim(COALESCE(t.tvg_logo, '')) <> '') AS has_logo,
-                t.available, t.position, t.created_at, t.last_seen_at,
+                t.available, t.drm, t.favorite, t.position, t.created_at, t.last_seen_at,
                 COALESCE(array_agg(cs.channel_id ORDER BY cs.channel_id)
                          FILTER (WHERE cs.channel_id IS NOT NULL), '{}') AS channel_ids
          FROM livetv_streams t
@@ -562,6 +651,7 @@ struct SourcePatch {
 #[derive(sqlx::FromRow)]
 struct SourceBefore {
     library_id: Uuid,
+    kind: String,
     name: String,
     library: String,
     user_agent: Option<String>,
@@ -584,26 +674,8 @@ async fn put_source(
     Json(body): Json<SourcePatch>,
 ) -> Result<Json<UpdatedSource>, AppError> {
     let id = parse_id(&id, "source")?;
-    let name = body
-        .name
-        .as_deref()
-        .map(|n| clean_name(n, "source"))
-        .transpose()?;
-    let address = body.address.as_deref().map(clean_address).transpose()?;
-    let user_agent = match &body.user_agent {
-        None => None,
-        Some(v) => Some(clean_user_agent(v.as_deref())?),
-    };
-    let max_streams = body.max_streams.map(clean_max_streams).transpose()?;
-    let mode = body.selection_mode.as_deref().map(clean_mode).transpose()?;
-    let schedule = body
-        .refresh_schedule
-        .as_deref()
-        .map(clean_schedule)
-        .transpose()?;
-
     let current: Option<SourceBefore> = sqlx::query_as(
-        "SELECT s.library_id, s.name, l.name AS library, s.user_agent, s.max_streams,
+        "SELECT s.library_id, s.kind, s.name, l.name AS library, s.user_agent, s.max_streams,
                 s.refresh_schedule
          FROM livetv_sources s JOIN libraries l ON l.id = s.library_id WHERE s.id = $1",
     )
@@ -614,6 +686,43 @@ async fn put_source(
     let Some(before) = current else {
         return Err(AppError::NotFound("no such source".into()));
     };
+    let tuner = before.kind == "hdhomerun";
+    let name = body
+        .name
+        .as_deref()
+        .map(|n| clean_name(n, "source"))
+        .transpose()?;
+    let address = body
+        .address
+        .as_deref()
+        .map(|a| {
+            if tuner {
+                clean_tuner_address(a)
+            } else {
+                clean_address(a)
+            }
+        })
+        .transpose()?;
+    let user_agent = match &body.user_agent {
+        None => None,
+        Some(v) => Some(clean_user_agent(v.as_deref())?),
+    };
+    // LTV8: a tuner's limit is read from the tuner. The page sends every
+    // field, so the value it already has is let through.
+    if tuner && body.max_streams.is_some_and(|n| n != before.max_streams) {
+        return Err(AppError::BadRequest(TUNER_LIMIT.into()));
+    }
+    let max_streams = if tuner {
+        None
+    } else {
+        body.max_streams.map(clean_max_streams).transpose()?
+    };
+    let mode = body.selection_mode.as_deref().map(clean_mode).transpose()?;
+    let schedule = body
+        .refresh_schedule
+        .as_deref()
+        .map(clean_schedule)
+        .transpose()?;
     let (library_id, old_name, library) = (
         before.library_id,
         before.name.clone(),
@@ -626,6 +735,18 @@ async fn put_source(
             )));
         }
     }
+
+    // LTV8: a tuner's new address is read now, as on add.
+    let discover = match (&address, tuner) {
+        (Some(a), true) if address_differs(&state, id, a).await? => {
+            let ua = match &user_agent {
+                Some(ua) => ua.clone(),
+                None => before.user_agent.clone(),
+            };
+            Some(probe_tuner(&state, a, ua.as_deref()).await?)
+        }
+        _ => None,
+    };
 
     let mut tx = state.pool.begin().await.map_err(db)?;
     channels::lock_library(&mut tx, library_id)
@@ -670,6 +791,11 @@ async fn put_source(
     .execute(&mut *tx)
     .await
     .map_err(db)?;
+    if let Some(d) = &discover {
+        parlour_catalog::livetv_refresh::keep_tuner_facts(&mut *tx, id, d)
+            .await
+            .map_err(db)?;
+    }
     let switched_to_all = old_mode == "chosen" && mode.as_deref() == Some("all");
     let channels_added = if switched_to_all {
         channels::backfill_in(&mut tx, library_id, id)
@@ -760,6 +886,19 @@ async fn put_source(
         source,
         channels_added,
     }))
+}
+
+/// Is `address` other than the source's stored one? (Compared in the
+/// database, so the stored address is never read into the handler.)
+async fn address_differs(state: &AppState, id: Uuid, address: &str) -> Result<bool, AppError> {
+    let row: Option<(bool,)> =
+        sqlx::query_as("SELECT address IS DISTINCT FROM $2 FROM livetv_sources WHERE id = $1")
+            .bind(id)
+            .bind(address)
+            .fetch_optional(&state.pool)
+            .await
+            .map_err(db)?;
+    Ok(row.is_some_and(|(d,)| d))
 }
 
 #[derive(Serialize)]
@@ -889,9 +1028,12 @@ struct SelectionReport {
     unchanged: usize,
     /// Named, but unavailable: a tick leaves them.
     unavailable: usize,
+    /// Named, but copy-protected (a tuner's `drm`, LTV8): a tick leaves
+    /// them.
+    drm: usize,
 }
 
-type SelStream = (Uuid, String, Option<String>, String, bool, bool);
+type SelStream = (Uuid, String, Option<String>, String, bool, bool, bool);
 
 async fn selection(
     State(state): State<AppState>,
@@ -927,10 +1069,11 @@ async fn selection(
         ));
     }
 
-    // (id, name, group, url, available, carried), in playlist order.
+    // (id, name, group, url, available, carried, drm), in playlist order.
     let streams: Vec<SelStream> = sqlx::query_as(
         "SELECT t.id, t.name, t.group_title, t.url, t.available,
-                EXISTS (SELECT 1 FROM livetv_channel_streams cs WHERE cs.stream_id = t.id)
+                EXISTS (SELECT 1 FROM livetv_channel_streams cs WHERE cs.stream_id = t.id),
+                t.drm
          FROM livetv_streams t WHERE t.source_id = $1
          ORDER BY t.position, t.id",
     )
@@ -948,7 +1091,7 @@ async fn selection(
     let groups: HashSet<Option<&str>> = body.groups.iter().map(|g| g.as_deref()).collect();
     let matched: Vec<&SelStream> = streams
         .iter()
-        .filter(|(sid, name, group, url, _, _)| {
+        .filter(|(sid, name, group, url, _, _, _)| {
             by_id.contains(sid)
                 || groups.contains(&group.as_deref())
                 || filters
@@ -964,11 +1107,13 @@ async fn selection(
         SelectionAction::Preview => {}
         SelectionAction::Tick => {
             let mut wanted = Vec::new();
-            for (sid, _, _, _, available, carried) in &matched {
+            for (sid, _, _, _, available, carried, drm) in &matched {
                 if *carried {
                     report.unchanged += 1;
                 } else if !available {
                     report.unavailable += 1;
+                } else if *drm {
+                    report.drm += 1;
                 } else {
                     wanted.push(*sid);
                 }
@@ -980,7 +1125,7 @@ async fn selection(
             // Still uncarried now the lock is held.
             let still: Vec<(Uuid,)> = sqlx::query_as(
                 "SELECT t.id FROM livetv_streams t
-                 WHERE t.id = ANY($1) AND t.available
+                 WHERE t.id = ANY($1) AND t.available AND NOT t.drm
                    AND NOT EXISTS (SELECT 1 FROM livetv_channel_streams cs
                                    WHERE cs.stream_id = t.id)",
             )
@@ -1065,6 +1210,8 @@ struct ChannelStreamDto {
     group: Option<String>,
     tvg_chno: Option<String>,
     available: bool,
+    /// LTV8: a tuner's `drm` stream, skipped when the channel plays.
+    drm: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -1126,7 +1273,7 @@ async fn load_channels(
     .map_err(db)?;
     let streams: Vec<ChannelStreamDto> = sqlx::query_as(
         "SELECT cs.channel_id, t.id AS stream_id, so.id AS source_id, so.name AS source,
-                t.name, t.group_title AS \"group\", t.tvg_chno, t.available
+                t.name, t.group_title AS \"group\", t.tvg_chno, t.available, t.drm
          FROM livetv_channel_streams cs
          JOIN livetv_channels c ON c.id = cs.channel_id
          JOIN livetv_streams t ON t.id = cs.stream_id
@@ -1902,8 +2049,10 @@ mod tests {
             last_error: None,
             consecutive_failures: failures,
             created_at: Utc::now(),
+            device_id: None,
             streams: 0,
             available_streams: 0,
+            drm_streams: 0,
             carried_streams: 0,
             channels: 0,
         }
@@ -1953,6 +2102,36 @@ mod tests {
         let ids = [Uuid::nil(), Uuid::nil()];
         assert!(check_ids(&ids, 5, "channel").is_err());
         assert!(check_ids(&[], 5, "channel").is_err());
+    }
+
+    #[test]
+    fn a_tuner_is_added_by_address_and_its_count_is_its_limit() {
+        assert_eq!(
+            clean_tuner_address(" 192.168.1.50 ").unwrap(),
+            "http://192.168.1.50/"
+        );
+        assert_eq!(
+            clean_tuner_address("http://dispatcharr.example.test:9191/hdhr").unwrap(),
+            "http://dispatcharr.example.test:9191/hdhr/"
+        );
+        let err = clean_tuner_address("udp://fake-feed-token.example.test/")
+            .unwrap_err()
+            .to_string();
+        assert!(!err.contains("fake-feed-token"), "{err}");
+        let d = parlour_catalog::livetv_hdhomerun::parse_discover(
+            br#"{"DeviceID":"1040ABCD","TunerCount":3}"#,
+        )
+        .unwrap();
+        assert_eq!(tuner_phrase(&d), "HDHomeRun 1040ABCD, 3 tuners");
+        // A tuner's source shows its DeviceID, and is on the schedule.
+        let mut r = read("http://192.168.1.50/", 0, None);
+        r.kind = "hdhomerun".into();
+        r.device_id = d.device_id.clone();
+        r.max_streams = d.tuner_count;
+        let dto = SourceDto::from(r);
+        assert_eq!(dto.device_id.as_deref(), Some("1040ABCD"));
+        assert_eq!(dto.max_streams, 3);
+        assert!(dto.next_refresh_at.is_some());
     }
 
     #[test]

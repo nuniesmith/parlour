@@ -1425,11 +1425,14 @@ export interface Bookmark {
 
 export type SelectionMode = 'all' | 'chosen';
 
+/** LTV8: an M3U playlist, or an HDHomeRun tuner added by address. */
+export type LiveTvSourceKind = 'm3u' | 'hdhomerun';
+
 /** A source (`GET /api/v1/admin/livetv/libraries/{id}/sources`). */
 export interface LiveTvSource {
   id: string;
   library_id: string;
-  kind: string;
+  kind: LiveTvSourceKind;
   name: string;
   host: string | null;
   credentials: boolean;
@@ -1442,8 +1445,12 @@ export interface LiveTvSource {
   consecutive_failures: number;
   schedule_stopped: boolean;
   next_refresh_at: string | null;
+  /** LTV8: a tuner's DeviceID; null for a playlist. */
+  device_id: string | null;
   streams: number;
   available_streams: number;
+  /** LTV8: available streams the tuner tags `drm` (unplayable). */
+  drm_streams: number;
   carried_streams: number;
   channels: number;
   created_at: string;
@@ -1458,6 +1465,10 @@ export interface LiveTvStream {
   tvg_chno: string | null;
   has_logo: boolean;
   available: boolean;
+  /** LTV8: copy-protected on its tuner; listed, never playable or ticked. */
+  drm: boolean;
+  /** LTV8: the tuner's owner marked it a favourite. */
+  favorite: boolean;
   position: number;
   created_at: string;
   last_seen_at: string;
@@ -1499,6 +1510,8 @@ export interface SelectionReport {
   channels_removed: number;
   unchanged: number;
   unavailable: number;
+  /** LTV8: named, but copy-protected: left unticked. */
+  drm: number;
 }
 
 export interface LiveTvChannelStream {
@@ -1509,6 +1522,8 @@ export interface LiveTvChannelStream {
   group: string | null;
   tvg_chno: string | null;
   available: boolean;
+  /** LTV8: copy-protected; skipped when the channel plays. */
+  drm: boolean;
 }
 
 /** A channel (`GET /api/v1/admin/livetv/libraries/{id}/channels`). */
