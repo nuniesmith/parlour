@@ -135,9 +135,9 @@ deployment gate doesn't block it. The plan is done (LTV0,
 2026-11-30). The owner decided refresh behaviour (D43: per source,
 daily by default) and the playback path (D44: a server-side proxied
 remux) on 2026-12-01. LTV1's schema, LTV2's M3U parser, LTV3's
-source refresh, LTV4's channel management, LTV5's XMLTV guide and
-LTV6's live playback (server side) are built. Steps: TODO.md,
-Phase 13.
+source refresh, LTV4's channel management, LTV5's XMLTV guide,
+LTV6's live playback (server side) and LTV7's web pages (channels,
+guide and the live player) are built. Steps: TODO.md, Phase 13.
 
 ## Growth after that
 New library types (ebooks, music) as catalog + metadata

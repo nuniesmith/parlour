@@ -45,8 +45,9 @@ decided out**. The plan (LTV0) was written 2026-11-30. The owner
 answered its two questions on 2026-12-01: refresh is per source,
 daily by default (**D43**), and playback is a server-side proxied
 remux (**D44**). LTV1 (the schema), LTV2 (M3U parsing), LTV3
-(source refresh), LTV4 (channel management) and LTV5 (the XMLTV
-guide) are built.
+(source refresh), LTV4 (channel management), LTV5 (the XMLTV
+guide), LTV6 (live playback) and LTV7 (the web channels, guide and
+live player) are built.
 
 ---
 
@@ -2662,7 +2663,7 @@ at d1c33c9:
     15. *The request* sends the stream's own `#EXTVLCOPT` User-Agent,
         else its source's, else Parlour's, and its Referer; it follows
         up to 5 redirects.
-- [ ] LTV7 (L) **Web: channels, guide and the live player.**
+- [x] LTV7 (L) **Web: channels, guide and the live player.**
   - **Sidebar.** A Live TV section for profiles with a grant.
   - **Channels.** A list with what's on now and next.
   - **Guide.** A grid of channels down and time across, with "now"
@@ -2673,6 +2674,164 @@ at d1c33c9:
 
   Checked in headless Chromium against a private instance with a
   fixture playlist and guide.
+
+  *Done 2026-12-02:* `parlour_server::livetv_viewer` (the viewer routes,
+  the channel order, now/next and the programme icon cache; its module
+  comment is the rule-by-rule spec) and the web: `$lib/liveMode` (the
+  live player's rules, pure), `$lib/ProgrammeDialog.svelte`, the pages
+  `/livetv` (Channels), `/livetv/guide` (Guide) and `/watch/live/{id}`
+  (the live player), and the sidebar's Live TV section. No migration,
+  no new job kind, no new dependency; format v1 is unchanged. The web
+  gets a test runner of its own with no dependency: `npm test` runs
+  `node --test` over `web/tests/liveMode.test.mjs` (Node's own type
+  stripping reads the `.ts`), and CI's web job runs it.
+  - **The routes** (a web session with a profile; LTV6's access rule:
+    a grant to the channel's library and the channel not hidden, or an
+    admin; anyone else a 404 or an empty list):
+    `GET /api/v1/livetv/channels?library=` (in channel order, each with
+    its logo route, `hidden`, `has_guide`, and `now` / `next`), `GET
+    /api/v1/livetv/channels/{id}` (the same with `up` and `down`, each
+    `{id, number, name}`), `GET /api/v1/livetv/guide?library=&from=&to=`
+    (every channel with its programmes overlapping the stretch, RFC 3339
+    times, by default the half hour now is in and three hours on, at
+    most 36 hours; with `first_start` and `last_end` for the day picker;
+    400 for a bad, backwards or too long stretch), `GET
+    /api/v1/livetv/programmes/{id}` (with its description) and `GET
+    /api/v1/livetv/programmes/{id}/icon` (Parlour's cached copy; 404
+    when there is none to be had). A programme brief is `{id, title,
+    subtitle, episode, categories, starts_at, ends_at, icon_url}`;
+    `icon_url` is always Parlour's route, never the guide's address.
+  - **The pages.** The sidebar's **Live TV** section (Channels, Guide;
+    a pair per library when the profile has several) replaces the Live
+    TV library's entry under Libraries, and `/library/{id}` of a Live
+    TV library opens its channels. **Channels** lists each channel with
+    its logo, number and name, what is on now (its times and how far
+    through it is) and what is next, a group filter when there are
+    groups, and "No guide information" for an unmatched channel; a
+    channel opens the player, a programme its detail. **Guide** is
+    channels down and time across (280 px an hour), with sticky channel
+    and time columns, a "Now" flag and a line down every row, a day
+    picker (Today, Tomorrow, then each later day the guide reaches, up
+    to 8), and programme detail on a click (title, episode, sub-title,
+    day and times, categories, description, the icon, and "Watch now"
+    or "Watch {channel}"). **The live player** has its own controls
+    (play/pause, CH − / CH +, a bar over the live window only, the
+    LIVE / "−12 s" button that goes back to live, Info, mute, volume,
+    full screen), the now/next overlay, and keys (space, ←/→ 5 s in the
+    window, L, Page Up / Page Down and a remote's channel keys, I, M,
+    F). A channel its codecs keep from the browser shows the server's
+    reason (LTV6's 422) with "Try again" and the next channel.
+  - **Tests.** 6 unit tests in `livetv_viewer` (channel order,
+    up/down wrapping, now/next with a gap and an overlap, the guide's
+    stretch and its limits, the icon route in place of the address, the
+    icon cache's key and its retry wait), and 9 web tests in
+    `web/tests/liveMode.test.mjs` (no item-player features; the window
+    from `seekable`; seeks held to it; LIVE and how far behind; channel
+    keys; programme progress; placing programmes on the time line; the
+    day picker; today's and later days' stretches).
+    `livetv_viewer_flow.rs` uploads a playlist and an XMLTV guide through
+    LTV3's and LTV5's admin routes and runs against a local icon stub
+    (`.example.test` for the dead host): no grant sees nothing (and
+    fetches nothing); the list's order, now/next, a gap, a channel
+    with no guide and the hidden one (absent for a viewer, marked for
+    an admin); up/down wrapping and skipping the hidden channel; the
+    grid's default stretch, a whole day, an offset time, the 400s and
+    the picker's range; a programme's detail and one only a hidden
+    channel shows; icons fetched once and shared, a dead host and a
+    page that isn't an image each a 404 not asked again, the prune; and
+    no token, `.example.test` host or stub address in any answer.
+  - **Checked in headless Chromium** (chrome-headless-shell 151) against
+    a private instance whose playlist and guide came from a local stub
+    (ffmpeg making live MPEG-TS per request: three H.264/AAC channels
+    and one MPEG-2/AC-3), all through the real refresh jobs: 46 checks
+    passed. The sidebar, the channel list (order, now/next, the
+    no-guide row, the cached logo), the programme dialog and its
+    cached icon; the guide (order, today scrolled to now with the Now
+    line on every row, the day picker, Tomorrow from midnight with no
+    line, the detail); the player (real H.264 playing through hls.js,
+    no browser controls, the overlay when the picture starts and fading,
+    no item-player feature on the page, rewinding stopping at the
+    window's start, a seek past live held to the edge, L back to live,
+    Page Up in place of the history entry, the MPEG-2/AC-3 channel
+    refused with its reason, "Next channel", wrapping both ways, presses
+    made while tuning, two quick presses); the upstream dropped and the
+    channel started again by itself; the admin stop shown; a Live TV
+    library page opening its channels; an admin seeing the hidden
+    channel; no console error; and no request from the browser to the
+    provider or carrying its token.
+  - **Readings made in LTV7, for the owner's veto:**
+    1. *Lists follow LTV6's rule.* A list holds exactly the channels its
+       caller could open one by one: a viewer never sees a hidden
+       channel; an admin sees it, marked "Hidden", in the list, the
+       guide and channel up/down. A profile with no grant gets an empty
+       list, not a 404.
+    2. *The sidebar.* A Live TV library leaves Libraries for a Live TV
+       section of its own (Channels, Guide); its `/library/{id}` (and
+       its Home tile) opens Channels.
+    3. *Channel order and up/down.* LTV4's order (by number, `5` <
+       `5.1` < `5.10`, then the unnumbered by name). Up is the next in
+       the channel's own library, down the one before, wrapping round
+       at either end as a TV does.
+    4. *Now and next.* "Now" is the first programme airing; "next" is
+       the first to start after now. A gap in the guide shows only what
+       is next; a guide that overlaps two programmes still gets a
+       "next" (four programmes are read per channel, not two).
+    5. *The guide's stretch.* The route defaults to three hours from the
+       half hour and caps a request at 36 hours. The page shows today
+       from half an hour before now to midnight (three hours at least)
+       and scrolls to now; a later day is midnight to midnight; days are
+       the browser's own.
+    6. *The grid carries no descriptions or icons.* A cell is a title
+       and its times; the description and the icon load in the
+       programme's detail, so a grid of hundreds of programmes fetches
+       no icon.
+    7. *Programme icons are cached on first sight,* not by the guide job:
+       the first viewer to open a programme's detail has Parlour fetch
+       its icon into `ARTWORK_DIR/livetv/icons/<16 hex>.<ext>` (LTV4's
+       logo rules: http(s) only, JPEG/PNG/WebP/GIF by their bytes, 20
+       MB). A failure is remembered for 6 hours (a `.miss` marker), so a
+       dead host isn't asked on every view. An hourly prune removes
+       copies no programme names any more, old markers and stale partial
+       files. A guide channel's own icon isn't used: a channel's logo
+       stays its stream's `tvg-logo`.
+    8. *The live player is a page of its own,* `/watch/live/{id}`, not
+       the item player with switches: none of the item player's
+       machinery (resume, Skip, autoplay, still watching) is there to
+       turn off. The browser's controls are off, since their seek bar
+       covers whatever the browser holds; the page's bar covers only the
+       live window, and every seek (keys, bar, or the browser itself) is
+       held to it.
+    9. *hls.js first.* The live player uses hls.js wherever Media Source
+       exists, and the browser's own HLS only where it doesn't (the VOD
+       player prefers native HLS). It holds playback two segments (8 s)
+       behind the newest, so about 16 of the 24 seconds can be rewound.
+       "LIVE" means no more than 12 s behind.
+    10. *A channel switch happens in place* and replaces the history
+        entry, so Back leaves the player rather than stepping back
+        through channels, and full screen stays. Presses made while a
+        channel's detail loads wait for it and step on from it, without
+        starting the channels passed over.
+    11. *Reports.* A start report once the channel plays, a progress
+        report every 10 s (position 0) to keep the session in Now
+        Playing, a stopped report on a switch or on leaving.
+    12. *A stopped channel is asked for again once* (LTV6 reading 9 left
+        the reconnect to the player): when the stream fails, a progress
+        report goes first (so an admin's stop, which also cuts the
+        stream, is shown and not undone); then playback-info is asked
+        again, at most once a minute; after that the page says the
+        channel stopped and offers "Try again".
+    13. *The overlay* is up for 6 seconds when a tuned channel's picture
+        starts; Info or I toggles it. Hidden while the page shows a
+        refusal or an admin's stop.
+    14. *Keys.* Page Up / Page Down and a remote's ChannelUp /
+        ChannelDown change channel; ↑/↓ are left alone. ←/→ move 5 s (10
+        with Shift) inside the window.
+    15. *Refreshing.* The channel list reloads every minute, the guide
+        every five, and the player's now/next when the programme on now
+        ends.
+    16. *The web's tests run under plain Node* (`node --test`, its type
+        stripping; Node 22.18 or later), with no test framework added.
+        Only DOM-free modules can be tested that way.
 - [ ] LTV8 (M) **Optional external inputs**, both off unless the admin
   adds them (D42).
   - **HDHomeRun.** Added by IP or host name, with no broadcast

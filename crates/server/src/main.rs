@@ -100,6 +100,9 @@ async fn main() {
     // LTV4: the same worker keeps channel logos in the artwork cache.
     parlour_server::livetv::spawn_worker(pool.clone(), metadata.artwork_dir.clone());
     parlour_server::livetv_guide::spawn_worker(pool.clone());
+    // LTV7: programme icons are cached as viewers need them; the copies
+    // no programme names any more are pruned hourly.
+    parlour_server::livetv_viewer::spawn_icon_prune(pool.clone(), metadata.artwork_dir.clone());
     // UI5: keep the Dashboard's notices in line with reality.
     parlour_server::notices::spawn(
         pool.clone(),

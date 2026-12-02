@@ -35,7 +35,7 @@ architecture are fine; their code and branding are not.
 ## Verify before you call anything done
 - `cargo fmt --check`, `cargo clippy --workspace
   --all-targets -- -D warnings`, `cargo test --workspace`
-  (unit). Web: `npm run check` (svelte-check 0/0) +
+  (unit). Web: `npm test`, `npm run check` (svelte-check 0/0) +
   `npm run build` in `web/`.
 - Integration tests in `crates/server/tests/*_flow.rs` are
   `#[ignore]`d and need `PARLOUR_TEST_DATABASE_URL` pointing
