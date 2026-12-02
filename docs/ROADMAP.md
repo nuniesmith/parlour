@@ -138,8 +138,10 @@ remux) on 2026-12-01. LTV1's schema, LTV2's M3U parser, LTV3's
 source refresh, LTV4's channel management, LTV5's XMLTV guide,
 LTV6's live playback (server side), LTV7's web pages (channels,
 guide and the live player) and LTV8's optional inputs (HDHomeRun
-tuners by address, and the Dispatcharr preset) are built. Steps:
-TODO.md, Phase 13.
+tuners by address, and the Dispatcharr preset) are built. LTV9's
+admin guide and API contract is `docs/LIVE-TV.md`. What remains is
+the review/fix loop and the oryx test deploy. Steps: TODO.md,
+Phase 13.
 
 ## Growth after that
 New library types (ebooks, music) as catalog + metadata

@@ -286,6 +286,9 @@ The owner uses subtitles on most playback.
   (`parlour_server::livetv_inputs`), which makes a playlist source and
   a guide source from Dispatcharr's two links. Parlour is never a
   client of Dispatcharr's API.
+  The admin guide and the API contract for all of the above are
+  `docs/LIVE-TV.md` (LTV9): every route, its auth and shapes, the
+  jobs, Activity kinds, notices and refusal sentences.
 - Segments (Phase 9, D15): `media_segments` holds intro / credits /
   recap spans per item — one row per (item, kind, source), sources
   `chapters`, `fingerprint`, `manual`, `heuristic`, each with a 0–1
@@ -657,7 +660,8 @@ library type is a `catalog` + `metadata` addition, not a new server.
   and the player's live mode for viewers. It also adds a refresh job
   kind and a live playback path. D44 (2026-12-01) makes that path a
   server-side proxied remux: one live, sliding-window HLS stream
-  per watched channel, shared by its viewers.
+  per watched channel, shared by its viewers. As built (LTV1–LTV8),
+  it is documented for admins and API readers in `docs/LIVE-TV.md`.
 - New hardware: add one `HwBackend`.
 - New clients: implement `/api/v1` + a capability profile.
 - New integrations: add a module under `integrations/`.
