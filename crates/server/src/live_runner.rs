@@ -14,7 +14,7 @@
 //!   whole `<cache>/live` is cleared when the server starts.
 //! - **Failover.** A run tries the channel's streams in its failover
 //!   order (LTV4's `livetv_channel_streams.position`), skipping
-//!   unavailable ones. A stream that can't be opened, answers anything
+//!   unavailable ones and a tuner's copy-protected (`drm`, LTV8) ones. A stream that can't be opened, answers anything
 //!   but 2xx, or doesn't give a first playlist within
 //!   [`START_TIMEOUT`] is given up, and the next one is tried.
 //! - **Limits.** A source's `max_streams` (0 = none; an HDHomeRun's is
@@ -107,6 +107,8 @@ pub struct Candidate {
     pub max_streams: i32,
     pub position: i32,
     pub available: bool,
+    /// LTV8: a tuner tags it `drm`; it can't be played.
+    pub drm: bool,
     pub url: String,
     pub stream_user_agent: Option<String>,
     pub source_user_agent: Option<String>,
@@ -115,13 +117,14 @@ pub struct Candidate {
 
 /// The order a run tries a channel's streams in: by the channel's
 /// failover position, leaving out a stream the last refresh didn't
-/// list (D43 (d)) and one that isn't an http(s) address. The stream's
+/// list (D43 (d)), a tuner's copy-protected one (LTV8) and one that
+/// isn't an http(s) address. The stream's
 /// own User-Agent wins over its source's.
 pub fn failover_order(mut candidates: Vec<Candidate>) -> Vec<Attempt> {
     candidates.sort_by_key(|c| c.position);
     candidates
         .into_iter()
-        .filter(|c| c.available && parlour_catalog::livetv_channels::is_fetchable(&c.url))
+        .filter(|c| c.available && !c.drm && parlour_catalog::livetv_channels::is_fetchable(&c.url))
         .map(|c| Attempt {
             stream_id: c.stream_id,
             source_id: c.source_id,
@@ -136,6 +139,19 @@ pub fn failover_order(mut candidates: Vec<Candidate>) -> Vec<Attempt> {
         })
         .collect()
 }
+
+/// LTV8: the refusal for a channel whose every available stream is
+/// copy-protected (a tuner's `drm` tag): there is something to play,
+/// but nothing Parlour can. `None` when any other stream may play, or
+/// when nothing is available at all (that is [`Failure::NoStream`]).
+pub fn drm_refusal(candidates: &[Candidate]) -> Option<&'static str> {
+    let available: Vec<&Candidate> = candidates.iter().filter(|c| c.available).collect();
+    (!available.is_empty() && available.iter().all(|c| c.drm)).then_some(DRM_REFUSAL)
+}
+
+/// What a viewer is told of a copy-protected channel.
+pub const DRM_REFUSAL: &str = "This channel is copy-protected (DRM) on its tuner, and Parlour \
+     can't play copy-protected channels.";
 
 /// Whether a source with this limit is full with `running` runs on it.
 pub fn source_full(max_streams: i32, running: usize) -> bool {
@@ -882,6 +898,7 @@ mod tests {
             max_streams: 0,
             position,
             available,
+            drm: false,
             url: url.into(),
             stream_user_agent: None,
             source_user_agent: Some("SourceAgent/1".into()),
@@ -902,6 +919,26 @@ mod tests {
         // The stream's own User-Agent wins; else the source's.
         assert_eq!(order[0].user_agent.as_deref(), Some("SourceAgent/1"));
         assert_eq!(order[1].user_agent.as_deref(), Some("StreamAgent/2"));
+    }
+
+    #[test]
+    fn a_drm_stream_is_skipped_and_a_drm_only_channel_is_refused() {
+        let mut drm = candidate(0, true, "http://192.168.1.50:5004/auto/v8.1");
+        drm.drm = true;
+        let clear = candidate(1, true, "http://192.168.1.50:5004/auto/v5.1");
+        // Failover passes over the copy-protected stream.
+        let order = failover_order(vec![drm.clone(), clear.clone()]);
+        let ids: Vec<Uuid> = order.iter().map(|x| x.stream_id).collect();
+        assert_eq!(ids, vec![clear.stream_id]);
+        assert_eq!(drm_refusal(&[drm.clone(), clear.clone()]), None);
+        // Only copy-protected streams available: refused, with the reason.
+        let gone = candidate(1, false, "http://192.168.1.50:5004/auto/v5.1");
+        assert_eq!(drm_refusal(&[drm.clone(), gone.clone()]), Some(DRM_REFUSAL));
+        assert!(failover_order(vec![drm.clone()]).is_empty());
+        // Nothing available at all is "no stream", not a DRM refusal.
+        assert_eq!(drm_refusal(&[gone]), None);
+        assert_eq!(drm_refusal(&[]), None);
+        assert!(!DRM_REFUSAL.contains("192.168"));
     }
 
     #[test]

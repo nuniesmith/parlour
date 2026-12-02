@@ -6,6 +6,12 @@
   // account's credentials, so after it is added the page only ever
   // shows its host and whether credentials are present. Channels are
   // edited on the Channels page; ticking happens on a source's page.
+  //
+  // LTV8 (D42): two optional inputs, both off until added here. An
+  // HDHomeRun tuner is added by its address (no network scan); the
+  // server reads its discover.json at once and its tuner count becomes
+  // the source's limit. "Dispatcharr" is a preset: its M3U and EPG links
+  // make a playlist source and a guide source in one go.
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { onMount } from 'svelte';
@@ -15,9 +21,21 @@
     sourceState,
     type Job,
     type Library,
+    type LiveTvGuideSource,
     type LiveTvSource,
     type SelectionMode,
   } from '$lib/types';
+
+  type AddKind = 'm3u' | 'hdhomerun' | 'dispatcharr';
+  const DEFAULT_SCHEDULE = '0 9 * * *';
+  const emptyForm = () => ({
+    name: '',
+    address: '',
+    epgAddress: '',
+    mode: '' as SelectionMode | '',
+    userAgent: '',
+    schedule: DEFAULT_SCHEDULE,
+  });
 
   let libraries = $state<Library[]>([]);
   let loaded = $state(false);
@@ -25,13 +43,8 @@
   let error = $state<string | null>(null);
   let notice = $state<string | null>(null);
   let adding = $state(false);
-  let form = $state({
-    name: '',
-    address: '',
-    mode: '' as SelectionMode | '',
-    userAgent: '',
-    schedule: '0 9 * * *',
-  });
+  let addKind = $state<AddKind>('m3u');
+  let form = $state(emptyForm());
 
   const libraryId = $derived(page.url.searchParams.get('library') ?? libraries[0]?.id ?? null);
   const library = $derived(libraries.find((l) => l.id === libraryId) ?? null);
@@ -74,12 +87,39 @@
       return;
     }
     adding = true;
+    const carries =
+      form.mode === 'all'
+        ? 'every channel it lists will be carried.'
+        : 'tick the channels to carry on its page.';
+    if (addKind === 'dispatcharr') {
+      const { data, error: err } = await api<{
+        source: LiveTvSource;
+        guide_source: LiveTvGuideSource;
+      }>(`/api/v1/admin/livetv/libraries/${libraryId}/dispatcharr`, {
+        method: 'POST',
+        body: JSON.stringify({
+          name: form.name || null,
+          m3u_address: form.address,
+          epg_address: form.epgAddress,
+          selection_mode: form.mode,
+          user_agent: form.userAgent || null,
+        }),
+      });
+      adding = false;
+      if (data) {
+        notice = `Added Dispatcharr as the playlist “${data.source.name}” and the guide “${data.guide_source.name}”. Both first refreshes are queued; ${carries}`;
+        form = emptyForm();
+        await loadSources();
+      } else error = err ?? 'Could not add Dispatcharr.';
+      return;
+    }
     const { data, error: err } = await api<LiveTvSource>(
       `/api/v1/admin/livetv/libraries/${libraryId}/sources`,
       {
         method: 'POST',
         body: JSON.stringify({
           name: form.name,
+          kind: addKind,
           address: form.address,
           selection_mode: form.mode,
           user_agent: form.userAgent || null,
@@ -90,12 +130,17 @@
     adding = false;
     if (data) {
       notice =
-        form.mode === 'all'
-          ? `Added “${data.name}”. Its first refresh is queued; every channel it lists will be carried.`
-          : `Added “${data.name}”. Its first refresh is queued; tick the channels to carry on its page.`;
-      form = { name: '', address: '', mode: '', userAgent: '', schedule: '0 9 * * *' };
+        addKind === 'hdhomerun'
+          ? `Added the tuner “${data.name}” (${tunerFacts(data)}). Its lineup is being read; ${carries}`
+          : `Added “${data.name}”. Its first refresh is queued; ${carries}`;
+      form = emptyForm();
       await loadSources();
     } else error = err ?? 'Could not add that source.';
+  }
+
+  function tunerFacts(s: LiveTvSource): string {
+    const tuners = `${s.max_streams} tuner${s.max_streams === 1 ? '' : 's'}`;
+    return s.device_id ? `HDHomeRun ${s.device_id}, ${tuners}` : tuners;
   }
 
   async function refresh(s: LiveTvSource) {
@@ -182,7 +227,7 @@
     {#if sources === null}
       <p class="dim">Loading…</p>
     {:else if sources.length === 0}
-      <p class="dim">No sources yet. Add an M3U playlist below.</p>
+      <p class="dim">No sources yet. Add an M3U playlist, a tuner or Dispatcharr below.</p>
     {:else}
       <div class="table-wrap">
         <table>
@@ -207,11 +252,17 @@
                     {s.host ?? 'unreadable address'}{#if s.credentials}
                       · credentials present{/if}
                   </div>
+                  {#if s.kind === 'hdhomerun'}
+                    <div class="dim small" data-testid="tuner-facts">{tunerFacts(s)}</div>
+                  {/if}
                 </td>
                 <td>{s.selection_mode === 'all' ? 'Every channel' : 'Chosen channels'}</td>
                 <td>
                   {s.available_streams} of {s.streams} available
                   <div class="dim small">{s.carried_streams} carried · {s.channels} channels</div>
+                  {#if s.drm_streams > 0}
+                    <div class="dim small">{s.drm_streams} copy-protected (can't be played)</div>
+                  {/if}
                 </td>
                 <td>{s.last_checked_at ? formatDateTime(s.last_checked_at) : '—'}</td>
                 <td class:bad={st.bad}>
@@ -237,24 +288,69 @@
     {/if}
 
     <form class="form" onsubmit={addSource}>
-      <h3>Add an M3U playlist</h3>
+      <h3>Add a source</h3>
+      <fieldset class="field">
+        <legend>What it is</legend>
+        <label class="choice">
+          <input type="radio" name="src-kind" value="m3u" bind:group={addKind} />
+          An M3U playlist (an IPTV provider's link)
+        </label>
+        <label class="choice">
+          <input type="radio" name="src-kind" value="hdhomerun" bind:group={addKind} />
+          An HDHomeRun tuner, by its address
+        </label>
+        <label class="choice">
+          <input type="radio" name="src-kind" value="dispatcharr" bind:group={addKind} />
+          Dispatcharr (its M3U and EPG links)
+        </label>
+      </fieldset>
       <div class="field">
-        <label for="src-name">Name</label>
-        <input id="src-name" type="text" maxlength="200" bind:value={form.name} required />
+        <label for="src-name"
+          >Name{addKind === 'dispatcharr' ? ' (blank: “Dispatcharr”)' : ''}</label
+        >
+        <input
+          id="src-name"
+          type="text"
+          maxlength="200"
+          placeholder={addKind === 'hdhomerun' ? 'HDHomeRun' : ''}
+          bind:value={form.name}
+          required={addKind !== 'dispatcharr'}
+        />
       </div>
       <div class="field">
-        <label for="src-address">Playlist address</label>
+        <label for="src-address"
+          >{addKind === 'hdhomerun'
+            ? 'Tuner address (IP address or host name, or an HDHR link)'
+            : addKind === 'dispatcharr'
+              ? 'M3U link'
+              : 'Playlist address'}</label
+        >
         <input
           id="src-address"
           type="text"
           inputmode="url"
           autocomplete="off"
           spellcheck="false"
-          placeholder="https://…"
+          placeholder={addKind === 'hdhomerun' ? '192.168.1.50' : 'https://…'}
           bind:value={form.address}
           required
         />
       </div>
+      {#if addKind === 'dispatcharr'}
+        <div class="field">
+          <label for="src-epg">EPG link</label>
+          <input
+            id="src-epg"
+            type="text"
+            inputmode="url"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="https://…"
+            bind:value={form.epgAddress}
+            required
+          />
+        </div>
+      {/if}
       <fieldset class="field">
         <legend>Which channels it carries</legend>
         <label class="choice">
@@ -270,16 +366,41 @@
         <label for="src-ua">User-Agent (blank: Parlour's own)</label>
         <input id="src-ua" type="text" maxlength="500" bind:value={form.userAgent} />
       </div>
-      <div class="field">
-        <label for="src-schedule">Refresh schedule (cron, UTC; daily at 09:00 by default)</label>
-        <input id="src-schedule" class="mono" type="text" bind:value={form.schedule} required />
-      </div>
+      {#if addKind !== 'dispatcharr'}
+        <div class="field">
+          <label for="src-schedule">Refresh schedule (cron, UTC; daily at 09:00 by default)</label>
+          <input id="src-schedule" class="mono" type="text" bind:value={form.schedule} required />
+        </div>
+      {/if}
+      {#if addKind === 'hdhomerun'}
+        <p class="dim small" data-testid="tuner-hint">
+          Parlour doesn't search the network: give the tuner's address. It reads the tuner now, and
+          its tuner count becomes the most channels played at once. Copy-protected (DRM) channels are
+          listed but can't be played. A tuner has no guide of its own: add an XMLTV guide on
+          <a class="link" href={`/admin/livetv/guide?library=${library.id}`}>Guide (XMLTV)</a>.
+          Dispatcharr's HDHR link works here too.
+        </p>
+      {:else if addKind === 'dispatcharr'}
+        <p class="dim small" data-testid="dispatcharr-hint">
+          Dispatcharr lists both links for each channel profile. This adds a playlist source and a
+          guide source, both named as above, refreshed daily (09:00 and 09:30 UTC); each can be
+          changed or removed on its own afterwards. To use Dispatcharr's HDHomeRun link instead, add
+          it as an HDHomeRun tuner.
+        </p>
+      {/if}
       <p class="dim small">
-        The address is kept by the server and never shown again, only its host. The first refresh
-        runs as soon as the source is added.
+        The {addKind === 'dispatcharr' ? 'links are' : 'address is'} kept by the server and never shown
+        again, only {addKind === 'dispatcharr' ? 'their hosts' : 'its host'}. The first refresh runs as
+        soon as the source is added.
       </p>
       <button class="btn primary" type="submit" disabled={adding}
-        >{adding ? 'Adding…' : 'Add source'}</button
+        >{adding
+          ? 'Adding…'
+          : addKind === 'hdhomerun'
+            ? 'Add tuner'
+            : addKind === 'dispatcharr'
+              ? 'Add Dispatcharr'
+              : 'Add source'}</button
       >
     </form>
   {/if}

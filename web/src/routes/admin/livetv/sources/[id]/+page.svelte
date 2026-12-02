@@ -6,6 +6,11 @@
   // URL; the first that matches a stream decides it). Filters are a way
   // to tick, not a stored rule: new entries still arrive unticked.
   // Stream URLs never reach this page.
+  //
+  // LTV8: a tuner (HDHomeRun) source shows its DeviceID and tuner count
+  // (its limit, read from the tuner, so not editable) and takes no file.
+  // Its copy-protected (DRM) channels are listed, marked, and can't be
+  // ticked; its favourites are marked and can be ticked together.
   import { page } from '$app/state';
   import { api } from '$lib/api';
   import {
@@ -44,6 +49,12 @@
 
   const source = $derived(detail?.source ?? null);
   const chosen = $derived(source?.selection_mode === 'chosen');
+  const tuner = $derived(source?.kind === 'hdhomerun');
+  const favourites = $derived(
+    (detail?.streams ?? [])
+      .filter((s) => s.favorite && s.available && !s.drm && !s.channel_ids.length)
+      .map((s) => s.id),
+  );
   const visible = $derived(
     (detail?.streams ?? []).filter(
       (s) => !search || s.name.toLowerCase().includes(search.toLowerCase()),
@@ -92,9 +103,10 @@
       name: edit.name,
       selection_mode: edit.mode,
       user_agent: edit.userAgent || null,
-      max_streams: Number(edit.maxStreams),
       refresh_schedule: edit.schedule,
     };
+    // A tuner's limit is its tuner count, read from the tuner.
+    if (!tuner) body.max_streams = Number(edit.maxStreams);
     if (edit.address.trim()) body.address = edit.address;
     busy = true;
     const { data, error: err } = await api<{ channels_added: number }>(
@@ -177,6 +189,7 @@
         ? `Ticked ${data.ticked}: ${data.channels_added} channels added` +
           (data.unchanged ? `, ${data.unchanged} already carried` : '') +
           (data.unavailable ? `, ${data.unavailable} unavailable left alone` : '') +
+          (data.drm ? `, ${data.drm} copy-protected left alone` : '') +
           '.'
         : `Unticked ${data.unticked}: ${data.channels_removed} channels removed.`;
     picked = {};
@@ -219,9 +232,12 @@
   {@const st = sourceState(source)}
   <h2>{source.name}</h2>
   <p class="dim">
-    {source.host ?? 'unreadable address'}{#if source.credentials} · credentials present{/if}
+    {#if tuner}HDHomeRun tuner{#if source.device_id}&nbsp;{source.device_id}{/if} · {source.max_streams}
+      tuner{source.max_streams === 1 ? '' : 's'} ·
+    {/if}{source.host ?? 'unreadable address'}{#if source.credentials} · credentials present{/if}
     · {source.available_streams} of {source.streams} streams available · {source.carried_streams}
-    carried on {source.channels} channels
+    carried on {source.channels} channels{#if source.drm_streams > 0}
+      · {source.drm_streams} copy-protected{/if}
   </p>
   <p class:bad={st.bad}>
     {st.text}{#if source.last_checked_at}, last refreshed {formatDateTime(source.last_checked_at)}{/if}.
@@ -232,11 +248,20 @@
     <button class="btn" type="button" onclick={refresh}>Refresh now</button>
   </div>
 
-  <form class="row" onsubmit={upload} aria-label="Upload a playlist file">
-    <label for="playlist-file">Or apply a playlist file</label>
-    <input id="playlist-file" type="file" accept=".m3u,.m3u8,.gz,audio/x-mpegurl" bind:this={uploadInput} required />
-    <button class="btn" type="submit" disabled={busy}>Apply file</button>
-  </form>
+  {#if tuner}
+    <p class="dim small">
+      A tuner's lineup is read from the tuner, so there is no file to apply. Its guide comes from any
+      XMLTV guide you add on <a class="link" href={`/admin/livetv/guide?library=${source.library_id}`}
+        >Guide (XMLTV)</a
+      >.
+    </p>
+  {:else}
+    <form class="row" onsubmit={upload} aria-label="Upload a playlist file">
+      <label for="playlist-file">Or apply a playlist file</label>
+      <input id="playlist-file" type="file" accept=".m3u,.m3u8,.gz,audio/x-mpegurl" bind:this={uploadInput} required />
+      <button class="btn" type="submit" disabled={busy}>Apply file</button>
+    </form>
+  {/if}
 
   <form class="form" onsubmit={save}>
     <h3>Settings</h3>
@@ -245,7 +270,9 @@
       <input id="e-name" type="text" maxlength="200" bind:value={edit.name} required />
     </div>
     <div class="field">
-      <label for="e-address">New playlist address (blank keeps the current one)</label>
+      <label for="e-address"
+        >{tuner ? 'New tuner address' : 'New playlist address'} (blank keeps the current one)</label
+      >
       <input
         id="e-address"
         type="text"
@@ -270,10 +297,16 @@
       <label for="e-ua">User-Agent (blank: Parlour's own)</label>
       <input id="e-ua" type="text" maxlength="500" bind:value={edit.userAgent} />
     </div>
-    <div class="field">
-      <label for="e-max">Most streams at once (0 = no limit)</label>
-      <input id="e-max" type="number" min="0" bind:value={edit.maxStreams} />
-    </div>
+    {#if tuner}
+      <p class="dim small" data-testid="tuner-limit">
+        Most streams at once: {source.max_streams}, the tuner's own count, read on every refresh.
+      </p>
+    {:else}
+      <div class="field">
+        <label for="e-max">Most streams at once (0 = no limit)</label>
+        <input id="e-max" type="number" min="0" bind:value={edit.maxStreams} />
+      </div>
+    {/if}
     <div class="field">
       <label for="e-schedule">Refresh schedule (cron, UTC)</label>
       <input id="e-schedule" class="mono" type="text" bind:value={edit.schedule} required />
@@ -340,6 +373,12 @@
         onclick={() => select('tick', { stream_ids: pickedIds })}>Tick selected ({pickedIds.length})</button>
       <button class="btn" type="button" disabled={busy || !pickedIds.length}
         onclick={() => select('untick', { stream_ids: pickedIds })}>Untick selected</button>
+      {#if tuner && favourites.length}
+        <button class="btn" type="button" disabled={busy}
+          onclick={() => select('tick', { stream_ids: favourites })}
+          >Tick the tuner's favourites ({favourites.length})</button
+        >
+      {/if}
     </div>
   {/if}
 
@@ -365,10 +404,19 @@
         {#each list as s (s.id)}
           <li class:gone={!s.available} class:match={preview?.has(s.id)}>
             {#if chosen}
-              <input type="checkbox" bind:checked={picked[s.id]} aria-label={`Select ${s.name}`} />
+              <input
+                type="checkbox"
+                bind:checked={picked[s.id]}
+                disabled={s.drm && !s.channel_ids.length}
+                aria-label={`Select ${s.name}`}
+              />
             {/if}
             <span class="name">{s.name}</span>
             {#if s.tvg_chno}<span class="dim small">#{s.tvg_chno}</span>{/if}
+            {#if s.favorite}<span class="badge" title="Marked a favourite on the tuner">★ favourite</span>{/if}
+            {#if s.drm}<span class="badge drm" title="The tuner marks this channel copy-protected"
+                >DRM · can't be played</span
+              >{/if}
             <span class="dim small">{carried(s)}{s.available ? '' : ' · unavailable'}</span>
             {#if preview?.has(s.id)}<span class="badge">matches</span>{/if}
           </li>
@@ -443,6 +491,10 @@
     border: 1px solid var(--line);
     border-radius: 0.3rem;
     color: var(--text-dim);
+  }
+  .badge.drm {
+    color: var(--danger);
+    border-color: var(--danger);
   }
   h3 {
     margin-top: 1.4rem;

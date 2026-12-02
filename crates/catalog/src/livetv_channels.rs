@@ -452,7 +452,8 @@ pub async fn carry_streams_in(
 /// `all` mode's rule: every available stream of the source that is on
 /// no channel gets one, in playlist order, numbered by the provider's
 /// `tvg-chno` where it is free. Used by a refresh in `all` mode and by
-/// a switch to `all`. The caller holds the library's lock. Returns how
+/// a switch to `all`. A tuner's `drm` stream (LTV8) is never carried:
+/// it can't be played. The caller holds the library's lock. Returns how
 /// many channels were made.
 pub async fn backfill_in(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -461,7 +462,7 @@ pub async fn backfill_in(
 ) -> Result<usize, sqlx::Error> {
     let rows: Vec<(Uuid,)> = sqlx::query_as(
         "SELECT s.id FROM livetv_streams s
-         WHERE s.source_id = $1 AND s.available
+         WHERE s.source_id = $1 AND s.available AND NOT s.drm
            AND NOT EXISTS (SELECT 1 FROM livetv_channel_streams cs WHERE cs.stream_id = s.id)
          ORDER BY s.position, s.id",
     )
@@ -474,8 +475,9 @@ pub async fn backfill_in(
         .len())
 }
 
-/// Of these streams, how many belong to an `all` source, are available,
-/// and are on no channel: what an edit must not leave behind.
+/// Of these streams, how many belong to an `all` source, are available
+/// and playable (not `drm`, LTV8), and are on no channel: what an edit
+/// must not leave behind.
 pub async fn uncarried_all_streams(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     stream_ids: &[Uuid],
@@ -483,7 +485,7 @@ pub async fn uncarried_all_streams(
     let (n,): (i64,) = sqlx::query_as(
         "SELECT count(*) FROM livetv_streams s
          JOIN livetv_sources so ON so.id = s.source_id
-         WHERE s.id = ANY($1) AND so.selection_mode = 'all' AND s.available
+         WHERE s.id = ANY($1) AND so.selection_mode = 'all' AND s.available AND NOT s.drm
            AND NOT EXISTS (SELECT 1 FROM livetv_channel_streams cs WHERE cs.stream_id = s.id)",
     )
     .bind(stream_ids)

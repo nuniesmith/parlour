@@ -2832,7 +2832,7 @@ at d1c33c9:
     16. *The web's tests run under plain Node* (`node --test`, its type
         stripping; Node 22.18 or later), with no test framework added.
         Only DOM-free modules can be tested that way.
-- [ ] LTV8 (M) **Optional external inputs**, both off unless the admin
+- [x] LTV8 (M) **Optional external inputs**, both off unless the admin
   adds them (D42).
   - **HDHomeRun.** Added by IP or host name, with no broadcast
     discovery (reading 7). It reads `discover.json` (`DeviceID`,
@@ -2848,6 +2848,178 @@ at d1c33c9:
     admin points the HDHomeRun input at Dispatcharr's HDHR link.
 
   Flow: `livetv_inputs_flow.rs` against fixture endpoints.
+
+  *Done 2026-12-02:* `parlour_catalog::livetv_hdhomerun` (the address,
+  `discover.json` and `lineup.json` read into LTV2's shape; pure but for
+  two fetches), LTV3's refresh taught tuners (`livetv_refresh::
+  refresh_tuner`), and `parlour_server::livetv_inputs` (the Dispatcharr
+  preset). Each module comment is its rule-by-rule spec. Migration
+  `20261212000000_ltv8_inputs.sql` adds `livetv_sources.device_id` and
+  `livetv_streams.drm` / `favorite`. No new job kind, no new
+  dependency; format v1 is unchanged (the three columns are on tables
+  left out of the bundle). LTV4's refusal of `hdhomerun` and LTV3
+  reading 12 (tuners not refreshed) are lifted.
+  - **The routes** (admins only). `POST
+    /api/v1/admin/livetv/libraries/{id}/sources` takes `"kind":
+    "hdhomerun"` with an `address` (an IP address or host name, with a
+    port if needed, or an http(s) base such as Dispatcharr's HDHR
+    link): the tuner's `discover.json` is read at once (400 with a fixed
+    sentence when nothing answers, or the answer isn't a tuner's),
+    `TunerCount` is the source's `max_streams` and `DeviceID` its new
+    `device_id`; `max_streams` can't be sent for a tuner (400). `PUT
+    …/sources/{id}` reads a tuner's new address the same way, and
+    refuses a changed `max_streams`. "Refresh now" and the schedule
+    take tuners; the upload still refuses one (400). `POST
+    /api/v1/admin/livetv/libraries/{id}/dispatcharr` `{"name"?,
+    "m3u_address", "epg_address", "selection_mode", "user_agent"?}`
+    makes an `m3u` source and a guide source in one transaction (201,
+    with both and both first refresh jobs). The source DTO gains
+    `device_id` and `drm_streams`, a stream `drm` and `favorite`, a
+    channel's stream `drm`, the selection report `drm`.
+  - **Playback.** LTV6's failover skips a `drm` stream; a channel whose
+    only available streams are `drm` is LTV6's **422 `unplayable`**
+    ("This channel is copy-protected (DRM) on its tuner…") before any
+    run starts, so the tuner isn't asked. A tuner's lineup URL is what
+    the runner opens, so a busy tuner (503 / 805) is LTV6's "all tuners
+    in use".
+  - **The pages.** `/admin/livetv`'s add form asks what the source is:
+    an M3U playlist, an HDHomeRun tuner by its address (with the
+    no-network-search, DRM and guide hint), or Dispatcharr (its M3U and
+    EPG links; no schedule field). The list shows a tuner's DeviceID
+    and tuner count and each source's copy-protected count. A tuner's
+    page shows the same, its limit as text (not a field), no file
+    upload, a "DRM · can't be played" badge (the box can't be ticked)
+    and a "★ favourite" badge per stream, and "Tick the tuner's
+    favourites". The channels page marks a DRM stream and a channel
+    left with only DRM ones.
+  - **Tests.** 6 unit tests in `livetv_hdhomerun` (addresses to bases,
+    `discover.json` and what isn't one, the lineup over a fixture with
+    tags, the old `DRM`/`Favorite` fields, numbers given as numbers and
+    every skip reason, what isn't a lineup and an empty one, errors that
+    quote nothing, a dead tuner), 1 in `live_runner` (DRM skipped and a
+    DRM-only channel refused), 1 in `livetv_admin` (a tuner's address,
+    its count as its limit, its DTO), 2 in `livetv_inputs` (the preset
+    plans a playlist and a guide; both links, different ones, and a
+    mode are needed, and no refusal quotes one), and the tuner count in
+    the refresh sentence. Fixtures:
+    `crates/catalog/tests/fixtures/livetv/hdhomerun-{discover,lineup}.json`.
+    `livetv_inputs_flow.rs` runs against a local stub (`.example.test`
+    for the dead hosts): nothing exists before the admin adds it; the
+    add's refusals (no mode, a non-http scheme, a dead host, a page that
+    isn't a tuner, a limit by hand) each making nothing; a tuner added
+    with a credential in its address (kept as a base URL, shown by
+    host); the first refresh (numbers, `drm`, `favorite`, nothing picked
+    in `chosen` mode); a tick that leaves the DRM ones; a refresh with a
+    new tuner count, a channel turned DRM (422 with the reason, the
+    tuner not asked), a dropped and a new entry; a 304 still reading
+    the count; a switch to `all` carrying no DRM stream; a busy tuner
+    read as "all tuners in use" through the lineup's URL; a limit by
+    hand and a dead new address refused; a 500 `discover.json`, an
+    empty lineup and an HTML lineup each changing no stream, channel or
+    pick; the upload refused; the schedule refreshing a tuner; an HDHR
+    emulation at a path added by bare host and path; the preset (both
+    links needed, a taken name a 409 with nothing made, then both
+    sources, their refreshes, `tvg-id` links, and the tuner's channel
+    matched to the guide by name); and no token, stub path or host in
+    any response, job, Activity entry or `last_error`, and no
+    `DeviceAuth` kept. `livetv_schema_flow.rs` pins the three new columns
+    and their defaults; `livetv_channels_flow.rs`'s old "a tuner isn't
+    built yet" check now reads as a refused tuner address.
+  - **Checked in headless Chromium** (chrome-headless-shell 151)
+    against a private instance and a local stub (a tuner whose lineup
+    streams live H.264/AAC MPEG-TS from ffmpeg, Dispatcharr's M3U and
+    XMLTV), all through the real jobs on the server's own workers: 43
+    checks passed. Nothing exists before it is added; the add form's
+    three kinds (labels, hints, fields and button change with the kind;
+    Dispatcharr asks for both links and no schedule); a page that isn't
+    a tuner refused on the form with nothing made; the tuner added by
+    host and path, its DeviceID and tuner count on the notice and the
+    list, the host only, the form cleared; the worker's first refresh;
+    the copy-protected count; the tuner's page (header, no upload, the
+    limit as text, two DRM and two favourite badges, DRM boxes that
+    can't be ticked, "Tick the tuner's favourites (1)" leaving the DRM
+    favourite out, the guide link); ticking the favourite and saving the
+    settings; the channel numbered `5.1`; Dispatcharr added through the
+    form (both sources, "credentials present", no token or path on the
+    page, the guide on the guide page); its channel carried and the
+    tuner's channel matched to the guide by name; the viewer's channel
+    list with the tuner channel's programme; the tuner channel playing
+    in the live player (real H.264 through hls.js, from the lineup's
+    URL); no browser request to the stub or carrying the token; no
+    console error after signing in but the refused add's 400. The
+    server log held no error, no token and no stub path.
+  - **Readings made in LTV8, for the owner's veto:**
+    1. *A tuner is read when it is added.* The add (and a new address)
+       reads `discover.json` at once (10 s, 64 KB), so a typo is said on
+       the form and nothing is made; the lineup waits for the first
+       refresh job, as a playlist does. The error is a fixed sentence
+       ("the tuner didn't answer: could not connect", "doesn't answer
+       as an HDHomeRun…").
+    2. *The address.* An IP address or host name (with a port if
+       needed) becomes `http://<it>/`; a full http(s) address is a base,
+       `discover.json` on its end is dropped, and a query string is
+       refused (no tuner or HDHR link has one). It is kept as that base
+       URL and shown by host, as LTV4 reading 11 has it. A user name and
+       password in it are sent to `discover.json` only.
+    3. *`TunerCount` is the limit, and only the tuner sets it.* It is
+       written to `max_streams` on add and on every refresh that reads
+       `discover.json`, even one whose lineup then fails or is a 304. A
+       count outside 1–64 isn't a tuner. The admin can't set a tuner's
+       limit (400); the edit page shows it as text.
+    4. *`LineupURL` is followed as the tuner gives it* (http(s) only),
+       else `<base>lineup.json`. It may name another host.
+    5. *The identity key is the guide number* (`guide-number:<n>`, a
+       third form beside LTV1 reading 6's two), with the URL as LTV3's
+       second match; an entry with no number keys on its name. The
+       number is the stream's `tvg_chno`, so a channel is numbered
+       `5.1` when that is free (LTV3 reading 5).
+    6. *What a lineup entry gives.* The name is `GuideName`, else the
+       number; there is no group, logo or `tvg-id` (a tuner gives none),
+       so LTV5 matches a tuner's channel to a guide by its normalised
+       name (`KHBR-HD` finds `KHBR`). `VideoCodec` / `AudioCodec` are
+       not stored: LTV6 reads the codecs from ffmpeg (reading 9).
+    7. *Tags.* `Tags` is read as SiliconDust's HTTP guide gives it, a
+       comma-separated list, in any case and spacing; a list in JSON
+       form and the older `DRM: 1` / `Favorite: 1` fields read the same.
+       Other tags are ignored.
+    8. *A `drm` channel is listed, never played or carried.* It is a
+       stream row marked `drm`, shown on the tuner's page with its
+       badge and counted on the list. It can't be ticked (counted as
+       `drm` in the report), `all` mode doesn't carry it, and the
+       `all`-mode untick guard doesn't count it. A stream that turns
+       `drm` keeps the channels it is on (as an unavailable one does);
+       failover passes over it, and a channel left with only `drm`
+       streams answers 422 with the reason before any tuner is asked.
+       Viewers' channel lists don't mark it: the player shows the 422's
+       sentence, as for codecs (LTV7 reading 12's page).
+    9. *Favourites tick nothing by themselves* (D42, reading 7). They
+       are marked, and the tuner's page offers "Tick the tuner's
+       favourites", which ticks the playable, uncarried ones by id.
+    10. *Refresh.* A tuner rides LTV3's job, schedule (daily, 09:00
+        UTC), failure count, notice and Activity as a playlist does. The
+        job lists a failure as "the lineup wasn't refreshed: …"; an
+        applied refresh's Activity sentence ends "; N tuners". A tuner
+        that doesn't answer, a `discover.json` or lineup that isn't
+        one, a lineup status other than 200 / 304, and an empty lineup
+        ("run a channel scan on the tuner") are failures that change
+        nothing. A lineup is capped at 8 MB and 30 s. An upload is still
+        refused: a lineup comes from the tuner.
+    11. *The Dispatcharr preset* is one call: one name for both sources
+        (default "Dispatcharr"), refused with a 409 when either list
+        already has it, so nothing half-made remains; both links are
+        required and must differ; the selection mode must be chosen;
+        the User-Agent goes on both; LTV4's and LTV5's defaults
+        otherwise (09:00 and 09:30 UTC, guide priority 0). Afterwards
+        they are ordinary sources edited and removed one by one;
+        nothing but Activity's `"preset": "dispatcharr"` detail
+        remembers the preset. Parlour never calls Dispatcharr's API.
+    12. *Activity.* Adding a tuner writes `livetv.source_added` (no new
+        kind) whose sentence says "tuner" and names its DeviceID and
+        count; the preset writes `livetv.source_added` and
+        `livetv.guide_source_added`, one per source made.
+    13. *`DeviceID` is kept and shown* (a new column); `DeviceAuth`
+        (rotating, reading 8) is never read or kept, so SiliconDust's
+        cloud guide stays out of the first build.
 - [ ] LTV9 (S) **`docs/LIVE-TV.md`**: the admin guide and the API
   contract, written when LTV6 lands.
 - **Done when:** the admin adds a playlist and picks channels (or

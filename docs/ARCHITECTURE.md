@@ -276,6 +276,16 @@ The owner uses subtitles on most playback.
   player (`/watch/live/{id}`), whose rules (`$lib/liveMode`: seeking
   held to the live window, none of the item player's features) are
   tested by `npm test`.
+  The optional inputs (LTV8, D42: off until the admin adds them) are
+  an HDHomeRun tuner, a source kind of its own added by address with
+  no network discovery (`parlour_catalog::livetv_hdhomerun` reads its
+  `discover.json` and `lineup.json` into the M3U parser's shape, so
+  LTV3's refresh applies a lineup as it does a playlist; its
+  `TunerCount` is the source's `max_streams`; a lineup's `drm`
+  channels are listed and never played), and the Dispatcharr preset
+  (`parlour_server::livetv_inputs`), which makes a playlist source and
+  a guide source from Dispatcharr's two links. Parlour is never a
+  client of Dispatcharr's API.
 - Segments (Phase 9, D15): `media_segments` holds intro / credits /
   recap spans per item — one row per (item, kind, source), sources
   `chapters`, `fingerprint`, `manual`, `heuristic`, each with a 0–1

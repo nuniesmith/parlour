@@ -1,0 +1,11 @@
+[
+ {"GuideNumber":"5.1","GuideName":"KHBR-HD","VideoCodec":"MPEG2","AudioCodec":"AC3","HD":1,"Tags":"favorite","URL":"http://192.168.1.50:5004/auto/v5.1"},
+ {"GuideNumber":"5.2","GuideName":"KHBR-SD","VideoCodec":"MPEG2","AudioCodec":"AC3","Favorite":1,"URL":"http://192.168.1.50:5004/auto/v5.2"},
+ {"GuideNumber":"7.1","GuideName":"Lighthouse","DRM":1,"URL":"http://192.168.1.50:5004/auto/v7.1"},
+ {"GuideNumber":"8.1","GuideName":"Premium Movies","Tags":" DRM , other","URL":"http://192.168.1.50:5004/auto/v8.1"},
+ {"GuideNumber":9.1,"URL":"http://192.168.1.50:5004/auto/v9.1"},
+ {"GuideNumber":"10.1","GuideName":"Multicast","URL":"udp://239.1.1.1:1234"},
+ {"GuideNumber":"11.1","GuideName":"No Address"},
+ {"URL":"http://192.168.1.50:5004/auto/v12.1"},
+ "not an object"
+]

@@ -86,6 +86,12 @@ pub struct M3uEntry {
     pub duration: Option<i64>,
     /// The entry's place among the kept entries, from 0.
     pub position: i32,
+    /// LTV8: a tuner's lineup tags the channel `drm` (copy-protected,
+    /// so unplayable). Always false from an M3U.
+    pub drm: bool,
+    /// LTV8: a tuner's lineup tags the channel `favorite`. Always false
+    /// from an M3U.
+    pub favorite: bool,
 }
 
 /// What was dropped, by reason. Counts only: the dropped lines may
@@ -218,6 +224,8 @@ pub fn parse_m3u(text: &str) -> Result<M3uPlaylist, M3uError> {
             referrer: d.referrer,
             duration: x.duration,
             position,
+            drm: false,
+            favorite: false,
         });
     }
     if draft.extinf.is_some() {
@@ -420,6 +428,8 @@ impl fmt::Debug for M3uEntry {
             .field("referrer", &self.referrer)
             .field("duration", &self.duration)
             .field("position", &self.position)
+            .field("drm", &self.drm)
+            .field("favorite", &self.favorite)
             .finish()
     }
 }
@@ -488,6 +498,8 @@ mod tests {
                 referrer: None,
                 duration: Some(-1),
                 position: 0,
+                drm: false,
+                favorite: false,
             }
         );
         // An HD and an SD entry share a tvg-id, so share a key (not

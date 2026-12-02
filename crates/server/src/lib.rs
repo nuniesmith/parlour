@@ -29,6 +29,7 @@ pub mod live_runner;
 pub mod livetv;
 pub mod livetv_admin;
 pub mod livetv_guide;
+pub mod livetv_inputs;
 pub mod livetv_play;
 pub mod livetv_viewer;
 pub mod metadata;
