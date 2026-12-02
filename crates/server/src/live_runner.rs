@@ -41,6 +41,16 @@
 //!   one that stalls (no new segment in [`STALL_TIMEOUT`]); the next
 //!   playback-info starts a new one.
 //!
+//! - **Radio (LTV10).** A radio library's station is a channel with no
+//!   picture. Its run maps only the first audio stream (`-vn`: an MP3
+//!   stream's ID3 cover art reaches ffmpeg as a video stream), and asks
+//!   the upstream for ICY metadata (`Icy-MetaData: 1`; TV streams are
+//!   never asked). When the answer names an `icy-metaint`, the feeder
+//!   takes the metadata blocks out of the body before ffmpeg reads it
+//!   (`parlour_catalog::radio::IcyDemux`) and keeps the latest
+//!   `StreamTitle` on the run ([`LiveRuns::now_playing`]): in memory
+//!   only, never logged or stored.
+//!
 //! Secrets (TODO.md Phase 13, reading 5): an [`Attempt`]'s address is
 //! never logged, put in an error or shown. Nothing here derives `Debug`
 //! over one, and every failure is a fixed sentence.
@@ -95,6 +105,8 @@ pub struct Attempt {
     pub url: String,
     pub user_agent: Option<String>,
     pub referrer: Option<String>,
+    /// LTV10: a radio station: audio only, and ICY metadata asked for.
+    pub radio: bool,
 }
 
 /// A channel's stream as read from the database, before the failover
@@ -113,6 +125,8 @@ pub struct Candidate {
     pub stream_user_agent: Option<String>,
     pub source_user_agent: Option<String>,
     pub referrer: Option<String>,
+    /// LTV10: the channel is a radio library's station.
+    pub radio: bool,
 }
 
 /// The order a run tries a channel's streams in: by the channel's
@@ -136,6 +150,7 @@ pub fn failover_order(mut candidates: Vec<Candidate>) -> Vec<Attempt> {
                 .filter(|v| !v.trim().is_empty())
                 .or(c.source_user_agent.filter(|v| !v.trim().is_empty())),
             referrer: c.referrer.filter(|v| !v.trim().is_empty()),
+            radio: c.radio,
         })
         .collect()
 }
@@ -207,8 +222,9 @@ pub enum Input {
 /// The full ffmpeg command for a run: copy the first video and first
 /// audio stream into a sliding-window HLS stream of MPEG-TS segments in
 /// the current folder. `-loglevel info` so the input's codecs can be
-/// read; `-nostats` so the output is only what is needed.
-pub fn ffmpeg_args(input: &Input) -> Vec<String> {
+/// read; `-nostats` so the output is only what is needed. A radio
+/// station (`audio_only`, LTV10) copies its first audio stream alone.
+pub fn ffmpeg_args(input: &Input, audio_only: bool) -> Vec<String> {
     let mut args: Vec<String> = ["-hide_banner", "-nostats", "-loglevel", "info"]
         .iter()
         .map(|a| a.to_string())
@@ -233,12 +249,17 @@ pub fn ffmpeg_args(input: &Input) -> Vec<String> {
     }
     let hls_time = HLS_TIME_SECS.to_string();
     let list_size = HLS_LIST_SIZE.to_string();
+    if audio_only {
+        args.extend(["-map", "0:a:0", "-vn"].iter().map(|a| a.to_string()));
+    } else {
+        args.extend(
+            ["-map", "0:v:0?", "-map", "0:a:0?"]
+                .iter()
+                .map(|a| a.to_string()),
+        );
+    }
     args.extend(
         [
-            "-map",
-            "0:v:0?",
-            "-map",
-            "0:a:0?",
             "-c",
             "copy",
             "-sn",
@@ -396,6 +417,14 @@ impl Failure {
     }
 }
 
+/// LTV10: what a radio station's stream says it is playing, from its
+/// ICY `StreamTitle`, and since when.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NowPlaying {
+    pub title: String,
+    pub since: DateTime<Utc>,
+}
+
 /// A live run's facts once its first playlist is written.
 #[derive(Clone, Debug)]
 pub struct LiveFacts {
@@ -431,6 +460,8 @@ struct Run {
     /// The profiles playback-info has handed this run to.
     admitted: HashSet<Uuid>,
     stop: Arc<Notify>,
+    /// LTV10: the station's latest ICY title.
+    now_playing: Option<NowPlaying>,
 }
 
 /// Every channel's run, and how runs are made. Cheap to clone: the
@@ -512,6 +543,7 @@ impl LiveRuns {
                 last_access: Instant::now(),
                 admitted: HashSet::new(),
                 stop: stop.clone(),
+                now_playing: None,
             },
         );
         drop(runs);
@@ -578,6 +610,31 @@ impl LiveRuns {
             }
             Some(run) if matches!(run.state, RunState::Starting) => Err(true),
             _ => Err(false),
+        }
+    }
+
+    /// LTV10: what the channel's live run says it is playing (its ICY
+    /// title); `None` when it isn't live or says nothing.
+    pub fn now_playing(&self, channel_id: Uuid) -> Option<NowPlaying> {
+        let runs = self.runs.lock().unwrap();
+        runs.get(&channel_id)
+            .filter(|r| matches!(r.state, RunState::Live(_)))
+            .and_then(|r| r.now_playing.clone())
+    }
+
+    /// Keep run `id`'s latest title: an empty one clears it, and the
+    /// same one again keeps its time.
+    fn set_now_playing(&self, channel_id: Uuid, id: u64, title: String) {
+        let mut runs = self.runs.lock().unwrap();
+        if let Some(run) = runs.get_mut(&channel_id).filter(|r| r.id == id) {
+            if title.is_empty() {
+                run.now_playing = None;
+            } else if run.now_playing.as_ref().is_none_or(|n| n.title != title) {
+                run.now_playing = Some(NowPlaying {
+                    title,
+                    since: Utc::now(),
+                });
+            }
         }
     }
 
@@ -709,6 +766,9 @@ impl LiveRuns {
         if let Some(r) = &attempt.referrer {
             req = req.header(reqwest::header::REFERER, r);
         }
+        if attempt.radio {
+            req = req.header("icy-metadata", "1");
+        }
         let opened = tokio::select! {
             r = tokio::time::timeout(OPEN_TIMEOUT, req.send()) => r,
             _ = stop.notified() => return Outcome::Ended("stopped while starting"),
@@ -729,6 +789,16 @@ impl LiveRuns {
             Answer::Busy => return Outcome::Busy,
             Answer::Failed => return Outcome::Failed("the stream answered with an error status"),
         }
+        // LTV10: a station that interleaves ICY metadata says how often.
+        let mut icy = if attempt.radio {
+            parlour_catalog::radio::IcyDemux::from_header(
+                resp.headers()
+                    .get("icy-metaint")
+                    .and_then(|v| v.to_str().ok()),
+            )
+        } else {
+            None
+        };
         let mut head: Vec<u8> = Vec::new();
         let sniffed = tokio::time::timeout(OPEN_TIMEOUT, async {
             while head.len() < SNIFF_BYTES {
@@ -753,7 +823,7 @@ impl LiveRuns {
         } else {
             Input::Pipe
         };
-        let args = ffmpeg_args(&input);
+        let args = ffmpeg_args(&input, attempt.radio);
         tracing::info!(%channel_id, source = %attempt.source_name, stream_id = %attempt.stream_id,
             command = %command_line(&self.ffmpeg, &args, &input), "live runner starting ffmpeg");
         let mut cmd = tokio::process::Command::new(&self.ffmpeg);
@@ -772,13 +842,32 @@ impl LiveRuns {
         };
         // The body goes to ffmpeg as it comes; the task is aborted when
         // the run ends, which closes the upstream.
+        // A station's ICY blocks are taken out on the way, and its title
+        // kept on the run (LTV10).
+        let runs = self.clone();
         let feeder = child.stdin.take().zip(body).map(|(mut stdin, mut resp)| {
             tokio::spawn(async move {
-                if stdin.write_all(&head).await.is_err() {
+                let mut audio: Vec<u8> = Vec::new();
+                let mut pass = |bytes: &[u8], audio: &mut Vec<u8>| {
+                    audio.clear();
+                    let title = match icy.as_mut() {
+                        Some(demux) => demux.feed(bytes, audio),
+                        None => {
+                            audio.extend_from_slice(bytes);
+                            None
+                        }
+                    };
+                    if let Some(title) = title {
+                        runs.set_now_playing(channel_id, id, title);
+                    }
+                };
+                pass(&head, &mut audio);
+                if stdin.write_all(&audio).await.is_err() {
                     return;
                 }
                 while let Ok(Some(chunk)) = resp.chunk().await {
-                    if stdin.write_all(&chunk).await.is_err() {
+                    pass(&chunk, &mut audio);
+                    if stdin.write_all(&audio).await.is_err() {
                         return;
                     }
                 }
@@ -840,7 +929,14 @@ impl LiveRuns {
                 return Outcome::Failed("no first segment in time");
             }
         }
-        let input = facts.lock().unwrap().clone();
+        let mut input = facts.lock().unwrap().clone();
+        if attempt.radio {
+            // LTV10: a station's run copies no picture (`-vn`), so an
+            // MP3's cover art isn't a video stream the viewer is judged by.
+            input.video = None;
+            input.width = None;
+            input.height = None;
+        }
         tracing::info!(%channel_id, source = %attempt.source_name, stream_id = %attempt.stream_id,
             container = ?input.container, video = ?input.video, audio = ?input.audio,
             "live channel is live");
@@ -903,6 +999,7 @@ mod tests {
             stream_user_agent: None,
             source_user_agent: Some("SourceAgent/1".into()),
             referrer: None,
+            radio: false,
         }
     }
 
@@ -971,7 +1068,15 @@ mod tests {
 
     #[test]
     fn the_logged_command_never_holds_the_address() {
-        let piped = ffmpeg_args(&Input::Pipe);
+        let piped = ffmpeg_args(&Input::Pipe, false);
+        assert!(piped.windows(2).any(|w| w == ["-map", "0:v:0?"]));
+        // LTV10: a station copies its sound alone.
+        let radio = ffmpeg_args(&Input::Pipe, true);
+        assert!(
+            radio.windows(3).any(|w| w == ["-map", "0:a:0", "-vn"]),
+            "{radio:?}"
+        );
+        assert!(!radio.iter().any(|a| a.starts_with("0:v")), "{radio:?}");
         let line = command_line("ffmpeg", &piped, &Input::Pipe);
         assert!(line.contains("-i pipe:0"), "{line}");
         assert!(line.contains("-c copy"), "{line}");
@@ -982,7 +1087,7 @@ mod tests {
             user_agent: "Agent/1".into(),
             referrer: Some("http://ref.example.test/?k=fake-feed-token".into()),
         };
-        let args = ffmpeg_args(&input);
+        let args = ffmpeg_args(&input, false);
         assert!(args.iter().any(|a| a == ADDRESS), "ffmpeg is given it");
         let line = command_line("/usr/bin/ffmpeg", &args, &input);
         assert!(!line.contains("fake-feed-token"), "{line}");
@@ -1096,6 +1201,7 @@ mod tests {
             url: format!("{base}{path}"),
             user_agent: None,
             referrer: None,
+            radio: false,
         }
     }
 

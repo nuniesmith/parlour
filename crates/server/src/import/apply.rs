@@ -65,6 +65,9 @@ impl ImportOptions {
             if library.kind == LibraryKind::LiveTv && !paths.is_empty() {
                 return Err(format!("'{name}' is a Live TV library, which has no paths"));
             }
+            if library.kind == LibraryKind::Radio && !paths.is_empty() {
+                return Err(format!("'{name}' is a radio library, which has no paths"));
+            }
             for path in paths {
                 if path.trim().is_empty() || !path.trim().starts_with('/') {
                     return Err(format!("library paths must be absolute: {path:?}"));

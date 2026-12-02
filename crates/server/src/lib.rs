@@ -41,6 +41,7 @@ pub mod podcast_admin;
 pub mod podcast_api;
 pub mod podcasts;
 pub mod profiles;
+pub mod radio;
 pub mod segments;
 pub mod series;
 pub mod shelves;

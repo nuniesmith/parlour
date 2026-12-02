@@ -73,6 +73,11 @@
       void goto(`/livetv?library=${encodeURIComponent(page.params.id ?? '')}`, { replaceState: true });
       return;
     }
+    // LTV10: a radio library is its stations.
+    if (data.kind === 'radio') {
+      void goto(`/radio?library=${encodeURIComponent(page.params.id ?? '')}`, { replaceState: true });
+      return;
+    }
     libraryKind = data.kind;
     if (data.kind !== 'audiobooks' && data.kind !== 'podcasts') await load();
   });

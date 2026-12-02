@@ -293,8 +293,8 @@ pub async fn scan_library_with(
     // a scan must never catalogue those files as videos. A Live TV
     // library (LTV1) has no folders at all; its channels come from
     // its sources, so there is nothing to walk and nothing to report
-    // missing.
-    if matches!(kind, Some((ref k,)) if k == "podcasts" || k == "livetv") {
+    // missing. A radio library (LTV10) is the same.
+    if matches!(kind, Some((ref k,)) if k == "podcasts" || k == "livetv" || k == "radio") {
         return Ok(ScanReport::default());
     }
     if matches!(kind, Some((ref k,)) if k == "audiobooks") {

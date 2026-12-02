@@ -600,6 +600,16 @@ pub const SCHEMA: &[Table] = &[
                    by (source name, identity key) since streams stay behind; not in \
                    format v1",
     },
+    Table::Proposed {
+        name: "radio_favourites",
+        proposal: "each profile's starred radio stations (LTV10): a listener's own list, \
+                   like a podcast subscription; not in format v1, since it names \
+                   livetv_channels rows v1 doesn't carry. It goes with livetv_channels in \
+                   the format-v2 step, keyed by (profile, library name, channel). A radio \
+                   library's station list (a `stations` source, no address) is a \
+                   livetv_sources row, left out with the rest; the library and its grants \
+                   travel",
+    },
     Table::LeftOut {
         name: "_sqlx_migrations",
         why: "the new host keeps its own migration ledger",

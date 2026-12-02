@@ -104,6 +104,7 @@ wire_enum!(
         Music => "music",
         Podcasts => "podcasts",
         LiveTv => "livetv",
+        Radio => "radio",
     }
 );
 

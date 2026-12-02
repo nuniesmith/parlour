@@ -51,6 +51,9 @@
 //!   streaming parse kept to the window (LTV5). Pure, fixture-tested.
 //! - `livetv_guide` — a guide source's refresh (LTV5, D43), the window's
 //!   pruning, and matching channels to guide channels.
+//! - `radio` — internet radio (LTV10): ICY metadata taken out of a
+//!   station's stream, a station's address checked when it is added, and
+//!   radio-browser.info's search.
 //! - `livetv_hdhomerun` — an HDHomeRun tuner added by address (LTV8):
 //!   its `discover.json` and `lineup.json`, read into LTV2's shape so
 //!   LTV3's refresh applies a lineup as it does a playlist.
@@ -82,6 +85,7 @@ pub mod podcast_download;
 pub mod podcast_feed;
 pub mod podcasts;
 pub mod probe;
+pub mod radio;
 pub mod scan;
 pub mod segments;
 pub mod sidecar;
@@ -118,6 +122,7 @@ pub fn kind_from_str(kind: &str) -> Option<LibraryKind> {
         "music" => Some(LibraryKind::Music),
         "podcasts" => Some(LibraryKind::Podcasts),
         "livetv" => Some(LibraryKind::LiveTv),
+        "radio" => Some(LibraryKind::Radio),
         _ => None,
     }
 }

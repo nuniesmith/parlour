@@ -37,7 +37,8 @@ use crate::auth::AdminUser;
 use crate::error::AppError;
 use crate::http::AppState;
 use crate::livetv_admin::{
-    clean_address, clean_mode, clean_name, clean_user_agent, livetv_library, SourceDto,
+    clean_address, clean_mode, clean_name, clean_user_agent, library_of_channels, SourceDto,
+    RADIO_SOURCE_KINDS,
 };
 use crate::livetv_guide::GuideSourceDto;
 
@@ -150,7 +151,11 @@ async fn add_dispatcharr(
     Path(id): Path<String>,
     Json(body): Json<DispatcharrBody>,
 ) -> Result<(StatusCode, Json<CreatedPreset>), AppError> {
-    let (library_id, library) = livetv_library(&state, &id).await?;
+    let (library_id, library, radio) = library_of_channels(&state, &id).await?;
+    // LTV10: Dispatcharr publishes TV; a radio library takes neither link.
+    if radio {
+        return Err(AppError::BadRequest(RADIO_SOURCE_KINDS.into()));
+    }
     let plan = plan_dispatcharr(&body)?;
     let name = &plan.name;
     if crate::livetv_admin::name_taken(&state, library_id, name, None).await? {

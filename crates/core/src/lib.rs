@@ -22,6 +22,9 @@ pub enum LibraryKind {
     /// Live TV channels (Phase 13, D42): no root folders and no
     /// `media_items`; its channels live in the `livetv_*` tables.
     LiveTv,
+    /// Internet radio (Phase 13, LTV10): like `LiveTv`, no root folders
+    /// and no `media_items`; its stations live in the `livetv_*` tables.
+    Radio,
 }
 
 /// A client family, as an explicit capability profile.

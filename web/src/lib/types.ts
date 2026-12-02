@@ -1426,7 +1426,7 @@ export interface Bookmark {
 export type SelectionMode = 'all' | 'chosen';
 
 /** LTV8: an M3U playlist, or an HDHomeRun tuner added by address. */
-export type LiveTvSourceKind = 'm3u' | 'hdhomerun';
+export type LiveTvSourceKind = 'm3u' | 'hdhomerun' | 'stations';
 
 /** A source (`GET /api/v1/admin/livetv/libraries/{id}/sources`). */
 export interface LiveTvSource {
@@ -1773,4 +1773,58 @@ export function clockTime(iso: string): string {
 /** "20:30 – 21:00". */
 export function timeRange(p: { starts_at: string; ends_at: string }): string {
   return `${clockTime(p.starts_at)} – ${clockTime(p.ends_at)}`;
+}
+
+// ------------------------------------------------------------ radio (LTV10)
+
+/** What a station's stream says it is playing (its ICY title). */
+export interface RadioNowPlaying {
+  title: string | null;
+  since: string | null;
+}
+
+/** A station as a viewer sees it (`GET /api/v1/radio/stations`). */
+export interface RadioStation {
+  id: string;
+  library_id: string;
+  number: string | null;
+  name: string;
+  group: string | null;
+  logo_url: string | null;
+  hidden: boolean;
+  favourite: boolean;
+  now_playing: RadioNowPlaying | null;
+}
+
+/** A station in a radio library's station list, as the admin sees it:
+ *  its host, never its address. `id` is its stream's. */
+export interface AdminStation {
+  id: string;
+  channel_id: string | null;
+  name: string;
+  group: string | null;
+  host: string | null;
+  credentials: boolean;
+  stationuuid: string | null;
+  has_logo: boolean;
+  available: boolean;
+  created_at: string;
+}
+
+/** One radio-browser.info search result: never its address. */
+export interface RadioDirectoryResult {
+  stationuuid: string;
+  name: string;
+  host: string | null;
+  codec: string | null;
+  bitrate: number | null;
+  hls: boolean;
+  countrycode: string | null;
+  language: string | null;
+  tags: string[];
+  votes: number;
+  clickcount: number;
+  last_check_ok: boolean;
+  playable: boolean;
+  added: boolean;
 }
