@@ -50,7 +50,13 @@
     return () => clearInterval(timer);
   });
 
+  function isLive(s: PlaybackSession): boolean {
+    return s.item_kind === 'livetv_channel';
+  }
+
   function heading(s: PlaybackSession): string {
+    // LTV6: a live channel by its number and name.
+    if (isLive(s) && s.channel_number) return `${s.channel_number} ${s.item_title}`;
     return s.series_title ?? s.item_title;
   }
 
@@ -107,6 +113,7 @@
       "This file is over the profile's remote bitrate cap. The original is sent until transcoding exists.",
     HdrToneMap: 'HDR source on an SDR client: tone mapping is needed.',
     SubtitleBurnIn: 'The chosen subtitle has to be drawn into the picture for this client.',
+    Live: "A live channel: its streams are copied as they are into Parlour's live HLS, shared by everyone watching it.",
   };
 
   /** AB10: a book's fallback copy really is converted (or repackaged),
@@ -125,6 +132,7 @@
   function streamRow(p: StreamPlan): { from: string; to: string } {
     const size = rate(p.bitrate_kbps);
     const from = `${containerLabel(p.container)}${size ? ` (${size})` : ''}`;
+    if (p.delivery === 'live') return { from, to: 'Live HLS (copied)' };
     const to =
       p.delivery === 'hls'
         ? p.action === 'Transcode'
@@ -191,15 +199,19 @@
         <div class="top">
           <a
             class="thumb"
-            class:square={s.item_kind === 'audiobook' || s.item_kind === 'podcast_episode'}
+            class:square={s.item_kind === 'audiobook' ||
+              s.item_kind === 'podcast_episode' ||
+              isLive(s)}
             href={s.item_kind === 'audiobook'
               ? `/book/${s.item_id}`
               : s.item_kind === 'podcast_episode'
                 ? `/episode/${s.item_id}`
-                : `/item/${s.item_id}`}
+                : isLive(s)
+                  ? '/admin/livetv/channels'
+                  : `/item/${s.item_id}`}
             aria-label={`Open ${heading(s)}`}
           >
-            {#if s.item_kind === 'podcast_episode' && s.artwork_url && !brokenPosters.includes(s.artwork_url)}
+            {#if (s.item_kind === 'podcast_episode' || isLive(s)) && s.artwork_url && !brokenPosters.includes(s.artwork_url)}
               <!-- POD6: the show's artwork, from Parlour's cache. -->
               <img
                 src={s.artwork_url}
@@ -223,20 +235,26 @@
             {#if ep}<p class="ep">{ep}</p>{/if}
             {#if s.item_kind === 'audiobook'}<p class="ep">Listening · audiobook</p>{/if}
             {#if s.item_kind === 'podcast_episode'}<p class="ep">Listening · podcast</p>{/if}
-            <p class="time">
-              {formatDurationMs(s.position_ms) || '0:00'}
-              {#if s.duration_ms}<span class="dim"> / {formatDurationMs(s.duration_ms)}</span>{/if}
-            </p>
-            <div
-              class="bar"
-              role="progressbar"
-              aria-label="Playback position"
-              aria-valuemin="0"
-              aria-valuemax="100"
-              aria-valuenow={Math.round(fraction(s) * 100)}
-            >
-              <span style={`width: ${(fraction(s) * 100).toFixed(1)}%`}></span>
-            </div>
+            {#if isLive(s)}
+              <!-- LTV6: a live session has no position to show. -->
+              <p class="ep">Watching · live TV</p>
+            {:else}
+              <p class="time">
+                {formatDurationMs(s.position_ms) || '0:00'}
+                {#if s.duration_ms}<span class="dim"> / {formatDurationMs(s.duration_ms)}</span
+                  >{/if}
+              </p>
+              <div
+                class="bar"
+                role="progressbar"
+                aria-label="Playback position"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow={Math.round(fraction(s) * 100)}
+              >
+                <span style={`width: ${(fraction(s) * 100).toFixed(1)}%`}></span>
+              </div>
+            {/if}
           </div>
         </div>
 
