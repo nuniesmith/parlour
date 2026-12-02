@@ -12,6 +12,10 @@
   // server reads its discover.json at once and its tuner count becomes
   // the source's limit. "Dispatcharr" is a preset: its M3U and EPG links
   // make a playlist source and a guide source in one go.
+  //
+  // LTV10: radio libraries are managed here too. Their sources are M3U
+  // playlists of stations and the station list (stations added one by
+  // one on the Radio stations page); no tuner, no Dispatcharr, no guide.
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { onMount } from 'svelte';
@@ -48,11 +52,17 @@
 
   const libraryId = $derived(page.url.searchParams.get('library') ?? libraries[0]?.id ?? null);
   const library = $derived(libraries.find((l) => l.id === libraryId) ?? null);
+  const radio = $derived(library?.kind === 'radio');
+
+  // A radio library takes playlists of stations only.
+  $effect(() => {
+    if (radio && addKind !== 'm3u') addKind = 'm3u';
+  });
 
   onMount(async () => {
     const { data, error: err } = await api<Library[]>('/api/v1/admin/libraries');
     if (err) error = err;
-    libraries = (data ?? []).filter((l) => l.kind === 'livetv');
+    libraries = (data ?? []).filter((l) => l.kind === 'livetv' || l.kind === 'radio');
     loaded = true;
   });
 
@@ -197,8 +207,9 @@
   <p class="dim">Loading…</p>
 {:else if libraries.length === 0}
   <p class="dim">
-    There is no Live TV library yet. On <a class="link" href="/admin/library">Server → Library</a>,
-    add a library of kind Live TV (it has no folders). Its playlists are then added here.
+    There is no Live TV or radio library yet. On
+    <a class="link" href="/admin/library">Server → Library</a>, add a library of kind Live TV or
+    Radio (neither has folders). Its playlists are then added here.
   </p>
 {:else}
   {#if libraries.length > 1}
@@ -210,7 +221,7 @@
         onchange={(e) => pickLibrary((e.currentTarget as HTMLSelectElement).value)}
       >
         {#each libraries as lib (lib.id)}
-          <option value={lib.id}>{lib.name}</option>
+          <option value={lib.id}>{lib.name}{lib.kind === 'radio' ? ' (radio)' : ''}</option>
         {/each}
       </select>
     </div>
@@ -218,8 +229,13 @@
 
   {#if library}
     <p class="actions">
-      <a class="btn" href={`/admin/livetv/channels?library=${library.id}`}>Edit channels</a>
-      <a class="btn" href={`/admin/livetv/guide?library=${library.id}`}>Guide (XMLTV)</a>
+      {#if radio}
+        <a class="btn" href={`/admin/livetv/radio?library=${library.id}`}>Radio stations</a>
+        <a class="btn" href={`/admin/livetv/channels?library=${library.id}`}>Edit stations</a>
+      {:else}
+        <a class="btn" href={`/admin/livetv/channels?library=${library.id}`}>Edit channels</a>
+        <a class="btn" href={`/admin/livetv/guide?library=${library.id}`}>Guide (XMLTV)</a>
+      {/if}
       <button class="btn" type="button" onclick={fetchLogos}>Fetch logos</button>
     </p>
 
@@ -227,7 +243,15 @@
     {#if sources === null}
       <p class="dim">Loading…</p>
     {:else if sources.length === 0}
-      <p class="dim">No sources yet. Add an M3U playlist, a tuner or Dispatcharr below.</p>
+      <p class="dim">
+        {#if radio}
+          No sources yet. Add stations one by one on
+          <a class="link" href={`/admin/livetv/radio?library=${library.id}`}>Radio stations</a>, or an
+          M3U playlist of stations below.
+        {:else}
+          No sources yet. Add an M3U playlist, a tuner or Dispatcharr below.
+        {/if}
+      </p>
     {:else}
       <div class="table-wrap">
         <table>
@@ -247,11 +271,16 @@
               {@const st = sourceState(s)}
               <tr>
                 <td>
-                  <a class="link" href={`/admin/livetv/sources/${s.id}`}>{s.name}</a>
-                  <div class="dim small">
-                    {s.host ?? 'unreadable address'}{#if s.credentials}
-                      · credentials present{/if}
-                  </div>
+                  {#if s.kind === 'stations'}
+                    <a class="link" href={`/admin/livetv/radio?library=${library.id}`}>{s.name}</a>
+                    <div class="dim small">station list (added by hand; never refreshed)</div>
+                  {:else}
+                    <a class="link" href={`/admin/livetv/sources/${s.id}`}>{s.name}</a>
+                    <div class="dim small">
+                      {s.host ?? 'unreadable address'}{#if s.credentials}
+                        · credentials present{/if}
+                    </div>
+                  {/if}
                   {#if s.kind === 'hdhomerun'}
                     <div class="dim small" data-testid="tuner-facts">{tunerFacts(s)}</div>
                   {/if}
@@ -275,8 +304,14 @@
                 </td>
                 <td>
                   <div class="actions">
-                    <a class="btn small" href={`/admin/livetv/sources/${s.id}`}>Manage</a>
-                    <button class="btn small" onclick={() => refresh(s)}>Refresh now</button>
+                    {#if s.kind === 'stations'}
+                      <a class="btn small" href={`/admin/livetv/radio?library=${library.id}`}
+                        >Manage</a
+                      >
+                    {:else}
+                      <a class="btn small" href={`/admin/livetv/sources/${s.id}`}>Manage</a>
+                      <button class="btn small" onclick={() => refresh(s)}>Refresh now</button>
+                    {/if}
                     <button class="btn small danger" onclick={() => remove(s)}>Remove</button>
                   </div>
                 </td>
@@ -293,16 +328,18 @@
         <legend>What it is</legend>
         <label class="choice">
           <input type="radio" name="src-kind" value="m3u" bind:group={addKind} />
-          An M3U playlist (an IPTV provider's link)
+          {radio ? 'An M3U playlist of stations' : "An M3U playlist (an IPTV provider's link)"}
         </label>
-        <label class="choice">
-          <input type="radio" name="src-kind" value="hdhomerun" bind:group={addKind} />
-          An HDHomeRun tuner, by its address
-        </label>
-        <label class="choice">
-          <input type="radio" name="src-kind" value="dispatcharr" bind:group={addKind} />
-          Dispatcharr (its M3U and EPG links)
-        </label>
+        {#if !radio}
+          <label class="choice">
+            <input type="radio" name="src-kind" value="hdhomerun" bind:group={addKind} />
+            An HDHomeRun tuner, by its address
+          </label>
+          <label class="choice">
+            <input type="radio" name="src-kind" value="dispatcharr" bind:group={addKind} />
+            Dispatcharr (its M3U and EPG links)
+          </label>
+        {/if}
       </fieldset>
       <div class="field">
         <label for="src-name"

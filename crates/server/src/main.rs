@@ -119,6 +119,8 @@ async fn main() {
     if let Some(base) = config.apple_search_base.clone() {
         state.apple_search_base = base;
     }
+    state.radio_browser =
+        parlour_catalog::radio::RadioBrowser::new(config.radio_browser_base.clone());
     std::sync::Arc::get_mut(&mut state.playback)
         .expect("fresh playback state")
         .configure(config.cache_dir.clone(), config.stream_secret.clone());

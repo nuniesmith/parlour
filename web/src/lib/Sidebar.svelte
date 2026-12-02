@@ -86,13 +86,29 @@
     });
   }
 
+  // LTV10: radio libraries have a section of their own too — their
+  // stations — and leave Libraries, as Live TV's do.
+  const radioLibraries = $derived(session.libraries.filter((lib) => lib.kind === 'radio'));
+
+  function radioItems(): NavItem[] {
+    const several = radioLibraries.length > 1;
+    return radioLibraries.map((lib, i) => {
+      const mine = libraryParam === lib.id || (!libraryParam && i === 0);
+      return {
+        href: `/radio${several ? `?library=${lib.id}` : ''}`,
+        label: several ? lib.name : 'Stations',
+        active: path === '/radio' && mine,
+      };
+    });
+  }
+
   const sections = $derived.by((): NavSection[] => {
     const out: NavSection[] = [
       {
         id: 'libraries',
         title: 'Libraries',
         items: session.libraries
-          .filter((lib) => lib.kind !== 'livetv')
+          .filter((lib) => lib.kind !== 'livetv' && lib.kind !== 'radio')
           .map((lib) => ({
             href: `/library/${lib.id}`,
             label: lib.name,
@@ -103,6 +119,9 @@
     ];
     if (liveLibraries.length > 0) {
       out.push({ id: 'livetv', title: 'Live TV', items: liveItems() });
+    }
+    if (radioLibraries.length > 0) {
+      out.push({ id: 'radio', title: 'Radio', items: radioItems() });
     }
     out.push(
       {

@@ -295,7 +295,8 @@ async fn livetv_schema_flow() {
             ("library_id", "uuid", false),
             ("kind", "text", false),
             ("name", "text", false),
-            ("address", "text", false),
+            // LTV10: NULL for a radio library's station list only.
+            ("address", "text", true),
             ("user_agent", "text", true),
             ("max_streams", "integer", false),
             ("selection_mode", "text", false),
@@ -575,18 +576,19 @@ async fn livetv_schema_flow() {
         )
         .await;
     assert_eq!(status, 400, "{err}");
-    // An unknown kind's message lists livetv with the rest.
+    // An unknown kind's message lists livetv (and, since LTV10, radio)
+    // with the rest.
     let (status, err) = app
         .req(
             Method::POST,
             "/api/v1/admin/libraries",
-            Some(json!({"name": "Radio", "kind": "radio", "paths": []})),
+            Some(json!({"name": "Comics", "kind": "comics", "paths": []})),
         )
         .await;
     assert_eq!(status, 400, "{err}");
     assert_eq!(
         err["error"]["message"],
-        "kind must be movies, shows, audiobooks, ebooks, music, podcasts or livetv"
+        "kind must be movies, shows, audiobooks, ebooks, music, podcasts, livetv or radio"
     );
     // The kind doesn't change to or from livetv.
     let (status, films) = app
@@ -715,6 +717,20 @@ async fn livetv_schema_flow() {
         .await
         .unwrap_err();
         assert_eq!(code(e), CHECK_VIOLATION, "{kind} {mode} {max}");
+    }
+    // LTV10: only a station list has no address, and it never has one.
+    for (kind, address) in [("m3u", None), ("hdhomerun", None), ("stations", Some("a"))] {
+        let e = sqlx::query(
+            "INSERT INTO livetv_sources (library_id, kind, name, address, selection_mode)
+             VALUES ($1, $2, 'Bad', $3, 'all')",
+        )
+        .bind(live)
+        .bind(kind)
+        .bind(address)
+        .execute(&pool)
+        .await
+        .unwrap_err();
+        assert_eq!(code(e), CHECK_VIOLATION, "{kind} {address:?}");
     }
     // Both kinds, and both modes.
     let tuner = sqlx::query_as::<_, (Uuid,)>(

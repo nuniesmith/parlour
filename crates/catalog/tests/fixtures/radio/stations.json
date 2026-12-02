@@ -1,0 +1,59 @@
+[
+  {
+    "changeuuid": "a0000000-0000-4000-8000-000000000001",
+    "stationuuid": "6f1c2d3e-0000-4000-8000-000000000001",
+    "name": "Harbour FM",
+    "url": "http://harbour.example.test/listen.pls",
+    "url_resolved": "http://stream.harbour.example.test:8000/live.mp3",
+    "homepage": "https://harbour.example.test/",
+    "favicon": "https://harbour.example.test/icon.png",
+    "tags": "news,Talk, news",
+    "countrycode": "ca",
+    "language": "english",
+    "votes": 120,
+    "codec": "MP3",
+    "bitrate": 128,
+    "hls": 0,
+    "lastcheckok": 1,
+    "clickcount": 42
+  },
+  {
+    "stationuuid": "6f1c2d3e-0000-4000-8000-000000000002",
+    "name": "  Night   Jazz ",
+    "url": "https://hls.example.test/jazz/master.m3u8",
+    "url_resolved": "",
+    "favicon": "data:image/png;base64,AAAA",
+    "tags": "",
+    "countrycode": "",
+    "codec": "UNKNOWN",
+    "bitrate": 0,
+    "hls": 1,
+    "lastcheckok": 1,
+    "votes": "7",
+    "clickcount": 3
+  },
+  {
+    "stationuuid": "6f1c2d3e-0000-4000-8000-000000000003",
+    "name": "Vorbis Valley",
+    "url_resolved": "http://ogg.example.test/valley.ogg",
+    "codec": "OGG",
+    "bitrate": 96,
+    "hls": 0,
+    "lastcheckok": 0
+  },
+  {
+    "stationuuid": "6f1c2d3e-0000-4000-8000-000000000004",
+    "name": "FTP Only",
+    "url": "ftp://files.example.test/radio.mp3",
+    "codec": "MP3"
+  },
+  {
+    "name": "No Uuid Radio",
+    "url_resolved": "http://nouuid.example.test/live"
+  },
+  {
+    "stationuuid": "6f1c2d3e-0000-4000-8000-000000000006",
+    "name": "   ",
+    "url_resolved": "http://noname.example.test/live"
+  }
+]

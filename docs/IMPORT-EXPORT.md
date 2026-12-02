@@ -2309,3 +2309,27 @@ Until then, migrating a Live TV setup means:
 1. add the library (it travels);
 2. add its sources and guides again;
 3. pick and number its channels again.
+
+### 17.3 Radio (LTV10)
+
+LTV10 (TODO.md Phase 13, built 2026-12-02) adds the `radio` library
+kind and one table, `radio_favourites`
+(`migrations/20261213000000_ltv10_radio.sql`). A radio library keeps
+its stations in the `livetv_*` tables above, so their fates (§17.2)
+cover it: its station list is a `livetv_sources` row of kind
+`stations` (it has no address), left out with the other sources.
+
+- **The library travels** as a Live TV one does (§17.1): its name,
+  `kind: "radio"`, its grants, and no paths. The bundle check and the
+  import's `library_paths` refuse paths for it. **Reading (for veto):**
+  the same as §17.1's: `radio` is a new value in v1's closed set of
+  library kinds, so the version stays 1, and a server from before
+  LTV10 refuses such a bundle with an unknown-kind error.
+
+| table | fate | why |
+|---|---|---|
+| `radio_favourites` | **proposed, format v2** | each profile's starred stations, a listener's own list like a podcast subscription; it names `livetv_channels` rows, which v1 doesn't carry, so it goes with them, keyed by (profile, library name, channel) |
+
+Migrating a radio setup means adding the library (it travels), adding
+its stations and playlists again, and each listener starring their
+stations again.

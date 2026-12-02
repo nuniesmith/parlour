@@ -437,6 +437,7 @@
       <option value="ebooks">Ebooks</option>
       <option value="music">Music</option>
       <option value="podcasts">Podcasts</option>
+      <option value="radio">Radio (no folders)</option>
     </select>
   </div>
   <div class="field">

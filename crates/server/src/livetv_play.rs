@@ -117,10 +117,11 @@ async fn attempts(
     let rows = sqlx::query_as::<_, Candidate>(
         "SELECT s.id AS stream_id, s.source_id, src.name AS source_name, src.max_streams,
                 cs.position, s.available, s.drm, s.url, s.user_agent AS stream_user_agent,
-                src.user_agent AS source_user_agent, s.referrer
+                src.user_agent AS source_user_agent, s.referrer, (l.kind = 'radio') AS radio
          FROM livetv_channel_streams cs
          JOIN livetv_streams s ON s.id = cs.stream_id
          JOIN livetv_sources src ON src.id = s.source_id
+         JOIN libraries l ON l.id = src.library_id
          WHERE cs.channel_id = $1
          ORDER BY cs.position",
     )
@@ -214,6 +215,9 @@ async fn playback_info(
         return Err(AppError::Unplayable(why));
     }
     live.admit(channel_id, run, profile_id);
+    // LTV10: radio-browser asks for a click each time a user starts a
+    // station it lists (its docs); sent from the server, unawaited.
+    crate::radio::count_click(&app, facts.stream_id);
     crate::playback::remember_book_plan(
         &app.playback,
         profile_id,

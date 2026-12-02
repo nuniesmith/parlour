@@ -3,8 +3,9 @@
 *LTV9, written 2026-12-02 from the code on `main` at 69c9cf6, after
 LTV1–LTV8 (PRs #63–#70).*
 
-This page covers Live TV as LTV1–LTV8 built it, and nothing beyond it.
-It has two parts:
+This page covers Live TV as LTV1–LTV8 built it, and internet radio as
+LTV10 built it (Part 3, added 2026-12-02), and nothing beyond them.
+It has three parts:
 - **Part 1, the admin guide** (§1–§10). It covers setting Live TV up,
   what each choice does, what viewers see, and what the admin sees when
   something goes wrong.
@@ -12,6 +13,8 @@ It has two parts:
   with its auth, its request and response shapes, the jobs, Activity
   kinds and notices, and the exact refusal sentences with their
   statuses.
+- **Part 3, radio** (§21–§22, LTV10). FM stations as audio-only live
+  sources: the admin guide and the radio routes.
 
 - **Where this comes from.** The design record is `TODO.md`, Phase 13:
   the plan, LTV1–LTV8 with their Done notes and readings. The settled
@@ -73,6 +76,9 @@ Contents:
   18. [Jobs, Activity and notices](#18-jobs-activity-and-notices)
   19. [Refusal sentences, by status](#19-refusal-sentences-by-status)
   20. [What is not there](#20-what-is-not-there)
+- Part 3 — radio (LTV10)
+  21. [Radio: the admin guide](#21-radio-the-admin-guide)
+  22. [Radio: the API contract](#22-radio-the-api-contract)
 
 ---
 
@@ -726,7 +732,9 @@ are in `parlour_server::livetv` (LTV3).
 **`GET /api/v1/admin/livetv/libraries/{id}/sources`** returns
 `[source, …]` by name.
 - 404 `no such library`.
-- 400 `Only a Live TV library has channels.` for another kind.
+- 400 `Only a Live TV or radio library has channels.` for another kind
+  (LTV10: a radio library's sources are listed and added here too;
+  Part 3).
 
 **`POST /api/v1/admin/livetv/libraries/{id}/sources`** adds a source.
 
@@ -1329,7 +1337,7 @@ JSON with the code for the status (§11).
 - `no such route` (an admin route asked by a non-admin).
 
 **400 `bad_request`, sources** (`livetv_admin`):
-- `Only a Live TV library has channels.`
+- `Only a Live TV or radio library has channels.`
 - `A source is an M3U playlist ("m3u") or an HDHomeRun tuner ("hdhomerun").`
 - `A source needs a name.` / `A source's name can be at most 200 characters.`
 - `The address must be a full http or https address.`
@@ -1410,10 +1418,314 @@ left for later:
 - **No per-channel grants.** Access is the library grant plus "hidden".
 - **No stored filter rules, and no "new" flag.** Filters tick when
   pressed. "New" is a stream on no channel.
-- **No radio.** LTV1–LTV8 built no radio-station support. It is a
-  later step (named LTV10 when it was planned) and isn't in `TODO.md`
-  on this branch.
+- **No radio in Part 1 and Part 2.** Internet radio is LTV10, a
+  library kind of its own on the same tables and runner, documented in
+  Part 3 (§21–§22). Radio has no guide, and no OTA tuner or SDR.
 - **No "set by hand" flag** for a channel's name or group. Renames stick
   by LTV3's follow-the-old-value rule.
 - **No Live TV in format v1** beyond the library and its grants.
   Channels are proposed for format v2 (`docs/IMPORT-EXPORT.md` §17).
+
+---
+
+# Part 3 — radio (LTV10)
+
+*Added 2026-12-02 by LTV10, from the code on its branch. The design
+record is `TODO.md`, Phase 13, LTV10 (its spec, Done note and
+readings). The rules are in `crates/catalog/src/radio.rs` (ICY, the
+address check, radio-browser.info), `crates/server/src/radio.rs` (the
+routes) and `crates/server/src/live_runner.rs` (its "Radio (LTV10)"
+part).*
+
+## 21. Radio: the admin guide
+
+### 21.1 From nothing to listening
+
+1. **Make a radio library.** On Server → Library, add a library of
+   kind **Radio** (it has no folders), and grant it to each profile that
+   should listen (Server → Users → Library access). The rules are a
+   Live TV library's (§2): the library API refuses folders ("a radio
+   library has no folders: its stations come from its sources"), and the
+   kind can't change ("a library can't change to or from radio; create a
+   new library instead").
+2. **Add stations.** On Server → Live TV → Radio stations
+   (`/admin/livetv/radio`), add stations in either of two ways:
+   - **By address.** Give a name, the stream's address (an
+     Icecast/Shoutcast MP3 or AAC stream, or an HLS `.m3u8`), and
+     optionally a group.
+   - **From radio-browser.info.** Search by name, optionally with a
+     two-letter country and a tag, and press **Add** on a result.
+
+   An **M3U playlist of stations** is a source like a Live TV one: on
+   Server → Live TV, pick the radio library and use "An M3U playlist of
+   stations" (§3.1, §7 apply as written).
+3. **Listen.** A profile with the grant sees **Radio** in the sidebar
+   (Stations; one entry per radio library when it has several). It
+   stars stations and plays one on the page.
+
+Nothing is added by itself (D42 (f)). A radio library starts empty, and
+radio-browser.info is asked only when the admin searches, adds a result,
+or a listener starts a station that came from it (§21.3).
+
+### 21.2 Where radio lives
+
+A station is a channel of a radio library, in the tables Live TV uses
+(§2). So everything about channels applies to stations:
+- **Edit stations** (the channels page, §5) renames, numbers, groups,
+  hides and orders them, and sets failover across streams.
+- **Fetch logos** caches their icons (§5).
+- A source's `max_streams` limits them (§9).
+
+Two things set radio apart:
+- **A station never appears among TV's channels**, in the guide or in
+  channel up/down. Those read `livetv` libraries only.
+- **Radio has no guide.** The guide's routes refuse a radio library
+  (`Only a Live TV library has a guide.`).
+
+A radio library's sources are:
+- **M3U playlists of stations** (`m3u`). They are refreshed by D43
+  exactly as a Live TV playlist is. The identity key is LTV2's
+  (`tvg-id`, else the name within its group, with the URL as the
+  second match).
+- **The station list** (`stations`). This is the stations added by
+  hand. There is one per library, made by the first station added and
+  named "Stations" (or "Stations 2" and so on, when the name is
+  taken). It has **no address**, and it is never refreshed: it has no
+  "Refresh now", no schedule and no upload. It carries every station
+  it holds. Server → Live TV lists it as "station list (added by hand;
+  never refreshed)". Its name, User-Agent and limit can be changed, and
+  removing it removes its stations.
+- A tuner and the Dispatcharr preset are refused in a radio library.
+
+A station's **identity key** depends on how it was added:
+`radio-browser:<stationuuid>` from the directory, else `name:` LF
+`<name>`. The list is never refreshed, so the key only stops the same
+station being added twice. The same `stationuuid`, or the same
+address, is a 409.
+
+### 21.3 Adding stations
+
+- **By address.** Parlour reads the address once when it is added
+  (10 s, a few kilobytes, then closed), so a mistake is said on the
+  form:
+  - Taken: a 2xx stream (any body that isn't text), or an HLS
+    playlist (`#EXTM3U` with `#EXT-X-` tags).
+  - Refused: no answer, an error status, an HTML page, and a station
+    playlist file (`.pls`, or an M3U that isn't HLS). Give the stream's
+    own address, or add an M3U of stations as a playlist source.
+- **From radio-browser.info.** The search runs on the server, with
+  Parlour's User-Agent (`Parlour/<version> (+https://github.com/nuniesmith/parlour)`),
+  as radio-browser asks. It sends working stations only
+  (`hidebroken`), the most clicked first, 25 at most.
+  - **A result** shows its host (never its address), codec, bitrate,
+    country, language and tags. It shows "the web player can't play
+    this" when the directory's codec isn't AAC or MP3 and the station
+    isn't HLS.
+  - **Add** sends only the result's `stationuuid`. The server reads
+    the station again from radio-browser (`/json/stations/byuuid/…`)
+    and keeps:
+    - `url_resolved`, else `url`;
+    - the name;
+    - the first tag, as the group;
+    - the favicon, as the logo (cached by the logos pass).
+  - **Clicks.** radio-browser asks clients to count a click
+    (`/json/url/{stationuuid}`) each time a user starts a station.
+    Parlour does so from the server, without waiting, each time
+    playback-info hands a profile a station that came from the
+    directory.
+  - **Which server.** Unless `PARLOUR_RADIO_BROWSER_BASE` pins one
+    base, Parlour reads radio-browser's server list (`/json/servers`
+    through `all.api.radio-browser.info`). It keeps the list for an hour
+    and tries up to three servers in random order.
+- **Removing a station** (Remove on the station list) removes it and
+  its channel, and every listener's star on it. A playlist's station
+  is removed by unticking it or removing its playlist, as on Live TV.
+
+### 21.4 What a listener sees, and how a station plays
+
+- **The Stations page** (`/radio`) lists **Favourites** first (this
+  profile's ★ stations), then **All stations**, in channel order. Each
+  station shows its logo, name and group, and while anyone is
+  listening, what it is playing. A group filter appears when there are
+  groups. Admins also see hidden stations, marked "Hidden".
+- **Favourites are each profile's own.** A ★ is never the admin's, and
+  is never shared between profiles. TV channels have no favourites
+  (Phase 13 reading 11).
+- **Playing** happens in a player bar at the foot of the page. It
+  shows the logo, the name, what is playing (asked every 10 s), and
+  play/pause, stop, mute and volume. It uses LTV6's playback-info and
+  HLS, with hls.js first, in an `<audio>` element. It sends the same
+  session reports as the live player (start once it plays, progress
+  every 10 s, stopped on a switch or on leaving), so a station is in
+  Now Playing and the admin stop works.
+  - **A station that stops** is asked for once more, at most once a
+    minute; then the bar offers "Try again".
+  - **A refused station** shows the server's reason.
+- **The runner** (§9) carries a station as audio-only HLS:
+  - It copies the first audio stream alone (`-map 0:a:0 -vn`), so an
+    MP3's cover art isn't treated as a picture. playback-info's
+    `video` is `null`.
+  - It asks the stream for ICY metadata (`Icy-MetaData: 1`). TV
+    streams are never asked.
+  - When the answer has `icy-metaint`, Parlour takes the metadata out
+    of the stream before ffmpeg reads it. It keeps the latest
+    `StreamTitle` as **what is playing**, in memory only: never
+    logged, stored or put in Activity. The title is UTF-8, else
+    Latin-1, trimmed, at most 256 characters.
+  - HLS stations and streams without ICY metadata show no title.
+- **Codecs.** The web player plays AAC and MP3 (§9). Opus, Vorbis or
+  FLAC get the 422 with the reason, as for TV.
+
+## 22. Radio: the API contract
+
+Conventions are §11's. Admin routes answer non-admins with the admin
+404. Viewer routes need a web session with a profile, and follow LTV6's
+access rule:
+- a grant to the station's library, and the station not hidden;
+- or an admin.
+
+Anyone else gets a 404, or an empty list.
+
+### 22.1 Admin: stations
+
+- `GET /api/v1/admin/livetv/libraries/{id}/stations`
+  - **What it lists.** The radio library's station list, by name. It
+    has only the stations added by hand; a playlist's stations are
+    LTV4's.
+  - **Each station:**
+
+    ```json
+    {"id": "<stream id>", "channel_id": "<channel id>", "name": "Harbour FM",
+     "group": "News", "host": "stream.example.test:8000", "credentials": false,
+     "stationuuid": null, "has_logo": false, "available": true,
+     "created_at": "2026-12-02T15:00:00Z"}
+    ```
+  - **Refusals.** 400 `Only a radio library has stations.` for a Live
+    TV library, and 400 `Only a Live TV or radio library has channels.`
+    for any other kind.
+- `POST /api/v1/admin/livetv/libraries/{id}/stations` adds a station
+  (201: the station above, plus `source_id`, the station list's id).
+  - **By address:** `{"name", "url", "group"?}`.
+  - **From radio-browser:** `{"stationuuid"}`.
+  - **Refusals:**
+    - 400 when both forms are mixed: `Add a station either from
+      radio-browser.info (its id) or by its address and name, not
+      both.`
+    - 400 for a name, address or group that fails its check (below).
+    - 400 `That isn't a radio-browser.info station id.`
+    - 404 `radio-browser.info doesn't list that station.`
+    - 400 `radio-browser.info lists no http or https stream for that
+      station.`
+    - 409 `That station is already in the list, as {name}.`
+    - 502 when radio-browser fails (below).
+
+  The first add makes the station list. Activity:
+  `livetv.station_added`.
+- `POST /api/v1/admin/livetv/libraries/{id}/stations/search`
+  `{"query", "country"?, "tag"?}` answers 200 with up to 25 results:
+
+  ```json
+  {"stationuuid": "6f1c2d3e-…", "name": "Lighthouse Radio",
+   "host": "stream.example.test", "codec": "MP3", "bitrate": 128, "hls": false,
+   "countrycode": "CA", "language": "english", "tags": ["oldies", "pop"],
+   "votes": 12, "clickcount": 40, "last_check_ok": true, "playable": true,
+   "added": false}
+  ```
+
+  The search sends nothing to radio-browser for a refused query.
+- `DELETE /api/v1/admin/livetv/stations/{id}` takes the stream's id.
+  - **Answers.** 200 `{"channels_removed": n}`, or 404 `no such
+    station` for anything not on a station list.
+  - **What goes.** The stream, its channel when it has no other
+    stream, and every profile's star on it.
+  - **Activity:** `livetv.station_removed`.
+
+**Changes to LTV4's source routes for radio:**
+- `GET/POST …/libraries/{id}/sources` take a radio library.
+- **Refused on add:**
+  - `"kind": "hdhomerun"` in a radio library: 400 `A radio library's
+    sources are M3U playlists of stations, and its station list: add
+    single stations on the Radio stations page.`. The Dispatcharr
+    preset is refused with the same sentence.
+  - `"kind": "stations"` in any library: 400 `The station list is made
+    by adding a station to a radio library, not as a source.`.
+- **The source object** of a station list has `kind: "stations"`,
+  `host: null`, `credentials: false`, `selection_mode: "all"` and
+  `next_refresh_at: null`.
+- **On a station list:**
+  - `PUT` refuses an address, `"selection_mode": "chosen"` or a changed
+    schedule (400 `The station list has no address or schedule, and
+    carries every station it holds; only its name, User-Agent and limit
+    can change.`).
+  - "Refresh now" is 400 `This kind of source isn't refreshed.`.
+  - The upload is 400 (`Only an M3U source takes a playlist file.`, in
+    LTV9's discrepancy 1 wrapper).
+
+### 22.2 Viewer: stations, favourites, now playing
+
+- `GET /api/v1/radio/stations?library=` returns every radio library's
+  stations (or one library's), in channel order:
+
+  ```json
+  {"id": "<channel id>", "library_id": "…", "number": null, "name": "Harbour FM",
+   "group": "News", "logo_url": "/api/v1/livetv/channels/…/logo", "hidden": false,
+   "favourite": true,
+   "now_playing": {"title": "Harbour Band - First Light", "since": "2026-12-02T15:01:00Z"}}
+  ```
+
+  - `logo_url` is Parlour's route, never the station's.
+  - `now_playing` is `null` unless the station is playing for someone
+    and its stream named a title.
+  - A Live TV library's id, or a profile with no grant, gets `[]`.
+- `GET /api/v1/radio/stations/{id}/now-playing` returns `{"title",
+  "since"}`, both `null` when there is nothing.
+- `PUT` / `DELETE /api/v1/radio/stations/{id}/favourite` answer 204.
+  They are idempotent and apply to this profile only.
+- On all three, a TV channel's id, a hidden station (for a viewer), or
+  a malformed id gets 404 `no such station`.
+
+**Playback** is §17 unchanged. playback-info for a station gives
+`video: null` and the audio codec (`mp3`, `aac`). Reports take
+`channel_id`.
+
+### 22.3 Refusal sentences
+
+**400 — adding a station by address**, from the address check:
+- `The station's address must be a full http or https address.`
+- `The station didn't answer: could not connect.`
+- `The station didn't answer in time.`
+- `The station answered HTTP {n}, not a stream.`
+- `The station sent nothing.`
+- `That address is a web page, not a stream. Give the stream's own address.`
+- `That address is a playlist file (.pls or .m3u), not a stream. Give the stream's own address, or add an M3U of stations as a playlist source.`
+- `A station needs a name.`
+- `A station's name can be at most 200 characters.`
+- `A group can be at most 200 characters.`
+
+**400 — searching:**
+- `Enter a station's name to search for.`
+- `A search is at most 200 characters.`
+- `That looks like a stream's address, so it wasn't sent to radio-browser.info. Add it under “Add a station by its address” instead.`
+- `A country is two letters, such as US, CA or GB.`
+- `A tag is at most 100 characters.`
+
+**502 — radio-browser failing.** The sentence is one of the four
+below, with a full stop added:
+- `radio-browser.info couldn't be reached: {could not connect | it took too long | the request failed}`
+- `radio-browser.info answered HTTP {n}`
+- `radio-browser.info sent an answer larger than 2 MB`
+- `radio-browser.info sent an answer Parlour can't read`
+
+**Activity** (category `livetv`):
+- `{admin} added radio station {name} ({library}) from radio-browser.info`,
+  or `… from its address`. The detail is `library`, `station`,
+  `stream_id` and `stationuuid`.
+- `{admin} removed radio station {name} ({library})`.
+
+Neither the address nor a title is ever written.
+
+**What radio doesn't have:** a guide or EPG, recording, an OTA tuner or
+SDR, a published M3U, `.pls` parsing, HLS ID3 titles, Shoutcast v1's
+`ICY 200 OK` status line (not HTTP; it reads as "could not be reached"),
+radio-browser votes, native-app routes, and favourites for TV
+channels.

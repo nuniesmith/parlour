@@ -513,7 +513,8 @@ impl SourceRow {
         id: Uuid,
     ) -> Result<Option<SourceRow>, sqlx::Error> {
         sqlx::query_as(
-            "SELECT id, library_id, kind, name, address, user_agent, etag, last_modified
+            "SELECT id, library_id, kind, name, COALESCE(address, '') AS address, user_agent,
+                    etag, last_modified
              FROM livetv_sources WHERE id = $1",
         )
         .bind(id)

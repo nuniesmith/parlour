@@ -139,8 +139,13 @@ source refresh, LTV4's channel management, LTV5's XMLTV guide,
 LTV6's live playback (server side), LTV7's web pages (channels,
 guide and the live player) and LTV8's optional inputs (HDHomeRun
 tuners by address, and the Dispatcharr preset) are built. LTV9's
-admin guide and API contract is `docs/LIVE-TV.md`. What remains is
-the review/fix loop and the oryx test deploy. Steps: TODO.md,
+admin guide and API contract is `docs/LIVE-TV.md`. LTV10 (internet
+radio: FM stations as audio-only live sources, added 2026-12-02) is a
+`radio` library kind on the same tables and runner, with stations by
+address, from radio-browser.info or from M3U playlists, each
+profile's own favourites, and "now playing" from the stream's ICY
+title (`docs/LIVE-TV.md` Part 3). What remains is the review/fix loop
+and the oryx test deploy. Steps: TODO.md,
 Phase 13.
 
 ## Growth after that

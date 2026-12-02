@@ -254,6 +254,12 @@ fn libraries<'a>(
                 format!("library '{name}': a Live TV library has no paths"),
             );
         }
+        if library.kind == LibraryKind::Radio && !library.paths.is_empty() {
+            p.add(
+                LIBRARIES_JSON,
+                format!("library '{name}': a radio library has no paths"),
+            );
+        }
         let mut paths = HashSet::new();
         for path in &library.paths {
             if !paths.insert(path.as_str()) {

@@ -96,6 +96,17 @@ const MAX_CHANNEL_STREAMS: usize = 50;
 /// The most channels one bulk action or reorder takes.
 const MAX_BULK: usize = 10_000;
 
+/// LTV10: what a radio library's sources can be.
+pub(crate) const RADIO_SOURCE_KINDS: &str =
+    "A radio library's sources are M3U playlists of stations, and its station list: add single \
+     stations on the Radio stations page.";
+/// LTV10: the station list isn't added as a source.
+const STATION_LIST_MADE: &str = "The station list is made by adding a station to a radio \
+     library, not as a source.";
+/// LTV10: what can't change on a station list.
+const STATION_LIST_FIXED: &str = "The station list has no address or schedule, and carries every \
+     station it holds; only its name, User-Agent and limit can change.";
+
 const ALL_MODE_REFUSAL: &str = "That would leave a stream of a source that carries every channel \
      (\"all\") on no channel. Hide the channel instead, or switch the source to \"chosen\".";
 
@@ -116,8 +127,20 @@ where
     Option::<T>::deserialize(d).map(Some)
 }
 
-/// The Live TV library `id`, and its name.
+/// The Live TV (or, since LTV10, radio) library `id`, and its name.
 pub(crate) async fn livetv_library(state: &AppState, id: &str) -> Result<(Uuid, String), AppError> {
+    library_of_channels(state, id)
+        .await
+        .map(|(library_id, name, _)| (library_id, name))
+}
+
+/// LTV10: a library whose channels live in the `livetv_*` tables — a
+/// Live TV library, or a radio library (whose channels are stations) —
+/// its name, and whether it is a radio library.
+pub(crate) async fn library_of_channels(
+    state: &AppState,
+    id: &str,
+) -> Result<(Uuid, String, bool), AppError> {
     let library_id = parse_id(id, "library")?;
     let row: Option<(String, String)> =
         sqlx::query_as("SELECT name, kind FROM libraries WHERE id = $1")
@@ -127,10 +150,10 @@ pub(crate) async fn livetv_library(state: &AppState, id: &str) -> Result<(Uuid, 
             .map_err(db)?;
     match row {
         None => Err(AppError::NotFound("no such library".into())),
-        Some((_, kind)) if kind != "livetv" => Err(AppError::BadRequest(
-            "Only a Live TV library has channels.".into(),
+        Some((_, kind)) if !crate::libraries::is_channel_kind(&kind) => Err(AppError::BadRequest(
+            "Only a Live TV or radio library has channels.".into(),
         )),
-        Some((name, _)) => Ok((library_id, name)),
+        Some((name, kind)) => Ok((library_id, name, kind == crate::libraries::RADIO)),
     }
 }
 
@@ -268,7 +291,8 @@ struct SourceRead {
 macro_rules! source_select {
     ($where:literal) => {
         concat!(
-            "SELECT s.id, s.library_id, s.kind, s.name, s.address, s.user_agent, s.max_streams,
+            "SELECT s.id, s.library_id, s.kind, s.name, COALESCE(s.address, '') AS address,
+                    s.user_agent, s.max_streams,
                     s.selection_mode, s.refresh_schedule, s.last_checked_at, s.last_error,
                     s.consecutive_failures, s.created_at, s.device_id,
                     (SELECT count(*) FROM livetv_streams t WHERE t.source_id = s.id) AS streams,
@@ -440,10 +464,14 @@ async fn add_source(
     Path(id): Path<String>,
     Json(body): Json<NewSource>,
 ) -> Result<(StatusCode, Json<CreatedSource>), AppError> {
-    let (library_id, library) = livetv_library(&state, &id).await?;
+    let (library_id, library, radio) = library_of_channels(&state, &id).await?;
     let kind = match body.kind.as_deref().unwrap_or("m3u") {
         "m3u" => "m3u",
+        // LTV10: a radio library's stations come from playlists and its
+        // station list, never a TV tuner.
+        "hdhomerun" if radio => return Err(AppError::BadRequest(RADIO_SOURCE_KINDS.into())),
         "hdhomerun" => "hdhomerun",
+        "stations" => return Err(AppError::BadRequest(STATION_LIST_MADE.into())),
         _ => {
             return Err(AppError::BadRequest(
                 "A source is an M3U playlist (\"m3u\") or an HDHomeRun tuner (\"hdhomerun\")."
@@ -687,6 +715,18 @@ async fn put_source(
         return Err(AppError::NotFound("no such source".into()));
     };
     let tuner = before.kind == "hdhomerun";
+    // LTV10: a station list has no address, is never refreshed, and
+    // carries every station it holds.
+    if before.kind == "stations"
+        && (body.address.is_some()
+            || body.selection_mode.as_deref().is_some_and(|m| m != "all")
+            || body
+                .refresh_schedule
+                .as_deref()
+                .is_some_and(|c| c.trim() != before.refresh_schedule))
+    {
+        return Err(AppError::BadRequest(STATION_LIST_FIXED.into()));
+    }
     let name = body
         .name
         .as_deref()

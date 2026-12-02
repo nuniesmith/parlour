@@ -289,6 +289,19 @@ The owner uses subtitles on most playback.
   The admin guide and the API contract for all of the above are
   `docs/LIVE-TV.md` (LTV9): every route, its auth and shapes, the
   jobs, Activity kinds, notices and refusal sentences.
+  *Internet radio (LTV10, 2026-12-02)* is a library kind of its own,
+  `radio`, on the same tables: a station is a `livetv_channels` row
+  of a radio library, so TV's lists, guide and channel up/down (which
+  select `livetv` libraries) never show one, and grants give a
+  profile radio without TV. Its sources are M3U playlists of stations
+  and a station list kept by hand (a `stations` source with no
+  address, never refreshed), filled by address or from
+  radio-browser.info's search (`parlour_catalog::radio`). A station
+  plays through D44's runner as audio-only HLS; the runner asks it for
+  ICY metadata and keeps its `StreamTitle` as what it is playing.
+  Favourites are each profile's own (`radio_favourites`). The web has
+  Radio → Stations (`/radio`, with a player bar) and Server → Live TV
+  → Radio stations. `docs/LIVE-TV.md` Part 3 documents it.
 - Segments (Phase 9, D15): `media_segments` holds intro / credits /
   recap spans per item — one row per (item, kind, source), sources
   `chapters`, `fingerprint`, `manual`, `heuristic`, each with a 0–1
@@ -662,6 +675,10 @@ library type is a `catalog` + `metadata` addition, not a new server.
   server-side proxied remux: one live, sliding-window HLS stream
   per watched channel, shared by its viewers. As built (LTV1–LTV8),
   it is documented for admins and API readers in `docs/LIVE-TV.md`.
+  Internet radio (LTV10) is a second kind, `radio`, on the same
+  tables and runner: stations with no picture, an ICY title for
+  "now playing", radio-browser.info as its directory, and no guide
+  (`docs/LIVE-TV.md` Part 3).
 - New hardware: add one `HwBackend`.
 - New clients: implement `/api/v1` + a capability profile.
 - New integrations: add a module under `integrations/`.

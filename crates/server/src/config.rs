@@ -51,6 +51,10 @@ pub struct Config {
     /// POD7: Apple's podcast directory base-URL override
     /// (`PARLOUR_APPLE_SEARCH_BASE`; tests point it at a stub).
     pub apple_search_base: Option<String>,
+    /// LTV10: one radio-browser.info base every request goes to
+    /// (`PARLOUR_RADIO_BROWSER_BASE`); unset, the servers are found from
+    /// radio-browser's own list. Tests point it at a stub.
+    pub radio_browser_base: Option<String>,
     /// Local artwork cache directory (`PARLOUR_ARTWORK_DIR`).
     pub artwork_dir: PathBuf,
     pub emby_url: Option<String>,
@@ -174,6 +178,7 @@ impl Config {
         let open_library_base = nonblank("PARLOUR_OPEN_LIBRARY_BASE");
         let open_library_covers_base = nonblank("PARLOUR_OPEN_LIBRARY_COVERS_BASE");
         let apple_search_base = nonblank("PARLOUR_APPLE_SEARCH_BASE");
+        let radio_browser_base = nonblank("PARLOUR_RADIO_BROWSER_BASE");
         let emby_url = vars
             .get("PARLOUR_EMBY_URL")
             .filter(|s| !s.trim().is_empty())
@@ -234,6 +239,7 @@ impl Config {
             open_library_base,
             open_library_covers_base,
             apple_search_base,
+            radio_browser_base,
             artwork_dir,
             emby_url,
             emby_api_key,

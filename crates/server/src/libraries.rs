@@ -207,11 +207,20 @@ pub const LIBRARY_KINDS: &[&str] = &[
     "music",
     "podcasts",
     "livetv",
+    "radio",
 ];
 
 /// The kind with no root folders: a Live TV library's channels come
 /// from its sources (LTV1, Phase 13 reading 3).
 pub const LIVETV: &str = "livetv";
+/// LTV10: a radio library's stations live in the same tables, and take
+/// the same rules (no folders, the kind fixed).
+pub const RADIO: &str = "radio";
+
+/// Whether `kind` keeps its channels in the `livetv_*` tables.
+pub fn is_channel_kind(kind: &str) -> bool {
+    kind == LIVETV || kind == RADIO
+}
 
 fn validate_library(name: &str, kind: &str) -> Result<(), AppError> {
     if name.trim().is_empty() || name.len() > 80 {
@@ -221,7 +230,8 @@ fn validate_library(name: &str, kind: &str) -> Result<(), AppError> {
     }
     if !LIBRARY_KINDS.contains(&kind) {
         return Err(AppError::BadRequest(
-            "kind must be movies, shows, audiobooks, ebooks, music, podcasts or livetv".into(),
+            "kind must be movies, shows, audiobooks, ebooks, music, podcasts, livetv or radio"
+                .into(),
         ));
     }
     Ok(())
@@ -235,6 +245,11 @@ fn validate_kind_paths(kind: &str, paths: &[String]) -> Result<(), AppError> {
             "a Live TV library has no folders: its channels come from its sources".into(),
         ));
     }
+    if kind == RADIO && !paths.is_empty() {
+        return Err(AppError::BadRequest(
+            "a radio library has no folders: its stations come from its sources".into(),
+        ));
+    }
     Ok(())
 }
 
@@ -245,6 +260,11 @@ fn validate_kind_change(from: &str, to: &str) -> Result<(), AppError> {
     if from != to && (from == LIVETV || to == LIVETV) {
         return Err(AppError::BadRequest(
             "a library can't change to or from livetv; create a new library instead".into(),
+        ));
+    }
+    if from != to && (from == RADIO || to == RADIO) {
+        return Err(AppError::BadRequest(
+            "a library can't change to or from radio; create a new library instead".into(),
         ));
     }
     Ok(())
@@ -573,6 +593,15 @@ mod tests {
         assert!(validate_kind_change("movies", LIVETV).is_err());
         assert!(validate_kind_change(LIVETV, "podcasts").is_err());
         assert!(!SIDECAR_KINDS.contains(&LIVETV));
+        // LTV10: a radio library takes the same rules.
+        assert!(validate_library("Radio", RADIO).is_ok());
+        assert!(validate_kind_paths(RADIO, &[]).is_ok());
+        assert!(validate_kind_paths(RADIO, &["/media/radio".to_string()]).is_err());
+        assert!(validate_kind_change(RADIO, RADIO).is_ok());
+        assert!(validate_kind_change(RADIO, LIVETV).is_err());
+        assert!(validate_kind_change("music", RADIO).is_err());
+        assert!(!SIDECAR_KINDS.contains(&RADIO));
+        assert!(is_channel_kind(RADIO) && is_channel_kind(LIVETV) && !is_channel_kind("music"));
     }
 
     #[test]

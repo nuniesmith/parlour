@@ -60,6 +60,10 @@ pub struct AppState {
     /// admin's directory search asks; `main` sets an override from
     /// `PARLOUR_APPLE_SEARCH_BASE`, and tests point it at a stub.
     pub apple_search_base: String,
+    /// LTV10: radio-browser.info, whose station search an admin's Radio
+    /// stations page asks; `main` pins a base from
+    /// `PARLOUR_RADIO_BROWSER_BASE`, and tests point it at a stub.
+    pub radio_browser: parlour_catalog::radio::RadioBrowser,
 }
 
 impl AppState {
@@ -78,6 +82,7 @@ impl AppState {
             backup: None,
             podcast_http: parlour_catalog::podcasts::http_client(),
             apple_search_base: parlour_catalog::podcast_directory::APPLE_SEARCH_BASE.to_string(),
+            radio_browser: parlour_catalog::radio::RadioBrowser::new(None),
         }
     }
 }
@@ -126,6 +131,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::livetv_inputs::routes())
         .merge(crate::livetv_play::routes())
         .merge(crate::livetv_viewer::routes())
+        .merge(crate::radio::routes())
         .merge(crate::playlists::routes())
         .merge(crate::collections::routes())
         .merge(crate::bookmarks::routes())
