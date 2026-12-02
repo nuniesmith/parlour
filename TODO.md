@@ -46,8 +46,10 @@ answered its two questions on 2026-12-01: refresh is per source,
 daily by default (**D43**), and playback is a server-side proxied
 remux (**D44**). LTV1 (the schema), LTV2 (M3U parsing), LTV3
 (source refresh), LTV4 (channel management), LTV5 (the XMLTV
-guide), LTV6 (live playback) and LTV7 (the web channels, guide and
-live player) are built.
+guide), LTV6 (live playback), LTV7 (the web channels, guide and
+live player) and LTV8 (HDHomeRun tuners and the Dispatcharr preset)
+are built. LTV9 wrote the admin guide and the API contract,
+`docs/LIVE-TV.md`.
 
 ---
 
@@ -3020,8 +3022,118 @@ at d1c33c9:
     13. *`DeviceID` is kept and shown* (a new column); `DeviceAuth`
         (rotating, reading 8) is never read or kept, so SiliconDust's
         cloud guide stays out of the first build.
-- [ ] LTV9 (S) **`docs/LIVE-TV.md`**: the admin guide and the API
+- [x] LTV9 (S) **`docs/LIVE-TV.md`**: the admin guide and the API
   contract, written when LTV6 lands.
+
+  *Done 2026-12-02:* a docs task, written from the code on `main` at
+  69c9cf6 (LTV1–LTV8 merged). No code, no route, no migration, no job
+  kind, no dependency and no test changed, and format v1 is unchanged.
+  - **The document.** `docs/LIVE-TV.md` has two parts.
+    - **Part 1, the admin guide (§1–§10)** starts with the "Done when"
+      as steps (§1), then covers:
+      - the library and its grants;
+      - M3U sources, HDHomeRun tuners and the Dispatcharr preset;
+      - `all` / `chosen`, ticking and filters;
+      - numbers, editing, merging, failover and logos;
+      - the XMLTV guide, suggestions and matching;
+      - refresh, uploads and the notices at 3 and 24;
+      - what a viewer with a grant sees, and how a channel plays (D44's
+        runner);
+      - a table of what can go wrong, with what the viewer and the
+        admin each see.
+    - **Part 2, the API contract (§11–§20)** covers conventions and
+      auth, then every route LTV3–LTV8 built: 15 admin source and
+      channel routes, 12 guide routes, the preset, 5 viewer routes, the
+      logo route, playback-info and the HLS. Also the playback reports,
+      Now Playing and the admin stop for live sessions; the two job
+      kinds with their payloads and results; the 15 Activity kinds and
+      their sentences; the two notices; the refusal sentences by
+      status; and what isn't there.
+  - **How it was checked.** Every route, field, status and sentence was
+    read from `crates/server/src/livetv*.rs`, `live_runner.rs`,
+    `playback.rs`, `notices.rs`, `crates/catalog/src/livetv_*.rs`,
+    `crates/playback/src/lib.rs` and the web pages on this branch.
+    - A script compared every backticked sentence in the document with
+      the source. Those not found verbatim are each built by a
+      `format!` from a constant or a placeholder, and each was checked
+      by hand.
+    - The internal anchors and `§` references resolve.
+    - The examples are shapes taken from the response structs, with
+      `.example.test` hosts and shortened ids. Unlike CL6's, they
+      were **not run** against an instance: no behaviour changed, so
+      LTV7's and LTV8's browser checks stand as the running evidence.
+  - **Pointers.** `docs/ARCHITECTURE.md` §7 and §11, `docs/ROADMAP.md`
+    Phase 13, and this file's header now name `docs/LIVE-TV.md`.
+  - **Routes not found.** Each of these was looked for and doesn't
+    exist, so the contract doesn't list it:
+    - an admin `GET` or `DELETE` for one channel (the library's list
+      and bulk `remove` cover them);
+    - any Live TV route open to a device token (LTV6 reading 11);
+    - a route that reads a tuner's `discover.json` without a refresh.
+  - **Discrepancies found, for the review/fix loop** (behaviour left as
+    built, per the step's rule; the document states what the code does):
+    1. *The tuner upload's 400 reads badly.* `crates/server/src/
+       livetv.rs:537–539` wraps every refusal as `"That file can't be
+       used: {why}."`. For a tuner the reason is already a whole
+       sentence (`crates/catalog/src/livetv_refresh.rs:758–760`, "Only
+       an M3U source takes a playlist file."), so the client gets
+       "That file can't be used: Only an M3U source takes a playlist
+       file.." (a capital mid-sentence and two full stops). No test
+       checks this message.
+    2. *Every untick on an `all` source is refused, with the tick
+       sentence.* `crates/server/src/livetv_admin.rs:1065–1070` refuses
+       any `selection` action but `preview` on an `all` source, with
+       "…switch it to "chosen" to tick channels." LTV4 reading 2 says an
+       untick is refused only when it "would leave an available stream
+       of an `all` source on no channel" (the `ALL_MODE_REFUSAL`
+       sentence, which `put_channel_streams` and bulk `remove` use).
+       So an untick of a stream an `all` source could spare (an
+       unavailable one, or one also on another channel) is refused, and
+       the sentence names the wrong action. The page hides the controls
+       in `all` mode, so only the API meets it.
+    3. *Two routes answer a malformed id differently.*
+       `crates/server/src/livetv_play.rs:175` and `:292` type the path
+       as `Uuid`, so playback-info and the HLS answer a malformed
+       channel id with the framework's plain-text 400. Every other Live
+       TV route answers JSON 404 `no such …`.
+    4. *An admin channel's `available` counts DRM streams.*
+       `crates/server/src/livetv_admin.rs:1260` is `bool_or(t.available)`
+       over every stream. A channel whose only available streams are
+       `drm` reads `available: true` in `GET …/libraries/{id}/channels`,
+       yet playback refuses it (422). The admin page marks such a
+       channel from its streams' `drm` (LTV8), so only API readers are
+       misled. This matches LTV3 reading 2's wording, which predates
+       DRM.
+  - **Readings made in LTV9, for the owner's veto:**
+    1. *One document, two parts.* The guide and the contract share
+       `docs/LIVE-TV.md`, as the step names one file. API-AUDIO's
+       contract is a document of its own because native apps read it;
+       Live TV has no native routes yet.
+    2. *The design record stays in TODO.md.* The document cites
+       modules and readings rather than repeating every rule. Its
+       readings and discrepancies are here, not in the document.
+    3. *No stability promise.* Unlike API-AUDIO §1's "contract version
+       1", the document makes none. Every Live TV route is
+       web-session-only, and the only client is Parlour's own web UI. A
+       promise is proposed for when native Live TV routes come.
+    4. *The code wins.* Where the code and a reading differ, the
+       document states the code and quotes the sentence as sent, the
+       broken one included (§19). The discrepancies above are listed
+       for the review/fix loop, not fixed here.
+    5. *Sentences are quoted with placeholders.* Activity and notice
+       sentences show `{source}`, `{library}`, `{n}` and so on, with
+       one filled example each, rather than every variant.
+    6. *The decisions are quoted, not paraphrased.* D42, D43 and D44
+       appear in their own words at the top; the discussion that led to
+       them stays in DECISIONS.md and TODO's Phase 13 readings.
+    7. *Labels as built.* The guide uses the pages' own labels ("Edit
+       channels", "Guide (XMLTV)", "Tick all in group", "Match again",
+       "Link…", "No guide", "Automatic"), so it reads against the
+       screen.
+    8. *Hosts only in examples.* Every example address is under
+       `.example.test`, credentials are shown only as
+       `"credentials": true`, and tokens as `…`. The web's own tuner
+       placeholder (a private IP address) is not repeated.
 - **Done when:** the admin adds a playlist and picks channels (or
   carries them all), and adds a guide that matches them. A profile
   with a grant opens the guide, picks a channel and watches it live in
