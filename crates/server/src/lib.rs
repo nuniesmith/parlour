@@ -30,6 +30,7 @@ pub mod livetv;
 pub mod livetv_admin;
 pub mod livetv_guide;
 pub mod livetv_play;
+pub mod livetv_viewer;
 pub mod metadata;
 pub mod notices;
 pub mod offline;

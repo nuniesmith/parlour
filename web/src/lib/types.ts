@@ -1665,3 +1665,97 @@ export const GUIDE_MATCH_LABELS: Record<GuideMatch, string> = {
   name: 'By name',
   manual: 'By hand',
 };
+
+// ------------------------------------------------------- live tv (viewer)
+// LTV7: the channel list, the guide and the live player
+// (`/api/v1/livetv/...`). No address of a stream, guide or icon ever
+// reaches these: logos and icons are Parlour's own routes.
+
+/** A programme in a list or the guide grid. */
+export interface LiveProgramme {
+  id: string;
+  title: string;
+  subtitle: string | null;
+  /** As the guide writes it (`S1 E5`, or the `onscreen` text). */
+  episode: string | null;
+  categories: string[];
+  starts_at: string;
+  ends_at: string;
+  /** Parlour's cached copy of the guide's icon, when it names one. */
+  icon_url: string | null;
+}
+
+/** `GET /api/v1/livetv/programmes/{id}`. */
+export interface LiveProgrammeDetail extends LiveProgramme {
+  description: string | null;
+}
+
+/** `GET /api/v1/livetv/channels`, in channel order. */
+export interface LiveChannel {
+  id: string;
+  library_id: string;
+  number: string | null;
+  name: string;
+  group: string | null;
+  logo_url: string | null;
+  /** Only an admin is ever sent a hidden channel. */
+  hidden: boolean;
+  has_guide: boolean;
+  now: LiveProgramme | null;
+  next: LiveProgramme | null;
+}
+
+export interface LiveNeighbour {
+  id: string;
+  number: string | null;
+  name: string;
+}
+
+/** `GET /api/v1/livetv/channels/{id}`: with channel up and down. */
+export interface LiveChannelDetail extends LiveChannel {
+  up: LiveNeighbour | null;
+  down: LiveNeighbour | null;
+}
+
+export interface GuideRow extends LiveChannel {
+  programmes: LiveProgramme[];
+}
+
+/** `GET /api/v1/livetv/guide?library=&from=&to=`. */
+export interface GuideGrid {
+  from: string;
+  to: string;
+  now: string;
+  first_start: string | null;
+  last_end: string | null;
+  channels: GuideRow[];
+}
+
+/** `GET /api/v1/livetv/channels/{id}/playback-info` (LTV6). */
+export interface LivePlaybackInfo {
+  channel_id: string;
+  name: string;
+  number: string | null;
+  logo_url: string | null;
+  stream_kind: 'hls';
+  stream_url: string;
+  live: boolean;
+  window_secs: number;
+  video: { codec: string | null; width: number | null; height: number | null } | null;
+  audio: { codec: string | null; channels: number | null } | null;
+}
+
+/** "101 Harbour News", or the name alone. */
+export function channelLabel(c: { number: string | null; name: string }): string {
+  return c.number ? `${c.number} ${c.name}` : c.name;
+}
+
+/** "20:30", in the browser's own clock. */
+export function clockTime(iso: string): string {
+  return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+/** "20:30 – 21:00". */
+export function timeRange(p: { starts_at: string; ends_at: string }): string {
+  return `${clockTime(p.starts_at)} – ${clockTime(p.ends_at)}`;
+}

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { page } from '$app/state';
+  import { goto } from '$app/navigation';
   import { api } from '$lib/api';
   import BookShelf from '$lib/BookShelf.svelte';
   import PodcastShelf from '$lib/PodcastShelf.svelte';
@@ -65,6 +66,11 @@
     if (!data) {
       loading = false;
       error = err ?? 'Could not load this library.';
+      return;
+    }
+    // LTV7: a Live TV library is its channel list.
+    if (data.kind === 'livetv') {
+      void goto(`/livetv?library=${encodeURIComponent(page.params.id ?? '')}`, { replaceState: true });
       return;
     }
     libraryKind = data.kind;

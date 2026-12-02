@@ -266,6 +266,16 @@ The owner uses subtitles on most playback.
   and the HLS, under a channel-scoped stream token. Live sessions
   ride the playback reports with `channel_id`: Now Playing, Activity
   and the admin stop, and no `user_data`.
+  The viewer's side (LTV7) is `parlour_server::livetv_viewer`: the
+  channel list with now/next, a channel with its up/down neighbours
+  (LTV4's order, wrapping), the guide grid over a stretch of up to 36
+  hours, a programme's detail, and its icon, cached in
+  `ARTWORK_DIR/livetv/icons` the first time a viewer needs it and
+  pruned hourly; every list follows LTV6's access rule. The web has
+  Live TV → Channels (`/livetv`), Guide (`/livetv/guide`) and the live
+  player (`/watch/live/{id}`), whose rules (`$lib/liveMode`: seeking
+  held to the live window, none of the item player's features) are
+  tested by `npm test`.
 - Segments (Phase 9, D15): `media_segments` holds intro / credits /
   recap spans per item — one row per (item, kind, source), sources
   `chapters`, `fingerprint`, `manual`, `heuristic`, each with a 0–1

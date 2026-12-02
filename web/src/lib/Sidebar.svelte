@@ -1,6 +1,7 @@
 <script lang="ts">
   // Sidebar navigation tree (UI1, D13): brand, search box, then
-  // collapsible sections — Libraries, Web Settings, "<profile>
+  // collapsible sections — Libraries, Live TV (LTV7: for a profile
+  // with a grant to a Live TV library), Web Settings, "<profile>
   // Preferences", and Server (admins only). The Server entries
   // are pages under /admin (UI6); the Preferences entries are
   // pages under /settings (UI7).
@@ -59,18 +60,51 @@
     return { href, label, active };
   }
 
+  // LTV7: Live TV libraries have their own section — Channels and Guide
+  // — rather than a library page. With several, each gets its pair.
+  const liveLibraries = $derived(session.libraries.filter((lib) => lib.kind === 'livetv'));
+  const libraryParam = $derived(page.url.searchParams.get('library'));
+
+  function liveItems(): NavItem[] {
+    const several = liveLibraries.length > 1;
+    return liveLibraries.flatMap((lib, i) => {
+      // The page's own library, or the first when the URL names none.
+      const mine = libraryParam === lib.id || (!libraryParam && i === 0);
+      const q = several ? `?library=${lib.id}` : '';
+      return [
+        {
+          href: `/livetv${q}`,
+          label: several ? lib.name : 'Channels',
+          active: path === '/livetv' && mine,
+        },
+        {
+          href: `/livetv/guide${q}`,
+          label: several ? `${lib.name} · Guide` : 'Guide',
+          active: path === '/livetv/guide' && mine,
+        },
+      ];
+    });
+  }
+
   const sections = $derived.by((): NavSection[] => {
     const out: NavSection[] = [
       {
         id: 'libraries',
         title: 'Libraries',
-        items: session.libraries.map((lib) => ({
-          href: `/library/${lib.id}`,
-          label: lib.name,
-          active: path === `/library/${lib.id}`,
-        })),
+        items: session.libraries
+          .filter((lib) => lib.kind !== 'livetv')
+          .map((lib) => ({
+            href: `/library/${lib.id}`,
+            label: lib.name,
+            active: path === `/library/${lib.id}`,
+          })),
         empty: 'No libraries yet.',
       },
+    ];
+    if (liveLibraries.length > 0) {
+      out.push({ id: 'livetv', title: 'Live TV', items: liveItems() });
+    }
+    out.push(
       {
         id: 'web',
         title: 'Web Settings',
@@ -78,7 +112,7 @@
           { href: '/web-settings', label: 'Keyboard', active: path === '/web-settings' },
         ],
       },
-    ];
+    );
     const profile = session.me?.active_profile;
     if (profile) {
       out.push({
