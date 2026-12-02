@@ -47,6 +47,10 @@
 //! - `livetv_refresh` — a Live TV source's refresh (LTV3, D43): the
 //!   conditional fetch, the guard, and the playlist applied to its
 //!   streams and channels.
+//! - `livetv_xmltv` — XMLTV guides read into LTV1's guide shapes, a
+//!   streaming parse kept to the window (LTV5). Pure, fixture-tested.
+//! - `livetv_guide` — a guide source's refresh (LTV5, D43), the window's
+//!   pruning, and matching channels to guide channels.
 //!
 //! Matching files to TMDB/TVDB metadata is `metadata_sync`
 //! (Milestone 1.4, providers in `parlour-metadata`); artwork
@@ -60,8 +64,10 @@ pub mod book_sync;
 pub mod emby;
 pub mod fingerprint;
 pub mod livetv_channels;
+pub mod livetv_guide;
 pub mod livetv_m3u;
 pub mod livetv_refresh;
+pub mod livetv_xmltv;
 pub mod metadata_sync;
 pub mod opml;
 pub mod parse;

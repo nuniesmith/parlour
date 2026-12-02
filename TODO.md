@@ -45,7 +45,8 @@ decided out**. The plan (LTV0) was written 2026-11-30. The owner
 answered its two questions on 2026-12-01: refresh is per source,
 daily by default (**D43**), and playback is a server-side proxied
 remux (**D44**). LTV1 (the schema), LTV2 (M3U parsing), LTV3
-(source refresh) and LTV4 (channel management) are built.
+(source refresh), LTV4 (channel management) and LTV5 (the XMLTV
+guide) are built.
 
 ---
 
@@ -2353,7 +2354,7 @@ at d1c33c9:
         on and removes the channels left with none. A tick numbers by
         the provider's `tvg-chno` unless the admin picks "next free
         from N" or none.
-- [ ] LTV5 (M) **EPG (XMLTV)**, built to **D43** for its refresh.
+- [x] LTV5 (M) **EPG (XMLTV)**, built to **D43** for its refresh.
   - **Sources.** An XMLTV source is a URL (`.xml` or `.xml.gz`; `flate2`
     becomes a direct dependency) or an uploaded file. A playlist's
     `url-tvg` is offered as a suggestion and is never added by itself
@@ -2372,6 +2373,159 @@ at d1c33c9:
     sources, the admin sets their priority.
 
   Flow: `livetv_guide_flow.rs`.
+
+  *Done 2026-12-01:* `parlour_catalog::livetv_xmltv` (the parse, pure),
+  `parlour_catalog::livetv_guide` (the refresh, the window, matching and
+  the playlists' suggestions) and `parlour_server::livetv_guide` (the job,
+  the tick, Activity and the routes), with one admin page,
+  `/admin/livetv/guide` (Server → Live TV → "Guide (XMLTV)"). Each
+  module comment is its rule-by-rule spec. Migration
+  `20261211000000_ltv5_guide.sql` adds `livetv_channels.guide_match`
+  (LTV1 reading 10's "set by hand" flag). New job kind
+  `refresh_livetv_guide`. Format v1 is unchanged. No new dependency:
+  `flate2` and `quick-xml` were already direct dependencies of `catalog`
+  (LTV3, XFER6).
+  - **The routes** (admins only; everyone else gets the admin 404).
+    Guide sources: `GET`/`POST
+    /api/v1/admin/livetv/libraries/{id}/guide-sources` (by priority, with
+    refresh state and counts; add, 201, by `address` or by a
+    `suggestion` `{source_id, key}`, which queues the first refresh),
+    `GET …/libraries/{id}/guide-suggestions` (the playlists' `url-tvg`,
+    by host and key), `GET`/`PUT`/`DELETE
+    /api/v1/admin/livetv/guide-sources/{id}`, `POST
+    …/guide-sources/{id}/refresh` (202) and `POST
+    …/guide-sources/{id}/guide` (the file as the body, plain or gzip;
+    200, or 400 for a file the guard refuses). Matching: `GET
+    …/libraries/{id}/guide` (every channel with its link, how it was
+    made, its guide channel and source, what is on now, and the
+    counts), `GET …/libraries/{id}/guide-channels?q=` (the picker, up to
+    100), `PUT /api/v1/admin/livetv/channels/{id}/guide` (`{"link":
+    "auto" | "none" | "manual", "guide_channel_id"?}`) and `POST
+    …/libraries/{id}/guide/match` ("Match again"). LTV4's channel list
+    now carries `guide_match`.
+  - **The job and ticks.** `refresh_livetv_guide` has a worker of its
+    own. The once-a-minute podcast tick queues one `{"trigger":
+    "schedule"}` job when a guide source is due (its cron, `30 9 * * *`
+    by default; under 24 failures in a row), unless one is waiting or
+    running; `{"guide_source_id"}` is "refresh now". The 15-minute tick
+    prunes programmes that ended before the window. Activity gets
+    `livetv.guide_refreshed`, `livetv.guide_failed` or
+    `livetv.guide_uploaded` per refresh, and
+    `livetv.guide_source_added` / `_changed` / `_removed`. The notice
+    `livetv_guide_failing:{id}` is a warning from 3 failures in a row
+    and an error from 24, and links to the guide page. The web's job
+    label and notice link name the guide.
+  - **Tests.** 8 unit tests in `livetv_xmltv` over the fixture
+    `crates/catalog/tests/fixtures/livetv/guide.xml` (odd cases on
+    purpose: offsets, no `stop`, duplicates, CDATA and entities,
+    Latin-1, a channel listed twice, an unlisted channel, every skip
+    reason) and a generated large guide (250 channels × 8 days of
+    half-hour programmes, about 24 MB of XML, gzipped; 0.5 s in a
+    release build): times, episode labels, gzip, the cap, what isn't a
+    guide, and errors that quote nothing. 9 in `livetv_guide`
+    (normalisation, `tvg-id` before name, priority, unavailable guide
+    channels, links by hand, the window and its replacement point, the
+    guard, fetch errors in the guide's words, no address in a
+    suggestion or a row) and 4 in the server module plus one in
+    `notices` (the DTO hides the address, the 09:30 schedule, input
+    checks, the sentences). `livetv_guide_flow.rs` runs against a stub
+    host: the suggestion offered and added by key; the add form's
+    checks; a gzipped guide applied to the window with links by
+    `tvg-id` (ignoring case) and by name (`FHD` ignored) and one
+    unmatched; what is on now; a 304; one Activity entry per refresh;
+    two guides and a priority change; links by hand kept across a
+    refresh and handed back; a 503, an HTML page, a cut-off guide and
+    an empty one each leaving every guide row as it was; the notice and
+    its clearing; a dropped guide channel keeping its link and its
+    programmes; replacement from the first new start; an upload and a
+    refused one; a playlist refresh's new channel matched at once; the
+    prune and the tick; removing a guide; and no token or stub address
+    in any response, job, notice, Activity entry or `last_error`.
+  - **Readings made in LTV5, for the owner's veto:**
+    1. *A job kind of its own.* A guide is large and slow (minutes for a
+       national one), so it gets `refresh_livetv_guide` and its own
+       worker rather than riding `refresh_livetv` as LTV4's logos do. A
+       guide refresh never holds up a playlist's.
+    2. *Size and time.* 256 MB on the wire, 512 MB unpacked, 5 minutes
+       all told (a playlist's are 64 MB and 60 s). The fetched body is
+       held in memory; the parse streams over it and keeps only the
+       window, so a guide much larger than the window costs time, not
+       memory.
+    3. *The window* is 6 hours back to the source's own days ahead, up
+       to 14 days. A programme is kept when it ends after the start and
+       starts before the end. The 15-minute tick deletes those that
+       ended at or before 6 hours ago.
+    4. *What a refresh replaces.* For each guide channel the file has
+       programmes for, the stored ones that end after the first new
+       start are replaced; what aired before it stays until it is
+       pruned. A guide channel with no programme in the file keeps its
+       old ones until they age out. A guide channel the file no longer
+       lists is marked unavailable and kept (LTV1 reading 7).
+    5. *Parsing.* A time with no offset is UTC (the XMLTV DTD's rule);
+       seconds, minutes and hours may be left off. A programme with no
+       `stop` ends at the channel's next start, and the last such one
+       is dropped. A second programme at the same start is dropped (the
+       first is kept). The first `title`, `sub-title` and `desc` are
+       kept whatever their `lang`. Categories are kept once each, up to
+       10. `episode-num` keeps `onscreen` as written, else `xmltv_ns` as
+       `S1 E5`; other systems (`dd_progid`) are ids and aren't kept.
+       Only `http`/`https` icons are kept. Text that isn't UTF-8 is
+       read as Latin-1. Titles are cut at 500 characters and
+       descriptions at 4000. A programme on a channel the file doesn't
+       list gives that channel a row with no display name, so a
+       `tvg-id` can still match it.
+    6. *What counts as a failure.* A failed fetch, a file that isn't
+       XMLTV (its root isn't `<tv>`), broken or cut-off XML, and a guide
+       with no channel count toward the 3 and the 24 and change no row
+       (LTV3 reading 8's rule). A guide with channels but no programme
+       in the window is applied: its channels can still be matched. A
+       304 is a success.
+    7. *Matching order.* A `tvg-id` match in any guide beats a name
+       match in a higher one. Within each, the lower priority number
+       wins, then the source's name. A `tvg-id` is compared ignoring
+       case and outer spaces. The names tried are the channel's own
+       (the admin's), then its streams' `tvg-name`s and names. Several
+       channels may share one guide channel (an HD and an SD feed).
+    8. *The normalised name* is lower case, with every character that
+       isn't a letter or digit read as a space, trailing quality words
+       dropped (`hd`, `fhd`, `uhd`, `sd`, `hq`, `lq`, `4k`, `8k`,
+       `hevc`, `h264`, `h265`, `x264`, `x265`, `720p`, `1080p`,
+       `1080i`, `2160p`, `50fps`, `60fps`, `raw`), then the spaces
+       removed. So `BBC One HD`, `bbc one [FHD]` and `BBC-One` are one
+       name, and `+1` channels stay apart. A name made only of quality
+       words keeps them.
+    9. *A link by hand* is `guide_match = 'manual'`, to a guide channel
+       or to "no guide". Matching never touches it; "Automatic" hands
+       it back. Removing a guide source hands every link into it,
+       by hand or not, back to automatic matching.
+    10. *An automatic link that stops matching.* When its guide channel
+        is only unavailable (the guide dropped it) and nothing else
+        matches, the link is kept, since it may come back. When another
+        available guide channel matches, the channel moves to it.
+        Otherwise the link is cleared and the channel is listed as
+        unmatched.
+    11. *When matching runs:* after every applied guide refresh or
+        upload, every applied playlist refresh or upload, a priority
+        change, a guide removal, a link set back to automatic, and
+        LTV4's tick, switch to `all`, channel edit, failover order and
+        merge; and on "Match again".
+    12. *Suggestions are read live.* LTV3 reading 13 stores no guide
+        address, so "Suggest from my playlists" fetches each M3U
+        playlist once (unconditionally; its validators and failure
+        count untouched). A suggestion is shown by its playlist, host
+        and "credentials present", and added by a key (the first 16
+        hex digits of the address's SHA-256): the server reads the
+        playlist again for the address, so it never passes through the
+        page. An uploaded playlist offers nothing, since it isn't kept.
+    13. *Activity and the notice* follow LTV3: one entry per refresh,
+        a 304 and a scheduled one included, and one per add, change,
+        removal and upload. Links set by hand write none, as LTV4's
+        channel edits don't. The failed entry and the notice say the
+        old guide is kept.
+    14. *Secrets.* Pages never see a guide's address or an icon's
+        (`has_icon` only); the host and "credentials present" are
+        shown, as LTV4 reading 11 has it. Every failure is a fixed
+        sentence. The priority is 0–1000.
 - [ ] LTV6 (L) **Live playback**, built to **D44** (proxied remux,
   no direct path).
   - **Session.** A channel's playback-info and stream routes are under

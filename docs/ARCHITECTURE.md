@@ -241,6 +241,17 @@ The owner uses subtitles on most playback.
   cached in the artwork dir (`livetv/<channel>/`) and served by
   Parlour. No page or API answer carries a source's address or a
   stream's URL; a source shows only its host.
+  The guide (LTV5) is XMLTV: `parlour_catalog::livetv_xmltv` parses a
+  guide as a stream of events, keeping only the window (about 6 hours
+  back to 14 days ahead); `parlour_catalog::livetv_guide` refreshes a
+  guide source (its own `refresh_livetv_guide` job and worker, on the
+  same tick and guard as a playlist), prunes the window on the
+  15-minute tick, and matches channels to guide channels (`tvg-id`,
+  then a normalised name, by the sources' priority; a link set by
+  hand is `livetv_channels.guide_match = 'manual'`).
+  `parlour_server::livetv_guide` holds the job, Activity and the admin
+  routes (Server → Live TV → Guide). A playlist's `url-tvg` is only
+  ever offered, by host, and added by the admin.
 - Segments (Phase 9, D15): `media_segments` holds intro / credits /
   recap spans per item — one row per (item, kind, source), sources
   `chapters`, `fingerprint`, `manual`, `heuristic`, each with a 0–1

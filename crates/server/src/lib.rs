@@ -27,6 +27,7 @@ pub mod limiter;
 pub mod listening;
 pub mod livetv;
 pub mod livetv_admin;
+pub mod livetv_guide;
 pub mod metadata;
 pub mod notices;
 pub mod offline;

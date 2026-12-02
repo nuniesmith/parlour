@@ -678,6 +678,11 @@ async fn put_source(
     } else {
         0
     };
+    // LTV5: channels made, renamed or given other streams are matched
+    // to the guide again.
+    parlour_catalog::livetv_guide::match_library_in(&mut tx, library_id)
+        .await
+        .map_err(db)?;
     tx.commit().await.map_err(db)?;
     if channels_added > 0 {
         crate::livetv::queue_logos(&state.pool, library_id)
@@ -994,6 +999,11 @@ async fn selection(
             )
             .await
             .map_err(db)?;
+            // LTV5: channels made, renamed or given other streams are matched
+            // to the guide again.
+            parlour_catalog::livetv_guide::match_library_in(&mut tx, library_id)
+                .await
+                .map_err(db)?;
             tx.commit().await.map_err(db)?;
             report.ticked = made.len();
             report.channels_added = made.len();
@@ -1066,6 +1076,7 @@ struct ChannelRead {
     hidden: bool,
     logo_path: Option<String>,
     guide_channel_id: Option<Uuid>,
+    guide_match: Option<String>,
     available: bool,
 }
 
@@ -1083,6 +1094,9 @@ pub struct ChannelDto {
     /// The first stream's `tvg-chno`, for "use the provider's number".
     provider_number: Option<String>,
     guide_channel_id: Option<Uuid>,
+    /// LTV5: how the guide link was made (`tvg_id`, `name`, `manual`),
+    /// `null` when automatic and unmatched.
+    guide_match: Option<String>,
     /// In failover order.
     streams: Vec<ChannelStreamDto>,
 }
@@ -1095,7 +1109,8 @@ async fn load_channels(
 ) -> Result<Vec<ChannelDto>, AppError> {
     let rows: Vec<ChannelRead> = sqlx::query_as(
         "SELECT c.id, c.number, c.name, c.group_name, c.hidden, c.logo_path,
-                c.guide_channel_id, COALESCE(bool_or(t.available), false) AS available
+                c.guide_channel_id, c.guide_match,
+                COALESCE(bool_or(t.available), false) AS available
          FROM livetv_channels c
          LEFT JOIN livetv_channel_streams cs ON cs.channel_id = c.id
          LEFT JOIN livetv_streams t ON t.id = cs.stream_id
@@ -1142,6 +1157,7 @@ async fn load_channels(
                 hidden: c.hidden,
                 available: c.available,
                 guide_channel_id: c.guide_channel_id,
+                guide_match: c.guide_match,
                 streams,
             }
         })
@@ -1281,6 +1297,11 @@ async fn patch_channel(
     .execute(&mut *tx)
     .await
     .map_err(db)?;
+    // LTV5: channels made, renamed or given other streams are matched
+    // to the guide again.
+    parlour_catalog::livetv_guide::match_library_in(&mut tx, library_id)
+        .await
+        .map_err(db)?;
     tx.commit().await.map_err(db)?;
     Ok(Json(one_channel(&state, library_id, channel_id).await?))
 }
@@ -1416,6 +1437,11 @@ async fn put_channel_streams(
     {
         return Err(AppError::Conflict(ALL_MODE_REFUSAL.into()));
     }
+    // LTV5: channels made, renamed or given other streams are matched
+    // to the guide again.
+    parlour_catalog::livetv_guide::match_library_in(&mut tx, library_id)
+        .await
+        .map_err(db)?;
     tx.commit().await.map_err(db)?;
     if old.first() != body.stream_ids.first() {
         crate::livetv::queue_logos(&state.pool, library_id)
@@ -1472,6 +1498,11 @@ async fn merge_channels(
     .await
     .map_err(db)?;
     write_channel_streams(&mut tx, channel_id, &combined).await?;
+    // LTV5: channels made, renamed or given other streams are matched
+    // to the guide again.
+    parlour_catalog::livetv_guide::match_library_in(&mut tx, library_id)
+        .await
+        .map_err(db)?;
     tx.commit().await.map_err(db)?;
     let files: Vec<String> = files.into_iter().filter_map(|(p,)| p).collect();
     channels::remove_logo_files(&files).await;

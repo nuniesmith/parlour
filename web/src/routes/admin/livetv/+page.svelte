@@ -174,6 +174,7 @@
   {#if library}
     <p class="actions">
       <a class="btn" href={`/admin/livetv/channels?library=${library.id}`}>Edit channels</a>
+      <a class="btn" href={`/admin/livetv/guide?library=${library.id}`}>Guide (XMLTV)</a>
       <button class="btn" type="button" onclick={fetchLogos}>Fetch logos</button>
     </p>
 
