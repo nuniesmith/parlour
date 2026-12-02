@@ -213,7 +213,8 @@ async fn finish(
 }
 
 /// Start the worker and the once-a-minute schedule tick, which also
-/// queues Live TV refreshes (LTV3, `crate::livetv::tick`). Called once
+/// queues Live TV refreshes (LTV3, `crate::livetv::tick`) and guide
+/// refreshes (LTV5, `crate::livetv_guide::tick`). Called once
 /// from `main`; not part of the router, so tests drive both by hand.
 pub fn spawn(pool: parlour_db::PgPool, artwork_dir: PathBuf) {
     {
@@ -244,6 +245,10 @@ pub fn spawn(pool: parlour_db::PgPool, artwork_dir: PathBuf) {
             // LTV3 (D43 (a)): Live TV sources ride the same tick.
             if let Err(e) = crate::livetv::tick(&pool, now).await {
                 tracing::warn!(error = %e, "live tv schedule tick failed");
+            }
+            // LTV5 (D43 (a)): and so do Live TV guides.
+            if let Err(e) = crate::livetv_guide::tick(&pool, now).await {
+                tracing::warn!(error = %e, "live tv guide schedule tick failed");
             }
             tokio::time::sleep(Duration::from_secs(60)).await;
         }

@@ -99,6 +99,7 @@ async fn main() {
     parlour_server::podcasts::spawn(pool.clone(), metadata.artwork_dir.clone());
     // LTV4: the same worker keeps channel logos in the artwork cache.
     parlour_server::livetv::spawn_worker(pool.clone(), metadata.artwork_dir.clone());
+    parlour_server::livetv_guide::spawn_worker(pool.clone());
     // UI5: keep the Dashboard's notices in line with reality.
     parlour_server::notices::spawn(
         pool.clone(),

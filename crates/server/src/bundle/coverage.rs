@@ -588,7 +588,7 @@ pub const SCHEMA: &[Table] = &[
     Table::Proposed {
         name: "livetv_channels",
         proposal: "a Live TV library's channels — numbers, names, groups, hidden flags and \
-                   guide links — an admin's work, like D40's match (LTV1, reading 12); not \
+                   guide links (and whether a link was set by hand, LTV5) — an admin's work, like D40's match (LTV1, reading 12); not \
                    in format v1. Carrying them is the format-v2 step: a guide link would \
                    travel as (guide source name, XMLTV id), since guide rows stay behind. \
                    The library itself and its grants do travel (libraries.json)",

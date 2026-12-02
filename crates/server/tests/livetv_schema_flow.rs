@@ -365,6 +365,8 @@ async fn livetv_schema_flow() {
             ("logo_path", "text", true),
             ("hidden", "boolean", false),
             ("guide_channel_id", "uuid", true),
+            // LTV5: how the guide link was made (manual = by hand).
+            ("guide_match", "text", true),
             ("created_at", ts, false),
             ("updated_at", ts, false),
         ],

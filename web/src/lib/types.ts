@@ -593,6 +593,7 @@ export const JOB_KIND_LABELS: Record<string, string> = {
   import_bundle: 'Server import',
   refresh_podcasts: 'Podcast check and download',
   refresh_livetv: 'Live TV refresh',
+  refresh_livetv_guide: 'Live TV guide refresh',
 };
 
 export function jobKindLabel(kind: string): string {
@@ -1191,6 +1192,12 @@ export function noticeLink(n: Notice): { href: string; label: string } | null {
       return { href: '/admin/metadata', label: 'Review matches' };
     case 'sidecars_unwritable':
       return { href: '/admin/library', label: 'Open libraries' };
+    case 'livetv_guide_failing': {
+      const lib = n.detail?.library_id;
+      return typeof lib === 'string' && lib
+        ? { href: `/admin/livetv/guide?library=${encodeURIComponent(lib)}`, label: 'Open the guide' }
+        : { href: '/admin/livetv/guide', label: 'Open the guide' };
+    }
     case 'livetv_source_failing': {
       const id = n.detail?.source_id;
       return typeof id === 'string' && id
@@ -1511,6 +1518,8 @@ export interface LiveTvChannel {
   logo_url: string | null;
   provider_number: string | null;
   guide_channel_id: string | null;
+  /** LTV5: how the guide link was made; null = automatic, unmatched. */
+  guide_match: GuideMatch | null;
   /** In failover order. */
   streams: LiveTvChannelStream[];
 }
@@ -1530,8 +1539,10 @@ export interface BulkReport {
   unnumbered: number;
 }
 
-/** "Refreshed 3 h ago · next 09:00" style facts for a source. */
-export function sourceState(s: LiveTvSource): { text: string; bad: boolean } {
+/** "Refreshed 3 h ago · next 09:00" style facts for a source or guide. */
+export function sourceState(
+  s: Pick<LiveTvSource, 'schedule_stopped' | 'consecutive_failures' | 'last_checked_at'>,
+): { text: string; bad: boolean } {
   if (s.schedule_stopped) {
     return {
       text: `Stopped after ${s.consecutive_failures} failed refreshes in a row`,
@@ -1545,3 +1556,106 @@ export function sourceState(s: LiveTvSource): { text: string; bad: boolean } {
   if (!s.last_checked_at) return { text: 'Not refreshed yet', bad: false };
   return { text: 'OK', bad: false };
 }
+
+// ------------------------------------------------------- live tv guide
+// LTV5: Server → Live TV → Guide (XMLTV). A guide's address is never
+// sent back: only its host, and whether it holds credentials.
+
+export type GuideMatch = 'tvg_id' | 'name' | 'manual';
+
+/** A guide source (`GET /api/v1/admin/livetv/libraries/{id}/guide-sources`). */
+export interface LiveTvGuideSource {
+  id: string;
+  library_id: string;
+  name: string;
+  host: string | null;
+  credentials: boolean;
+  user_agent: string | null;
+  /** Lower comes first when several guides list a channel. */
+  priority: number;
+  refresh_schedule: string;
+  last_checked_at: string | null;
+  last_error: string | null;
+  consecutive_failures: number;
+  schedule_stopped: boolean;
+  next_refresh_at: string | null;
+  channels: number;
+  available_channels: number;
+  programmes: number;
+  guide_until: string | null;
+  linked_channels: number;
+  created_at: string;
+}
+
+/** A guide address a playlist names, offered and never added by itself. */
+export interface GuideSuggestion {
+  source_id: string;
+  source: string;
+  key: string;
+  host: string | null;
+  credentials: boolean;
+  added: boolean;
+}
+
+export interface GuideSuggestions {
+  suggestions: GuideSuggestion[];
+  errors: { source_id: string; source: string; error: string }[];
+}
+
+export interface GuideMatchCounts {
+  channels: number;
+  by_tvg_id: number;
+  by_name: number;
+  manual: number;
+  unmatched: number;
+  changed: number;
+}
+
+export interface ChannelGuideLink {
+  guide_channel_id: string;
+  xmltv_id: string;
+  display_name: string | null;
+  guide_source_id: string;
+  source: string;
+  priority: number;
+  /** False when its guide no longer lists it (the link is kept). */
+  available: boolean;
+}
+
+export interface ChannelGuide {
+  id: string;
+  number: string | null;
+  name: string;
+  group: string | null;
+  hidden: boolean;
+  tvg_ids: string[];
+  guide_match: GuideMatch | null;
+  guide: ChannelGuideLink | null;
+  now: { title: string; starts_at: string; ends_at: string } | null;
+}
+
+/** `GET /api/v1/admin/livetv/libraries/{id}/guide`. */
+export interface GuideOverview {
+  sources: LiveTvGuideSource[];
+  counts: GuideMatchCounts;
+  channels: ChannelGuide[];
+}
+
+/** A guide channel to link by hand. */
+export interface GuideChannelOption {
+  id: string;
+  xmltv_id: string;
+  display_names: string[];
+  guide_source_id: string;
+  source: string;
+  priority: number;
+  available: boolean;
+  has_icon: boolean;
+  programmes: number;
+}
+
+export const GUIDE_MATCH_LABELS: Record<GuideMatch, string> = {
+  tvg_id: 'By tvg-id',
+  name: 'By name',
+  manual: 'By hand',
+};

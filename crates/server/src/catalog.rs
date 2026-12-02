@@ -543,7 +543,8 @@ pub fn spawn_background(
     // Toronto), queue one full scan per library per day — and, when
     // a backup folder is set, one nightly backup (XFER7). The same
     // 15-minute tick closes stale listening sessions (AB8), prunes
-    // old sync tombstones (CL2) and offline file hashes (CL4).
+    // old sync tombstones (CL2) and offline file hashes (CL4), and
+    // Live TV programmes that have left the guide's window (LTV5).
     {
         let pool = pool.clone();
         tokio::spawn(async move {
@@ -557,6 +558,8 @@ pub fn spawn_background(
                 crate::sync::prune_tombstones(&pool).await;
                 // CL4: cached file hashes no track or episode names.
                 crate::offline::prune_hashes(&pool).await;
+                // LTV5: programmes that ended before the window.
+                crate::livetv_guide::prune(&pool).await;
                 nightly_tick(&pool, backup.as_ref()).await;
                 tokio::time::sleep(Duration::from_secs(900)).await;
             }

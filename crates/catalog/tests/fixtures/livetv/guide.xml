@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE tv SYSTEM "xmltv.dtd">
+<!-- LTV5 fixture: odd cases on purpose. "Now" is 2026-12-01 12:00 UTC. -->
+<tv generator-info-name="parlour-fixture" source-info-url="https://epg.example.test/">
+  <channel id="harbournews.example">
+    <display-name lang="en">Harbour News HD</display-name>
+    <display-name lang="en">Harbour   News</display-name>
+    <display-name>101</display-name>
+    <display-name>Harbour News</display-name>
+    <icon src="https://img.example.test/harbour.png" width="64"/>
+  </channel>
+  <channel id="lighthouse.sports">
+    <display-name>Lighthouse Sports</display-name>
+    <icon src="ftp://img.example.test/sports.png"/>
+  </channel>
+  <channel id="meadow.kids"><display-name>Meadow Kids</display-name></channel>
+  <channel id="reel.movies"><display-name><![CDATA[Reel Movies]]></display-name></channel>
+  <channel><display-name>No Id Channel</display-name></channel>
+  <channel id="lighthouse.sports">
+    <display-name>LH Sports</display-name>
+    <display-name>Lighthouse Sports</display-name>
+  </channel>
+
+  <programme start="20261201020000 +0000" stop="20261201030000 +0000" channel="harbournews.example">
+    <title>Night Owls</title>
+  </programme>
+  <programme start="20261201063000 +0000" stop="20261201120000 +0000" channel="harbournews.example">
+    <title lang="en">Morning Bulletin</title>
+  </programme>
+  <programme start="20261201120000 +0000" stop="20261201130000 +0000" channel="harbournews.example">
+    <title lang="en">Midday &amp; More</title>
+    <title lang="fr">Midi et plus</title>
+    <sub-title lang="en">Harbour Edition</sub-title>
+    <desc lang="en">Today&rsquo;s news &mdash; with
+      weather &lt;and&gt; sport.</desc>
+    <desc lang="fr">Les nouvelles.</desc>
+    <category lang="en">News</category>
+    <category lang="en">news</category>
+    <category lang="en">Current Affairs</category>
+    <episode-num system="dd_progid">EP0001.0014</episode-num>
+    <episode-num system="xmltv_ns">1.13.</episode-num>
+    <icon src="https://img.example.test/midday.png"/>
+  </programme>
+  <programme start="20261201120000 +0000" stop="20261201123000 +0000" channel="harbournews.example">
+    <title>Duplicate Start</title>
+  </programme>
+  <programme start="20261201170000 +0000" channel="harbournews.example">
+    <title>Evening Report</title>
+    <desc><![CDATA[The day's stories.]]></desc>
+  </programme>
+  <programme start="20261201183000 +0000" channel="harbournews.example">
+    <title>Late Show</title>
+  </programme>
+  <programme start="20261220090000 +0000" stop="20261220100000 +0000" channel="harbournews.example">
+    <title>Far Ahead</title>
+  </programme>
+
+  <programme start="20261201120000 +0100" stop="20261201140000 +0100" channel="lighthouse.sports">
+    <title>Fútbol en directo</title>
+    <episode-num system="onscreen">Ep. 7</episode-num>
+    <episode-num system="xmltv_ns">0.6.</episode-num>
+  </programme>
+  <programme start="20261201150000 +0000" stop="20261201160000 +0000" channel="lighthouse.sports">
+    <desc>No title here.</desc>
+  </programme>
+  <programme start="20261201160000 +0000" stop="20261201160000 +0000" channel="lighthouse.sports">
+    <title>Zero Length</title>
+  </programme>
+
+  <programme start="20261201080000 +0000" stop="20261201090000 +0000" channel="meadow.kids">
+    <title>Meadow Friends</title>
+  </programme>
+  <programme start="tomorrow" stop="20261201100000 +0000" channel="meadow.kids">
+    <title>Bad Start</title>
+  </programme>
+  <programme start="20261201100000 +0000" stop="20261201110000 +0000">
+    <title>No Channel</title>
+  </programme>
+
+  <programme start="20261201200000 +0000" stop="20261201220000 +0000" channel="reel.movies">
+    <title>Feature Film</title>
+    <category>Movie</category>
+  </programme>
+  <programme start="20261201130000 +0000" stop="20261201140000 +0000" channel="unlisted.example">
+    <title>Mystery Programme</title>
+  </programme>
+</tv>

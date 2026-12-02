@@ -442,7 +442,7 @@ the Activity feed. The rest of the schema stays on the old host:
 | `offline_file_hashes` | the CL4 download manifests' cache of whole-file SHA-256s, keyed by each file's path on this host, with the size and modification time each was taken at. A cache: the new host hashes its own files on their first manifest, and the paths mean nothing there. Format v1 is unchanged |
 | `livetv_sources` | a Live TV library's playlists and tuners (LTV1, D42/D43): kind, name, address, User-Agent, stream limit, selection mode, schedule, refresh state. An address may carry a provider's credentials (Phase 13 reading 5), and server secrets never travel (§6, D14): the admin adds the sources again on the new host (§17) |
 | `livetv_streams` | what each Live TV source lists (LTV1). The new host's first refresh rebuilds them, and their URLs may carry credentials (§17) |
-| `livetv_channels`, `livetv_channel_streams` | a Live TV library's channels (numbers, names, groups, hidden flags, guide links) and each channel's streams in failover order: an admin's work. **Proposed for format v2** (§17), like D40's match; not in format v1 |
+| `livetv_channels`, `livetv_channel_streams` | a Live TV library's channels (numbers, names, groups, hidden flags, guide links and whether a link was set by hand, LTV5) and each channel's streams in failover order: an admin's work. **Proposed for format v2** (§17), like D40's match; not in format v1 |
 | `livetv_guide_sources`, `livetv_guide_channels`, `livetv_programmes` | a Live TV library's XMLTV guides, the channels they list and the programmes in the kept window (LTV1, LTV5). Guide addresses may carry credentials; the rest is re-fetched from the guide on the new host (§17) |
 
 ## 9. Proposed — needs the owner's yes: the audio tables
@@ -2293,7 +2293,7 @@ libraries and their grants in v1 and carry them in v2.
 | `livetv_guide_sources` | left out | guide addresses may carry credentials |
 | `livetv_guide_channels` | left out | re-fetched from the guide |
 | `livetv_programmes` | left out | re-fetched from the guide, and stale within a day |
-| `livetv_channels` | **proposed, format v2** | numbers, names, groups, hidden flags and guide links are an admin's work, like D40's match |
+| `livetv_channels` | **proposed, format v2** | numbers, names, groups, hidden flags and guide links (with LTV5's by-hand flag, `guide_match`) are an admin's work, like D40's match |
 | `livetv_channel_streams` | **proposed, format v2** | the picks and the failover order; they go with the channels |
 
 **The v2 proposal (not built).** The rows a channel points at stay

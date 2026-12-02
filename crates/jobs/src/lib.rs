@@ -45,10 +45,13 @@ pub enum JobKind {
     /// Refresh Live TV playlists: the sources whose schedule is due,
     /// or one source asked for by name (LTV3, D43).
     RefreshLiveTv,
+    /// Refresh Live TV guides (XMLTV): the guide sources whose
+    /// schedule is due, or one asked for by name (LTV5, D43).
+    RefreshLiveTvGuide,
 }
 
 impl JobKind {
-    pub const ALL: [JobKind; 14] = [
+    pub const ALL: [JobKind; 15] = [
         JobKind::ScanLibrary,
         JobKind::FetchMetadata,
         JobKind::DownloadArtwork,
@@ -63,6 +66,7 @@ impl JobKind {
         JobKind::ImportBundle,
         JobKind::RefreshPodcasts,
         JobKind::RefreshLiveTv,
+        JobKind::RefreshLiveTvGuide,
     ];
 
     /// The kind stored as `name`, if there is one.
@@ -86,6 +90,7 @@ impl JobKind {
             JobKind::ImportBundle => "import_bundle",
             JobKind::RefreshPodcasts => "refresh_podcasts",
             JobKind::RefreshLiveTv => "refresh_livetv",
+            JobKind::RefreshLiveTvGuide => "refresh_livetv_guide",
         }
     }
 }
@@ -301,6 +306,7 @@ mod tests {
         assert_eq!(JobKind::ImportBundle.as_str(), "import_bundle");
         assert_eq!(JobKind::RefreshPodcasts.as_str(), "refresh_podcasts");
         assert_eq!(JobKind::RefreshLiveTv.as_str(), "refresh_livetv");
+        assert_eq!(JobKind::RefreshLiveTvGuide.as_str(), "refresh_livetv_guide");
     }
 
     #[test]

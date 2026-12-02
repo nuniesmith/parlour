@@ -130,6 +130,23 @@ fn unpack_capped(bytes: Vec<u8>, cap: usize) -> Result<Vec<u8>, FetchError> {
     Ok(out)
 }
 
+/// What one kind of fetch allows: a playlist's (LTV3) or a guide's
+/// (LTV5).
+#[derive(Debug, Clone, Copy)]
+pub struct FetchLimits {
+    pub accept: &'static str,
+    /// The cap on the wire (the caller caps the unpacked text).
+    pub max_bytes: usize,
+    pub timeout: std::time::Duration,
+}
+
+/// A playlist's limits: POD2's numbers.
+pub const PLAYLIST_LIMITS: FetchLimits = FetchLimits {
+    accept: "application/x-mpegurl, audio/x-mpegurl, audio/mpegurl, */*;q=0.5",
+    max_bytes: MAX_PLAYLIST_BYTES,
+    timeout: FETCH_TIMEOUT,
+};
+
 /// GET a playlist: the source's User-Agent (else Parlour's), gzip
 /// accepted, the stored validators sent back as `If-None-Match` /
 /// `If-Modified-Since`, and a size cap on the wire and unpacked. Only
@@ -141,6 +158,27 @@ pub async fn fetch_playlist(
     etag: Option<&str>,
     last_modified: Option<&str>,
 ) -> Result<Fetched, FetchError> {
+    fetch_capped(
+        http,
+        address,
+        user_agent,
+        etag,
+        last_modified,
+        PLAYLIST_LIMITS,
+    )
+    .await
+}
+
+/// [`fetch_playlist`]'s conditional GET with other limits (LTV5's
+/// guides). [`FetchError::TooLarge`] means `limits.max_bytes`.
+pub async fn fetch_capped(
+    http: &reqwest::Client,
+    address: &str,
+    user_agent: Option<&str>,
+    etag: Option<&str>,
+    last_modified: Option<&str>,
+    limits: FetchLimits,
+) -> Result<Fetched, FetchError> {
     use reqwest::header::{
         HeaderValue, ACCEPT, ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_LENGTH, ETAG,
         IF_MODIFIED_SINCE, IF_NONE_MATCH, LAST_MODIFIED, USER_AGENT,
@@ -151,11 +189,8 @@ pub async fn fetch_playlist(
     }
     let mut req = http
         .get(url)
-        .timeout(FETCH_TIMEOUT)
-        .header(
-            ACCEPT,
-            "application/x-mpegurl, audio/x-mpegurl, audio/mpegurl, */*;q=0.5",
-        )
+        .timeout(limits.timeout)
+        .header(ACCEPT, limits.accept)
         .header(ACCEPT_ENCODING, "gzip");
     if let Some(ua) = user_agent.map(str::trim).filter(|v| !v.is_empty()) {
         let ua = HeaderValue::from_str(ua).map_err(|_| FetchError::UserAgent)?;
@@ -192,13 +227,14 @@ pub async fn fetch_playlist(
         Some(v) if v == "identity" || v == "gzip" || v == "x-gzip" => {}
         Some(_) => return Err(FetchError::Encoding),
     }
+    let cap = limits.max_bytes;
     let declared = header(CONTENT_LENGTH).and_then(|v| v.parse::<usize>().ok());
-    if declared.is_some_and(|n| n > MAX_PLAYLIST_BYTES) {
+    if declared.is_some_and(|n| n > cap) {
         return Err(FetchError::TooLarge);
     }
-    let mut bytes: Vec<u8> = Vec::with_capacity(declared.unwrap_or(0).min(MAX_PLAYLIST_BYTES));
+    let mut bytes: Vec<u8> = Vec::with_capacity(declared.unwrap_or(0).min(cap));
     while let Some(chunk) = res.chunk().await.map_err(|e| request_error(&e))? {
-        if bytes.len() + chunk.len() > MAX_PLAYLIST_BYTES {
+        if bytes.len() + chunk.len() > cap {
             return Err(FetchError::TooLarge);
         }
         bytes.extend_from_slice(&chunk);
@@ -923,6 +959,9 @@ async fn apply_in(
         report.channels_added =
             crate::livetv_channels::backfill_in(tx, library_id, source_id).await?;
     }
+    // 6. LTV5: new channels, and streams with a new `tvg-id` or name,
+    //    are matched to the library's guides.
+    crate::livetv_guide::match_library_in(tx, library_id).await?;
     Ok(Some(report))
 }
 

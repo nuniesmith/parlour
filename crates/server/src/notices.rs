@@ -177,6 +177,7 @@ fn failed_job_summary(kind: &str, library: Option<&str>, trigger: Option<&str>) 
         ("detect_segments", None) => "Segment detection failed".to_string(),
         ("refresh_podcasts", _) => "Podcast check and download failed".to_string(),
         ("refresh_livetv", _) => "Live TV refresh failed".to_string(),
+        ("refresh_livetv_guide", _) => "Live TV guide refresh failed".to_string(),
         (other, _) => format!("A {} job failed", other.replace('_', " ")),
     }
 }
@@ -204,6 +205,21 @@ fn source_failing_summary(source: &str, library: &str, failures: i32, stopped: b
         )
     } else {
         format!("Live TV source {source} ({library}) has failed {failures} refreshes in a row")
+    }
+}
+
+/// How a failing guide reads (LTV5): POD2's numbers, as a source.
+fn guide_failing_summary(source: &str, library: &str, failures: i32, stopped: bool) -> String {
+    if stopped {
+        format!(
+            "Live TV guide {source} ({library}) has failed {failures} refreshes in a row; \
+             its scheduled refresh has stopped"
+        )
+    } else {
+        format!(
+            "Live TV guide {source} ({library}) has failed {failures} refreshes in a row; \
+             the old guide is kept"
+        )
     }
 }
 
@@ -537,6 +553,57 @@ pub async fn reconcile_with(
     .execute(pool)
     .await?;
 
+    // 6b. Live TV guides failing repeatedly (LTV5): the same numbers,
+    //     one notice per guide source, the address kept out of it.
+    let failing: Vec<FailingSource> = sqlx::query_as(
+        "SELECT s.id, s.name, l.name, s.consecutive_failures, s.last_error
+         FROM livetv_guide_sources s JOIN libraries l ON l.id = s.library_id
+         WHERE s.consecutive_failures >= $1
+         ORDER BY l.name, s.name, s.id",
+    )
+    .bind(FEED_FAILING_NOTICE_AT)
+    .fetch_all(pool)
+    .await?;
+    let mut failing_keys: Vec<String> = Vec::new();
+    for (source_id, source, library, failures, error) in failing {
+        let key = format!("livetv_guide_failing:{source_id}");
+        let stopped = failures >= parlour_catalog::livetv_guide::MAX_FAILED_REFRESHES;
+        let library_id: Option<(Uuid,)> =
+            sqlx::query_as("SELECT library_id FROM livetv_guide_sources WHERE id = $1")
+                .bind(source_id)
+                .fetch_optional(pool)
+                .await?;
+        raise(
+            pool,
+            &key,
+            "livetv_guide_failing",
+            if stopped {
+                Severity::Error
+            } else {
+                Severity::Warning
+            },
+            &guide_failing_summary(&source, &library, failures, stopped),
+            serde_json::json!({
+                "guide_source_id": source_id,
+                "library_id": library_id.map(|(l,)| l),
+                "source": source,
+                "library": library,
+                "failures": failures,
+                "error": error,
+                "schedule_stopped": stopped,
+            }),
+        )
+        .await?;
+        failing_keys.push(key);
+    }
+    sqlx::query(
+        "UPDATE notices SET resolved_at = now()
+         WHERE kind = 'livetv_guide_failing' AND resolved_at IS NULL AND NOT (key = ANY($1))",
+    )
+    .bind(&failing_keys)
+    .execute(pool)
+    .await?;
+
     // 7. Housekeeping.
     sqlx::query(
         "DELETE FROM notices
@@ -708,6 +775,24 @@ mod tests {
         assert_eq!(
             failed_job_summary("refresh_livetv", None, Some("schedule")),
             "Live TV refresh failed"
+        );
+    }
+
+    #[test]
+    fn failing_live_tv_guides_read_as_sentences() {
+        assert_eq!(
+            guide_failing_summary("Harbour Guide", "Live TV", 3, false),
+            "Live TV guide Harbour Guide (Live TV) has failed 3 refreshes in a row; \
+             the old guide is kept"
+        );
+        assert_eq!(
+            guide_failing_summary("Harbour Guide", "Live TV", 24, true),
+            "Live TV guide Harbour Guide (Live TV) has failed 24 refreshes in a row; \
+             its scheduled refresh has stopped"
+        );
+        assert_eq!(
+            failed_job_summary("refresh_livetv_guide", None, Some("schedule")),
+            "Live TV guide refresh failed"
         );
     }
 
