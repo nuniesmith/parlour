@@ -93,6 +93,7 @@ async fn list_items(
                 i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider, EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id AND im.kind = 'poster' AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_poster, i.created_at, i.updated_at
          FROM media_items i
          JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $2
+           AND parlour_rating_allows(a.max_rating, i.id)
          WHERE i.library_id = $1 AND i.parent_id IS NULL
            AND ($3::text IS NULL OR i.kind = $3)
            AND ($4::text IS NULL OR $4 = ANY(i.genres))
@@ -208,6 +209,7 @@ async fn get_item(
                 i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider, EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id AND im.kind = 'poster' AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_poster, i.created_at, i.updated_at
          FROM media_items i
          JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $2
+           AND parlour_rating_allows(a.max_rating, i.id)
          WHERE i.id = $1",
     )
     .bind(item_id)
@@ -285,6 +287,8 @@ async fn get_item(
                 i.year, i.season_number, i.episode_number, i.overview, i.content_rating,
                 i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider, EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id AND im.kind = 'poster' AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_poster, i.created_at, i.updated_at
          FROM media_items i
+         JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $3
+           AND parlour_rating_allows(a.max_rating, i.id)
          WHERE i.library_id = $1 AND i.parent_id IS NULL AND i.id <> $2
            AND i.genres && (SELECT g.genres FROM media_items g WHERE g.id = $2)
          ORDER BY i.vote_average DESC NULLS LAST, i.sort_title
@@ -292,6 +296,7 @@ async fn get_item(
     )
     .bind(item.library_id)
     .bind(item_id)
+    .bind(profile_id)
     .fetch_all(&state.pool)
     .await
     .map_err(AppError::from)?;
@@ -317,7 +322,11 @@ async fn get_item(
 ///
 /// `artwork_dir` is the artwork cache: an audiobooks scan extracts
 /// embedded covers into it (AB6).
-pub async fn run_scan_job(pool: parlour_db::PgPool, job_id: Uuid, artwork_dir: std::path::PathBuf) {
+pub async fn run_scan_job(
+    pool: parlour_db::PgPool,
+    job_id: Uuid,
+    metadata: crate::metadata::MetadataSettings,
+) {
     match parlour_jobs::claim_by_id(&pool, job_id).await {
         Ok(true) => {}
         Ok(false) => return,
@@ -331,7 +340,7 @@ pub async fn run_scan_job(pool: parlour_db::PgPool, job_id: Uuid, artwork_dir: s
         _ => return,
     };
     // Same scan + completion (and activity line) as the worker path.
-    run_scan_job_claimed(pool, job, &artwork_dir).await;
+    run_scan_job_claimed(pool, job, &metadata).await;
 }
 
 async fn trigger_scan(
@@ -340,13 +349,20 @@ async fn trigger_scan(
     Path(id): Path<String>,
 ) -> Result<(StatusCode, Json<parlour_jobs::Job>), AppError> {
     let library_id = parse_id(&id)?;
-    let exists: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM libraries WHERE id = $1")
+    let kind: Option<(String,)> = sqlx::query_as("SELECT kind FROM libraries WHERE id = $1")
         .bind(library_id)
         .fetch_optional(&state.pool)
         .await
         .map_err(AppError::from)?;
-    if exists.is_none() {
+    let Some((kind,)) = kind else {
         return Err(AppError::NotFound("no such library".into()));
+    };
+    // Sullivan finding A: an ebooks or music library has no catalogue
+    // yet; say so instead of a scan that finds nothing.
+    if parlour_catalog::scan::is_uncatalogued_kind(&kind) {
+        return Err(AppError::Conflict(
+            parlour_catalog::scan::uncatalogued_message(&kind),
+        ));
     }
     let job_id = parlour_jobs::enqueue(
         &state.pool,
@@ -357,8 +373,8 @@ async fn trigger_scan(
     .await
     .map_err(AppError::from)?;
     let pool = state.pool.clone();
-    let artwork_dir = state.metadata.artwork_dir.clone();
-    tokio::spawn(async move { run_scan_job(pool, job_id, artwork_dir).await });
+    let metadata = state.metadata.clone();
+    tokio::spawn(async move { run_scan_job(pool, job_id, metadata).await });
     let job = parlour_jobs::get(&state.pool, job_id)
         .await
         .map_err(AppError::from)?
@@ -423,10 +439,16 @@ pub fn routes() -> Router<AppState> {
 // ---------------------------------------------------------------- background
 
 async fn library_paths(pool: &parlour_db::PgPool) -> Vec<(Uuid, String)> {
-    sqlx::query_as::<_, (Uuid, String)>("SELECT library_id, path FROM library_paths ORDER BY path")
-        .fetch_all(pool)
-        .await
-        .unwrap_or_default()
+    // Ebooks and music (no catalogue yet) are not watched.
+    sqlx::query_as::<_, (Uuid, String)>(
+        "SELECT lp.library_id, lp.path FROM library_paths lp
+         JOIN libraries l ON l.id = lp.library_id
+         WHERE l.kind NOT IN ('ebooks', 'music')
+         ORDER BY lp.path",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default()
 }
 
 async fn scan_already_active(pool: &parlour_db::PgPool, library_id: Uuid) -> bool {
@@ -509,9 +531,7 @@ pub fn spawn_background(
                     Some(job) if job.kind == "purge_activity" => {
                         run_purge_activity_job(&pool, job).await
                     }
-                    Some(job) => {
-                        run_scan_job_claimed(pool.clone(), job, &metadata.artwork_dir).await
-                    }
+                    Some(job) => run_scan_job_claimed(pool.clone(), job, &metadata).await,
                     None => tokio::time::sleep(Duration::from_secs(3)).await,
                 }
             }
@@ -579,8 +599,9 @@ pub fn spawn_background(
 async fn run_scan_job_claimed(
     pool: parlour_db::PgPool,
     job: parlour_jobs::Job,
-    artwork_dir: &std::path::Path,
+    metadata: &crate::metadata::MetadataSettings,
 ) {
+    let artwork_dir = metadata.artwork_dir.as_path();
     let Some(library_id) = job.library_id else {
         let _ = parlour_jobs::fail(&pool, job.id, "scan job without a library").await;
         return;
@@ -604,6 +625,8 @@ async fn run_scan_job_claimed(
             // Queued before the scan reads as finished, so whoever
             // sees the scan succeed also sees its follow-up.
             queue_segment_detection(&pool, library_id, job.id).await;
+            // Sullivan finding C: and a match of what the scan brought.
+            crate::metadata::queue_match_after_scan(&pool, metadata, library_id, job.id).await;
             let _ = parlour_jobs::complete(&pool, job.id).await;
             crate::activity::record(
                 &pool,
@@ -743,10 +766,13 @@ async fn nightly_tick(pool: &parlour_db::PgPool, backup: Option<&crate::backup::
         return;
     }
     let start_of_day = now.date_naive().and_hms_opt(0, 0, 0).unwrap().and_utc();
-    let libraries: Vec<(Uuid,)> = sqlx::query_as("SELECT id FROM libraries ORDER BY name")
-        .fetch_all(pool)
-        .await
-        .unwrap_or_default();
+    // Ebooks and music have no catalogue yet: no nightly scan to fail.
+    let libraries: Vec<(Uuid,)> = sqlx::query_as(
+        "SELECT id FROM libraries WHERE kind NOT IN ('ebooks', 'music') ORDER BY name",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
     for (library_id,) in libraries {
         match parlour_jobs::exists_since(
             pool,

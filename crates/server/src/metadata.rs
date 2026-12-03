@@ -156,11 +156,18 @@ fn parse_id(id: &str) -> Result<Uuid, AppError> {
     Uuid::parse_str(id).map_err(|_| AppError::NotFound("no such item".into()))
 }
 
+/// What a metadata route says when no provider key is set.
+pub const NO_PROVIDER: &str = "No metadata provider is configured. Set TMDB_API_KEY \
+     (or PARLOUR_TVDB_API_KEY) in the server's environment and restart Parlour; \
+     every scan then matches what it finds.";
+
 fn provider_or_503(state: &AppState) -> Result<AnyProvider, AppError> {
     state
         .metadata
         .provider()
-        .ok_or_else(|| AppError::Internal("no metadata provider is configured".into()))
+        // A 503 that says what to do (sullivan finding C); it was a
+        // 500 whose message the error mapping hid.
+        .ok_or_else(|| AppError::Unavailable(NO_PROVIDER.into()))
 }
 
 // ---------------------------------------------------------------- job runners
@@ -231,12 +238,23 @@ pub async fn run_metadata_job_claimed(
             Err(e) => Err(e.to_string()),
         }
     } else if let Some(library_id) = job.library_id {
-        parlour_catalog::match_library(&pool, &provider, library_id, Some(job.id))
-            .await
-            .map_err(|e| e.to_string())
+        // Sullivan finding C: the match a scan queues takes only what
+        // no match has looked at yet.
+        if job.payload["only_new"].as_bool() == Some(true) {
+            parlour_catalog::match_new_in_library(&pool, &provider, library_id, Some(job.id))
+                .await
+                .map_err(|e| e.to_string())
+        } else {
+            parlour_catalog::match_library(&pool, &provider, library_id, Some(job.id))
+                .await
+                .map_err(|e| e.to_string())
+        }
     } else {
         Err("metadata job without a library or item".to_string())
     };
+    let matched_some = result
+        .as_ref()
+        .is_ok_and(|summary| summary["matched"].as_i64().unwrap_or(0) > 0);
     match result {
         Ok(summary) => {
             let _ = parlour_jobs::set_result(&pool, job.id, summary).await;
@@ -246,6 +264,87 @@ pub async fn run_metadata_job_claimed(
             let _ = parlour_jobs::fail(&pool, job.id, &e).await;
         }
     }
+    // A scan's own match goes on to cache the artwork it found, as an
+    // admin's "Match" then "Artwork" would (the cached images are
+    // skipped).
+    if let (true, Some(library_id), Some("scan")) = (
+        matched_some,
+        job.library_id,
+        job.payload["trigger"].as_str(),
+    ) {
+        queue_once(
+            &pool,
+            parlour_jobs::JobKind::DownloadArtwork,
+            library_id,
+            serde_json::json!({ "trigger": "match", "match_job_id": job.id }),
+        )
+        .await;
+    }
+}
+
+/// Queue a job of this kind for the library unless one is already
+/// waiting.
+async fn queue_once(
+    pool: &parlour_db::PgPool,
+    kind: parlour_jobs::JobKind,
+    library_id: Uuid,
+    payload: serde_json::Value,
+) {
+    let waiting: Result<(bool,), _> = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM jobs WHERE kind = $1 AND library_id = $2
+                        AND status = 'queued')",
+    )
+    .bind(kind.as_str())
+    .bind(library_id)
+    .fetch_one(pool)
+    .await;
+    if matches!(waiting, Ok((true,))) {
+        return;
+    }
+    if let Err(e) = parlour_jobs::enqueue(pool, kind, Some(library_id), payload).await {
+        tracing::warn!(%library_id, error = %e, "could not queue a follow-up job");
+    }
+}
+
+/// Sullivan finding C: after a scan of a movies or shows library, queue
+/// a match of what it brought — when a provider is configured and some
+/// top-level item has never been looked at (or a matched series has a
+/// new episode). Before, matching only ever ran when an admin pressed
+/// "Match metadata", so a fresh library stayed `unmatched` with letter
+/// tiles. With no provider configured nothing is queued: the library
+/// page says so (the metadata endpoints answer 503).
+pub async fn queue_match_after_scan(
+    pool: &parlour_db::PgPool,
+    settings: &MetadataSettings,
+    library_id: Uuid,
+    scan_job: Uuid,
+) {
+    if settings.provider().is_none() {
+        return;
+    }
+    let kind: Option<(String,)> = sqlx::query_as("SELECT kind FROM libraries WHERE id = $1")
+        .bind(library_id)
+        .fetch_optional(pool)
+        .await
+        .unwrap_or(None);
+    if !matches!(kind, Some((ref k,)) if k == "movies" || k == "shows") {
+        return;
+    }
+    match parlour_catalog::new_items_to_match(pool, library_id).await {
+        Ok(items) if !items.is_empty() => {}
+        Ok(_) => return,
+        Err(e) => {
+            tracing::warn!(%library_id, error = %e, "could not look for items to match");
+            return;
+        }
+    }
+    queue_once(
+        pool,
+        parlour_jobs::JobKind::FetchMetadata,
+        library_id,
+        serde_json::json!({ "trigger": "scan", "scan_job_id": scan_job, "only_new": true }),
+    )
+    .await;
 }
 
 pub async fn run_artwork_job_claimed(
@@ -631,6 +730,7 @@ async fn serve_artwork(
         "SELECT img.path FROM images img
          JOIN media_items i ON i.id = img.item_id
          JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $2
+           AND parlour_rating_allows(a.max_rating, i.id)
          WHERE img.item_id = $1 AND img.kind = $3 AND img.path <> '' AND img.path NOT LIKE 'pending:%'
          ORDER BY CASE img.variant WHEN $4 THEN 0 WHEN 'original' THEN 1 ELSE 2 END
          LIMIT 1",

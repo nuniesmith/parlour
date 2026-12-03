@@ -33,8 +33,8 @@ pub enum Table {
         name: &'static str,
         why: &'static str,
     },
-    /// Not in format v1 — an open proposal waiting for the owner's
-    /// answer (`docs/IMPORT-EXPORT.md`, "Proposed").
+    /// Not in the format (v1 or v2) — an open proposal waiting for the
+    /// owner's answer (`docs/IMPORT-EXPORT.md`, "Proposed").
     Proposed {
         name: &'static str,
         proposal: &'static str,
@@ -121,9 +121,8 @@ pub const SCHEMA: &[Table] = &[
             ),
             (
                 "allow_explicit",
-                Left("D41's per-profile explicit-content permission (POD5); not in format v1 — \
-                      its bundle home is the format-v2 step (D40), so an imported profile \
-                      starts with the default (on)"),
+                Value("profiles.json profiles[].allow_explicit — format v2 (D40, D41); \
+                       a version-1 bundle has none, and its profiles start with the default (on)"),
             ),
         ],
     },
@@ -147,31 +146,31 @@ pub const SCHEMA: &[Table] = &[
             ),
             (
                 "metadata_precedence",
-                Left(
-                    "an audiobooks library's merge order for its books' local metadata \
-                     sources (AB6); not in format v1 — an imported library starts with \
+                Value(
+                    "libraries.json libraries[].metadata_precedence — audiobooks libraries \
+                     only, format v2 (D40); from a version-1 bundle a library starts with \
                      D30's default order",
                 ),
             ),
             (
                 "parse_subtitles",
                 Left(
-                    "an audiobooks library's parse-subtitles setting (AB11); not in format \
-                     v1 — an imported library starts with it off, ABS's default",
+                    "an audiobooks library's parse-subtitles setting (AB11); not in the \
+                     format (v1 or v2) — an imported library starts with it off, ABS's default",
                 ),
             ),
             (
                 "finish_remaining_seconds",
                 Left(
-                    "an audiobooks library's auto-finish time rule (AB11); not in format v1 \
-                     — an imported library starts with ABS's 10 s",
+                    "an audiobooks library's auto-finish time rule (AB11); not in the format \
+                     (v1 or v2) — an imported library starts with ABS's 10 s",
                 ),
             ),
             (
                 "finish_percent",
                 Left(
-                    "an audiobooks library's auto-finish share (AB11); not in format v1 — \
-                     an imported library starts with it off, ABS's default",
+                    "an audiobooks library's auto-finish share (AB11); not in the format \
+                     (v1 or v2) — an imported library starts with it off, ABS's default",
                 ),
             ),
         ],
@@ -480,11 +479,27 @@ pub const SCHEMA: &[Table] = &[
         why: "a book's merged book-only fields and its sources fingerprint (AB6); the new \
               host's scan rebuilds them from the book's files and its match",
     },
-    Table::Proposed {
+    Table::Carried {
         name: "book_sidecars",
-        proposal: "a book's match — the server's copy of its book.parlour.json (AB6); \
-                   carrying it in catalog.json needs the owner's yes; until then a match \
-                   travels only as the book.parlour.json written beside the book",
+        columns: &[
+            ("item_id", Reference("catalog.json items[] — the book the match is on")),
+            (
+                "document",
+                Value("catalog.json items[].match.document — format v2 (D40)"),
+            ),
+            ("provider", Value("catalog.json items[].match.provider")),
+            ("provider_id", Value("catalog.json items[].match.provider_id")),
+            ("mode", Value("catalog.json items[].match.mode")),
+            (
+                "file_fingerprint",
+                Left(
+                    "the book.parlour.json's (path, size, mtime) at the match: the old \
+                     host's path. An imported match has none, so a book.parlour.json the \
+                     new host finds beside the book wins over it, as a changed file does",
+                ),
+            ),
+            ("matched_at", Value("catalog.json items[].match.matched_at")),
+        ],
     },
     Table::LeftOut {
         name: "series",
@@ -518,8 +533,8 @@ pub const SCHEMA: &[Table] = &[
     Table::LeftOut {
         name: "playlists",
         why: "a profile's own playlists, per library (POD8, D35); per-profile audio state \
-              like book_progress, so their place in the bundle waits on D36 and the \
-              format-v2 step; not in format v1",
+              like book_progress, so their place in the bundle waits on D36 and a later \
+              format change; not in format v1 or v2",
     },
     Table::LeftOut {
         name: "playlist_items",
@@ -529,7 +544,8 @@ pub const SCHEMA: &[Table] = &[
     Table::LeftOut {
         name: "collections",
         why: "a library's shared book collections, an admin's work (POD8, D35); not in \
-              format v1 — their place in the bundle is the format-v2 step",
+              format v1 or v2 — their place in the bundle is a later format change \
+              (v2 shipped with D40's three only)",
     },
     Table::LeftOut {
         name: "collection_items",
@@ -538,8 +554,8 @@ pub const SCHEMA: &[Table] = &[
     Table::LeftOut {
         name: "bookmarks",
         why: "a profile's bookmarks in its books (POD8, D35); per-profile audio state \
-              like book_progress, so their place in the bundle waits on D36 and the \
-              format-v2 step; not in format v1",
+              like book_progress, so their place in the bundle waits on D36 and a later \
+              format change; not in format v1 or v2",
     },
     Table::LeftOut {
         name: "device_tokens",
@@ -589,23 +605,24 @@ pub const SCHEMA: &[Table] = &[
         name: "livetv_channels",
         proposal: "a Live TV library's channels — numbers, names, groups, hidden flags and \
                    guide links (and whether a link was set by hand, LTV5) — an admin's work, like D40's match (LTV1, reading 12); not \
-                   in format v1. Carrying them is the format-v2 step: a guide link would \
-                   travel as (guide source name, XMLTV id), since guide rows stay behind. \
+                   in format v1 or v2 (v2 shipped with D40's three only; these wait on \
+                   their own decision). Carrying them is a later format step: a guide \
+                   link would travel as (guide source name, XMLTV id), since guide rows stay behind. \
                    The library itself and its grants do travel (libraries.json)",
     },
     Table::Proposed {
         name: "livetv_channel_streams",
         proposal: "a channel's streams in failover order — the picks (LTV1, reading 12); \
-                   they go with livetv_channels in the format-v2 step, each stream named \
+                   they go with livetv_channels in a later format step, each stream named \
                    by (source name, identity key) since streams stay behind; not in \
-                   format v1",
+                   format v1 or v2",
     },
     Table::Proposed {
         name: "radio_favourites",
         proposal: "each profile's starred radio stations (LTV10): a listener's own list, \
-                   like a podcast subscription; not in format v1, since it names \
-                   livetv_channels rows v1 doesn't carry. It goes with livetv_channels in \
-                   the format-v2 step, keyed by (profile, library name, channel). A radio \
+                   like a podcast subscription; not in format v1 or v2, since it names \
+                   livetv_channels rows neither carries. It goes with livetv_channels in \
+                   a later format step, keyed by (profile, library name, channel). A radio \
                    library's station list (a `stations` source, no address) is a \
                    livetv_sources row, left out with the rest; the library and its grants \
                    travel",
@@ -620,8 +637,15 @@ pub const SCHEMA: &[Table] = &[
 /// (table, constraint, the format's values). The flow test reads each
 /// constraint's definition and compares.
 pub fn check_constraints() -> Vec<(&'static str, &'static str, Vec<&'static str>)> {
-    use super::{ImageKind, ItemKind, LibraryKind, MetadataStatus, SegmentKind, SegmentSource};
+    use super::{
+        ImageKind, ItemKind, LibraryKind, MatchMode, MetadataStatus, SegmentKind, SegmentSource,
+    };
     vec![
+        (
+            "book_sidecars",
+            "book_sidecars_mode_check",
+            MatchMode::ALL.iter().map(|v| v.as_str()).collect(),
+        ),
         (
             "libraries",
             "libraries_kind_check",

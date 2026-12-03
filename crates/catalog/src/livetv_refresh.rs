@@ -757,7 +757,7 @@ pub async fn apply_upload(
     };
     if source.kind != "m3u" {
         return Ok(Some(UploadOutcome::Refused(
-            "Only an M3U source takes a playlist file.".to_string(),
+            "only an M3U source takes a playlist file".to_string(),
         )));
     }
     let read = tokio::task::spawn_blocking(move || read_playlist(bytes))

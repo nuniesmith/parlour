@@ -460,6 +460,57 @@ pub async fn match_library<P: MetadataProvider>(
     .bind(library_id)
     .fetch_all(pool)
     .await?;
+    match_items(pool, provider, &items, job_id).await
+}
+
+/// The library's top-level items a scan brought that no match has
+/// looked at yet: never tried (`last_metadata_at` unset), or a matched
+/// series with an episode newer than its last match (so the new
+/// episode gets its title and still).
+pub async fn new_items_to_match(
+    pool: &parlour_db::PgPool,
+    library_id: Uuid,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    let rows: Vec<(Uuid,)> = sqlx::query_as(
+        "SELECT i.id FROM media_items i
+         WHERE i.library_id = $1 AND i.parent_id IS NULL AND i.kind IN ('movie', 'series')
+           AND (i.last_metadata_at IS NULL
+                OR (i.kind = 'series' AND i.metadata_status = 'matched' AND EXISTS (
+                     SELECT 1 FROM media_items se
+                     JOIN media_items ep ON ep.parent_id = se.id
+                     WHERE se.parent_id = i.id AND ep.created_at > i.last_metadata_at)))
+         ORDER BY i.sort_title",
+    )
+    .bind(library_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|(id,)| id).collect())
+}
+
+/// Sullivan finding C: the match a scan queues by itself — only
+/// [`new_items_to_match`], so a nightly scan of an unchanged library asks
+/// the provider nothing, and a manual fix is never redone behind the
+/// admin's back.
+pub async fn match_new_in_library<P: MetadataProvider>(
+    pool: &parlour_db::PgPool,
+    provider: &P,
+    library_id: Uuid,
+    job_id: Option<Uuid>,
+) -> Result<serde_json::Value, MatchError> {
+    let items: Vec<(Uuid,)> = new_items_to_match(pool, library_id)
+        .await?
+        .into_iter()
+        .map(|id| (id,))
+        .collect();
+    match_items(pool, provider, &items, job_id).await
+}
+
+async fn match_items<P: MetadataProvider>(
+    pool: &parlour_db::PgPool,
+    provider: &P,
+    items: &[(Uuid,)],
+    job_id: Option<Uuid>,
+) -> Result<serde_json::Value, MatchError> {
     let total = items.len() as i32;
     if let Some(job) = job_id {
         let _ = parlour_jobs::set_progress(pool, job, 0, total).await;
@@ -472,7 +523,7 @@ pub async fn match_library<P: MetadataProvider>(
     // an admin can see why (capped, as the artwork job's copies are).
     let mut nfos_left_alone: Vec<String> = Vec::new();
     let mut done = 0i32;
-    for (item_id,) in &items {
+    for (item_id,) in items {
         done += 1;
         match match_item(pool, provider, *item_id).await {
             Ok(outcome) => {

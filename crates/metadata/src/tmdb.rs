@@ -1,9 +1,20 @@
 //! TMDB API v3 client (MD1).
 //!
-//! Auth is the v3 API key as a query parameter. Search, movie/TV
-//! details (with credits, external ids, certifications), artwork
-//! URLs, and per-season episode lists. JSON mapping functions are
-//! separate from HTTP so they are fixture-tested.
+//! Auth (review/fix loop, 2026-12-02): the configured credential is
+//! sent as an `Authorization: Bearer` header whenever TMDB documents
+//! that form — the account's **API Read Access Token** (a JWT,
+//! `eyJ…`, which TMDB accepts on every v3 path). A classic 32-char
+//! v3 **API key** has no documented header form (TMDB's docs pair
+//! the bearer header with the read access token only), so it still
+//! travels as the `api_key` query parameter; for it the client
+//! strips the URL from every error it returns, so the key never
+//! reaches job errors, API answers or logs through this client. The
+//! read access token is the recommended value for `TMDB_API_KEY`.
+//!
+//! Search, movie/TV details (with credits, external ids,
+//! certifications), artwork URLs, and per-season episode lists. JSON
+//! mapping functions are separate from HTTP so they are
+//! fixture-tested.
 
 use serde_json::Value;
 
@@ -42,26 +53,43 @@ impl TmdbClient {
         }
     }
 
+    /// The request for one call: the read access token as a bearer
+    /// header, or (a classic v3 key) the `api_key` query parameter.
+    fn request(&self, path: &str, params: &[(&str, String)]) -> reqwest::RequestBuilder {
+        let req = self.http.get(format!("{}{path}", self.base)).query(params);
+        if is_read_access_token(&self.api_key) {
+            req.bearer_auth(&self.api_key)
+        } else {
+            req.query(&[("api_key", self.api_key.as_str())])
+        }
+    }
+
     async fn get_json(
         &self,
         path: &str,
         params: &[(&str, String)],
     ) -> Result<Value, ProviderError> {
-        let mut query: Vec<(&str, String)> = vec![("api_key", self.api_key.clone())];
-        query.extend_from_slice(params);
+        // `without_url`: reqwest's error text includes the request
+        // URL, which for a v3 key carries the key.
         let res = self
-            .http
-            .get(format!("{}{path}", self.base))
-            .query(&query)
+            .request(path, params)
             .send()
-            .await?;
+            .await
+            .map_err(|e| ProviderError::Http(e.without_url()))?;
         if !res.status().is_success() {
             return Err(ProviderError::Status(res.status().as_u16()));
         }
         res.json()
             .await
-            .map_err(|e| ProviderError::Parse(e.to_string()))
+            .map_err(|e| ProviderError::Parse(e.without_url().to_string()))
     }
+}
+
+/// Whether a TMDB credential is an API Read Access Token (a JWT:
+/// three base64url parts, the first `eyJ`) rather than a classic v3
+/// API key (32 hex characters).
+pub fn is_read_access_token(credential: &str) -> bool {
+    credential.starts_with("eyJ") && credential.split('.').count() == 3
 }
 
 fn year_from(date: &Value) -> Option<i32> {
@@ -380,5 +408,56 @@ mod tests {
         assert_eq!(eps.len(), 1);
         assert_eq!(eps[0].episode, 2);
         assert_eq!(eps[0].title.as_deref(), Some("Second"));
+    }
+
+    /// A fixture read access token: JWT-shaped (built from parts so
+    /// no token-like literal sits in the source), not a real one.
+    fn fixture_token() -> String {
+        ["eyJ", "fixture", ".", "fixture", ".", "fake-feed-token"].concat()
+    }
+    /// A fixture v3 key (the 32-hex shape, not a real one).
+    const FIXTURE_V3_KEY: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn read_access_token_travels_as_a_bearer_header_not_in_the_url() {
+        let token = fixture_token();
+        assert!(is_read_access_token(&token));
+        let c = TmdbClient::with_base(token.clone(), "http://tmdb.example.test/3");
+        let req = c
+            .request("/search/movie", &[("query", "Alien".into())])
+            .build()
+            .unwrap();
+        assert!(!req.url().as_str().contains(&token));
+        assert!(!req.url().as_str().contains("api_key"));
+        assert_eq!(req.url().query(), Some("query=Alien"));
+        assert_eq!(
+            req.headers()
+                .get(reqwest::header::AUTHORIZATION)
+                .and_then(|h| h.to_str().ok()),
+            Some(format!("Bearer {token}").as_str())
+        );
+    }
+
+    #[test]
+    fn v3_key_keeps_the_query_form_with_no_header() {
+        assert!(!is_read_access_token(FIXTURE_V3_KEY));
+        let c = TmdbClient::with_base(FIXTURE_V3_KEY.into(), "http://tmdb.example.test/3");
+        let req = c.request("/movie/1", &[]).build().unwrap();
+        assert!(req.headers().get(reqwest::header::AUTHORIZATION).is_none());
+        assert!(req.url().as_str().contains(FIXTURE_V3_KEY));
+    }
+
+    #[tokio::test]
+    async fn a_failed_request_never_shows_the_key() {
+        // Nothing listens on port 9 of the loopback: the send fails,
+        // and reqwest's error would name the URL (with the key).
+        let c = TmdbClient::with_base(FIXTURE_V3_KEY.into(), "http://127.0.0.1:9/3");
+        let err = c
+            .search(MediaKind::Movie, "Alien", Some(1979))
+            .await
+            .unwrap_err();
+        let text = format!("{err} {err:?}");
+        assert!(!text.contains(FIXTURE_V3_KEY), "{text}");
+        assert!(!text.contains("api_key"), "{text}");
     }
 }

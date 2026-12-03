@@ -15,7 +15,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use super::{
     Bundle, BundleError, Problem, ARTWORK_DIR, CATALOG_JSON, DOCUMENTS, FORMAT_NAME,
-    FORMAT_VERSION, LIBRARIES_JSON, MANIFEST_JSON, PROFILES_JSON, USERS_JSON, USER_DATA_JSON,
+    LIBRARIES_JSON, MANIFEST_JSON, PROFILES_JSON, USERS_JSON, USER_DATA_JSON,
 };
 
 /// The zip entry name of an artwork file, `artwork/<sha256>.<ext>`:
@@ -291,7 +291,7 @@ impl<R: Read + Seek> BundleReader<R> {
                 probe.format
             )));
         }
-        if probe.format_version != FORMAT_VERSION {
+        if !super::reads_version(probe.format_version) {
             return Err(BundleError::UnsupportedVersion(probe.format_version));
         }
         if let Some(missing) = DOCUMENTS.iter().find(|d| !documents.contains(**d)) {

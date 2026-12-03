@@ -1,0 +1,557 @@
+//! Review/fix loop (e): `library_access.max_rating` is enforced.
+//!
+//! A grant's cap hides every video item rated above it — or not rated
+//! at all — from the profile, everywhere the grant is checked: library
+//! lists, the item page and its "similar" row, playback-info, the
+//! stream itself, artwork, Home (continue watching, recently added,
+//! the library tiles' counts, Latest) and search. A season or episode
+//! follows its series' rating. A hidden item answers 404, like one with
+//! no grant. Audiobooks aren't rated and stay. The cap is checked when
+//! set (the ladder's own names, any case), and lifting it brings
+//! everything back. The profile without a cap sees everything.
+//!
+//! Ignored by default; needs PARLOUR_TEST_DATABASE_URL (a fresh
+//! database) and ffmpeg on the PATH.
+//!
+//! Run: PARLOUR_TEST_DATABASE_URL=postgres://... \
+//!   cargo test -p parlour-server --test max_rating_flow -- --ignored
+
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::path::Path;
+use std::process::Command;
+
+use reqwest::Method;
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+/// The fixture sign-in phrase.
+const FIXTURE_PHRASE: &str = "admin-pass-123";
+
+#[derive(serde::Serialize)]
+struct SignIn<'a> {
+    username: &'a str,
+    #[serde(rename = "password")]
+    phrase: &'a str,
+}
+
+fn ffmpeg(args: &[&str], out: &Path) {
+    std::fs::create_dir_all(out.parent().unwrap()).unwrap();
+    let ok = Command::new("ffmpeg")
+        .args(args)
+        .arg(out)
+        .status()
+        .expect("ffmpeg on the PATH")
+        .success();
+    assert!(ok, "ffmpeg failed for {}", out.display());
+}
+
+fn make_video(out: &Path) {
+    ffmpeg(
+        &[
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=duration=2:size=160x120:rate=10",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=2",
+            "-map",
+            "0:v",
+            "-map",
+            "1:a",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+        ],
+        out,
+    );
+}
+
+fn make_mp3(out: &Path) {
+    ffmpeg(
+        &[
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=2",
+            "-c:a",
+            "libmp3lame",
+            "-b:a",
+            "64k",
+        ],
+        out,
+    );
+}
+
+struct Client {
+    http: reqwest::Client,
+    base: String,
+    cookie: String,
+}
+
+impl Client {
+    async fn login(base: &str) -> Client {
+        let http = reqwest::Client::new();
+        let res = http
+            .post(format!("{base}/api/v1/auth/login"))
+            .json(&SignIn {
+                username: "jordan",
+                phrase: FIXTURE_PHRASE,
+            })
+            .send()
+            .await
+            .expect("login");
+        assert_eq!(res.status(), 200);
+        let cookie = res
+            .headers()
+            .get("set-cookie")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.split(';').next())
+            .expect("session cookie")
+            .to_string();
+        Client {
+            http,
+            base: base.to_string(),
+            cookie,
+        }
+    }
+
+    async fn req(&self, method: Method, path: &str, body: Option<Value>) -> (u16, Value) {
+        let mut rb = self
+            .http
+            .request(method, format!("{}{path}", self.base))
+            .header("cookie", &self.cookie);
+        if let Some(b) = body {
+            rb = rb.json(&b);
+        }
+        let res = rb.send().await.expect("request");
+        let status = res.status().as_u16();
+        let text = res.text().await.unwrap_or_default();
+        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+    }
+
+    async fn get(&self, path: &str) -> Value {
+        let (s, v) = self.req(Method::GET, path, None).await;
+        assert_eq!(s, 200, "GET {path}: {v}");
+        v
+    }
+
+    async fn status(&self, path: &str) -> u16 {
+        self.req(Method::GET, path, None).await.0
+    }
+
+    async fn select(&self, profile_id: &str) {
+        let (s, v) = self
+            .req(
+                Method::POST,
+                &format!("/api/v1/profiles/{profile_id}/select"),
+                Some(json!({})),
+            )
+            .await;
+        assert_eq!(s, 200, "{v}");
+    }
+
+    async fn grant(&self, library: &str, profile: &str, cap: Value) -> (u16, Value) {
+        self.req(
+            Method::POST,
+            &format!("/api/v1/admin/libraries/{library}/access"),
+            Some(json!({"profile_id": profile, "max_rating": cap})),
+        )
+        .await
+    }
+
+    async fn titles(&self, path: &str) -> Vec<String> {
+        let mut t: Vec<String> = self
+            .get(path)
+            .await
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["title"].as_str().unwrap().to_string())
+            .collect();
+        t.sort();
+        t
+    }
+}
+
+fn titles_of(list: &Value) -> Vec<String> {
+    let mut t: Vec<String> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["title"].as_str().unwrap().to_string())
+        .collect();
+    t.sort();
+    t
+}
+
+fn strs(v: &[&str]) -> Vec<String> {
+    v.iter().map(|s| s.to_string()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs PARLOUR_TEST_DATABASE_URL and ffmpeg"]
+async fn max_rating_flow() {
+    let db_url = std::env::var("PARLOUR_TEST_DATABASE_URL").expect("test database url");
+    let pool = parlour_db::connect(&db_url).await.expect("connect");
+    parlour_db::migrate(&pool).await.expect("migrate");
+    let mut vars = HashMap::new();
+    vars.insert("PARLOUR_DATABASE_URL".to_string(), db_url.clone());
+    vars.insert("PARLOUR_ADMIN_USER".to_string(), "jordan".to_string());
+    vars.insert(
+        "PARLOUR_ADMIN_PASSWORD".to_string(),
+        FIXTURE_PHRASE.to_string(),
+    );
+    let cfg = parlour_server::config::Config::from_vars(&vars).expect("config");
+    parlour_server::auth::bootstrap_admin(&pool, &cfg)
+        .await
+        .expect("bootstrap");
+    let state = parlour_server::http::AppState::new(pool.clone(), None, false);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr: SocketAddr = listener.local_addr().unwrap();
+    let app = parlour_server::http::router(state);
+    tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let base = format!("http://{addr}");
+
+    // Two sessions of one account: the grown-up's profile and a child's.
+    let adult = Client::login(&base).await;
+    let profiles = adult.get("/api/v1/profiles").await;
+    let adult_profile = profiles[0]["id"].as_str().unwrap().to_string();
+    adult.select(&adult_profile).await;
+    let (s, kid_profile) = adult
+        .req(
+            Method::POST,
+            "/api/v1/profiles",
+            Some(json!({"name": "Kid"})),
+        )
+        .await;
+    assert!(s == 200 || s == 201, "{kid_profile}");
+    let kid_profile = kid_profile["id"].as_str().unwrap().to_string();
+    let kid = Client::login(&base).await;
+    kid.select(&kid_profile).await;
+
+    // The fixture tree.
+    let root = std::env::temp_dir().join(format!("parlour-max-rating-{}", Uuid::new_v4()));
+    let films = [
+        ("Kids Film", 2020, Some("G")),
+        ("Family Film", 2021, Some("PG")),
+        ("Teen Film", 2019, Some("PG-13")),
+        ("Adult Film", 2018, Some("R")),
+        ("Mystery Film", 2017, None),
+    ];
+    for (title, year, _) in films {
+        make_video(&root.join(format!("movies/{title} ({year})/{title} ({year}).mkv")));
+    }
+    for show in ["Kid Show", "Grown Show"] {
+        make_video(&root.join(format!("shows/{show}/Season 1/{show} - S01E01.mkv")));
+    }
+    make_mp3(&root.join("books/Ann Author/A Book/01.mp3"));
+
+    let mut libs = HashMap::new();
+    for (name, kind, dir) in [
+        ("Movies", "movies", "movies"),
+        ("Shows", "shows", "shows"),
+        ("Books", "audiobooks", "books"),
+    ] {
+        let (s, lib) = adult
+            .req(
+                Method::POST,
+                "/api/v1/admin/libraries",
+                Some(json!({"name": name, "kind": kind,
+                            "paths": [root.join(dir).to_str().unwrap()]})),
+            )
+            .await;
+        assert_eq!(s, 201, "{lib}");
+        let id = lib["id"].as_str().unwrap().to_string();
+        let report = parlour_catalog::scan_library(&pool, Uuid::parse_str(&id).unwrap(), None)
+            .await
+            .unwrap();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        for profile in [&adult_profile, &kid_profile] {
+            let (s, v) = adult.grant(&id, profile, Value::Null).await;
+            assert_eq!(s, 204, "{v}");
+        }
+        libs.insert(kind, id);
+    }
+    // Ratings as a match would leave them; one genre, so every film is
+    // "similar" to every other.
+    for (title, _, rating) in films {
+        sqlx::query(
+            "UPDATE media_items SET content_rating = $2, genres = '{Drama}'
+             WHERE title = $1 AND kind = 'movie'",
+        )
+        .bind(title)
+        .bind(rating)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    for (show, rating) in [("Kid Show", "TV-Y"), ("Grown Show", "TV-MA")] {
+        sqlx::query(
+            "UPDATE media_items SET content_rating = $2 WHERE title = $1 AND kind = 'series'",
+        )
+        .bind(show)
+        .bind(rating)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let id_of = |title: &'static str, kind: &'static str| {
+        let pool = pool.clone();
+        async move {
+            let (id,): (Uuid,) =
+                sqlx::query_as("SELECT id FROM media_items WHERE title = $1 AND kind = $2")
+                    .bind(title)
+                    .bind(kind)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            id.to_string()
+        }
+    };
+    let episode_of = |show: &'static str| {
+        let pool = pool.clone();
+        async move {
+            let (id,): (Uuid,) = sqlx::query_as(
+                "SELECT e.id FROM media_items e
+                 JOIN media_items se ON se.id = e.parent_id
+                 JOIN media_items sr ON sr.id = se.parent_id
+                 WHERE sr.title = $1 AND e.kind = 'episode'",
+            )
+            .bind(show)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            id.to_string()
+        }
+    };
+    let kids_film = id_of("Kids Film", "movie").await;
+    let adult_film = id_of("Adult Film", "movie").await;
+    let teen_film = id_of("Teen Film", "movie").await;
+    let mystery_film = id_of("Mystery Film", "movie").await;
+    let grown_show = id_of("Grown Show", "series").await;
+    let grown_ep = episode_of("Grown Show").await;
+    let kid_ep = episode_of("Kid Show").await;
+    // A cached poster for two of them, and something in progress.
+    let poster = root.join("poster.jpg");
+    std::fs::write(&poster, b"FAKEJPEGDATA").unwrap();
+    for item in [&kids_film, &adult_film] {
+        sqlx::query("INSERT INTO images (item_id, kind, path) VALUES ($1, 'poster', $2)")
+            .bind(Uuid::parse_str(item).unwrap())
+            .bind(poster.to_str().unwrap())
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO user_data (profile_id, item_id, position_ms, duration_ms, last_played_at)
+             VALUES ($1, $2, 1000, 2000, now())",
+        )
+        .bind(Uuid::parse_str(&kid_profile).unwrap())
+        .bind(Uuid::parse_str(item).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let file_of = |item: String| {
+        let pool = pool.clone();
+        async move {
+            let (id,): (Uuid,) = sqlx::query_as("SELECT id FROM media_files WHERE item_id = $1")
+                .bind(Uuid::parse_str(&item).unwrap())
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            id.to_string()
+        }
+    };
+    let adult_file = file_of(adult_film.clone()).await;
+    let kids_file = file_of(kids_film.clone()).await;
+
+    let all_films = strs(&[
+        "Adult Film",
+        "Family Film",
+        "Kids Film",
+        "Mystery Film",
+        "Teen Film",
+    ]);
+    let movies = format!("/api/v1/libraries/{}/items", libs["movies"]);
+    let shows = format!("/api/v1/libraries/{}/items", libs["shows"]);
+
+    // ------------------------------------------------ the cap is checked
+    for bad in ["14A", "NR", "PG13", "Unrated"] {
+        let (s, v) = adult.grant(&libs["movies"], &kid_profile, json!(bad)).await;
+        assert_eq!(s, 400, "{bad}: {v}");
+        assert_eq!(v["error"]["code"], "bad_request");
+        assert!(
+            v["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("max_rating must be one of"),
+            "{v}"
+        );
+    }
+    // Before any cap, the child sees everything.
+    assert_eq!(kid.titles(&movies).await, all_films);
+
+    // ------------------------------------------------ capped at PG
+    for lib in [&libs["movies"], &libs["shows"], &libs["audiobooks"]] {
+        let (s, v) = adult.grant(lib, &kid_profile, json!("pg")).await;
+        assert_eq!(s, 204, "{v}");
+    }
+    let (cap,): (Option<String>,) = sqlx::query_as(
+        "SELECT max_rating FROM library_access WHERE profile_id = $1 AND library_id = $2",
+    )
+    .bind(Uuid::parse_str(&kid_profile).unwrap())
+    .bind(Uuid::parse_str(&libs["movies"]).unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        cap.as_deref(),
+        Some("PG"),
+        "stored in the ladder's spelling"
+    );
+
+    // Lists: above the cap, or unrated, is gone.
+    assert_eq!(
+        kid.titles(&movies).await,
+        strs(&["Family Film", "Kids Film"])
+    );
+    assert_eq!(kid.titles(&shows).await, strs(&["Kid Show"]));
+    // The grown-up's profile is untouched.
+    assert_eq!(adult.titles(&movies).await, all_films);
+    assert_eq!(
+        adult.titles(&shows).await,
+        strs(&["Grown Show", "Kid Show"])
+    );
+
+    // The item page: hidden is 404, as with no grant; an episode and a
+    // season follow their series.
+    for id in [
+        &adult_film,
+        &teen_film,
+        &mystery_film,
+        &grown_show,
+        &grown_ep,
+    ] {
+        let (s, v) = kid
+            .req(Method::GET, &format!("/api/v1/items/{id}"), None)
+            .await;
+        assert_eq!(s, 404, "{id}: {v}");
+        assert_eq!(v["error"]["code"], "not_found");
+        assert_eq!(adult.status(&format!("/api/v1/items/{id}")).await, 200);
+    }
+    let page = kid.get(&format!("/api/v1/items/{kid_ep}")).await;
+    assert_eq!(page["kind"], "episode");
+    let page = kid.get(&format!("/api/v1/items/{kids_film}")).await;
+    assert_eq!(titles_of(&page["similar"]), strs(&["Family Film"]));
+    let page = adult.get(&format!("/api/v1/items/{kids_film}")).await;
+    assert_eq!(page["similar"].as_array().unwrap().len(), 4);
+
+    // Playback-info, the stream and the artwork.
+    assert_eq!(
+        kid.status(&format!("/api/v1/items/{adult_film}/playback-info"))
+            .await,
+        404
+    );
+    assert_eq!(
+        kid.status(&format!("/api/v1/items/{grown_ep}/playback-info"))
+            .await,
+        404
+    );
+    assert_eq!(
+        kid.status(&format!("/api/v1/items/{kids_film}/playback-info"))
+            .await,
+        200
+    );
+    let s = kid.status(&format!("/api/v1/stream/{adult_file}")).await;
+    assert!(s == 401 || s == 404, "the hidden film's stream: {s}");
+    let s = kid.status(&format!("/api/v1/stream/{kids_file}")).await;
+    assert!(s == 200 || s == 206, "the allowed film's stream: {s}");
+    assert_eq!(
+        kid.status(&format!("/api/v1/items/{adult_film}/artwork/poster"))
+            .await,
+        404
+    );
+    assert_eq!(
+        kid.status(&format!("/api/v1/items/{kids_film}/artwork/poster"))
+            .await,
+        200
+    );
+
+    // Home: continue watching, recently added, the tiles, Latest.
+    let home = kid.get("/api/v1/home").await;
+    assert_eq!(titles_of(&home["continue_watching"]), strs(&["Kids Film"]));
+    let mut recent = titles_of(&home["recently_added"]);
+    recent.retain(|t| t != "A Book");
+    assert_eq!(recent, strs(&["Family Film", "Kid Show", "Kids Film"]));
+    for tile in home["libraries"].as_array().unwrap() {
+        let want = match tile["kind"].as_str().unwrap() {
+            "movies" => 2,
+            "shows" => 1,
+            _ => 1,
+        };
+        assert_eq!(tile["item_count"], want, "{tile}");
+    }
+    let mut latest: Vec<String> = Vec::new();
+    for rail in home["latest"].as_array().unwrap() {
+        latest.extend(titles_of(&rail["items"]));
+    }
+    latest.sort();
+    assert_eq!(
+        latest,
+        strs(&["A Book", "Family Film", "Kid Show", "Kids Film"])
+    );
+    // Search.
+    let found = kid.get("/api/v1/search?q=Film").await;
+    assert_eq!(
+        titles_of(&found["items"]),
+        strs(&["Family Film", "Kids Film"])
+    );
+    let found = adult.get("/api/v1/search?q=Film").await;
+    assert_eq!(titles_of(&found["items"]), all_films);
+
+    // Audiobooks carry no rating: the cap leaves them alone.
+    let books = kid.get("/api/v1/audiobooks").await;
+    let books = books["items"].as_array().or(books.as_array()).cloned();
+    assert_eq!(books.map(|b| b.len()), Some(1));
+
+    // A higher cap shows more: R lets everything rated through, but the
+    // unrated film stays hidden.
+    let (s, _) = adult.grant(&libs["movies"], &kid_profile, json!("R")).await;
+    assert_eq!(s, 204);
+    assert_eq!(
+        kid.titles(&movies).await,
+        strs(&["Adult Film", "Family Film", "Kids Film", "Teen Film"])
+    );
+    // No cap: everything is back.
+    let (s, _) = adult
+        .grant(&libs["movies"], &kid_profile, Value::Null)
+        .await;
+    assert_eq!(s, 204);
+    assert_eq!(kid.titles(&movies).await, all_films);
+    assert_eq!(
+        kid.status(&format!("/api/v1/items/{mystery_film}")).await,
+        200
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}

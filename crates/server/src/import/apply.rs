@@ -225,6 +225,9 @@ pub struct Report {
     pub credits: Tally,
     pub segments: Tally,
     pub images: Tally,
+    /// Format v2 (D40): books' matches (`book_sidecars`). Newer by
+    /// `matched_at` replaces; an existing match is never removed.
+    pub book_matches: Tally,
     /// Artwork files written into this server's artwork cache.
     pub artwork_files: Tally,
     pub watch_state: Tally,
@@ -251,6 +254,7 @@ impl Report {
             credits: Tally::default(),
             segments: Tally::default(),
             images: Tally::default(),
+            book_matches: Tally::default(),
             artwork_files: Tally::default(),
             watch_state: Tally::default(),
             recent_searches: Tally::default(),
@@ -685,7 +689,8 @@ async fn profiles(
                     "UPDATE profiles SET pin_hash = $2, avatar_color = $3, audio_lang = $4,
                             subtitle_lang = $5, subtitle_mode = $6, remote_bitrate_cap_kbps = $7,
                             created_at = $8, home_rail_order = $9, home_rails_hidden = $10,
-                            segment_skip = $11, autoplay_next = $12
+                            segment_skip = $11, autoplay_next = $12,
+                            allow_explicit = COALESCE($13, allow_explicit)
                      WHERE id = $1",
                 )
                 .bind(id)
@@ -700,6 +705,7 @@ async fn profiles(
                 .bind(&prefs.home_rails_hidden)
                 .bind(prefs.segment_skip.as_str())
                 .bind(prefs.autoplay_next)
+                .bind(profile.allow_explicit)
                 .execute(&mut *conn)
                 .await
                 .map_err(|e| format!("updating profile '{}': {e}", profile.name))?;
@@ -729,8 +735,9 @@ async fn profiles(
                     "INSERT INTO profiles (user_id, name, pin_hash, avatar_color, audio_lang,
                                            subtitle_lang, subtitle_mode, remote_bitrate_cap_kbps,
                                            created_at, home_rail_order, home_rails_hidden,
-                                           segment_skip, autoplay_next)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                                           segment_skip, autoplay_next, allow_explicit)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
+                             COALESCE($14, true))
                      RETURNING id",
                 )
                 .bind(user_id)
@@ -746,6 +753,8 @@ async fn profiles(
                 .bind(&prefs.home_rails_hidden)
                 .bind(prefs.segment_skip.as_str())
                 .bind(prefs.autoplay_next)
+                // D41's default (on) when a version-1 bundle has none.
+                .bind(profile.allow_explicit)
                 .fetch_one(&mut *conn)
                 .await
                 .map_err(|e| format!("creating profile '{}': {e}", profile.name))?;
@@ -805,13 +814,22 @@ async fn libraries(
                 continue;
             }
             None => {
+                // D40: a version-2 bundle's precedence; D30's default
+                // order otherwise (the column's default).
                 let (id,): (Uuid,) = sqlx::query_as(
-                    "INSERT INTO libraries (name, kind, created_at) VALUES ($1, $2, $3)
+                    "INSERT INTO libraries (name, kind, created_at, metadata_precedence)
+                     VALUES ($1, $2, $3, $4)
                      RETURNING id",
                 )
                 .bind(&library.name)
                 .bind(library.kind.as_str())
                 .bind(library.created_at)
+                .bind(
+                    library
+                        .metadata_precedence
+                        .clone()
+                        .unwrap_or_else(parlour_catalog::book_meta::default_precedence_ids),
+                )
                 .fetch_one(&mut *conn)
                 .await
                 .map_err(|e| format!("creating library '{}': {e}", library.name))?;
@@ -1103,9 +1121,42 @@ async fn catalog_rows(
             report.credits.skipped += item.people.len() as u64;
             report.segments.skipped += item.segments.len() as u64;
             report.images.skipped += item.images.len() as u64;
+            report.book_matches.skipped += u64::from(item.book_match.is_some());
             continue;
         };
         let key = format!("{} / {}", item.library, item.stable_key);
+
+        // D40 (format v2): the book's match. It has its own clock, so
+        // the newer one wins; with no file fingerprint (that named the
+        // old host's path), a book.parlour.json this host finds wins
+        // over it at the next scan, as a changed file does (D30).
+        if let Some(m) = &item.book_match {
+            let returned: Option<(bool,)> = sqlx::query_as(
+                "INSERT INTO book_sidecars
+                     (item_id, document, provider, provider_id, mode, file_fingerprint,
+                      matched_at)
+                 VALUES ($1, $2, $3, $4, $5, NULL, $6)
+                 ON CONFLICT (item_id) DO UPDATE
+                     SET document = EXCLUDED.document, provider = EXCLUDED.provider,
+                         provider_id = EXCLUDED.provider_id, mode = EXCLUDED.mode,
+                         file_fingerprint = NULL, matched_at = EXCLUDED.matched_at
+                     WHERE book_sidecars.matched_at < EXCLUDED.matched_at
+                 RETURNING (xmax = 0)",
+            )
+            .bind(item_id)
+            .bind(&m.document)
+            .bind(&m.provider)
+            .bind(&m.provider_id)
+            .bind(m.mode.as_str())
+            .bind(m.matched_at)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(|e| format!("the match of {key}: {e}"))?;
+            count(
+                &mut report.book_matches,
+                returned.map(|(inserted,)| inserted),
+            );
+        }
 
         for segment in &item.segments {
             let returned: Option<(bool,)> = sqlx::query_as(
@@ -1563,7 +1614,13 @@ fn notes(bundle: &Bundle, report: &mut Report) {
         );
     }
     report.notes.push(
-        "Audiobook progress and chapters are not part of format v1 (the audio proposal in IMPORT-EXPORT.md §9 is still open), so none is imported."
+        "Audiobook progress, listening history and chapters are not part of the format (the audio proposal in IMPORT-EXPORT.md §9, D36, is still open), so none is imported."
             .into(),
     );
+    if bundle.manifest.format_version < 2 {
+        report.notes.push(
+            "This is a format version 1 bundle: it has no books' matches, no audiobooks libraries' metadata order and no profiles' explicit-content setting. New libraries get the default order, new profiles the default setting (on), and a book's match arrives only as a book.parlour.json beside it."
+                .into(),
+        );
+    }
 }

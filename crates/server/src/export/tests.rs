@@ -77,6 +77,8 @@ fn profile(pid: u128, uid: u128, name: &str, created: DateTime<Utc>, pin: bool) 
         home_rails_hidden: vec![],
         segment_skip: "button".into(),
         autoplay_next: true,
+        // D41: the Kids profile has explicit shows off.
+        allow_explicit: name != "Kids",
     }
 }
 
@@ -177,12 +179,14 @@ fn snapshot() -> Snapshot {
                 name: "Series".into(),
                 kind: "shows".into(),
                 created_at: at(1, 0),
+                metadata_precedence: parlour_catalog::book_meta::default_precedence_ids(),
             },
             LibraryRow {
                 id: id(FILMS),
                 name: "Films".into(),
                 kind: "movies".into(),
                 created_at: at(1, 0),
+                metadata_precedence: parlour_catalog::book_meta::default_precedence_ids(),
             },
         ],
         paths: vec![
@@ -311,7 +315,41 @@ fn snapshot() -> Snapshot {
                 detail: serde_json::json!({"library_id": id(FILMS)}),
             },
         ],
+        book_matches: vec![],
     }
+}
+
+// Format v2 (D40): an audiobooks library with a matched book.
+const BOOKS: u128 = 33;
+const BOOK: u128 = 45;
+
+fn match_document() -> serde_json::Value {
+    let mut doc =
+        parlour_catalog::sidecar::Sidecar::new(parlour_catalog::sidecar::SidecarKind::Audiobook);
+    doc.title = Some("The Matched Title".into());
+    serde_json::to_value(&doc).unwrap()
+}
+
+fn snapshot_v2() -> Snapshot {
+    let mut s = snapshot();
+    s.libraries.push(LibraryRow {
+        id: id(BOOKS),
+        name: "Books".into(),
+        kind: "audiobooks".into(),
+        created_at: at(1, 0),
+        metadata_precedence: vec!["sidecar".into(), "tags".into(), "folder".into()],
+    });
+    s.items
+        .push(item(BOOK, BOOKS, None, "audiobook", "audiobook:ann/a-book"));
+    s.book_matches.push(BookMatchRow {
+        item_id: id(BOOK),
+        document: match_document(),
+        provider: "google".into(),
+        provider_id: "fixture-volume-1".into(),
+        mode: "overwrite".into(),
+        matched_at: at(8, 0),
+    });
+    s
 }
 
 fn off() -> ExportOptions {
@@ -367,6 +405,60 @@ fn a_snapshot_becomes_a_consistent_bundle_that_reads_back_the_same() {
     assert_eq!(bundle.manifest.exported_at, snapshot().taken_at);
     assert_eq!(bundle.catalog.items.len(), 4);
     assert_eq!(bundle.user_data.activity.len(), 2);
+}
+
+#[test]
+fn format_v2_carries_the_match_the_precedence_and_the_explicit_flag() {
+    let bundle = build(&snapshot_v2(), off(), &HashMap::new()).expect("build");
+    assert_eq!(bundle.manifest.format_version, 2);
+    assert!(bundle.problems().is_empty(), "{:?}", bundle.problems());
+    let (_, read) = BundleReader::open(Cursor::new(zip_of(&bundle, &[]))).expect("open");
+    assert_eq!(read, bundle);
+    // The precedence travels for the audiobooks library only.
+    for library in &bundle.libraries.libraries {
+        match library.name.as_str() {
+            "Books" => assert_eq!(
+                library.metadata_precedence.as_deref(),
+                Some(&["sidecar".to_string(), "tags".into(), "folder".into()][..])
+            ),
+            _ => assert_eq!(library.metadata_precedence, None, "{}", library.name),
+        }
+    }
+    // The match sits on its book, and only there.
+    let book = bundle
+        .catalog
+        .items
+        .iter()
+        .find(|i| i.stable_key == "audiobook:ann/a-book")
+        .unwrap();
+    let m = book.book_match.as_ref().expect("the book's match");
+    assert_eq!(m.provider, "google");
+    assert_eq!(m.provider_id, "fixture-volume-1");
+    assert_eq!(m.mode, MatchMode::Overwrite);
+    assert_eq!(m.document["title"], "The Matched Title");
+    assert_eq!(
+        bundle
+            .catalog
+            .items
+            .iter()
+            .filter(|i| i.book_match.is_some())
+            .count(),
+        1
+    );
+    // Every profile says whether it may reach explicit shows.
+    for profile in &bundle.profiles.profiles {
+        assert_eq!(profile.allow_explicit, Some(profile.name != "Kids"));
+    }
+    // The wire names.
+    let json = serde_json::to_value(&bundle.catalog).unwrap();
+    let wire = json["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["stable_key"] == "audiobook:ann/a-book")
+        .unwrap();
+    assert_eq!(wire["match"]["mode"], "overwrite");
+    assert!(wire["match"].get("file_fingerprint").is_none());
 }
 
 #[test]

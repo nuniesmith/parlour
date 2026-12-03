@@ -1118,7 +1118,9 @@ the rest wait on the owner's decisions.
   `write_sidecars` (XFER5). Spec: AUDIOBOOKS-PODCASTS.md
   "Metadata sources, matching and covers (AB6)" (12 readings for
   veto); IMPORT-EXPORT.md §13.15. **D40** (does a match travel in
-  the bundle?) and D36 are open.
+  the bundle?) and D36 are open. *D40 decided 2026-12-02, option (b):
+  the match and the precedence travel in format v2 (review/fix loop);
+  D36 is still open.*
 - [x] AB7 (M) **Series + author browsing** — after **D28**.
   *D28 (2026-11-24): mirror ABS — `series` records + a book ↔
   series join with a sequence; series from the
@@ -1140,7 +1142,8 @@ the rest wait on the owner's decisions.
   decided: narrators stay `people` rows. Both new tables stay out of
   the bundle (rebuilt by a scan; format v1 unchanged). Spec:
   AUDIOBOOKS-PODCASTS.md "Series and authors (AB7)" (12 readings for
-  veto). D36 and D40 are still open.
+  veto). D36 and D40 are still open. *(D40 decided 2026-12-02: format
+  v2, review/fix loop. D36 is still open.)*
 - [x] AB11 (M) **Align AB1/AB2/AB4 with ABS** (D28/D29): the
   numbered "Follow-up from D28–D35" list in
   `docs/AUDIOBOOKS-PODCASTS.md` — disc folders without `Part`,
@@ -1423,7 +1426,10 @@ retention), POD4 (managing feeds), POD5 (the listener API), POD6
   progress sync (CL2), artwork. `library_access.max_rating` is still
   enforced nowhere (a known gap outside POD5). The bundle is unchanged
   (format v1): `profiles.allow_explicit` is left out until format v2
-  (D40), and `listening_sessions` stays *Proposed* (D36 open). Flow:
+  (D40), and `listening_sessions` stays *Proposed* (D36 open).
+  *Review/fix loop, 2026-12-02: `max_rating` is now enforced (video
+  ratings), and `allow_explicit` travels in format v2 (D40 decided);
+  D36 is still open.* Flow:
   `podcast_api_flow.rs`. Spec: AUDIOBOOKS-PODCASTS.md "Native API
   (POD5)" (14 readings for veto).
 - [x] POD6 (M) **Web**: podcast pages + the AB5 player.
@@ -3072,7 +3078,9 @@ at d1c33c9:
     - any Live TV route open to a device token (LTV6 reading 11);
     - a route that reads a tuner's `discover.json` without a refresh.
   - **Discrepancies found, for the review/fix loop** (behaviour left as
-    built, per the step's rule; the document states what the code does):
+    built, per the step's rule; the document states what the code does).
+    *All four fixed in the review/fix loop, 2026-12-02; each item says
+    how, and `docs/LIVE-TV.md` states the fixed behaviour.*
     1. *The tuner upload's 400 reads badly.* `crates/server/src/
        livetv.rs:537–539` wraps every refusal as `"That file can't be
        used: {why}."`. For a tuner the reason is already a whole
@@ -3080,7 +3088,10 @@ at d1c33c9:
        an M3U source takes a playlist file."), so the client gets
        "That file can't be used: Only an M3U source takes a playlist
        file.." (a capital mid-sentence and two full stops). No test
-       checks this message.
+       checks this message. **Fixed 2026-12-02:** the reason is
+       lowercase with no full stop of its own (`livetv_refresh.rs`), so
+       the 400 reads "That file can't be used: only an M3U source takes
+       a playlist file."; `livetv_inputs_flow.rs` checks the sentence.
     2. *Every untick on an `all` source is refused, with the tick
        sentence.* `crates/server/src/livetv_admin.rs:1065–1070` refuses
        any `selection` action but `preview` on an `all` source, with
@@ -3091,12 +3102,20 @@ at d1c33c9:
        So an untick of a stream an `all` source could spare (an
        unavailable one, or one also on another channel) is refused, and
        the sentence names the wrong action. The page hides the controls
-       in `all` mode, so only the API meets it.
+       in `all` mode, so only the API meets it. **Fixed 2026-12-02:**
+       on an `all` source only a tick gets the tick sentence; an untick
+       is refused with `ALL_MODE_REFUSAL` only when
+       `uncarried_all_streams` finds it would leave an available stream
+       on no channel, and goes through otherwise
+       (`livetv_admin.rs` `selection`; `livetv_channels_flow.rs`).
     3. *Two routes answer a malformed id differently.*
        `crates/server/src/livetv_play.rs:175` and `:292` type the path
        as `Uuid`, so playback-info and the HLS answer a malformed
        channel id with the framework's plain-text 400. Every other Live
-       TV route answers JSON 404 `no such …`.
+       TV route answers JSON 404 `no such …`. **Fixed 2026-12-02:**
+       both take the id as text and answer a malformed one JSON 404
+       `no such channel` (`livetv_play.rs` `channel_id_from_path`;
+       `livetv_viewer_flow.rs`).
     4. *An admin channel's `available` counts DRM streams.*
        `crates/server/src/livetv_admin.rs:1260` is `bool_or(t.available)`
        over every stream. A channel whose only available streams are
@@ -3104,7 +3123,10 @@ at d1c33c9:
        yet playback refuses it (422). The admin page marks such a
        channel from its streams' `drm` (LTV8), so only API readers are
        misled. This matches LTV3 reading 2's wording, which predates
-       DRM.
+       DRM. **Fixed 2026-12-02:** the
+       count is `bool_or(t.available AND NOT t.drm)`, so it counts only
+       playable streams (`livetv_admin.rs` `load_channels`;
+       `livetv_inputs_flow.rs` checks a DRM-only channel reads `false`).
   - **Readings made in LTV9, for the owner's veto:**
     1. *One document, two parts.* The guide and the contract share
        `docs/LIVE-TV.md`, as the step names one file. API-AUDIO's
@@ -3487,7 +3509,7 @@ at d1c33c9:
       token; no console error. The server log held no error, token,
       stream path or title.
   - **Discrepancies found, for the review/fix loop** (behaviour left as
-    built):
+    built). *Both fixed in the review/fix loop, 2026-12-02.*
     1. *Server → Library can't make a Live TV library.* The kind list
        in `web/src/routes/admin/library/+page.svelte:432–441` has no
        "Live TV" option. It does have "Mixed", which the server refuses
@@ -3495,12 +3517,20 @@ at d1c33c9:
        `docs/LIVE-TV.md` §1 step 1 says "add a library of kind Live
        TV", and the Live TV page's empty state says the same. LTV10
        added "Radio" only. A Live TV library can be made today only
-       through the API.
+       through the API. **Fixed 2026-12-02:** the form's kinds come
+       from `web/src/lib/libraryKinds.ts`, exactly the server's
+       `LIBRARY_KINDS` in order ("Mixed" gone, "Live TV (no folders)"
+       offered); `web/tests/libraryKinds.test.mjs` holds the two lists
+       together.
     2. *Now Playing calls a station "live TV".*
        `web/src/lib/NowPlaying.svelte:240` shows "Watching · live TV"
        for every `livetv_channel` session, a radio station's included.
        The session registry doesn't know a channel's library kind, so
-       LTV10 left the card alone.
+       LTV10 left the card alone. **Fixed 2026-12-02:** a live
+       session carries its channel's `library_kind`, and the card uses
+       `liveSessionLine(kind)` (`web/src/lib/radio.ts`): "Listening ·
+       radio" for a station, "Watching · live TV" otherwise
+       (`web/tests/radio.test.mjs`, `radio_flow.rs`).
   - **Readings made in LTV10, for the owner's veto:**
     1. *Radio is a library kind of its own* (`radio`), not a flag on TV
        channels, and not new tables. The spec gives the reasons.
@@ -3756,6 +3786,147 @@ at d1c33c9:
     It also adds a live playback path, which is new playback code by
     nature. This is flagged so the review pass looks at that boundary
     on purpose.
+
+
+---
+
+## Review/fix loop (after Phase 13; kicked off 2026-12-02)
+
+The loop takes the open findings of the chain so far and fixes them in
+one PR: the TMDB credential, D40's format v2, CL6's readings 2 and 5,
+the sullivan live-test findings of 2026-11-27 (A–C), `max_rating`, a
+route for running the flow tests, and the LTV9/LTV10 discrepancies.
+
+- [x] RF (L) **Review/fix loop**, scope items (a)–(h):
+  - **(a) TMDB credential.** Send the account's read access token as
+    `Authorization: Bearer`; keep a classic v3 key working.
+  - **(b) Format v2 (D40, decided 2026-12-02, option b).** A book's
+    match, an audiobooks library's precedence and
+    `profiles.allow_explicit` travel; the reader takes v1 and v2.
+  - **(c) CL6 readings 2 and 5.** The framework's plain-text 4xx answer
+    as JSON; a failed AAC copy gets its own code.
+  - **(d) Sullivan findings** of 2026-11-27: (A) ebooks and music
+    libraries scanned to nothing in silence; (B) audiobooks in the ABS
+    layout marked unavailable by the end-of-scan recompute; (C) video
+    items never matched after a scan.
+  - **(e) `library_access.max_rating`** enforced (it was stored and
+    enforced nowhere).
+  - **(f) A route for verifying the flows** that needs no ad-hoc
+    harness.
+  - **(g) LTV9's four discrepancies** (g1 tuner-upload sentence, g2
+    `all`-source untick, g3 malformed-id answers, g4 DRM in the admin
+    `available`).
+  - **(h) LTV10's two discrepancies** (h1 no Live TV kind in the form,
+    h2 Now Playing calls a station "live TV").
+
+  **Done when:** every item above is fixed or answered in this note,
+  the docs each fix touches say so, and the whole flow batch passes
+  through (f)'s route, each flow on its own fresh database.
+
+  *Done 2026-12-03* (started 2026-12-02; one PR):
+  - **(a)** `crates/metadata/src/tmdb.rs`: a JWT-shaped credential (the
+    read access token) goes as a bearer header; a 32-character v3 key
+    still goes as `api_key` (TMDB documents no header form for it), and
+    the client strips the URL from every error it returns, so the key
+    never reaches job errors, answers or logs. `.env.example` recommends
+    the token. Fixture tests cover both forms; `scan_findings_flow.rs`
+    checks the stub sees a bearer header and no `api_key`.
+  - **(b)** As D40 records (DECISIONS.md) and IMPORT-EXPORT.md §3,
+    §5.4–§5.5 describe. `format_v2_flow.rs` round-trips the three
+    fields and imports a v1 bundle. `listening_sessions` stays
+    *Proposed* (D36 open); `livetv_channels`, `livetv_channel_streams`
+    and `radio_favourites` stay *Proposed* and are not carried.
+  - **(c)** `error.rs` `json_rejections`, layered in `http.rs`: an
+    `/api/` client error in `text/plain` (only axum's own rejections)
+    is re-sent as `{"error": {"code", "message"}}` with the same status.
+    `AppError::ConversionFailed` is 500 `conversion_failed`.
+    API-AUDIO.md §1 and §5.6 record both. A unit test in `http.rs`
+    (`framework_rejections_are_json`) checks the rejections;
+    `audio_profiles_flow.rs` checks the copy's code.
+  - **(d) A.** Ebooks and music have no catalogue yet, by design
+    (ROADMAP, "Growth after that"). `scan.rs` names them
+    `UNCATALOGUED_KINDS`: triggering a scan of one is a 409 that says
+    so, the nightly scan and the watcher skip them, and a scan queued
+    from before the upgrade walks nothing and reports why. The form
+    labels them "(not catalogued yet)".
+  - **(d) B.** Two causes. A folder the walk couldn't look into was
+    taken for a file and skipped in silence, so the root counted as
+    walked cleanly and everything under it was marked missing:
+    `walk.rs` `list_dir` now reports it as an error (a dangling symlink
+    is still skipped quietly). And a root whose folder is literally
+    empty (an unmounted mount point) is not trusted for missing-marking:
+    its files are left alone and the scan says why
+    (`scan.rs` `empty_roots`, `empty_root_message`). Audiobooks track
+    `seen_paths` and use the same `mark_missing`. `scan_findings_flow.rs`
+    checks that a rescan of an unchanged ABS-layout book keeps every
+    track available.
+    *Catalog flow:* the first version of the empty-root guard counted a
+    root with no **media** as empty, so `catalog_flow.rs`'s C8 step
+    (delete the only movie file, leaving its folder) kept the file
+    available and failed at line 389. The test's expectation was right;
+    the guard was narrowed to a root with no entry at all, and
+    `catalog_flow` passes.
+  - **(d) C.** Matching ran only when an admin pressed "Match
+    metadata", so a fresh library stayed unmatched. Now a finished scan
+    of a movies or shows library queues a `fetch_metadata` job with
+    `only_new` (`metadata.rs` `queue_match_after_scan`) when a provider
+    is configured and some top-level item has never been looked at (or
+    a matched series has a newer episode); a match that matched
+    something queues the artwork. With no provider nothing is queued,
+    and the metadata routes answer 503 with what to set (`NO_PROVIDER`)
+    instead of a 500 whose message was hidden.
+  - **(e)** Migration `20261214000000_reviewfix_max_rating.sql`
+    (`parlour_rating_level`, `parlour_rating_allows`), called by every
+    query that checks a video item's grant; the grant route takes only
+    a cap on the ladder (`libraries.rs` `RATING_LADDER`).
+    `max_rating_flow.rs`.
+  - **(f)** `scripts/run-flows.sh` and `docs/FLOW-TESTS.md`.
+  - **(g)** and **(h)**: each discrepancy's own Done note in LTV9 and
+    LTV10 says how it was fixed; LIVE-TV.md states the fixed behaviour.
+  - **Flows:** the whole batch passed through `scripts/run-flows.sh`,
+    each flow on its own new database; the PR lists each one.
+  - **Not done:** nothing in scope was left. D36 stays open, as
+    before.
+  - **Readings made in the loop, for the owner's veto:**
+    1. *Which TMDB credential goes in a header.* One that looks like a
+       JWT (`eyJ…`, three dot-separated parts) is the read access
+       token; anything else is a classic key and stays in the query.
+       No setting chooses.
+    2. *Format v2 is one bump for three fields*, as D40 (d) says; a
+       v1 bundle carrying any of them is inconsistent and refused.
+    3. *Only `text/plain` 4xx under `/api/` are rewritten*, keeping the
+       status and using the framework's sentence as the message (cut at
+       16 KiB). Codes: `bad_request`, `not_found`,
+       `method_not_allowed`, `payload_too_large`,
+       `unsupported_media_type`, `unprocessable`.
+    4. *`conversion_failed` stays a 500*: the trouble is the server's
+       file, not the request.
+    5. *Ebooks and music are refused, not hidden.* The kinds stay
+       creatable (the schema has them, and grants and folders keep);
+       only scanning is refused, plainly.
+    6. *An empty root is not trusted.* A library emptied down to
+       nothing keeps its rows available until it holds something
+       again: the price of never mass-marking from an unmounted disk.
+    7. *The scan's match takes only what is new*, so a nightly scan of
+       an unchanged library asks the provider nothing and a manual fix
+       is never redone. "Match metadata" still matches everything.
+    8. *`max_rating` covers video only*, on one ladder of US film and TV
+       certifications (G/TV-Y/TV-G 0 … NC-17 5). A season or episode
+       takes its series' rating. Under a cap, an unrated or off-ladder
+       item is **hidden** (a capped profile is a child's: fail
+       closed). A hidden item answers as one without a grant (404,
+       absent from lists). Audiobooks and podcasts keep D41's explicit
+       flag; Live TV and radio carry no rating.
+    9. *The grant route refuses a cap off the ladder* (400 naming the
+       ladder) rather than storing one that would hide everything.
+    10. *The flow route never manages containers.* It creates a
+        database per flow and runs `cargo test`; starting and removing
+        the throwaway Postgres is the person's job (FLOW-TESTS.md), and
+        it refuses a container named like a live instance's database.
+    11. *A malformed channel id is 404 `no such channel`*, as every
+        other Live TV route answers, rather than a JSON 400.
+    12. *Live TV and radio in the library form show no folder box*, and
+        send no paths, as the server refuses any.
 
 ---
 

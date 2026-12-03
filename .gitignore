@@ -18,3 +18,6 @@ Cargo.lock.orig
 /media
 *.log
 .DS_Store
+
+# Runtime cache the flow tests leave in the crate folder
+/crates/server/cache

@@ -647,6 +647,18 @@ async fn livetv_viewer_flow() {
     assert_eq!(s, 404, "hidden from viewers");
     let (s, _) = sam.get("/api/v1/livetv/channels/not-a-uuid").await;
     assert_eq!(s, 404);
+    // LTV9 discrepancy 3 (review/fix loop): playback-info and the HLS
+    // answer a malformed id as every other Live TV route does — a JSON
+    // 404, not the framework's plain-text 400.
+    for path in [
+        "/api/v1/livetv/channels/not-a-uuid/playback-info?client=web",
+        "/api/v1/livetv/channels/not-a-uuid/hls/index.m3u8",
+    ] {
+        let (s, v) = sam.get(path).await;
+        assert_eq!(s, 404, "{path}: {v}");
+        assert_eq!(v["error"]["code"], "not_found", "{path}: {v}");
+        assert_eq!(v["error"]["message"], "no such channel", "{path}: {v}");
+    }
 
     // ------------------------------------------------ 4. the guide grid
     let grid = sam

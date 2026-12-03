@@ -12,6 +12,7 @@
   import { onMount } from 'svelte';
   import { api } from '$lib/api';
   import { loadSession } from '$lib/session.svelte';
+  import { LIBRARY_KIND_OPTIONS, kindHasNoFolders } from '$lib/libraryKinds';
   import {
     METADATA_SOURCES,
     type AudiobookSettings,
@@ -132,10 +133,13 @@
     event.preventDefault();
     error = null;
     notice = null;
-    const paths = libForm.paths
-      .split('\n')
-      .map((p) => p.trim())
-      .filter(Boolean);
+    // Live TV and radio take no folders; the server refuses any.
+    const paths = kindHasNoFolders(libForm.kind)
+      ? []
+      : libForm.paths
+          .split('\n')
+          .map((p) => p.trim())
+          .filter(Boolean);
     const body = { name: libForm.name.trim(), kind: libForm.kind, paths };
     const isNew = !libForm.id;
     const { status, error: err } = await api(
@@ -430,20 +434,17 @@
   <div class="field">
     <label for="lkind">Kind</label>
     <select id="lkind" bind:value={libForm.kind}>
-      <option value="movies">Movies</option>
-      <option value="shows">Shows</option>
-      <option value="mixed">Mixed</option>
-      <option value="audiobooks">Audiobooks</option>
-      <option value="ebooks">Ebooks</option>
-      <option value="music">Music</option>
-      <option value="podcasts">Podcasts</option>
-      <option value="radio">Radio (no folders)</option>
+      {#each LIBRARY_KIND_OPTIONS as k (k.value)}
+        <option value={k.value}>{k.label}</option>
+      {/each}
     </select>
   </div>
-  <div class="field">
-    <label for="lpaths">Root paths (one per line, absolute, as the server sees them)</label>
-    <textarea id="lpaths" bind:value={libForm.paths} rows="3"></textarea>
-  </div>
+  {#if !kindHasNoFolders(libForm.kind)}
+    <div class="field">
+      <label for="lpaths">Root paths (one per line, absolute, as the server sees them)</label>
+      <textarea id="lpaths" bind:value={libForm.paths} rows="3"></textarea>
+    </div>
+  {/if}
   <button class="btn primary" type="submit">Save library</button>
   {#if libForm.id}
     <button

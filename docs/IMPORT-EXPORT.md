@@ -1,4 +1,4 @@
-# Parlour — the export bundle (`parlour-export` v1)
+# Parlour — the export bundle (`parlour-export` v2)
 
 Written 2026-11-24 for Phase 8, task XFER1. This is the format spec
 for the export bundle that D14 asks for: one file that carries the
@@ -32,11 +32,16 @@ them beside the sidecars, is XFER6 (§13.13–§13.14).
   holds it, keyed by usernames and item `stable_key`s, not database
   ids. Password and PIN hashes may sit in the plain, unencrypted zip,
   but D14's confirm and warning still stand.
-- **One open proposal:** the audio tables (§9). They are not
-  decided, so format v1 doesn't carry them yet. *2026-11-26: a
-  second open question, D40: whether a book's match and a library's
-  metadata precedence (AB6) travel (§13.15). Format v1 doesn't carry
-  them either.*
+- **One open proposal:** the audio tables (§9, D36). They are not
+  decided, so the format doesn't carry them. *2026-11-26: a second
+  open question, D40, asked whether a book's match and a library's
+  metadata precedence (AB6) travel (§13.15).*
+- **D40 (decided 2026-12-02, review/fix loop): format version 2.** A
+  book's match, an audiobooks library's metadata precedence and a
+  profile's `allow_explicit` (D41) travel (§3, §5.3–§5.5, §13.15).
+  The server writes version 2 and still reads version 1. D36 and the
+  Live TV / radio tables (§17) are still not carried; if D36 is
+  answered yes, it needs a further format change.
 - **Readings this spec made inside D14/D25:** listed in §10 for the
   owner to veto.
 
@@ -140,11 +145,21 @@ with `-` between words.
 ## 3. Versioning
 
 - **Identity:** `manifest.json` says `"format": "parlour-export"` and
-  `"format_version": 1`.
+  `"format_version": 2`. That is the version this server writes.
+- **Versions read: 1 and 2** (D40, 2026-12-02).
+  - **Version 2** is version 1 plus three optional fields:
+    - `profiles[].allow_explicit` (§5.3);
+    - an audiobooks library's `metadata_precedence` (§5.4);
+    - a book's `match` (§5.5).
+  - **A version-1 bundle** still imports. It simply has none of the
+    three: new profiles get D41's default (on), and new audiobooks
+    libraries get D30's order.
+  - **A version-1 bundle that carries any of the three** is
+    inconsistent (§4). The version says what may be in the bundle.
 - **Version check first:** the reader checks those two before it
   parses anything else. So a newer bundle gets "the bundle is format
-  version 2; this server reads version 1", not an error about some
-  field.
+  version 3; this server reads versions 1 to 2", not an error about
+  some field.
 - **Strict:** an unknown field in any document is an error. This
   version never drops data it doesn't understand: an older server
   refuses a newer bundle instead of silently losing part of it.
@@ -152,7 +167,8 @@ with `-` between words.
 - **Until XFER2 ships, v1 can still change in place.** Nothing writes
   bundles before then, so no v1 bundle exists yet. Changes made
   before XFER2 ships (the §9 proposal, say) amend v1 directly. From
-  XFER2 on, every change bumps the version.
+  XFER2 on, every change bumps the version. D40 is the first such
+  bump (v2).
 
 ## 4. Consistency
 
@@ -207,7 +223,7 @@ text that no password produces.
 ```json
 {
   "format": "parlour-export",
-  "format_version": 1,
+  "format_version": 2,
   "server_version": "0.1.0",
   "exported_at": "2026-11-24T16:05:42.318406Z",
   "hashes_included": true,
@@ -249,6 +265,7 @@ every hash in the bundle in this one file.
 | `preferences.home_rail_order`, `.home_rails_hidden` | UI7's Home Screen, **as stored**: the order may be partial, and the server fills in the rest when it reads them |
 | `preferences.segment_skip`, `.autoplay_next` | UI7's Playback choices (SEG5/SEG6) |
 | `recent_searches[]` | `{query, searched_at}`, newest first, at most what the server keeps (10) — D25 |
+| `allow_explicit` | **v2** (D40, D41): `profiles.allow_explicit`, whether the profile may reach shows marked explicit. Absent from v1. On import, a profile the import creates takes it; an existing profile keeps its own (the setting has no clock) |
 
 ### 5.4 `libraries.json` — `libraries`
 
@@ -256,7 +273,8 @@ every hash in the bundle in this one file.
 |---|---|
 | `name`, `kind`, `created_at` | `libraries` |
 | `paths[]` | `library_paths.path`: root folders **as the old host saw them** |
-| `access[]` | `library_access`: `{username, profile, max_rating}`. Grants are per profile, so a grant names the profile's user and the profile |
+| `access[]` | `library_access`: `{username, profile, max_rating}`. Grants are per profile, so a grant names the profile's user and the profile. `max_rating` is enforced since the review/fix loop (video only; the rating ladder is `libraries::RATING_LADDER`) |
+| `metadata_precedence` | **v2** (D40), **audiobooks libraries only**: `libraries.metadata_precedence`, the order the books' local metadata sources merge in (AB6, D30), as stored. Absent from v1 and from other kinds; a list that isn't one of D30's source ids, each once, is a problem. A library the import creates takes it; an existing library keeps its own |
 
 ### 5.5 `catalog.json` — `items`
 
@@ -275,6 +293,7 @@ people, segments and provider artwork:
 | `people[]` | `item_people` + `people`: `{name, tmdb_id, role, character_name, sort_order}`; roles are `actor`, `author`, `narrator`, … |
 | `segments[]` | every `media_segments` row, whatever its source: `{kind, source, start_ms, end_ms, confidence, created_at, updated_at}`. Times are milliseconds into the item's file; both are null on a manual marker (D21) |
 | `images[]` | provider artwork: `{kind, variant, source_url, file}` for each `images` row that has a `source_url`. `file` is `artwork/<sha256>.<ext>` when artwork was included and the image was cached, else null |
+| `match` | **v2** (D40), **books only**, absent when the book has none: the admin's match from `book_sidecars`, `{document, provider, provider_id, mode, matched_at}`. `document` is the `audiobook` `parlour-sidecar` the match left the book holding (§13.15); `mode` is `overwrite` or `fill_gaps`. The file fingerprint stays behind, because it names the old host's path. So on the new host a `book.parlour.json` beside the book wins over the match, as a changed file does (D30). On import the newer `matched_at` wins, and a match here is never removed |
 
 Left out of each item: `available` (file state, which the new host's
 scan decides — C8). Also left out: the `images` rows with no
@@ -378,7 +397,9 @@ AB7 `series` and `book_series`, AB8 `listening_sessions`, POD1
 `playlist_items`, `collections`, `collection_items` and
 `bookmarks`, CL1 `device_tokens`, CL2 `sync_tombstones`, CL4
 `offline_file_hashes`), 13 of them
-carried:
+carried in format v1, 14 in format v2 (D40 adds `book_sidecars`).
+The Live TV tables and the review/fix loop's migration (a pair of SQL
+functions, no table) came after:
 
 | table | lands in |
 |---|---|
@@ -386,6 +407,7 @@ carried:
 | `profiles`, `recent_searches` | `profiles.json` |
 | `libraries`, `library_paths`, `library_access` | `libraries.json` |
 | `media_items`, `people`, `item_people`, `images` (rows with a `source_url`), `media_segments` | `catalog.json` |
+| `book_sidecars` (**v2**, D40) | `catalog.json` `items[].match` |
 | `user_data`, `activity` | `user_data.json` |
 
 Columns of those tables that stay behind:
@@ -393,17 +415,13 @@ Columns of those tables that stay behind:
 - every row's own `id`;
 - `media_items.available` (file state);
 - `libraries.write_sidecars` (the host's sidecar opt-in, §13.8);
-- `libraries.metadata_precedence` (an audiobooks library's merge
-  order, AB6): **open, D40** (§13.15). Until then an imported
-  library starts with D30's default order;
 - `libraries.parse_subtitles`, `libraries.finish_remaining_seconds`,
   `libraries.finish_percent` (an audiobooks library's own settings,
   AB11; POD5 edits the last two on a podcasts library too): not in
-  format v1, so an imported library starts with Audiobookshelf's
-  defaults (subtitles off, 10 s, no percentage);
-- `profiles.allow_explicit` (D41's per-profile explicit-podcast flag,
-  POD5): not in format v1, so an imported profile starts with the
-  default, on. Its bundle home is the format-v2 step (D40);
+  format v1 or v2, so an imported library starts with
+  Audiobookshelf's defaults (subtitles off, 10 s, no percentage);
+- `book_sidecars.file_fingerprint` (v2): the old host's path, size
+  and mtime of the `book.parlour.json` at the match (§5.5);
 - `images.path` (a path in the old host's cache; `file` replaces it
   when artwork is included);
 - `images.width` / `images.height` (nothing writes them).
@@ -429,20 +447,19 @@ the Activity feed. The rest of the schema stays on the old host:
 | `_sqlx_migrations` | the new host keeps its own ledger |
 | `book_metadata` | a book's merged book-only fields and its sources fingerprint (AB6); the new host's scan rebuilds them from the book's files and its match |
 | `book_chapters`, `book_progress` | **open — §9** (AB11's `book_progress.hidden` and `client_updated_at` included) |
-| `book_sidecars` | a book's match, the server's copy of its `book.parlour.json` (AB6): **open — D40, §13.15** |
 | `series`, `book_series` | audiobook series and each book's place in them (AB7); the new host's scan rebuilds them from each book's series folder and tags. Nothing but a scan writes them, so nothing is lost |
 | `listening_sessions` | each profile's listening sessions, its listening history and stats (AB8): **open — §9**, with `book_progress`. A closed session's Activity line (`playback.listened`) is part of the Activity feed, which travels (D25) |
-| `podcasts` | a podcasts library's shows and their per-show settings (POD1, D31/D32). Not in format v1: their place in the bundle is later work (a format change). Until then an admin adds them again on the new host (POD4's OPML export can carry the list). A show's cached artwork (`image_path`, POD6) lives in this host's artwork cache; the new host's first check fetches its own copy |
+| `podcasts` | a podcasts library's shows and their per-show settings (POD1, D31/D32). Not in format v1 or v2: their place in the bundle is later work (a format change). Until then an admin adds them again on the new host (POD4's OPML export can carry the list). A show's cached artwork (`image_path`, POD6) lives in this host's artwork cache; the new host's first check fetches its own copy |
 | `podcast_episodes` | a show's episodes as its feed lists them, and where this host downloaded them (POD1, D32). The new host's feed checks rebuild the list; the downloaded files live in this host's own podcast store |
-| `playlists`, `playlist_items` | each profile's own playlists, per library, with their books or episodes in order (POD8, D35). Per-profile audio state like `book_progress`, so their place in the bundle waits on **D36** and the format-v2 step; not in format v1. Episode entries would also need their episodes, which stay behind |
-| `collections`, `collection_items` | a library's shared book collections and their books in order, an admin's work (POD8, D35). Not in format v1; their place in the bundle is the format-v2 step. Until then an admin makes them again on the new host |
-| `bookmarks` | each profile's bookmarks in its books, a time and a title (POD8, D35). Per-profile audio state like `book_progress`, so they wait on **D36** and the format-v2 step; not in format v1 |
+| `playlists`, `playlist_items` | each profile's own playlists, per library, with their books or episodes in order (POD8, D35). Per-profile audio state like `book_progress`, so their place in the bundle waits on **D36** and a later format change; not in format v1 or v2. Episode entries would also need their episodes, which stay behind |
+| `collections`, `collection_items` | a library's shared book collections and their books in order, an admin's work (POD8, D35). Not in format v1 or v2 (v2 carries D40's three only); their place in the bundle is a later format change. Until then an admin makes them again on the new host |
+| `bookmarks` | each profile's bookmarks in its books, a time and a title (POD8, D35). Per-profile audio state like `book_progress`, so they wait on **D36** and a later format change; not in format v1 or v2 |
 | `device_tokens` | native apps' sign-ins (CL1): each token's hash, label, profile and last use. A hash is a credential, so it **never** travels, in any format and whatever D36 decides (§6); the apps sign in again on the new host |
 | `sync_tombstones` | what the CL2 sync feed tells apps was deleted, kept 90 days. Sync state never travels, as `book_progress` doesn't under D36: every app resyncs from scratch against the new host. Format v1 is unchanged |
 | `offline_file_hashes` | the CL4 download manifests' cache of whole-file SHA-256s, keyed by each file's path on this host, with the size and modification time each was taken at. A cache: the new host hashes its own files on their first manifest, and the paths mean nothing there. Format v1 is unchanged |
 | `livetv_sources` | a Live TV library's playlists and tuners (LTV1, D42/D43): kind, name, address, User-Agent, stream limit, selection mode, schedule, refresh state, and a tuner's DeviceID (LTV8). An address may carry a provider's credentials (Phase 13 reading 5), and server secrets never travel (§6, D14): the admin adds the sources again on the new host (§17) |
 | `livetv_streams` | what each Live TV source lists (LTV1), with a tuner's `drm` / `favorite` tags (LTV8). The new host's first refresh rebuilds them, and their URLs may carry credentials (§17) |
-| `livetv_channels`, `livetv_channel_streams` | a Live TV library's channels (numbers, names, groups, hidden flags, guide links and whether a link was set by hand, LTV5) and each channel's streams in failover order: an admin's work. **Proposed for format v2** (§17), like D40's match; not in format v1 |
+| `livetv_channels`, `livetv_channel_streams` | a Live TV library's channels (numbers, names, groups, hidden flags, guide links and whether a link was set by hand, LTV5) and each channel's streams in failover order: an admin's work. **Proposed** (§17), like D40's match; not in format v1 or v2 — v2 shipped with D40's three only, and these wait on their own decision |
 | `livetv_guide_sources`, `livetv_guide_channels`, `livetv_programmes` | a Live TV library's XMLTV guides, the channels they list and the programmes in the kept window (LTV1, LTV5). Guide addresses may carry credentials; the rest is re-fetched from the guide on the new host (§17) |
 
 ## 9. Proposed — needs the owner's yes: the audio tables
@@ -528,6 +545,13 @@ says yes.**
   place, a yes after it bumps the format to version 2. Podcast-episode
   progress (POD1) shares `book_progress`'s shape (D29), so it would
   follow the same answer when it exists.
+- **2026-12-02: format version 2 shipped without these** (D40, the
+  review/fix loop). D40's recommendation hoped to share one bump with
+  D36. D36 is still open, so v2 carries only D40's three fields
+  (§3). A yes to D36 now needs a further format change. That is either
+  an addition to v2, or **version 3**. The documents are strict, so a
+  server that predates the addition refuses a bundle carrying it,
+  which is the argument for version 3.
 - **Audiobook items themselves are not part of the question.** They
   are ordinary catalog rows (`media_items`, kind `audiobook`), already
   in `catalog.json` under D14 with their author and narrator credits.
@@ -1676,12 +1700,18 @@ Built 2026-11-26 with AB6 (D30). The full rules for a book's metadata
 - **No NFO is written beside a book.** ABS's book `.nfo` is a
   `Key: value` text format, not XFER6's XML, and is read only.
 - **The bundle:** `book_metadata` stays behind (rebuilt by the new
-  host's scan). Whether `book_sidecars` and
-  `libraries.metadata_precedence` should travel is **open, D40**
-  (`docs/DECISIONS.md`). Until the owner answers, format v1 is
-  unchanged. A match reaches a new host only as a `book.parlour.json`
-  written beside the book, and an imported audiobooks library starts
-  with D30's default order.
+  host's scan). **D40 decided (b) on 2026-12-02** (`docs/DECISIONS.md`;
+  built in the review/fix loop), so both travel in **format v2**:
+  - `book_sidecars` travels as the book's `match` in `catalog.json`
+    (§5.5). It has no file fingerprint, so a `book.parlour.json` the
+    new host finds wins over it.
+  - `libraries.metadata_precedence` travels for audiobooks libraries
+    (§5.4).
+
+  A version-1 bundle carries neither. From one, a match still reaches
+  the new host only as a `book.parlour.json` written beside the book,
+  and an imported audiobooks library starts with D30's default
+  order.
 - **The audio proposal (§9, D36) is still open.** AB6 doesn't touch
   `book_progress` / `book_chapters`, and no sidecar ever holds
   progress, which is per-user state.
@@ -1815,7 +1845,8 @@ Built 2026-11-26 with AB6 (D30). The full rules for a book's metadata
     With the opt-in off, nothing is written.
   - `tests/backup_flow.rs` (XFER7): with no folder set, nothing is
     queued or written. A night writes `parlour-backup-<time>.zip`
-    (format v1, no hashes, no artwork), keeps the newest `keep`,
+    (the current format — v2 since the review/fix loop — with no
+    hashes and no artwork), keeps the newest `keep`,
     deletes the older ones and a stale `.part`, and leaves every
     other file alone; the old job stops offering its download, the
     new one downloads from the folder and refuses Delete. A missing
@@ -1979,8 +2010,8 @@ on its own:
 
 - **logins:** no password or PIN hashes (above), so everyone needs a
   new password from an admin;
-- **audiobook progress** (`book_progress`): format v1 doesn't carry
-  it until the owner answers §9 (D36);
+- **audiobook progress** (`book_progress`): the format (v1 or v2)
+  doesn't carry it until the owner answers §9 (D36);
 - what §8 leaves behind on purpose: sessions, invites, job history,
   notices, file rows (a scan rebuilds them), fingerprints, each
   library's `write_sidecars` opt-in and the sidecar ledgers;
@@ -2261,6 +2292,12 @@ says format v1 is unchanged: each Live TV table is either left out or
 proposed for format v2. LTV1 writes which, for the owner's veto. The
 machine-checked twin is `crates/server/src/bundle/coverage.rs`.
 
+*Review/fix loop, 2026-12-02:* format v2 has shipped, carrying only
+D40's three fields (§3). The channel, pick and favourite tables below
+are **still proposed**, now for a later format step. Their own
+decision is pending, and v2 doesn't carry them. A v2 export of a Live
+TV or radio library is otherwise exactly what v1's was.
+
 ### 17.1 The library itself travels
 
 A Live TV library is a `libraries` row like any other. Its name,
@@ -2293,17 +2330,20 @@ libraries and their grants in v1 and carry them in v2.
 | `livetv_guide_sources` | left out | guide addresses may carry credentials |
 | `livetv_guide_channels` | left out | re-fetched from the guide |
 | `livetv_programmes` | left out | re-fetched from the guide, and stale within a day |
-| `livetv_channels` | **proposed, format v2** | numbers, names, groups, hidden flags and guide links (with LTV5's by-hand flag, `guide_match`) are an admin's work, like D40's match |
-| `livetv_channel_streams` | **proposed, format v2** | the picks and the failover order; they go with the channels |
+| `livetv_channels` | **proposed** (not in v1 or v2) | numbers, names, groups, hidden flags and guide links (with LTV5's by-hand flag, `guide_match`) are an admin's work, like D40's match |
+| `livetv_channel_streams` | **proposed** (not in v1 or v2) | the picks and the failover order; they go with the channels |
 
-**The v2 proposal (not built).** The rows a channel points at stay
-behind, so a v2 bundle would name them:
+**The proposal (not built; first written for v2, which shipped
+without it).** The rows a channel points at stay behind, so a bundle
+carrying channels would name them:
 - a stream as (source name, identity key), the D43 key LTV3 keeps;
 - a guide link as (guide source name, XMLTV channel id).
 
 On import, a channel whose source hasn't been added and refreshed
-yet would wait unlinked until it has. Whether this joins the format
-bump that D40 and D36 would cause is the owner's call.
+yet would wait unlinked until it has. D40's bump shipped on its own
+as v2 (2026-12-02). Whether channels join D36's later change, if D36
+is answered yes, or get a format step of their own, is the owner's
+call.
 
 Until then, migrating a Live TV setup means:
 1. add the library (it travels);
@@ -2328,7 +2368,7 @@ cover it: its station list is a `livetv_sources` row of kind
 
 | table | fate | why |
 |---|---|---|
-| `radio_favourites` | **proposed, format v2** | each profile's starred stations, a listener's own list like a podcast subscription; it names `livetv_channels` rows, which v1 doesn't carry, so it goes with them, keyed by (profile, library name, channel) |
+| `radio_favourites` | **proposed** (not in v1 or v2) | each profile's starred stations, a listener's own list like a podcast subscription; it names `livetv_channels` rows, which v1 doesn't carry, so it goes with them, keyed by (profile, library name, channel) |
 
 Migrating a radio setup means adding the library (it travels), adding
 its stations and playlists again, and each listener starring their

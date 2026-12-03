@@ -223,39 +223,80 @@ async fn resolve_item(
     Ok((id, created))
 }
 
+/// The message for a root that walked cleanly but held no file the
+/// scan catalogues, while the catalog has files there (finding B).
+pub fn empty_root_message(root: &str) -> String {
+    format!(
+        "{root}: the folder is empty, so nothing in it was marked missing. \
+         If its disk isn't mounted, mount it and scan again."
+    )
+}
+
+/// The walked roots whose folder holds nothing at all — no file, no
+/// folder: what a mount point looks like when its disk isn't mounted.
+/// (A library whose last film was deleted still has the film's folder,
+/// or something else, and is marked as usual.)
+pub(crate) fn empty_roots(walked_roots: &[String]) -> Vec<&str> {
+    walked_roots
+        .iter()
+        .filter(|r| std::fs::read_dir(r.as_str()).is_ok_and(|mut e| e.next().is_none()))
+        .map(String::as_str)
+        .collect()
+}
+
 /// C8: mark files that vanished unavailable — only those under a
 /// root that walked cleanly in this run, so an unmounted disk can
 /// never mass-mark a library missing. Rows are never deleted.
-/// Returns how many files were marked.
+///
+/// Review/fix loop (sullivan finding B): a root that walked cleanly but
+/// whose folder is **empty** — an empty mount point, a disk not mounted
+/// when the container started — while the catalog has available files
+/// under it is not trusted either. Its files are left alone and the scan
+/// lists [`empty_root_message`] as an error, so the admin sees why. (A
+/// root emptied down to nothing keeps its rows available until it holds
+/// something again or leaves the library: the price of never
+/// mass-marking a library from an unmounted disk.)
 pub(crate) async fn mark_missing(
     pool: &parlour_db::PgPool,
     library_id: Uuid,
     seen_paths: &HashSet<String>,
     walked_roots: &[String],
-) -> Result<i32, sqlx::Error> {
+    job_id: Option<Uuid>,
+    report: &mut ScanReport,
+) -> Result<(), sqlx::Error> {
     let stored: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT id, path FROM media_files WHERE library_id = $1 AND available = true",
     )
     .bind(library_id)
     .fetch_all(pool)
     .await?;
-    let mut missing = 0;
+    let empty = empty_roots(walked_roots);
+    let under = |path: &str, root: &str| path.starts_with(&format!("{root}/"));
+    let mut trusted: Vec<&str> = Vec::new();
+    for root in walked_roots {
+        if !empty.contains(&root.as_str()) {
+            trusted.push(root);
+        } else if stored.iter().any(|(_, p)| under(p, root)) {
+            let why = empty_root_message(root);
+            if let Some(job) = job_id {
+                let _ = parlour_jobs::add_error(pool, job, Some(root), &why).await;
+            }
+            report.errors.push(why);
+        }
+    }
     for (file_id, path) in stored {
         if seen_paths.contains(&path) {
             continue;
         }
-        let under_walked_root = walked_roots
-            .iter()
-            .any(|r| path.starts_with(&format!("{r}/")));
-        if under_walked_root {
+        if trusted.iter().any(|r| under(&path, r)) {
             sqlx::query("UPDATE media_files SET available = false WHERE id = $1")
                 .bind(file_id)
                 .execute(pool)
                 .await?;
-            missing += 1;
+            report.missing_files += 1;
         }
     }
-    Ok(missing)
+    Ok(())
 }
 
 /// Scan one library. `job_id`, when set, receives progress + errors
@@ -278,6 +319,24 @@ pub struct ScanOptions {
 }
 
 /// [`scan_library`] with options.
+/// Library kinds the schema accepts but Parlour doesn't catalogue yet
+/// (review/fix loop, sullivan finding A): a scan of one walks nothing.
+pub const UNCATALOGUED_KINDS: &[&str] = &["ebooks", "music"];
+
+/// Whether a library of this kind has no catalogue yet.
+pub fn is_uncatalogued_kind(kind: &str) -> bool {
+    UNCATALOGUED_KINDS.contains(&kind)
+}
+
+/// What a scan of such a library says, plainly, to the admin.
+pub fn uncatalogued_message(kind: &str) -> String {
+    let what = if kind == "music" { "music" } else { "ebooks" };
+    format!(
+        "Parlour doesn't catalogue {what} yet, so this library's files are not read. \
+         Its folders and grants are kept for when it does."
+    )
+}
+
 pub async fn scan_library_with(
     pool: &parlour_db::PgPool,
     library_id: Uuid,
@@ -296,6 +355,21 @@ pub async fn scan_library_with(
     // missing. A radio library (LTV10) is the same.
     if matches!(kind, Some((ref k,)) if k == "podcasts" || k == "livetv" || k == "radio") {
         return Ok(ScanReport::default());
+    }
+    // Ebooks and music have no catalogue yet (ROADMAP, "Growth after
+    // that"): no item kind holds them. Walking them as videos found
+    // nothing (sullivan, 2026-11-27, finding A) — or, worse, would
+    // have catalogued a music video as a movie. Nothing is walked, and
+    // the report says why.
+    if let Some((k,)) = kind.as_ref().filter(|(k,)| is_uncatalogued_kind(k)) {
+        let why = uncatalogued_message(k);
+        if let Some(job) = job_id {
+            let _ = parlour_jobs::add_error(pool, job, None, &why).await;
+        }
+        return Ok(ScanReport {
+            errors: vec![why],
+            ..ScanReport::default()
+        });
     }
     if matches!(kind, Some((ref k,)) if k == "audiobooks") {
         return crate::audiobooks::scan_audiobooks(
@@ -521,7 +595,15 @@ pub async fn scan_library_with(
     // C8: mark vanished files unavailable — only under roots that
     // walked cleanly this run. Never delete the row.
     if !walked_roots.is_empty() {
-        report.missing_files += mark_missing(pool, library_id, &seen_paths, &walked_roots).await?;
+        mark_missing(
+            pool,
+            library_id,
+            &seen_paths,
+            &walked_roots,
+            job_id,
+            &mut report,
+        )
+        .await?;
         // Item availability follows its files (leaves), then rolls up.
         sqlx::query(
             "UPDATE media_items i SET available = EXISTS (
@@ -573,4 +655,47 @@ pub async fn scan_library_with(
     .await?;
 
     Ok(report)
+}
+
+#[cfg(test)]
+mod finding_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_root_with_nothing_in_it_is_empty() {
+        let base = std::env::temp_dir().join(format!("parlour-empty-root-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let bare = base.join("bare");
+        let with_folder = base.join("with-folder");
+        std::fs::create_dir_all(&bare).unwrap();
+        // A film's folder left behind after its file was deleted.
+        std::fs::create_dir_all(with_folder.join("Film (2020)")).unwrap();
+        let roots: Vec<String> = [&bare, &with_folder, &base.join("gone")]
+            .iter()
+            .map(|p| p.to_string_lossy().to_string())
+            .collect();
+        let empty = empty_roots(&roots);
+        let _ = std::fs::remove_dir_all(&base);
+        // A folder that can't be read isn't "empty" here: its walk failed
+        // already, so it was never trusted.
+        assert_eq!(empty, vec![roots[0].as_str()]);
+    }
+
+    #[test]
+    fn ebooks_and_music_are_not_catalogued() {
+        assert!(is_uncatalogued_kind("ebooks"));
+        assert!(is_uncatalogued_kind("music"));
+        for k in [
+            "movies",
+            "shows",
+            "audiobooks",
+            "podcasts",
+            "livetv",
+            "radio",
+        ] {
+            assert!(!is_uncatalogued_kind(k), "{k}");
+        }
+        assert!(uncatalogued_message("music").contains("music"));
+        assert!(uncatalogued_message("ebooks").contains("ebooks"));
+    }
 }

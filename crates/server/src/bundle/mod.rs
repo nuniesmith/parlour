@@ -1,5 +1,14 @@
-//! The export bundle format, `parlour-export` version 1 (Phase 8,
-//! XFER1; D14, D25). Spec: `docs/IMPORT-EXPORT.md`.
+//! The export bundle format, `parlour-export` version 2 (Phase 8,
+//! XFER1; D14, D25; version 2 by D40, review/fix loop 2026-12-02).
+//! Spec: `docs/IMPORT-EXPORT.md`.
+//!
+//! Version 2 adds three things to version 1, nothing else: a book's
+//! match (`catalog.json` `items[].match`, the server's copy of its
+//! `book.parlour.json` — D30's `book_sidecars`), an audiobooks
+//! library's `metadata_precedence` (`libraries.json`), and a profile's
+//! `allow_explicit` (`profiles.json`, D41). This server writes version
+//! 2 and reads both: a version-1 bundle simply lacks the three, and
+//! carrying any of them under version 1 is a problem.
 //!
 //! A bundle is a plain zip (no encryption — D25) holding six JSON
 //! documents and, optionally, artwork files:
@@ -41,8 +50,16 @@ pub use check::Problem;
 
 /// `manifest.json`'s `format`: says "this zip is a Parlour bundle".
 pub const FORMAT_NAME: &str = "parlour-export";
-/// The one format version this server reads and writes.
-pub const FORMAT_VERSION: u32 = 1;
+/// The format version this server writes, and the newest it reads.
+pub const FORMAT_VERSION: u32 = 2;
+/// The oldest format version this server still reads (version 1
+/// bundles import on a version-2 server: D40).
+pub const OLDEST_READABLE_VERSION: u32 = 1;
+
+/// Whether this server reads bundles of this format version.
+pub fn reads_version(version: u32) -> bool {
+    (OLDEST_READABLE_VERSION..=FORMAT_VERSION).contains(&version)
+}
 
 pub const MANIFEST_JSON: &str = "manifest.json";
 pub const USERS_JSON: &str = "users.json";
@@ -159,6 +176,15 @@ wire_enum!(
 );
 
 wire_enum!(
+    /// `book_sidecars.mode` (its CHECK constraint): how an admin's book
+    /// match was applied (AB6, D30). Format v2.
+    MatchMode {
+        Overwrite => "overwrite",
+        FillGaps => "fill_gaps",
+    }
+);
+
+wire_enum!(
     /// `profiles.subtitle_mode` (`profiles::SUBTITLE_MODES`).
     SubtitleMode {
         Auto => "auto",
@@ -244,7 +270,8 @@ pub struct ItemRef {
 pub struct Manifest {
     /// Always [`FORMAT_NAME`].
     pub format: String,
-    /// Always [`FORMAT_VERSION`] for this server.
+    /// [`FORMAT_VERSION`] when this server writes it; any version in
+    /// [`reads_version`] when it reads one.
     pub format_version: u32,
     /// The exporting server's version (`/api/v1/version`).
     pub server_version: String,
@@ -326,6 +353,11 @@ pub struct Profile {
     pub preferences: Preferences,
     /// Newest first, as `GET /api/v1/search/recent` lists them.
     pub recent_searches: Vec<RecentSearch>,
+    /// Format v2 (D41): whether the profile may reach shows marked
+    /// explicit. Absent from a version-1 bundle (an imported profile
+    /// then starts with the default, on).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_explicit: Option<bool>,
 }
 
 /// A profile's settings (A5 defaults + the UI7 Preferences pages).
@@ -373,6 +405,11 @@ pub struct Library {
     pub paths: Vec<String>,
     /// Which profiles may see the library, and up to what rating.
     pub access: Vec<AccessGrant>,
+    /// Format v2 (D40), audiobooks libraries only: the order the
+    /// books' local metadata sources merge in (AB6, D30), as stored.
+    /// Absent from a version-1 bundle and from other kinds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata_precedence: Option<Vec<String>>,
 }
 
 /// One `library_access` row. Grants are per profile, so a grant
@@ -427,6 +464,27 @@ pub struct Item {
     pub people: Vec<Credit>,
     pub segments: Vec<Segment>,
     pub images: Vec<Image>,
+    /// Format v2 (D40), audiobooks only: the admin's match, when the
+    /// book has one. Absent otherwise, and from a version-1 bundle.
+    #[serde(default, rename = "match", skip_serializing_if = "Option::is_none")]
+    pub book_match: Option<BookMatch>,
+}
+
+/// A book's match (`book_sidecars`, AB6/D30): the server's copy of the
+/// `book.parlour.json` an admin's match left it holding. The file
+/// fingerprint the match recorded stays behind (it names the old
+/// host's path), so on the new host a `book.parlour.json` found beside
+/// the book wins over it, as a changed file does (D30).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BookMatch {
+    /// The sidecar document, an `audiobook` `parlour-sidecar`.
+    pub document: serde_json::Value,
+    /// `google` or `openlibrary`.
+    pub provider: String,
+    pub provider_id: String,
+    pub mode: MatchMode,
+    pub matched_at: DateTime<Utc>,
 }
 
 /// One person on an item (`item_people` + `people`).
@@ -567,8 +625,9 @@ pub enum BundleError {
     #[error("not a Parlour export bundle: {0}")]
     NotABundle(String),
     #[error(
-        "the bundle is format version {0}; this server reads version {supported}",
-        supported = FORMAT_VERSION
+        "the bundle is format version {0}; this server reads versions {oldest} to {newest}",
+        oldest = OLDEST_READABLE_VERSION,
+        newest = FORMAT_VERSION
     )]
     UnsupportedVersion(u32),
     #[error("the bundle has no {0}")]

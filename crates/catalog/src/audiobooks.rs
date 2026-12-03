@@ -128,23 +128,13 @@ pub fn walk_audio(root: &Path) -> AudioWalk {
     let mut covers: HashMap<String, (usize, String)> = HashMap::new();
     let mut stack: Vec<PathBuf> = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        let entries = match std::fs::read_dir(&dir) {
-            Ok(e) => e,
-            Err(e) => {
-                out.errors
-                    .push(format!("cannot read {}: {e}", dir.display()));
-                continue;
-            }
-        };
-        let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
-        paths.sort();
-        for path in paths {
+        for (path, is_dir) in crate::walk::list_dir(&dir, &mut out.errors) {
             let name = path
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("")
                 .to_string();
-            if path.is_dir() {
+            if is_dir {
                 if !is_junk_dir(&name) {
                     stack.push(path);
                 }
@@ -902,7 +892,15 @@ pub async fn scan_audiobooks(
     }
 
     if !walked_roots.is_empty() {
-        report.missing_files += mark_missing(pool, library_id, &seen_paths, &walked_roots).await?;
+        mark_missing(
+            pool,
+            library_id,
+            &seen_paths,
+            &walked_roots,
+            job_id,
+            &mut report,
+        )
+        .await?;
         sqlx::query(
             "UPDATE media_items i SET available = EXISTS (
                  SELECT 1 FROM media_files f WHERE f.item_id = i.id AND f.available

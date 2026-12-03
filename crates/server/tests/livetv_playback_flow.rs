@@ -782,6 +782,9 @@ async fn livetv_playback_flow() {
     assert_eq!(mine["item_id"], news.as_str());
     assert_eq!(mine["item_title"], "Harbour News");
     assert_eq!(mine["channel_number"], "101");
+    // LTV10 discrepancy 2 (review/fix loop): the library's kind, so Now
+    // Playing says "Watching · live TV" for TV.
+    assert_eq!(mine["library_kind"], "livetv");
     assert_eq!(mine["position_ms"], 0, "no position");
     assert_eq!(mine["duration_ms"], Value::Null);
     assert_eq!(mine["plan"]["delivery"], "live");

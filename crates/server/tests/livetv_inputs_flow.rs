@@ -611,6 +611,9 @@ async fn livetv_inputs_flow() {
     assert_eq!(stub.hits("/tuner/auto/v5.1"), before);
     let channels = app.ok(Method::GET, &channels_path, None).await;
     assert_eq!(find(&channels, "KHBR-HD")["streams"][0]["drm"], true);
+    // LTV9 discrepancy 4 (review/fix loop): a channel whose only stream
+    // is copy-protected doesn't read as available, as playback refuses it.
+    assert_eq!(find(&channels, "KHBR-HD")["available"], false);
 
     // A 304 still reads the tuner count.
     stub.serve(
@@ -745,6 +748,12 @@ async fn livetv_inputs_flow() {
         .await
         .unwrap();
     assert_eq!(resp.status().as_u16(), 400);
+    // LTV9 discrepancy 1 (review/fix loop): one sentence, one full stop.
+    let refusal: Value = resp.json().await.unwrap();
+    assert_eq!(
+        refusal["error"]["message"],
+        "That file can't be used: only an M3U source takes a playlist file."
+    );
     // Back to a good lineup: the failures reset.
     stub.serve(
         "/tuner/lineup.json",

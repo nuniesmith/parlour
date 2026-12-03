@@ -330,6 +330,9 @@ export interface PlaybackSession {
   /** LTV6: a live TV session's channel (also `item_id`) and its number. */
   channel_id: string | null;
   channel_number: string | null;
+  /** A live session's library kind: `livetv`, or `radio` for a station
+   *  (review/fix loop, LTV10 discrepancy 2). Null otherwise. */
+  library_kind: string | null;
   started_at: string;
   last_seen: string;
   position_ms: number;
@@ -548,6 +551,8 @@ export interface ImportReport {
   credits: ImportTally;
   segments: ImportTally;
   images: ImportTally;
+  /** Format v2 (D40): books' matches. */
+  book_matches: ImportTally;
   artwork_files: ImportTally;
   watch_state: ImportTally;
   recent_searches: ImportTally;

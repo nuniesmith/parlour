@@ -1033,6 +1033,66 @@ async fn livetv_channels_flow() {
         .await;
     assert_eq!(status, 404);
 
+    // LTV9 discrepancy 2 (review/fix loop, 2026-12-02): on an `all`
+    // source a tick is refused with the tick sentence; an untick only
+    // when it would leave an available stream on no channel (LTV4
+    // reading 2), with that sentence; an untick it can spare goes
+    // through.
+    let beacon_select = format!("/api/v1/admin/livetv/sources/{beacon_id}/selection");
+    let list = app.ok(Method::GET, &channels_path, None).await;
+    let weather_s = find(&list, "Tide Weather")["streams"][0]["stream_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (status, v) = app
+        .req(
+            Method::POST,
+            &beacon_select,
+            Some(json!({"action": "tick", "stream_ids": [weather_s]})),
+        )
+        .await;
+    assert_eq!(status, 409, "{v}");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("to tick channels"),
+        "{v}"
+    );
+    let (status, v) = app
+        .req(
+            Method::POST,
+            &beacon_select,
+            Some(json!({"action": "untick", "stream_ids": [weather_s]})),
+        )
+        .await;
+    assert_eq!(status, 409, "{v}");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("on no channel"),
+        "{v}"
+    );
+    // Gone from the playlist, the stream can be spared.
+    sqlx::query("UPDATE livetv_streams SET available = false WHERE id = $1")
+        .bind(uuid::Uuid::parse_str(&weather_s).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let r = app
+        .ok(
+            Method::POST,
+            &beacon_select,
+            Some(json!({"action": "untick", "stream_ids": [weather_s]})),
+        )
+        .await;
+    assert_eq!(
+        (r["unticked"].clone(), r["channels_removed"].clone()),
+        (json!(1), json!(1)),
+        "{r}"
+    );
+
     // ------------------------------------------ 8. removing a source
     let r = app
         .ok(
@@ -1042,7 +1102,8 @@ async fn livetv_channels_flow() {
         )
         .await;
     assert_eq!(r["streams_removed"], 2);
-    assert_eq!(r["channels_removed"], 1);
+    // Tide Weather's channel went with the untick above.
+    assert_eq!(r["channels_removed"], 0);
     let list = app.ok(Method::GET, &channels_path, None).await;
     assert!(!names(&list).contains(&"Tide Weather".to_string()));
     assert_eq!(stream_ids_of(find(&list, "Harbour News")), [news_s]);
