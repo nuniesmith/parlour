@@ -399,14 +399,170 @@ fn a_newer_version_is_named_before_its_fields_are_read() {
     let newer = replace(
         fixture_documents(),
         MANIFEST_JSON,
-        br#"{"format": "parlour-export", "format_version": 2, "something_new": true}"#,
+        br#"{"format": "parlour-export", "format_version": 3, "something_new": true}"#,
     );
     let err = refusal(zip_of(&newer));
-    assert!(matches!(err, BundleError::UnsupportedVersion(2)), "{err}");
+    assert!(matches!(err, BundleError::UnsupportedVersion(3)), "{err}");
     assert_eq!(
         err.to_string(),
-        "the bundle is format version 2; this server reads version 1"
+        "the bundle is format version 3; this server reads versions 1 to 2"
     );
+    let older = replace(
+        fixture_documents(),
+        MANIFEST_JSON,
+        br#"{"format": "parlour-export", "format_version": 0}"#,
+    );
+    assert!(matches!(
+        refusal(zip_of(&older)),
+        BundleError::UnsupportedVersion(0)
+    ));
+}
+
+/// D40: the version-1 fixtures (a bundle an older server wrote) still
+/// read on this version-2 server, with none of version 2's fields.
+#[test]
+fn a_version_1_bundle_still_reads() {
+    let (_, read) = open(write(&fixture())).expect("a v1 bundle opens");
+    assert_eq!(read.manifest.format_version, 1);
+    assert!(read
+        .profiles
+        .profiles
+        .iter()
+        .all(|p| p.allow_explicit.is_none()));
+    assert!(read
+        .libraries
+        .libraries
+        .iter()
+        .all(|l| l.metadata_precedence.is_none()));
+    assert!(read.catalog.items.iter().all(|i| i.book_match.is_none()));
+    assert!(reads_version(1) && reads_version(2) && !reads_version(3) && !reads_version(0));
+}
+
+/// A valid audiobook sidecar document, as a match stores it.
+fn book_document() -> Value {
+    let mut doc =
+        parlour_catalog::sidecar::Sidecar::new(parlour_catalog::sidecar::SidecarKind::Audiobook);
+    doc.title = Some("A Matched Book".into());
+    serde_json::to_value(&doc).unwrap()
+}
+
+/// The fixture as version 2, with an audiobooks library holding one
+/// matched book.
+fn fixture_v2() -> Bundle {
+    let mut b = fixture();
+    b.manifest.format_version = 2;
+    for profile in &mut b.profiles.profiles {
+        profile.allow_explicit = Some(true);
+    }
+    b.libraries.libraries.push(Library {
+        name: "Books".into(),
+        kind: LibraryKind::Audiobooks,
+        created_at: Utc::now(),
+        paths: vec!["/media/books".into()],
+        access: vec![],
+        metadata_precedence: Some(vec!["sidecar".into(), "folder".into()]),
+    });
+    let mut book = b
+        .catalog
+        .items
+        .iter()
+        .find(|i| i.kind == ItemKind::Movie)
+        .unwrap()
+        .clone();
+    book.library = "Books".into();
+    book.stable_key = "audiobook:ann/a-book".into();
+    book.parent = None;
+    book.kind = ItemKind::Audiobook;
+    book.segments = vec![];
+    book.images = vec![];
+    book.book_match = Some(BookMatch {
+        document: book_document(),
+        provider: "google".into(),
+        provider_id: "fixture-volume-1".into(),
+        mode: MatchMode::FillGaps,
+        matched_at: Utc::now(),
+    });
+    b.catalog.items.push(book);
+    b
+}
+
+#[test]
+fn a_version_2_bundle_carries_d40s_fields_through_the_zip() {
+    let bundle = fixture_v2();
+    assert!(bundle.problems().is_empty(), "{:?}", bundle.problems());
+    let (_, read) = open(write(&bundle)).expect("opens");
+    assert_eq!(read, bundle);
+    let text = entry_text(&write(&bundle), CATALOG_JSON);
+    assert!(text.contains("\"match\""), "{text}");
+    assert!(text.contains("\"fill_gaps\""), "{text}");
+}
+
+#[test]
+fn version_2_fields_under_version_1_are_problems() {
+    let mut bundle = fixture_v2();
+    bundle.manifest.format_version = 1;
+    let problems: Vec<String> = bundle.problems().iter().map(|p| p.to_string()).collect();
+    for field in ["allow_explicit", "metadata_precedence", "match"] {
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains(&format!("{field} is a format-version-2 field"))),
+            "{field}: {problems:?}"
+        );
+    }
+}
+
+#[test]
+fn version_2_fields_are_checked_where_they_sit() {
+    // A precedence on a movies library, a bad source list, a match on
+    // a movie, and a match whose document isn't a book's.
+    let mut bundle = fixture_v2();
+    let films = bundle
+        .libraries
+        .libraries
+        .iter_mut()
+        .find(|l| l.kind == LibraryKind::Movies)
+        .unwrap();
+    films.metadata_precedence = Some(vec!["folder".into()]);
+    let books = bundle
+        .libraries
+        .libraries
+        .iter_mut()
+        .find(|l| l.name == "Books")
+        .unwrap();
+    books.metadata_precedence = Some(vec!["folder".into(), "folder".into()]);
+    let movie = bundle
+        .catalog
+        .items
+        .iter_mut()
+        .find(|i| i.kind == ItemKind::Movie)
+        .unwrap();
+    movie.book_match = Some(BookMatch {
+        document: book_document(),
+        provider: "google".into(),
+        provider_id: "x".into(),
+        mode: MatchMode::Overwrite,
+        matched_at: Utc::now(),
+    });
+    let book = bundle
+        .catalog
+        .items
+        .iter_mut()
+        .find(|i| i.stable_key == "audiobook:ann/a-book")
+        .unwrap();
+    book.book_match.as_mut().unwrap().document = serde_json::json!({"title": "not a sidecar"});
+    let problems: Vec<String> = bundle.problems().iter().map(|p| p.to_string()).collect();
+    for want in [
+        "metadata_precedence is for an audiobooks library",
+        "is listed twice",
+        "only a book has a match",
+        "the match's document isn't a valid sidecar",
+    ] {
+        assert!(
+            problems.iter().any(|p| p.contains(want)),
+            "{want}: {problems:?}"
+        );
+    }
 }
 
 #[test]

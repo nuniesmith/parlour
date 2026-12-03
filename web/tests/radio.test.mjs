@@ -68,3 +68,12 @@ test('refusals read as the server says', () => {
   assert.equal(refusalText(503, 'All tuners / connections for this channel are in use.'), 'All tuners / connections for this channel are in use.');
   assert.equal(refusalText(502, null), 'The station could not be started.');
 });
+
+test('Now Playing names a station as radio and a channel as live TV', async () => {
+  const { liveSessionLine, liveSessionHref } = await import('../src/lib/radio.ts');
+  assert.equal(liveSessionLine('radio'), 'Listening · radio');
+  assert.equal(liveSessionLine('livetv'), 'Watching · live TV');
+  assert.equal(liveSessionLine(null), 'Watching · live TV');
+  assert.equal(liveSessionHref('radio'), '/admin/livetv/radio');
+  assert.equal(liveSessionHref('livetv'), '/admin/livetv/channels');
+});

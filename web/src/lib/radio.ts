@@ -59,3 +59,16 @@ export function refusalText(status: number, error: string | null): string {
   if (status === 404) return 'This station isn’t available.';
   return error ?? 'The station could not be started.';
 }
+
+/** Now Playing's line for a live session, by its library's kind
+ *  (review/fix loop, LTV10 discrepancy 2): a station is listened to,
+ *  a TV channel watched. */
+export function liveSessionLine(libraryKind: string | null | undefined): string {
+  return libraryKind === 'radio' ? 'Listening · radio' : 'Watching · live TV';
+}
+
+/** Where Now Playing's card links for a live session: the admin page
+ *  that manages it. */
+export function liveSessionHref(libraryKind: string | null | undefined): string {
+  return libraryKind === 'radio' ? '/admin/livetv/radio' : '/admin/livetv/channels';
+}

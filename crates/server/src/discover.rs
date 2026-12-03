@@ -94,6 +94,7 @@ pub(crate) async fn next_episode(
          JOIN media_items se ON se.parent_id = sr.id AND se.kind = 'season'
          JOIN media_items i ON i.parent_id = se.id AND i.kind = 'episode'
          JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $2
+           AND parlour_rating_allows(a.max_rating, i.id)
          WHERE cur.id = $1 AND cur.kind = 'episode'
            AND cur.season_number IS NOT NULL AND cur.episode_number IS NOT NULL
            AND i.season_number IS NOT NULL AND i.episode_number IS NOT NULL
@@ -194,6 +195,7 @@ async fn home(State(state): State<AppState>, user: AuthUser) -> Result<Json<Home
          FROM user_data u
          JOIN media_items i ON i.id = u.item_id
          JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $1
+           AND parlour_rating_allows(a.max_rating, i.id)
          LEFT JOIN media_items se ON se.id = i.parent_id AND i.kind = 'episode'
          LEFT JOIN media_items sr ON sr.id = se.parent_id
          WHERE u.profile_id = $1 AND NOT u.played AND u.position_ms > 0
@@ -214,6 +216,7 @@ async fn home(State(state): State<AppState>, user: AuthUser) -> Result<Json<Home
                 i.created_at, i.updated_at
          FROM media_items i
          JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $1
+           AND parlour_rating_allows(a.max_rating, i.id)
          WHERE i.parent_id IS NULL
          ORDER BY i.created_at DESC
          LIMIT 24",
@@ -241,6 +244,7 @@ async fn home(State(state): State<AppState>, user: AuthUser) -> Result<Json<Home
                 i.created_at, i.updated_at
          FROM media_items i
          JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $1
+           AND parlour_rating_allows(a.max_rating, i.id)
          LEFT JOIN media_items se ON se.id = i.parent_id AND i.kind = 'episode'
          LEFT JOIN media_items sr ON sr.id = se.parent_id
          WHERE i.kind = 'episode'
@@ -289,10 +293,12 @@ async fn home(State(state): State<AppState>, user: AuthUser) -> Result<Json<Home
                      WHERE pc.library_id = l.id AND (NOT pc.explicit OR pr.allow_explicit))
                 ELSE
                     (SELECT count(*) FROM media_items i
-                     WHERE i.library_id = l.id AND i.parent_id IS NULL)
+                     WHERE i.library_id = l.id AND i.parent_id IS NULL
+                       AND parlour_rating_allows(a.max_rating, i.id))
                 END AS item_count,
                 (SELECT i.id FROM media_items i
                  WHERE i.library_id = l.id AND i.parent_id IS NULL
+                   AND parlour_rating_allows(a.max_rating, i.id)
                    AND EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id
                                AND im.kind = 'backdrop' AND im.path <> ''
                                AND im.path NOT LIKE 'pending:%')
@@ -331,6 +337,7 @@ async fn home(State(state): State<AppState>, user: AuthUser) -> Result<Json<Home
            FROM media_items i
            JOIN libraries l ON l.id = i.library_id
            JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $1
+           AND parlour_rating_allows(a.max_rating, i.id)
            LEFT JOIN LATERAL (
              SELECT max(GREATEST(c.created_at, COALESCE(gc.created_at, c.created_at))) AS newest
              FROM media_items c
@@ -402,6 +409,7 @@ async fn search(
                 i.created_at, i.updated_at
          FROM media_items i
          JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $1
+           AND parlour_rating_allows(a.max_rating, i.id)
          WHERE i.parent_id IS NULL
            AND (to_tsvector('english', i.title) @@ plainto_tsquery('english', $2)
                 OR i.title ILIKE $3)
@@ -432,6 +440,7 @@ async fn search(
                 i.created_at, i.updated_at
              FROM media_items i
              JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $1
+           AND parlour_rating_allows(a.max_rating, i.id)
              JOIN item_people ip ON ip.item_id = i.id AND ip.person_id = $2
              WHERE i.parent_id IS NULL
              ORDER BY i.sort_title

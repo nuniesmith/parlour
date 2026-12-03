@@ -138,6 +138,9 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::sync::routes())
         .merge(crate::offline::routes())
         .fallback(fallback)
+        // CL6 reading 2: the framework's plain-text rejections answer
+        // in the API's JSON error shape too.
+        .layer(axum::middleware::from_fn(crate::error::json_rejections))
         .layer(PropagateRequestIdLayer::x_request_id())
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
         .layer(TraceLayer::new_for_http())
@@ -398,6 +401,50 @@ mod tests {
         for bad in ["", "not-a-token", &token.to_uppercase()] {
             let status = send(test_router(), "GET", "/api/v1/audiobooks", Some(bad)).await;
             assert_eq!(status, StatusCode::UNAUTHORIZED, "{bad:?}");
+        }
+    }
+
+    /// CL6 reading 2: the framework's own body rejections answer in the
+    /// JSON error shape with their status unchanged. The sign-in reads
+    /// its body before it asks the (dead) database anything.
+    #[tokio::test]
+    async fn framework_rejections_are_json() {
+        for (content_type, body, status, code) in [
+            (Some("application/json"), "not json", 400, "bad_request"),
+            (None, "{}", 415, "unsupported_media_type"),
+            (Some("application/json"), "{}", 422, "unprocessable"),
+            (
+                Some("application/json"),
+                r#"{"username": 7}"#,
+                422,
+                "unprocessable",
+            ),
+        ] {
+            let mut req = Request::post("/api/v1/auth/login");
+            if let Some(ct) = content_type {
+                req = req.header(header::CONTENT_TYPE, ct);
+            }
+            let res = test_router()
+                .oneshot(req.body(Body::from(body)).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(res.status().as_u16(), status, "{body}");
+            assert_eq!(
+                res.headers()
+                    .get(header::CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok()),
+                Some("application/json"),
+                "{body}"
+            );
+            let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(v["error"]["code"], code, "{body}: {v}");
+            assert!(
+                !v["error"]["message"].as_str().unwrap_or("").is_empty(),
+                "{v}"
+            );
         }
     }
 

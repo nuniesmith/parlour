@@ -93,7 +93,10 @@ pub mod walk;
 
 pub use artwork::{download_item_artwork, download_library_artwork, ArtworkReport};
 pub use emby::{run_import, EmbyClient, EmbyError, EmbySettings, ImportReport};
-pub use metadata_sync::{apply_manual, match_item, match_library, MatchError, MatchOutcome};
+pub use metadata_sync::{
+    apply_manual, match_item, match_library, match_new_in_library, new_items_to_match, MatchError,
+    MatchOutcome,
+};
 pub use parse::{parse_file_name, ParsedName};
 pub use probe::{probe_file, ProbeResult};
 pub use scan::{scan_library, scan_library_with, ScanOptions, ScanReport};

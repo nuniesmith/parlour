@@ -41,11 +41,11 @@ use uuid::Uuid;
 
 use crate::auth::AdminUser;
 use crate::bundle::{
-    artwork_file_name, AccessGrant, ActivityEntry, Bundle, BundleWriter, CatalogFile, Credit,
-    Image, ImageKind, Item, ItemKind, ItemRef, ItemUserData, LibrariesFile, Library, LibraryKind,
-    Manifest, MetadataStatus, Preferences, Profile, ProfileRef, ProfileUserData, ProfilesFile,
-    RecentSearch, Segment, SegmentKind, SegmentSkip, SegmentSource, SubtitleMode, User,
-    UserDataFile, UsersFile,
+    artwork_file_name, AccessGrant, ActivityEntry, BookMatch, Bundle, BundleWriter, CatalogFile,
+    Credit, Image, ImageKind, Item, ItemKind, ItemRef, ItemUserData, LibrariesFile, Library,
+    LibraryKind, Manifest, MatchMode, MetadataStatus, Preferences, Profile, ProfileRef,
+    ProfileUserData, ProfilesFile, RecentSearch, Segment, SegmentKind, SegmentSkip, SegmentSource,
+    SubtitleMode, User, UserDataFile, UsersFile,
 };
 use crate::error::AppError;
 use crate::http::AppState;
@@ -106,6 +106,8 @@ struct ProfileRow {
     home_rails_hidden: Vec<String>,
     segment_skip: String,
     autoplay_next: bool,
+    /// Format v2 (D41).
+    allow_explicit: bool,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -121,6 +123,20 @@ struct LibraryRow {
     name: String,
     kind: String,
     created_at: DateTime<Utc>,
+    /// Format v2 (D40): carried for audiobooks libraries.
+    metadata_precedence: Vec<String>,
+}
+
+/// A book's match (`book_sidecars`), format v2 (D40). The file
+/// fingerprint stays behind: it names this host's path.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct BookMatchRow {
+    item_id: Uuid,
+    document: serde_json::Value,
+    provider: String,
+    provider_id: String,
+    mode: String,
+    matched_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -242,6 +258,7 @@ struct Snapshot {
     images: Vec<ImageRow>,
     user_data: Vec<UserDataRow>,
     activity: Vec<ActivityRow>,
+    book_matches: Vec<BookMatchRow>,
 }
 
 /// Read every `Value` column of `bundle::coverage::SCHEMA`, plus the
@@ -262,7 +279,7 @@ async fn read_snapshot(pool: &parlour_db::PgPool) -> Result<Snapshot, sqlx::Erro
     let profiles = sqlx::query_as::<_, ProfileRow>(
         "SELECT id, user_id, name, pin_hash, avatar_color, audio_lang, subtitle_lang,
                 subtitle_mode, remote_bitrate_cap_kbps, created_at, home_rail_order,
-                home_rails_hidden, segment_skip, autoplay_next
+                home_rails_hidden, segment_skip, autoplay_next, allow_explicit
          FROM profiles",
     )
     .fetch_all(&mut *tx)
@@ -272,10 +289,11 @@ async fn read_snapshot(pool: &parlour_db::PgPool) -> Result<Snapshot, sqlx::Erro
     )
     .fetch_all(&mut *tx)
     .await?;
-    let libraries =
-        sqlx::query_as::<_, LibraryRow>("SELECT id, name, kind, created_at FROM libraries")
-            .fetch_all(&mut *tx)
-            .await?;
+    let libraries = sqlx::query_as::<_, LibraryRow>(
+        "SELECT id, name, kind, created_at, metadata_precedence FROM libraries",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
     let paths = sqlx::query_as::<_, LibraryPathRow>("SELECT library_id, path FROM library_paths")
         .fetch_all(&mut *tx)
         .await?;
@@ -324,6 +342,11 @@ async fn read_snapshot(pool: &parlour_db::PgPool) -> Result<Snapshot, sqlx::Erro
     )
     .fetch_all(&mut *tx)
     .await?;
+    let book_matches = sqlx::query_as::<_, BookMatchRow>(
+        "SELECT item_id, document, provider, provider_id, mode, matched_at FROM book_sidecars",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(Snapshot {
         taken_at,
@@ -339,6 +362,7 @@ async fn read_snapshot(pool: &parlour_db::PgPool) -> Result<Snapshot, sqlx::Erro
         images,
         user_data,
         activity,
+        book_matches,
     })
 }
 
@@ -549,6 +573,7 @@ fn build(
                 autoplay_next: p.autoplay_next,
             },
             recent_searches: recent,
+            allow_explicit: Some(p.allow_explicit),
         });
     }
     profiles.sort_by(|a, b| {
@@ -585,12 +610,16 @@ fn build(
                 .cmp(&b.username)
                 .then_with(|| a.profile.cmp(&b.profile))
         });
+        let kind = closed(LibraryKind::parse, "library kind", &l.kind)?;
         libraries.push(Library {
             name: l.name.clone(),
-            kind: closed(LibraryKind::parse, "library kind", &l.kind)?,
+            kind,
             created_at: l.created_at,
             paths: lib_paths,
             access,
+            // D40: only an audiobooks library reads its precedence.
+            metadata_precedence: (kind == LibraryKind::Audiobooks)
+                .then(|| l.metadata_precedence.clone()),
         });
     }
     libraries.sort_by(|a, b| a.name.cmp(&b.name));
@@ -631,6 +660,19 @@ fn build(
             source_url: row.source_url.clone(),
             file,
         });
+    }
+    let mut matches: HashMap<Uuid, BookMatch> = HashMap::new();
+    for row in &snapshot.book_matches {
+        matches.insert(
+            row.item_id,
+            BookMatch {
+                document: row.document.clone(),
+                provider: row.provider.clone(),
+                provider_id: row.provider_id.clone(),
+                mode: closed(MatchMode::parse, "match mode", &row.mode)?,
+                matched_at: row.matched_at,
+            },
+        );
     }
     let parents: HashMap<Uuid, &str> = snapshot
         .items
@@ -687,6 +729,7 @@ fn build(
             people,
             segments: item_segments,
             images: item_images,
+            book_match: matches.remove(&i.id),
         });
     }
     items.sort_by(|a, b| {

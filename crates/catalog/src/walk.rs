@@ -93,6 +93,44 @@ fn is_junk_dir(name: &str) -> bool {
     name.starts_with('.') || name == "@eaDir" || name == "#recycle" || name == ".AppleDouble"
 }
 
+/// One folder's entries, sorted by path, each with whether it is a
+/// folder (symlinks followed). An entry that can't be read or looked at
+/// is an **error**, never skipped in silence: a walk that lost part of
+/// its tree must not count as clean, or missing-marking would turn the
+/// lost files unavailable (review/fix loop, sullivan finding B). A
+/// dangling symlink is skipped: there is nothing behind it to list.
+pub(crate) fn list_dir(dir: &Path, errors: &mut Vec<String>) -> Vec<(PathBuf, bool)> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) => {
+            errors.push(format!("cannot read {}: {e}", dir.display()));
+            return Vec::new();
+        }
+    };
+    let mut out = Vec::new();
+    for entry in entries {
+        let path = match entry {
+            Ok(entry) => entry.path(),
+            Err(e) => {
+                errors.push(format!("cannot read an entry of {}: {e}", dir.display()));
+                continue;
+            }
+        };
+        match std::fs::metadata(&path) {
+            Ok(md) => out.push((path, md.is_dir())),
+            Err(e) => {
+                let dangling = e.kind() == std::io::ErrorKind::NotFound
+                    && std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink());
+                if !dangling {
+                    errors.push(format!("cannot stat {}: {e}", path.display()));
+                }
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
 pub fn walk_library(root: &Path) -> WalkResult {
     let mut result = WalkResult::default();
     if !root.is_dir() {
@@ -104,24 +142,13 @@ pub fn walk_library(root: &Path) -> WalkResult {
     }
     let mut stack: Vec<PathBuf> = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        let entries = match std::fs::read_dir(&dir) {
-            Ok(e) => e,
-            Err(e) => {
-                result
-                    .errors
-                    .push(format!("cannot read {}: {e}", dir.display()));
-                continue;
-            }
-        };
-        let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
-        paths.sort();
-        for path in paths {
+        for (path, is_dir) in list_dir(&dir, &mut result.errors) {
             let name = path
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("")
                 .to_string();
-            if path.is_dir() {
+            if is_dir {
                 if !is_junk_dir(&name) {
                     stack.push(path);
                 }
@@ -229,5 +256,54 @@ mod tests {
         let result = walk_library(Path::new("/nonexistent/parlour/root"));
         assert_eq!(result.videos.len(), 0);
         assert_eq!(result.errors.len(), 1);
+    }
+
+    /// Sullivan finding B: a folder the walk can't look into is an
+    /// error, so the root doesn't count as walked cleanly — before, it
+    /// was taken for a file with no extension and skipped in silence,
+    /// and missing-marking then turned everything under it unavailable.
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_folder_is_an_error_not_a_silent_skip() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("parlour-walk-locked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let book = dir.join("Shelf").join("Book");
+        std::fs::create_dir_all(&book).unwrap();
+        std::fs::write(book.join("Movie (2020).mkv"), b"x").unwrap();
+        let shelf = dir.join("Shelf");
+        // Listable but not searchable: its entries can't be looked at.
+        std::fs::set_permissions(&shelf, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let blocked = std::fs::metadata(&book).is_err();
+        let result = walk_library(&dir);
+        let audio = crate::audiobooks::walk_audio(&dir);
+        std::fs::set_permissions(&shelf, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        if !blocked {
+            return; // running as root: permissions don't bind
+        }
+        assert!(result.videos.is_empty());
+        assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
+        assert!(
+            result.errors[0].contains("cannot stat"),
+            "{:?}",
+            result.errors
+        );
+        assert_eq!(audio.errors.len(), 1, "{:?}", audio.errors);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_symlink_is_skipped_quietly() {
+        let dir =
+            std::env::temp_dir().join(format!("parlour-walk-dangling-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Film (2001).mkv"), b"x").unwrap();
+        std::os::unix::fs::symlink(dir.join("gone"), dir.join("link.mkv")).unwrap();
+        let result = walk_library(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(result.videos.len(), 1);
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
     }
 }

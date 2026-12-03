@@ -10,9 +10,9 @@ use std::fmt;
 use argon2::password_hash::PasswordHash;
 
 use super::{
-    parse_artwork_name, Bundle, LibraryKind, Manifest, Profile, SegmentSource, CATALOG_JSON,
-    FORMAT_NAME, FORMAT_VERSION, LIBRARIES_JSON, MANIFEST_JSON, PROFILES_JSON, USERS_JSON,
-    USER_DATA_JSON,
+    parse_artwork_name, reads_version, Bundle, ItemKind, LibraryKind, Manifest, Profile,
+    SegmentSource, CATALOG_JSON, FORMAT_NAME, FORMAT_VERSION, LIBRARIES_JSON, MANIFEST_JSON,
+    OLDEST_READABLE_VERSION, PROFILES_JSON, USERS_JSON, USER_DATA_JSON,
 };
 
 /// One thing wrong with a bundle, located by document.
@@ -53,7 +53,101 @@ pub(super) fn problems(bundle: &Bundle) -> Vec<Problem> {
     let libraries = libraries(bundle, &profiles, &mut p);
     let items = catalog(bundle, &libraries, &mut p);
     user_data(bundle, &users, &profiles, &items, &mut p);
+    version_two(bundle, &mut p);
     p.0
+}
+
+/// D40's format-v2 fields: absent from a version-1 bundle (the version
+/// says what may be in it), and each where it belongs when present.
+fn version_two(bundle: &Bundle, p: &mut Problems) {
+    let v1 = bundle.manifest.format_version < 2;
+    let only_v2 = |field: &str| {
+        format!(
+            "{field} is a format-version-2 field, but the manifest says version {}",
+            bundle.manifest.format_version
+        )
+    };
+    for profile in &bundle.profiles.profiles {
+        if v1 && profile.allow_explicit.is_some() {
+            p.add(
+                PROFILES_JSON,
+                format!(
+                    "profile '{}' of '{}': {}",
+                    profile.name,
+                    profile.username,
+                    only_v2("allow_explicit")
+                ),
+            );
+        }
+    }
+    for library in &bundle.libraries.libraries {
+        let Some(list) = &library.metadata_precedence else {
+            continue;
+        };
+        let name = &library.name;
+        if v1 {
+            p.add(
+                LIBRARIES_JSON,
+                format!("library '{name}': {}", only_v2("metadata_precedence")),
+            );
+        }
+        if library.kind != LibraryKind::Audiobooks {
+            p.add(
+                LIBRARIES_JSON,
+                format!(
+                    "library '{name}': metadata_precedence is for an audiobooks library, not {}",
+                    library.kind.as_str()
+                ),
+            );
+        }
+        if let Err(e) = parlour_catalog::book_meta::parse_precedence(list) {
+            p.add(
+                LIBRARIES_JSON,
+                format!("library '{name}': metadata_precedence: {e}"),
+            );
+        }
+    }
+    for item in &bundle.catalog.items {
+        let Some(m) = &item.book_match else {
+            continue;
+        };
+        let at = format!("item '{}' in '{}'", item.stable_key, item.library);
+        if v1 {
+            p.add(CATALOG_JSON, format!("{at}: {}", only_v2("match")));
+        }
+        if item.kind != ItemKind::Audiobook {
+            p.add(
+                CATALOG_JSON,
+                format!(
+                    "{at}: only a book has a match, not a {}",
+                    item.kind.as_str()
+                ),
+            );
+        }
+        if m.provider.trim().is_empty() || m.provider_id.trim().is_empty() {
+            p.add(
+                CATALOG_JSON,
+                format!("{at}: the match names no provider or id"),
+            );
+        }
+        let doc = serde_json::to_vec(&m.document)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| parlour_catalog::sidecar::parse(&bytes).map_err(|e| e.to_string()));
+        match doc {
+            Ok(doc) if doc.kind == parlour_catalog::sidecar::SidecarKind::Audiobook => {}
+            Ok(doc) => p.add(
+                CATALOG_JSON,
+                format!(
+                    "{at}: the match's document is a \"{}\" sidecar, not an audiobook's",
+                    doc.kind.as_str()
+                ),
+            ),
+            Err(e) => p.add(
+                CATALOG_JSON,
+                format!("{at}: the match's document isn't a valid sidecar: {e}"),
+            ),
+        }
+    }
 }
 
 fn manifest(manifest: &Manifest, p: &mut Problems) {
@@ -63,11 +157,11 @@ fn manifest(manifest: &Manifest, p: &mut Problems) {
             format!("format is '{}', not '{FORMAT_NAME}'", manifest.format),
         );
     }
-    if manifest.format_version != FORMAT_VERSION {
+    if !reads_version(manifest.format_version) {
         p.add(
             MANIFEST_JSON,
             format!(
-                "format_version is {}, not {FORMAT_VERSION}",
+                "format_version is {}, not {OLDEST_READABLE_VERSION} to {FORMAT_VERSION}",
                 manifest.format_version
             ),
         );

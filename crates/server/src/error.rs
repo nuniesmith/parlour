@@ -2,8 +2,18 @@
 //!
 //! API errors are always JSON: `{ "error": { "code", "message" } }`.
 //! Internal details are logged, never sent to the client.
+//!
+//! That includes the framework's own rejections (review/fix loop, CL6
+//! reading 2): axum's extractors answer a body that isn't JSON (400),
+//! has no JSON content type (415), has a missing or mistyped field
+//! (422), or an unreadable path or query in `text/plain`. The
+//! [`json_rejections`] layer turns every such plain-text 4xx under
+//! `/api/` into this JSON shape, keeping the status; no Parlour handler
+//! answers a 4xx in plain text, so only the framework's are touched.
 
-use axum::http::StatusCode;
+use axum::extract::Request;
+use axum::http::{header, HeaderValue, StatusCode};
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::json;
@@ -37,6 +47,12 @@ pub enum AppError {
     /// why. 422.
     #[error("unplayable: {0}")]
     Unplayable(String),
+    /// CL6 reading 5: an AAC copy the server can't make (ffmpeg can't
+    /// read the source). Still a 500 — the trouble is the server's file,
+    /// not the request — but with its own code and a message a player
+    /// can show, matching a manifest's `conversion_failed`.
+    #[error("conversion failed: {0}")]
+    ConversionFailed(String),
     #[error("database error")]
     Db(#[from] parlour_db::DbError),
     #[error("internal error: {0}")]
@@ -67,6 +83,11 @@ impl AppError {
             AppError::Unplayable(why) => {
                 (StatusCode::UNPROCESSABLE_ENTITY, "unplayable", why.clone())
             }
+            AppError::ConversionFailed(why) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "conversion_failed",
+                why.clone(),
+            ),
             AppError::Db(_) => (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "database_error",
@@ -96,3 +117,62 @@ impl IntoResponse for AppError {
 }
 
 pub type AppResult<T> = Result<T, AppError>;
+
+/// The error code for a framework rejection's status.
+fn rejection_code(status: StatusCode) -> &'static str {
+    match status {
+        StatusCode::NOT_FOUND => "not_found",
+        StatusCode::METHOD_NOT_ALLOWED => "method_not_allowed",
+        StatusCode::PAYLOAD_TOO_LARGE => "payload_too_large",
+        StatusCode::UNSUPPORTED_MEDIA_TYPE => "unsupported_media_type",
+        StatusCode::UNPROCESSABLE_ENTITY => "unprocessable",
+        _ => "bad_request",
+    }
+}
+
+/// The longest rejection text carried over into the JSON message.
+const REJECTION_TEXT_LIMIT: usize = 16 * 1024;
+
+/// Middleware (CL6 reading 2, LTV9 discrepancy 3): an `/api/` answer
+/// that is a client error in `text/plain` — only ever one of axum's own
+/// extractor rejections — is re-sent as `{"error": {"code", "message"}}`
+/// with the same status and the framework's sentence as the message.
+pub async fn json_rejections(req: Request, next: Next) -> Response {
+    let api = req.uri().path().starts_with("/api/");
+    let res = next.run(req).await;
+    if !api || !res.status().is_client_error() {
+        return res;
+    }
+    let plain = res
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.starts_with("text/plain"));
+    if !plain {
+        return res;
+    }
+    let (mut parts, body) = res.into_parts();
+    let text = axum::body::to_bytes(body, REJECTION_TEXT_LIMIT)
+        .await
+        .map(|b| String::from_utf8_lossy(&b).trim().to_string())
+        .unwrap_or_default();
+    let message = if text.is_empty() {
+        parts
+            .status
+            .canonical_reason()
+            .unwrap_or("bad request")
+            .to_string()
+    } else {
+        text
+    };
+    let body = serde_json::to_vec(&json!({
+        "error": { "code": rejection_code(parts.status), "message": message }
+    }))
+    .unwrap_or_default();
+    parts.headers.remove(header::CONTENT_LENGTH);
+    parts.headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    Response::from_parts(parts, axum::body::Body::from(body))
+}

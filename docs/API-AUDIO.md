@@ -57,14 +57,17 @@ Contents:
     positions are **book-global**: from the start of the first track,
     not of the current one.
 - **Errors** are `{"error": {"code": "…", "message": "…"}}` with the
-  HTTP status (§9). There is one exception. A body the framework can't
-  read at all is answered by the framework itself, in **plain text**,
-  with the same status every time:
-  - 400: not JSON;
-  - 422: a missing or mistyped field;
-  - 415: no JSON content type.
+  HTTP status (§9). That includes a body the framework can't read at
+  all. Since the review/fix loop (2026-12-02; CL6 reading 2) these are
+  JSON too, with the same status as before:
+  - 400 `bad_request`: not JSON;
+  - 422 `unprocessable`: a missing or mistyped field;
+  - 415 `unsupported_media_type`: no JSON content type.
 
-  So branch on the status, never on parsing the body (CL6 reading 2).
+  The `message` is the framework's own sentence. Branch on the status
+  and `code`; the `message` is for people. (Before 2026-12-02 these
+  three were plain text; an app that branched on the status sees no
+  difference.)
 - **In the examples on this page:**
   - `…` marks a value or field left out;
   - `<redacted>` stands for a credential;
@@ -77,6 +80,12 @@ changes (a new field, a new enum value in a field documented as open,
 a new route) may happen without notice, so clients ignore what they
 don't know. Removing or renaming anything, or changing what a status
 means, needs a new contract and a DECISIONS entry (CL6 reading 9).
+
+**Changes under that rule since the contract was written** (all
+additive; the statuses are unchanged):
+- **2026-12-02, review/fix loop.** The framework's 400 / 415 / 422
+  answers are JSON (above), and a failed AAC copy is 500
+  `conversion_failed` instead of 500 `internal_error` (§5.6).
 
 ---
 
@@ -752,8 +761,21 @@ converting to AAC
 - Ask for the next track's copy before it is needed.
 
 **If the conversion fails** (ffmpeg can't read the source), the copy
-URL answers **500** `internal_error`, and the manifest says
-`conversion_failed` (CL6 reading 5). It is tried again when the source
+URL answers **500** with code **`conversion_failed`**, the same word the
+manifest uses:
+
+```http
+GET /api/v1/stream/63ad…/aac.m4a?token=<redacted>
+
+500 Internal Server Error
+Content-Type: application/json
+
+{"error": {"code": "conversion_failed", "message": "this file could not be converted to AAC"}}
+```
+
+So an app needn't infer it from a bare 500. Any other 500 is something
+else. (Before 2026-12-02 this was 500 `internal_error`; CL6 reading 5,
+fixed in the review/fix loop.) The copy is tried again when the source
 changes or the server restarts.
 
 ---
@@ -914,7 +936,7 @@ empty, `version: null`, `total_bytes: 0`, and a `reason`:
 | `not_downloaded` | The episode isn't on the server. It plays through the redirect to its publisher, which has no size or hash | streams it instead, or asks later |
 | `changing` | A file on disk no longer matches the catalog (another size, gone, unreadable) until the next scan | asks later |
 | `converting` | With `?client=`: AAC copies are still being made | asks again after a few seconds, as for the stream's 503 |
-| `conversion_failed` | With `?client=`: a copy can't be made | gives up on this book for this profile; streaming its copy is a 500 too |
+| `conversion_failed` | With `?client=`: a copy can't be made | gives up on this book for this profile; streaming its copy is a 500 with the same code, `conversion_failed` (§5.6) |
 
 **Copies are made two at a time.** For one manifest, at most two of its
 copies are in the making at once. Each request starts the next ones, so
@@ -1114,7 +1136,7 @@ Content-Type: application/json
 
 **Errors for the whole call** (nothing is stored):
 - 400 for an empty batch, more than 100 sessions, or an id twice;
-- 422 for a session that doesn't parse (plain text, §1);
+- 422 for a session that doesn't parse (JSON `unprocessable` since 2026-12-02, §1);
 - 401 for a revoked token.
 
 On a network error or 5xx, resend the batch: the ids make it safe.
@@ -1243,12 +1265,13 @@ These never sync through the server, and there is no route for them:
 | Status | When | Body |
 |---|---|---|
 | 400 `bad_request` | An unknown `?client=`; a garbage sync cursor; an unknown `tz`; a batch that can't be taken; `select a profile first` (a web session with no profile; never a token) | JSON |
-| 400 / 415 / 422 | A body that isn't JSON (400), has no JSON content type (415), or has a missing or mistyped field (422). The whole call is refused | **plain text** (framework) |
+| 400 `bad_request` / 415 `unsupported_media_type` / 422 `unprocessable` | A body that isn't JSON (400), has no JSON content type (415), or has a missing or mistyped field (422). The whole call is refused. The `message` is the framework's sentence | JSON (plain text before 2026-12-02) |
 | 401 `unauthorized` | `not signed in` (no credential); `device token not recognised` (revoked, malformed, a disabled user, a non-Bearer header); `device tokens aren't accepted here` (a route off the allowlist); `media access denied` (a stream URL with an expired or missing token); `this device was signed out` (a stream URL minted under a revoked token); `this stream was stopped` (an admin stop) | JSON |
 | 404 `not_found` | Gone, **or out of the profile's reach**: no grant, or an explicit show or episode with D41 off. The two are never told apart. On the sign-in, `no such profile` | JSON |
 | 409 `conflict` | A live progress report after an admin stop; a playlist duplicate or a reorder that doesn't name every entry | JSON |
 | 429 `rate_limited` | Sign-in backoff; the message gives the seconds left | JSON |
-| 500 `internal_error` | Includes an AAC copy that can't be made (§5.6) | JSON |
+| 500 `conversion_failed` | An AAC copy that can't be made (§5.6) | JSON |
+| 500 `internal_error` | Anything else that went wrong on the server | JSON |
 | 503 | An AAC copy still being made: `Retry-After: 2` | plain text |
 
 **D41 in practice.** With the profile's explicit flag off, an explicit

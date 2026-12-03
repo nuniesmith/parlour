@@ -590,6 +590,7 @@ pub(crate) async fn authorise_media(
             let ok: Option<(bool,)> = sqlx::query_as(
                 "SELECT true FROM media_files f
                  JOIN library_access a ON a.library_id = f.library_id AND a.profile_id = $2
+                   AND parlour_rating_allows(a.max_rating, f.item_id)
                  WHERE f.id = $1",
             )
             .bind(file_id)
@@ -894,6 +895,7 @@ async fn playback_info(
     let item: Option<(Uuid,)> = sqlx::query_as(
         "SELECT i.library_id FROM media_items i
          JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $2
+           AND parlour_rating_allows(a.max_rating, i.id)
          WHERE i.id = $1",
     )
     .bind(item_id)
@@ -1667,9 +1669,10 @@ pub(crate) async fn serve_audio_fallback(
     match job_status(app, &dir, &stamp) {
         RemuxStatus::Ready => {}
         RemuxStatus::Failed(_) => {
-            return Err(AppError::Internal(
-                "this track could not be converted to AAC".into(),
-            ))
+            // CL6 reading 5: its own code, as the manifest's reason.
+            return Err(AppError::ConversionFailed(
+                "this file could not be converted to AAC".into(),
+            ));
         }
         RemuxStatus::Running => {
             return Ok((
@@ -1829,6 +1832,7 @@ async fn require_item_access(
     let kind: Option<(String,)> = sqlx::query_as(
         "SELECT i.kind FROM media_items i
          JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $2
+           AND parlour_rating_allows(a.max_rating, i.id)
          WHERE i.id = $1",
     )
     .bind(item_id)
@@ -2370,6 +2374,10 @@ struct SessionDto {
     /// channel's number; `artwork_url` is then its cached logo.
     channel_id: Option<Uuid>,
     channel_number: Option<String>,
+    /// A live session's library kind: `livetv`, or `radio` for a
+    /// station (review/fix loop, LTV10 discrepancy 2), so Now Playing
+    /// can say "Listening · radio". Null for every other session.
+    library_kind: Option<String>,
     started_at: DateTime<Utc>,
     last_seen: DateTime<Utc>,
     position_ms: i64,
@@ -2394,6 +2402,7 @@ struct SessionRow {
     show_image_path: Option<String>,
     channel_number: Option<String>,
     logo_path: Option<String>,
+    library_kind: Option<String>,
 }
 
 async fn list_sessions(
@@ -2421,10 +2430,12 @@ async fn list_sessions(
                         NULL::int AS episode_number, NULL::text AS series_title,
                         NULL::uuid AS poster_item_id, NULL::bigint AS file_duration_ms,
                         NULL::uuid AS podcast_id, NULL::text AS show_image_path,
-                        c.number AS channel_number, c.logo_path
+                        c.number AS channel_number, c.logo_path,
+                        l.kind AS library_kind
                  FROM profiles p
                  JOIN users u ON u.id = p.user_id
                  JOIN livetv_channels c ON c.id = $2
+                 JOIN libraries l ON l.id = c.library_id
                  WHERE p.id = $1",
             )
             .bind(s.profile_id)
@@ -2447,7 +2458,8 @@ async fn list_sessions(
                         NULL::uuid AS poster_item_id,
                         COALESCE(e.file_duration_ms, e.duration_ms) AS file_duration_ms,
                         pc.id AS podcast_id, pc.image_path AS show_image_path,
-                        NULL::text AS channel_number, NULL::text AS logo_path
+                        NULL::text AS channel_number, NULL::text AS logo_path,
+                        NULL::text AS library_kind
                  FROM profiles p
                  JOIN users u ON u.id = p.user_id
                  JOIN podcast_episodes e ON e.id = $2
@@ -2477,7 +2489,8 @@ async fn list_sessions(
                       ORDER BY (c.id = sr.id) DESC LIMIT 1) AS poster_item_id,
                     (SELECT f.duration_ms FROM media_files f WHERE f.id = $3) AS file_duration_ms,
                     NULL::uuid AS podcast_id, NULL::text AS show_image_path,
-                    NULL::text AS channel_number, NULL::text AS logo_path
+                    NULL::text AS channel_number, NULL::text AS logo_path,
+                        NULL::text AS library_kind
              FROM profiles p
              JOIN users u ON u.id = p.user_id
              JOIN media_items i ON i.id = $2
@@ -2522,6 +2535,7 @@ fn session_dto(session_id: Uuid, s: SessionInfo, row: SessionRow) -> SessionDto 
         podcast_id: row.podcast_id,
         channel_id,
         channel_number: row.channel_number,
+        library_kind: row.library_kind,
         started_at: s.started_at,
         last_seen: s.last_seen,
         position_ms: s.position_ms,

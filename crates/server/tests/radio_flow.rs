@@ -1266,14 +1266,16 @@ async fn radio_flow() {
     // Now Playing shows the station as a live session.
     let sessions = admin.ok(Method::GET, "/api/v1/admin/sessions", None).await;
     seen.push(sessions.to_string());
-    assert!(
-        sessions
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|x| x["channel_id"] == harbour_ch.as_str()),
-        "{sessions}"
-    );
+    let station = sessions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["channel_id"] == harbour_ch.as_str())
+        .unwrap_or_else(|| panic!("{sessions}"));
+    // LTV10 discrepancy 2 (review/fix loop): the session carries its
+    // library's kind, so Now Playing says "Listening · radio".
+    assert_eq!(station["item_kind"], "livetv_channel");
+    assert_eq!(station["library_kind"], "radio", "{station}");
 
     // The cover-art MP3: no video; a click counted at radio-browser.
     let info = sam.ok(Method::GET, &info_path(&lighthouse_ch), None).await;

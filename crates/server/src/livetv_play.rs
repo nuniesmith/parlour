@@ -92,6 +92,13 @@ pub(crate) async fn require_channel(
     .ok_or_else(|| AppError::NotFound("no such channel".into()))
 }
 
+/// A channel id from the path. A malformed one is a JSON 404, as on
+/// every other Live TV route (LTV9 discrepancy 3; fixed in the
+/// review/fix loop, 2026-12-02) — not the framework's 400.
+fn channel_id_from_path(id: &str) -> Result<Uuid, AppError> {
+    Uuid::parse_str(id).map_err(|_| AppError::NotFound("no such channel".into()))
+}
+
 /// "101 Harbour News", or the name alone when it has no number; for
 /// Activity.
 pub(crate) async fn channel_label(pool: &parlour_db::PgPool, channel_id: Uuid) -> String {
@@ -173,9 +180,10 @@ struct LivePlaybackInfo {
 async fn playback_info(
     State(app): State<AppState>,
     user: AuthUser,
-    Path(channel_id): Path<Uuid>,
+    Path(channel_id): Path<String>,
     Query(q): Query<InfoQuery>,
 ) -> Result<Json<LivePlaybackInfo>, AppError> {
+    let channel_id = channel_id_from_path(&channel_id)?;
     let profile_id = user
         .active_profile_id
         .ok_or_else(|| AppError::BadRequest("select a profile first".into()))?;
@@ -293,9 +301,10 @@ pub(crate) fn with_token(playlist: &str, token: Option<&str>) -> String {
 async fn stream_hls(
     State(app): State<AppState>,
     user: MaybeUser,
-    Path((channel_id, asset)): Path<(Uuid, String)>,
+    Path((channel_id, asset)): Path<(String, String)>,
     Query(q): Query<TokenQuery>,
 ) -> Result<Response, AppError> {
+    let channel_id = channel_id_from_path(&channel_id)?;
     let by_token =
         crate::playback::channel_token_profile(&app, q.token.as_deref(), channel_id).await?;
     if by_token.is_none() {

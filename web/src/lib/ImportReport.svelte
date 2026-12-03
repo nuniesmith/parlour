@@ -49,6 +49,7 @@
     ['Credits', report.credits],
     ['Segments', report.segments],
     ['Images', report.images],
+    ['Book matches', report.book_matches],
     ['Artwork files', report.artwork_files],
     ['Watch history', report.watch_state],
     ['Recent searches', report.recent_searches],

@@ -91,7 +91,10 @@ explains each step. Nothing on this list happens unless the admin does
 it.
 
 1. **Make a Live TV library.** Go to Server → Library and add a library
-   of kind **Live TV**. It has no folders (§2).
+   of kind **Live TV (no folders)**. It has no folders, and the form
+   hides the folder box for it (§2). *Before the review/fix loop
+   (2026-12-02) the form had no Live TV kind and offered a "Mixed" the
+   server refuses; LTV10 discrepancy 1, fixed.*
 2. **Grant it.** Go to Server → Users → Library access and give each
    profile that should watch a grant to the library (§2). An admin
    watches without one.
@@ -620,7 +623,9 @@ D44's proxied remux, built in LTV6 (`parlour_server::live_runner`):
   refused viewer is stopped at once.
 - **Sessions.** A live session is in **Now Playing** (Server →
   Sessions), shown as "Watching · live TV" with the channel's number,
-  name and logo. It is in **Activity** (`playback.start`,
+  name and logo. A radio station's session says "Listening · radio"
+  instead (the session list carries the library's kind; LTV10
+  discrepancy 2, fixed in the review/fix loop). It is in **Activity** (`playback.start`,
   `playback.stop`). The **admin stop** works on it: it revokes that
   profile's channel tokens, the channel plays on for anyone else, and
   the run stops after the idle grace when nobody is left. **No
@@ -665,12 +670,15 @@ or anything the provider sent.
   are: `bad_request` 400, `unauthorized` 401, `not_found` 404,
   `conflict` 409, `unplayable` 422, `upstream_error` 502,
   `all_tuners_in_use` 503, `unavailable` 503, `database_error` /
-  `internal_error` 500. Some bodies are answered by the framework
-  itself, in **plain text**: a body that isn't JSON (400), a missing or
-  mistyped field (422), and no JSON content type (415). So is an
-  **unknown field**, since every Live TV request body is
-  `deny_unknown_fields` (422). An over-sized upload is answered by the
-  body limit. Branch on the status, as `docs/API-AUDIO.md` §1 says.
+  `internal_error` 500. **The framework's own rejections are JSON too**
+  since the review/fix loop (2026-12-02, CL6 reading 2): a body that
+  isn't JSON (400 `bad_request`), a missing or mistyped field (422
+  `unprocessable`), and no JSON content type (415
+  `unsupported_media_type`), with the framework's sentence as the
+  message. So is an **unknown field**, since every Live TV request body
+  is `deny_unknown_fields` (422 `unprocessable`). An over-sized upload
+  is answered by the body limit (413 `payload_too_large`). Branch on
+  the status and code, as `docs/API-AUDIO.md` §1 says.
 - **Auth.**
   - **Admin routes** (`/api/v1/admin/livetv/…`) take an admin's web
     session. Anyone else, signed in, gets the admin surface's **404**
@@ -842,9 +850,17 @@ file as the raw body, plain or gzip, up to 64 MB. It is applied now.
   `matched` is in playlist order. `preview` changes nothing. A tick
   leaves unavailable and DRM streams, and counts them. An untick removes
   the channels it leaves empty.
-- **Refusals:** 409 for `tick` or `untick` on an `all` source (only
-  `preview` is open there); 400 for no names, bad filters, or stream ids
-  that aren't this source's.
+- **Refusals:**
+  - 409 for a `tick` on an `all` source.
+  - 409 for an `untick` on an `all` source **only when it would leave
+    an available, playable stream on no channel**: LTV4 reading 2's
+    rule, with that rule's sentence (§19). An untick of streams an
+    `all` source can spare, such as unavailable or DRM ones, goes
+    through. *Before the review/fix loop (2026-12-02) every untick on
+    an `all` source was refused with the tick sentence; LTV9
+    discrepancy 2, fixed.*
+  - 400 for no names, bad filters, or stream ids that aren't this
+    source's.
 
 ### 13.2 Channels
 
@@ -861,7 +877,10 @@ file as the raw body, plain or gzip, up to 64 MB. It is applied now.
               "available": true, "drm": false}]}
 ```
 
-- `available` is true when any stream is available.
+- `available` is true when any stream is available **and playable**:
+  a stream marked `drm` doesn't count, since playback refuses it (422).
+  *Fixed in the review/fix loop, 2026-12-02 (LTV9 discrepancy 4);
+  before, a channel with only DRM streams read `true`.*
 - `provider_number` is the first stream's `tvg-chno`.
 - `guide_match` is `tvg_id` | `name` | `manual`, or `null` when the
   channel is automatic and unmatched.
@@ -1119,9 +1138,8 @@ all, 401 `not signed in` comes first):
 
 | Status | Code | Message |
 |---|---|---|
-| 400 | (plain text) | a malformed channel id (the path is typed as a UUID) |
 | 400 | `bad_request` | `select a profile first` |
-| 404 | `not_found` | `no such channel` (no access, hidden, or none) |
+| 404 | `not_found` | `no such channel` (no access, hidden, or none — or a malformed id, as on every other Live TV route; before the review/fix loop it was the framework's plain-text 400, LTV9 discrepancy 3) |
 | 422 | `unplayable` | `This channel is copy-protected (DRM) on its tuner, and Parlour can't play copy-protected channels.` |
 | 503 | `unavailable` | `The channel is still starting. Try again in a moment.` |
 | 503 | `all_tuners_in_use` | `All tuners / connections for this channel are in use. Try again when someone stops watching.` |
@@ -1193,6 +1211,9 @@ take `episode_id`):
 - **`GET /api/v1/admin/sessions`** lists a live session with:
   - `"item_kind": "livetv_channel"`, `item_id` and `channel_id` (the
     channel's id), `channel_number` and `item_title` (its name);
+  - `library_kind`: `"livetv"`, or `"radio"` for a station, so Now
+    Playing says "Watching · live TV" or "Listening · radio" (review/fix
+    loop, LTV10 discrepancy 2). It is `null` on every other session;
   - `artwork_url` (its cached logo);
   - `position_ms: 0`;
   - `plan`: `{"action": "Remux", "reason": "Live", "delivery": "live",
@@ -1332,7 +1353,9 @@ JSON with the code for the status (§11).
 **404 `not_found`:**
 - `no such library`, `no such source`, `no such guide source`, `no
   such channel`, `no such programme`. A malformed id in the path is the
-  same 404, except playback-info's and the HLS's (§17).
+  same 404 everywhere, playback-info's and the HLS's included (§17;
+  those two were the framework's plain-text 400 until the review/fix
+  loop, LTV9 discrepancy 3).
 - `no logo cached for that channel`, `no icon for that programme`.
 - `no such route` (an admin route asked by a non-admin).
 
@@ -1354,10 +1377,11 @@ JSON with the code for the status (§11).
 - `That file can't be used: {reason}.`, where the reason is one of
   §18.1's playlist sentences from `not an M3U playlist…` on, or
   `the playlist is larger than 64 MB`, or `the playlist's gzip data
-  can't be read`. For a tuner the reason is `Only an M3U source takes a
-  playlist file.`, so the whole message reads `That file can't be used:
-  Only an M3U source takes a playlist file..` (see TODO.md, LTV9,
-  discrepancy 1).
+  can't be read`. For a tuner the reason is `only an M3U source takes a
+  playlist file`, so the whole message reads `That file can't be used:
+  only an M3U source takes a playlist file.` *Fixed in the review/fix
+  loop, 2026-12-02 (LTV9 discrepancy 1); it used to end in two full
+  stops.*
 
 **400, selection and channels:**
 - `Name the streams: by id, by group, or with filters.`
@@ -1397,8 +1421,8 @@ JSON with the code for the status (§11).
 **409 `conflict`:**
 - `This library already has a source called {name}.` / `This library already has a guide source called {name}.`
 - `Number {n} is already {holder}'s.`
-- `This source carries every channel ("all"); switch it to "chosen" to tick channels.` (a tick or an untick on an `all` source)
-- `That would leave a stream of a source that carries every channel ("all") on no channel. Hide the channel instead, or switch the source to "chosen".` (a failover edit or a bulk remove)
+- `This source carries every channel ("all"); switch it to "chosen" to tick channels.` (a tick on an `all` source)
+- `That would leave a stream of a source that carries every channel ("all") on no channel. Hide the channel instead, or switch the source to "chosen".` (a failover edit, a bulk remove, or an untick on an `all` source that would leave an available stream uncarried)
 
 ## 20. What is not there
 
@@ -1557,7 +1581,7 @@ address, is a 409.
   HLS, with hls.js first, in an `<audio>` element. It sends the same
   session reports as the live player (start once it plays, progress
   every 10 s, stopped on a switch or on leaving), so a station is in
-  Now Playing and the admin stop works.
+  Now Playing, as "Listening · radio", and the admin stop works.
   - **A station that stops** is asked for once more, at most once a
     minute; then the bar offers "Try again".
   - **A refused station** shows the server's reason.
@@ -1658,8 +1682,9 @@ Anyone else gets a 404, or an empty list.
     carries every station it holds; only its name, User-Agent and limit
     can change.`).
   - "Refresh now" is 400 `This kind of source isn't refreshed.`.
-  - The upload is 400 (`Only an M3U source takes a playlist file.`, in
-    LTV9's discrepancy 1 wrapper).
+  - The upload is 400 `That file can't be used: only an M3U source
+    takes a playlist file.` (one full stop since the review/fix loop's
+    fix of LTV9 discrepancy 1).
 
 ### 22.2 Viewer: stations, favourites, now playing
 

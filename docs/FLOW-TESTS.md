@@ -1,0 +1,76 @@
+# Running the database flow tests
+
+The `#[ignore]`d tests in `crates/server/tests/` are Parlour's
+end-to-end **flows**. Each one runs a real server in-process against a
+real Postgres, with every outside service (TMDB, feeds, tuners, radio
+stations) played by a local stub. CI doesn't run them, because they
+need a database, so they are local evidence for a PR.
+
+Each flow needs **its own freshly created database**: flows seed fixed
+names and would collide if two shared one.
+
+`scripts/run-flows.sh` is the route (added in the review/fix loop,
+2026-12-02). It runs the flows one at a time, each on a new database in
+a throwaway Postgres container that you start and remove yourself.
+
+## 1. Start a throwaway Postgres 17
+
+Bind it to loopback only, give it a port nothing else uses (on oryx,
+`5432` belongs to another stack), and keep its data on tmpfs so
+removing it leaves nothing behind:
+
+```sh
+docker run -d --name parlour-flows-pg \
+  -e POSTGRES_USER=parlour -e POSTGRES_HOST_AUTH_METHOD=trust \
+  -p 127.0.0.1:55432:5432 --tmpfs /var/lib/postgresql/data postgres:17
+```
+
+Wait until the log says `ready to accept connections` **twice**,
+because the image restarts the server once after init:
+
+```sh
+docker logs parlour-flows-pg 2>&1 | grep -c 'ready to accept connections'
+```
+
+## 2. Run the flows
+
+```sh
+PG_CONTAINER=parlour-flows-pg PG_PORT=55432 scripts/run-flows.sh
+```
+
+This runs every flow. Name flows to run only those:
+
+```sh
+PG_CONTAINER=parlour-flows-pg PG_PORT=55432 scripts/run-flows.sh format_v2_flow max_rating_flow
+```
+
+How the script works:
+- **Build once.** It builds the test binaries first.
+- **One database per flow.** For each flow it creates a new database
+  (`flow_<name>_<UTC stamp>`) with `docker exec <container> psql …
+  CREATE DATABASE`, since `psql` isn't installed on the host. It then
+  runs `cargo test -p parlour-server --test <name> -- --ignored`
+  against `postgres://parlour@127.0.0.1:<port>/<database>`.
+- **Output.** It prints `PASS` or `FAIL` per flow, with a summary at the
+  end, and exits non-zero if any flow failed. Each flow's output is in
+  `target/flow-logs/<name>.log`.
+- **ffmpeg.** Most flows need `ffmpeg` and `ffprobe` on the `PATH`.
+
+What it deliberately doesn't do:
+- start, stop or remove a container;
+- drop a database;
+- fetch anything from the network;
+- read `.env`;
+- touch the live test instance. It refuses a container whose name looks
+  like a live instance's database (`parlour-work-db-1`).
+
+`crates/metadata/tests/live.rs` is not part of the batch. It wants a
+real TMDB key, and it must never be run with the live one.
+
+## 3. Remove the container
+
+```sh
+docker rm -f parlour-flows-pg
+```
+
+Every database it held goes with it.

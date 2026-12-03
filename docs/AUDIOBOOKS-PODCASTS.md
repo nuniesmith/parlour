@@ -432,13 +432,18 @@ Each is a reading inside D30, not a new decision.
     because Parlour never deletes beside the media; delete them by
     hand to drop them.
 
-**Open: D40 (DECISION NEEDED, `docs/DECISIONS.md`).** Should a book's
-match (`book_sidecars`) and a library's precedence list travel in the
-export bundle? Today neither does (format v1 is unchanged). On a new
-host a match survives only as a `book.parlour.json` written beside
-the book under the opt-in. **D36 (the audio tables) is also still
-open:** AB6 doesn't touch `book_progress` / `book_chapters`, and the
-bundle doesn't gain them.
+**D40 — decided 2026-12-02 (`docs/DECISIONS.md`), option (b).** A
+book's match (`book_sidecars`) and an audiobooks library's precedence
+list travel in the export bundle, which is now **format version 2**
+(built in the review/fix loop; `docs/IMPORT-EXPORT.md` §3, §5.4–§5.5,
+§13.15). The match travels without its file fingerprint, so a
+`book.parlour.json` found beside the book on the new host wins over
+it. A version-1 bundle has neither: from one, a match survives only as
+a `book.parlour.json` written beside the book under the opt-in.
+*Originally (AB6): "Open: D40 (DECISION NEEDED) … Today neither does
+(format v1 is unchanged)."* **D36 (the audio tables) is still open:**
+AB6 doesn't touch `book_progress` / `book_chapters`, and the bundle
+doesn't gain them.
 
 ### Series and authors (AB7, built 2026-11-26)
 
@@ -2770,7 +2775,8 @@ Hidden) and a note on what it does.
 
 - `profiles.allow_explicit` is *left out* (`coverage.rs`). An imported
   profile starts with the default (on). Its bundle home is the
-  format-v2 step (D40).
+  format-v2 step (D40). *Review/fix loop, 2026-12-02: it travels in
+  format v2 as `profiles[].allow_explicit`.*
 - `listening_sessions` stays *Proposed*, and its new `episode_id` goes
   with it (**D36 is still open**).
 - Episode progress stays inside `book_progress`'s open proposal.
@@ -5893,6 +5899,19 @@ code and the spec text above is left as written, with a pointer.
      `{"error": {"code": "bad_request" | "unprocessable", …}}`. That is
      additive for clients that branch on the status. Not a bug in
      behaviour, so not fixed in a docs task.
+   - **Fixed in the review/fix loop (2026-12-02).** A middleware
+     (`error::json_rejections`) re-sends every plain-text 4xx under
+     `/api/` in the JSON error shape, with the same status:
+     - 400 is `bad_request`;
+     - 415 is `unsupported_media_type`;
+     - 422 is `unprocessable`.
+
+     The framework's sentence becomes the `message`. No Parlour
+     handler answers a 4xx in plain text, so only the framework's are
+     touched. The same fix covers malformed path and query values
+     (LTV9 discrepancy 3). `docs/API-AUDIO.md` §1 and §9 now say the
+     shape holds. This is additive under reading 9's stability rule:
+     the statuses are unchanged.
 3. **"One sync call" covers what D35 syncs, not the catalog.** The feed
    carries progress, bookmarks, playlists, collections (as book ids),
    shows, episodes, sessions and stats. It carries **no books** (CL2
@@ -5930,6 +5949,16 @@ code and the spec text above is left as written, with a pointer.
      made; check the manifest.
    - *For the review/fix loop, if wanted:* a distinct status or code
      (e.g. 422 or 500 `conversion_failed`). Not changed here.
+   - **Fixed in the review/fix loop (2026-12-02): 500
+     `conversion_failed`**, with the message "this file could not be
+     converted to AAC" (`AppError::ConversionFailed`).
+     - **Why not 422:** the request is fine. It is the server's own
+       file that ffmpeg can't read, and 422 would blame the client.
+     - **Why it's additive:** keeping the 500 means an app that
+       branched on the status sees no change, so this is a new code
+       under reading 9's rule. Before, it read "something went
+       wrong".
+     - `docs/API-AUDIO.md` §5.6, §7.2 and §9 say so.
 6. **The CL1 allowlist table above is out of date; the doc lists the
    code's.** "Device tokens (CL1)"'s table predates CL3's upload and
    CL4's routes. `BEARER_ROUTES` also holds:

@@ -492,8 +492,49 @@ struct GrantAccess {
     max_rating: Option<String>,
 }
 
+/// The rating ladder `max_rating` is read on (review/fix loop): the US
+/// film and TV certifications, by level. It mirrors
+/// `parlour_rating_level` in migration `20261214000000_reviewfix_max_rating.sql`,
+/// which is what the item queries enforce.
+pub const RATING_LADDER: &[(&str, u8)] = &[
+    ("G", 0),
+    ("TV-Y", 0),
+    ("TV-G", 0),
+    ("TV-Y7", 1),
+    ("TV-Y7-FV", 1),
+    ("PG", 2),
+    ("TV-PG", 2),
+    ("PG-13", 3),
+    ("TV-14", 3),
+    ("R", 4),
+    ("TV-MA", 4),
+    ("NC-17", 5),
+];
+
+/// A grant's cap as stored: `None` (no cap) for null or blank, the
+/// ladder's own spelling for a rating on it, a 400 for anything else
+/// (a cap the queries couldn't place would hide everything rated).
+pub fn normalise_rating_cap(cap: Option<&str>) -> Result<Option<String>, AppError> {
+    let Some(cap) = cap.map(str::trim).filter(|c| !c.is_empty()) else {
+        return Ok(None);
+    };
+    RATING_LADDER
+        .iter()
+        .find(|(r, _)| r.eq_ignore_ascii_case(cap))
+        .map(|(r, _)| Some(r.to_string()))
+        .ok_or_else(|| {
+            let names: Vec<&str> = RATING_LADDER.iter().map(|(r, _)| *r).collect();
+            AppError::BadRequest(format!(
+                "max_rating must be one of {} (or null for no cap)",
+                names.join(", ")
+            ))
+        })
+}
+
 /// Grant (or update) a profile's access to a library, with an
-/// optional rating cap that item queries will enforce in 1.3+.
+/// optional rating cap (review/fix loop): under a cap, a video item
+/// rated above it — or not rated — is hidden from the profile
+/// (`parlour_rating_allows`; see `RATING_LADDER`).
 async fn grant_access(
     State(state): State<AppState>,
     _admin: AdminUser,
@@ -501,6 +542,7 @@ async fn grant_access(
     Json(body): Json<GrantAccess>,
 ) -> Result<StatusCode, AppError> {
     let id = parse_id(&id)?;
+    let max_rating = normalise_rating_cap(body.max_rating.as_deref())?;
     let done = sqlx::query(
         "INSERT INTO library_access (profile_id, library_id, max_rating)
          SELECT p.id, l.id, $3 FROM profiles p, libraries l
@@ -510,7 +552,7 @@ async fn grant_access(
     )
     .bind(body.profile_id)
     .bind(id)
-    .bind(&body.max_rating)
+    .bind(&max_rating)
     .execute(&state.pool)
     .await
     .map_err(AppError::from)?;
@@ -602,6 +644,26 @@ mod tests {
         assert!(validate_kind_change("music", RADIO).is_err());
         assert!(!SIDECAR_KINDS.contains(&RADIO));
         assert!(is_channel_kind(RADIO) && is_channel_kind(LIVETV) && !is_channel_kind("music"));
+    }
+
+    #[test]
+    fn rating_caps_are_the_ladders_own() {
+        assert_eq!(normalise_rating_cap(None).unwrap(), None);
+        assert_eq!(normalise_rating_cap(Some("  ")).unwrap(), None);
+        assert_eq!(
+            normalise_rating_cap(Some("pg-13")).unwrap().as_deref(),
+            Some("PG-13")
+        );
+        assert_eq!(
+            normalise_rating_cap(Some(" tv-y7-fv ")).unwrap().as_deref(),
+            Some("TV-Y7-FV")
+        );
+        for bad in ["14A", "NR", "Unrated", "18", "PG13"] {
+            assert!(normalise_rating_cap(Some(bad)).is_err(), "{bad}");
+        }
+        // The ladder is listed in order, lowest rung first.
+        let levels: Vec<u8> = RATING_LADDER.iter().map(|(_, l)| *l).collect();
+        assert!(levels.windows(2).all(|w| w[0] <= w[1]));
     }
 
     #[test]

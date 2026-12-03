@@ -1102,7 +1102,11 @@ async fn selection(
         .map(Filters::new)
         .transpose()
         .map_err(|e| AppError::BadRequest(format!("The filters can't be used: {e}.")))?;
-    if mode == "all" && body.action != SelectionAction::Preview {
+    // Ticking means nothing on an `all` source. An untick is judged
+    // below by LTV4 reading 2's rule (refused only when it would leave
+    // an available stream on no channel) — LTV9 discrepancy 2, fixed
+    // in the review/fix loop (2026-12-02).
+    if mode == "all" && body.action == SelectionAction::Tick {
         return Err(AppError::Conflict(
             "This source carries every channel (\"all\"); switch it to \"chosen\" to tick channels."
                 .into(),
@@ -1212,6 +1216,13 @@ async fn selection(
             .fetch_all(&mut *tx)
             .await
             .map_err(db)?;
+            if channels::uncarried_all_streams(&mut tx, &ids)
+                .await
+                .map_err(db)?
+                > 0
+            {
+                return Err(AppError::Conflict(ALL_MODE_REFUSAL.into()));
+            }
             let unticked: HashSet<Uuid> = gone.iter().map(|g| g.0).collect();
             let touched: Vec<Uuid> = gone
                 .iter()
@@ -1297,7 +1308,7 @@ async fn load_channels(
     let rows: Vec<ChannelRead> = sqlx::query_as(
         "SELECT c.id, c.number, c.name, c.group_name, c.hidden, c.logo_path,
                 c.guide_channel_id, c.guide_match,
-                COALESCE(bool_or(t.available), false) AS available
+                COALESCE(bool_or(t.available AND NOT t.drm), false) AS available
          FROM livetv_channels c
          LEFT JOIN livetv_channel_streams cs ON cs.channel_id = c.id
          LEFT JOIN livetv_streams t ON t.id = cs.stream_id

@@ -7,6 +7,7 @@
   // registry); their card links to the book and says it is a listen.
   import { onMount } from 'svelte';
   import { api } from '$lib/api';
+  import { liveSessionHref, liveSessionLine } from '$lib/radio';
   import {
     containerLabel,
     episodeLabel,
@@ -207,7 +208,7 @@
               : s.item_kind === 'podcast_episode'
                 ? `/episode/${s.item_id}`
                 : isLive(s)
-                  ? '/admin/livetv/channels'
+                  ? liveSessionHref(s.library_kind)
                   : `/item/${s.item_id}`}
             aria-label={`Open ${heading(s)}`}
           >
@@ -236,8 +237,9 @@
             {#if s.item_kind === 'audiobook'}<p class="ep">Listening · audiobook</p>{/if}
             {#if s.item_kind === 'podcast_episode'}<p class="ep">Listening · podcast</p>{/if}
             {#if isLive(s)}
-              <!-- LTV6: a live session has no position to show. -->
-              <p class="ep">Watching · live TV</p>
+              <!-- LTV6: a live session has no position to show; a radio
+                   station is listened to, a TV channel watched. -->
+              <p class="ep">{liveSessionLine(s.library_kind)}</p>
             {:else}
               <p class="time">
                 {formatDurationMs(s.position_ms) || '0:00'}

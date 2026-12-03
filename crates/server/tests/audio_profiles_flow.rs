@@ -1057,6 +1057,21 @@ async fn audio_profiles_flow() {
     }
     assert_eq!(m["downloadable"], false, "{m}");
     assert_eq!(m["reason"], "conversion_failed");
+    // Its copy's URL says the same, with its own code (CL6 reading 5,
+    // review/fix loop): still a 500, no longer a bare `internal_error`.
+    let (s, v) = phone
+        .req(
+            Method::GET,
+            &format!("/api/v1/podcast-episodes/{e_bad}/aac.m4a"),
+            None,
+        )
+        .await;
+    assert_eq!(s, 500, "{v}");
+    assert_eq!(v["error"]["code"], "conversion_failed", "{v}");
+    assert_eq!(
+        v["error"]["message"], "this file could not be converted to AAC",
+        "{v}"
+    );
     // Without a profile it is still listed as it is (CL4).
     let m = phone
         .get(&format!("/api/v1/podcast-episodes/{e_bad}/download"))

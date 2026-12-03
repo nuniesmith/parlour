@@ -873,8 +873,48 @@ on 2026-11-20, which is still open and isn't touched here.)
 
 ## 2026-11-26 — A book's match in the export bundle (AB6)
 
-- **D40 — DECISION NEEDED: does a book's match, and an audiobooks
-  library's metadata precedence, travel in the export bundle?**
+- **D40 — DECIDED 2026-12-02 (review/fix loop kickoff, as
+  recommended): (b) — a book's match and an audiobooks library's
+  metadata precedence travel, and the bundle is format version 2.**
+  What it settles, as built in the review/fix loop:
+  - **(a) The match.** Each matched book carries an optional `match`
+    object in `catalog.json`: the sidecar document, provider, id, mode
+    and `matched_at`. It comes from `book_sidecars`, D30's server-side
+    source of truth. The file fingerprint stays behind, because it
+    names the old host's path. So on the new host, a `book.parlour.json`
+    found beside the book wins over the imported match, as a changed
+    file does under D30. On import the newer `matched_at` wins, and an
+    existing match is never removed.
+  - **(b) The precedence.** Each audiobooks library carries its
+    `metadata_precedence` in `libraries.json`. A library the import
+    creates takes it; an existing library keeps its own, since the
+    setting has no clock.
+  - **(c) D41's flag rides the same bump.** `profiles.allow_explicit`
+    travels in `profiles.json`, as D41 named the format-v2 step its
+    bundle home.
+  - **(d) Versions.** `format_version` goes from 1 to 2. The writer
+    emits 2, and the reader takes 1 and 2. The version is still read
+    first (IMPORT-EXPORT.md §3), so a version-3 bundle is refused by
+    its number. A version-1 bundle still imports: it simply lacks the
+    three fields, and new rows get the defaults (D30's order, explicit
+    on). A version-1 bundle that carries any of the three is
+    inconsistent.
+  - **(e) Not in this bump.** `listening_sessions` and the rest of D36
+    stay *Proposed*. So do `livetv_channels`, `livetv_channel_streams`
+    and `radio_favourites`, whose own decisions are pending; they are
+    not carried. "Decided together with D36 so the format changes
+    once" no longer holds: **v2 ships now**, so if D36 is answered yes
+    later it needs a further format change (an addition to v2 or a
+    version 3).
+
+  *Why:* the recommendation's reasons stand. A match is an admin's
+  deliberate work, the same kind of thing D14 carries for video.
+  Leaving it behind, option (a), would make a migration lose it
+  silently unless `write_sidecars` was on beforehand.
+
+  *Question as put (2026-11-26, AB6):* **D40 — DECISION NEEDED: does
+  a book's match, and an audiobooks library's metadata precedence,
+  travel in the export bundle?**
   Raised by AB6 (built to D30; `docs/AUDIOBOOKS-PODCASTS.md`,
   "Metadata sources, matching and covers (AB6)";
   `docs/IMPORT-EXPORT.md` §13.15). D14/D25 settled the bundle before
@@ -924,7 +964,8 @@ on 2026-11-20, which is still open and isn't touched here.)
   404 to that profile, the same not-found as a show without a grant.
   With it **on** (the default), nothing changes. The column is left
   out of export format v1; its bundle home is the format-v2 step
-  (D40). Built in POD5.
+  (D40). Built in POD5. *(Review/fix loop, 2026-12-02: carried in
+  format v2 as `profiles[].allow_explicit`.)*
 
   *Question as put (2026-11-27, POD5 run 1):* `explicit` is stored on
   a show, but nothing decided how it limits a profile. Options: (a) a
@@ -934,7 +975,9 @@ on 2026-11-20, which is still open and isn't touched here.)
   (a). The brief's idea of tying explicit shows to a grant's
   `max_rating` is superseded by this decision. (`library_access.
   max_rating` itself is stored but not enforced anywhere — a known gap
-  outside POD5, noted for the review loop.)
+  outside POD5, noted for the review loop. *Enforced since the
+  review/fix loop, 2026-12-02, for video ratings only; the rule is a
+  reading in TODO.md, "Review/fix loop".*)
 
 ## 2026-11-29 — Live TV, watch-live only (Phase 13)
 
