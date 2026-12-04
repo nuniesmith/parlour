@@ -689,8 +689,7 @@ async fn profiles(
                     "UPDATE profiles SET pin_hash = $2, avatar_color = $3, audio_lang = $4,
                             subtitle_lang = $5, subtitle_mode = $6, remote_bitrate_cap_kbps = $7,
                             created_at = $8, home_rail_order = $9, home_rails_hidden = $10,
-                            segment_skip = $11, autoplay_next = $12,
-                            allow_explicit = COALESCE($13, allow_explicit)
+                            segment_skip = $11, autoplay_next = $12
                      WHERE id = $1",
                 )
                 .bind(id)
@@ -705,7 +704,6 @@ async fn profiles(
                 .bind(&prefs.home_rails_hidden)
                 .bind(prefs.segment_skip.as_str())
                 .bind(prefs.autoplay_next)
-                .bind(profile.allow_explicit)
                 .execute(&mut *conn)
                 .await
                 .map_err(|e| format!("updating profile '{}': {e}", profile.name))?;
@@ -735,9 +733,8 @@ async fn profiles(
                     "INSERT INTO profiles (user_id, name, pin_hash, avatar_color, audio_lang,
                                            subtitle_lang, subtitle_mode, remote_bitrate_cap_kbps,
                                            created_at, home_rail_order, home_rails_hidden,
-                                           segment_skip, autoplay_next, allow_explicit)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
-                             COALESCE($14, true))
+                                           segment_skip, autoplay_next)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
                      RETURNING id",
                 )
                 .bind(user_id)
@@ -753,8 +750,6 @@ async fn profiles(
                 .bind(&prefs.home_rails_hidden)
                 .bind(prefs.segment_skip.as_str())
                 .bind(prefs.autoplay_next)
-                // D41's default (on) when a version-1 bundle has none.
-                .bind(profile.allow_explicit)
                 .fetch_one(&mut *conn)
                 .await
                 .map_err(|e| format!("creating profile '{}': {e}", profile.name))?;
@@ -867,13 +862,12 @@ async fn libraries(
                 continue;
             };
             let added = sqlx::query(
-                "INSERT INTO library_access (profile_id, library_id, max_rating)
-                 VALUES ($1, $2, $3)
+                "INSERT INTO library_access (profile_id, library_id)
+                 VALUES ($1, $2)
                  ON CONFLICT (profile_id, library_id) DO NOTHING",
             )
             .bind(profile_id)
             .bind(id)
-            .bind(&grant.max_rating)
             .execute(&mut *conn)
             .await
             .map_err(|e| format!("granting '{}': {e}", library.name))?;
@@ -1558,6 +1552,20 @@ async fn activity(
 
 /// What the admin should know that the counts don't say.
 fn notes(bundle: &Bundle, report: &mut Report) {
+    if bundle
+        .profiles
+        .profiles
+        .iter()
+        .any(|p| p.allow_explicit == Some(false))
+        || bundle
+            .libraries
+            .libraries
+            .iter()
+            .flat_map(|l| &l.access)
+            .any(|a| a.max_rating.is_some())
+    {
+        report.notes.push("The bundle's parental restrictions are not applied. Set rating caps and explicit-show preferences on this server; existing local settings are kept.".into());
+    }
     let locked = report
         .users
         .iter()

@@ -648,7 +648,12 @@ mod tests {
 
     #[test]
     fn rating_caps_are_the_ladders_own() {
-        assert_eq!(normalise_rating_cap(None).unwrap(), None);
+        let grant: GrantAccess =
+            serde_json::from_value(serde_json::json!({"profile_id": Uuid::nil()})).unwrap();
+        assert_eq!(
+            normalise_rating_cap(grant.max_rating.as_deref()).unwrap(),
+            None
+        );
         assert_eq!(normalise_rating_cap(Some("  ")).unwrap(), None);
         assert_eq!(
             normalise_rating_cap(Some("pg-13")).unwrap().as_deref(),

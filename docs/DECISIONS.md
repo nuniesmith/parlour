@@ -1073,3 +1073,15 @@ on 2026-11-20, which is still open and isn't touched here.)
   sure on what good defaults are, I would think epg guide refresh
   would be good at daily and for live streams, server side should
   handle this all and make it easy to stream to the client side".
+
+## 2026-12-03 — Parental controls are local settings
+
+- **D45 — DECIDED (operator): parental controls are off until enabled here.**
+  New library grants have no video rating cap, including for unrated titles.
+  New profiles allow explicit podcasts. Only a deliberately set cap fails
+  closed on unrated content. Bundles record the source policy, but importing
+  them neither sets nor clears the destination's restrictions (qualifies D40).
+  To enable a restriction after import, set the cap through the admin grant
+  API or turn off explicit shows in Server → Users. This does not grant
+  access to unshared libraries or remove credentials: new profiles have no
+  PIN by default, and D37 still protects previously PIN-locked profiles.

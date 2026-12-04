@@ -265,7 +265,7 @@ every hash in the bundle in this one file.
 | `preferences.home_rail_order`, `.home_rails_hidden` | UI7's Home Screen, **as stored**: the order may be partial, and the server fills in the rest when it reads them |
 | `preferences.segment_skip`, `.autoplay_next` | UI7's Playback choices (SEG5/SEG6) |
 | `recent_searches[]` | `{query, searched_at}`, newest first, at most what the server keeps (10) — D25 |
-| `allow_explicit` | **v2** (D40, D41): `profiles.allow_explicit`, whether the profile may reach shows marked explicit. Absent from v1. On import, a profile the import creates takes it; an existing profile keeps its own (the setting has no clock) |
+| `allow_explicit` | **v2** (D40, D41): source profile's permission to reach explicit shows. Absent from v1. D45: import leaves this setting alone; new profiles allow explicit content. |
 
 ### 5.4 `libraries.json` — `libraries`
 
@@ -273,7 +273,7 @@ every hash in the bundle in this one file.
 |---|---|
 | `name`, `kind`, `created_at` | `libraries` |
 | `paths[]` | `library_paths.path`: root folders **as the old host saw them** |
-| `access[]` | `library_access`: `{username, profile, max_rating}`. Grants are per profile, so a grant names the profile's user and the profile. `max_rating` is enforced since the review/fix loop (video only; the rating ladder is `libraries::RATING_LADDER`) |
+| `access[]` | `library_access`: `{username, profile, max_rating}`. Grants are per profile. D45: import restores membership, not the source cap; new grants have no cap and existing grants keep theirs. Locally set caps apply to video only (`libraries::RATING_LADDER`). |
 | `metadata_precedence` | **v2** (D40), **audiobooks libraries only**: `libraries.metadata_precedence`, the order the books' local metadata sources merge in (AB6, D30), as stored. Absent from v1 and from other kinds; a list that isn't one of D30's source ids, each once, is a problem. A library the import creates takes it; an existing library keeps its own |
 
 ### 5.5 `catalog.json` — `items`
