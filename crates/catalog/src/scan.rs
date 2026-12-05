@@ -5,7 +5,9 @@
 //! 2. For each video file, compare the (size, mtime) fingerprint
 //!    with the stored row — unchanged files are skipped without
 //!    probing. Changed/new files are probed and their streams and
-//!    subtitle tracks replaced.
+//!    subtitle tracks replaced. An unchanged file's sidecar subtitles
+//!    are still brought up to date: one added beside it is listed, one
+//!    taken away is dropped (not under a root that didn't walk cleanly).
 //! 3. Items are upserted by `stable_key` (parsed series/season/
 //!    episode structure, or the movie grouping), so re-scanning
 //!    the same tree changes nothing: the scan is idempotent.
@@ -299,6 +301,48 @@ pub(crate) async fn mark_missing(
     Ok(())
 }
 
+/// Bring a file's sidecar subtitle tracks in line with the sidecars
+/// found beside it: add the ones not in `have` (the paths it has now)
+/// and, when `remove_stale`, delete the ones no longer there. A track
+/// that is still there keeps its row (and id).
+async fn sync_sidecar_subtitles(
+    pool: &parlour_db::PgPool,
+    file_id: Uuid,
+    found: &[SidecarSubtitle],
+    have: &HashSet<String>,
+    remove_stale: bool,
+) -> Result<(), sqlx::Error> {
+    if remove_stale {
+        let keep: Vec<&str> = found.iter().map(|sc| sc.abs_path.as_str()).collect();
+        if have.iter().any(|p| !keep.contains(&p.as_str())) {
+            sqlx::query(
+                "DELETE FROM subtitle_tracks
+                 WHERE file_id = $1 AND source = 'sidecar' AND NOT (path = ANY($2))",
+            )
+            .bind(file_id)
+            .bind(&keep)
+            .execute(pool)
+            .await?;
+        }
+    }
+    for sc in found.iter().filter(|sc| !have.contains(&sc.abs_path)) {
+        sqlx::query(
+            "INSERT INTO subtitle_tracks
+                 (file_id, source, path, format, language, is_forced, is_sdh)
+             VALUES ($1, 'sidecar', $2, $3, $4, $5, $6)",
+        )
+        .bind(file_id)
+        .bind(&sc.abs_path)
+        .bind(&sc.format)
+        .bind(&sc.language)
+        .bind(sc.is_forced)
+        .bind(sc.is_sdh)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
 /// Scan one library. `job_id`, when set, receives progress + errors
 /// as the scan runs (C6: progress visible in admin). Audiobooks
 /// libraries go to their own scanner (Phase 10, AB2).
@@ -399,10 +443,15 @@ pub async fn scan_library_with(
     let mut videos = Vec::new();
     let mut sidecars: HashMap<PathBuf, Vec<SidecarSubtitle>> = HashMap::new();
     let mut walked_roots: Vec<String> = Vec::new();
+    // Videos under a root that didn't walk cleanly: a sidecar the walk
+    // missed there isn't taken as removed.
+    let mut unclean: HashSet<String> = HashSet::new();
     for (root,) in &paths {
         let result = walk_library(Path::new(root));
         if result.errors.is_empty() {
             walked_roots.push(root.clone());
+        } else {
+            unclean.extend(result.videos.iter().map(|v| v.abs_path.clone()));
         }
         for e in &result.errors {
             report.errors.push(format!("{root}: {e}"));
@@ -426,12 +475,31 @@ pub async fn scan_library_with(
         let _ = parlour_jobs::set_progress(pool, job, 0, total).await;
     }
 
+    // The sidecar subtitles each file has now, so an unchanged file's
+    // can be brought up to date without a query per file.
+    let mut stored_sidecars: HashMap<Uuid, HashSet<String>> = HashMap::new();
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT t.file_id, t.path FROM subtitle_tracks t
+         JOIN media_files f ON f.id = t.file_id
+         WHERE f.library_id = $1 AND t.source = 'sidecar' AND t.path IS NOT NULL",
+    )
+    .bind(library_id)
+    .fetch_all(pool)
+    .await?;
+    for (file_id, path) in rows {
+        stored_sidecars.entry(file_id).or_default().insert(path);
+    }
+
     let mut seen_paths: HashSet<String> = HashSet::new();
     let mut touched: HashSet<Uuid> = HashSet::new();
     let mut done = 0i32;
     for video in &videos {
         done += 1;
         seen_paths.insert(video.abs_path.clone());
+        // Sidecar subtitles belonging to this file (same stem).
+        let stem_abs = Path::new(&video.abs_path).with_extension("");
+        let file_sidecars: &[SidecarSubtitle] =
+            sidecars.get(&stem_abs).map(Vec::as_slice).unwrap_or(&[]);
         report.seen_files += 1;
         let mtime = mtime_utc(video.mtime);
         let size = video.size_bytes as i64;
@@ -452,6 +520,17 @@ pub async fn scan_library_with(
                 )
                 .bind(file_id)
                 .execute(pool)
+                .await?;
+                // A subtitle dropped beside (or taken from beside) a
+                // file that hasn't changed still counts.
+                let have = stored_sidecars.remove(&file_id).unwrap_or_default();
+                sync_sidecar_subtitles(
+                    pool,
+                    file_id,
+                    file_sidecars,
+                    &have,
+                    !unclean.contains(&video.abs_path),
+                )
                 .await?;
                 if let Some(job) = job_id {
                     let _ = parlour_jobs::set_progress(pool, job, done, total).await;
@@ -563,25 +642,8 @@ pub async fn scan_library_with(
                 .await?;
             }
         }
-        // Sidecar subtitles belonging to this file (same stem).
-        let stem_abs = Path::new(&video.abs_path).with_extension("");
-        if let Some(list) = sidecars.get(&stem_abs) {
-            for sc in list {
-                sqlx::query(
-                    "INSERT INTO subtitle_tracks
-                         (file_id, source, path, format, language, is_forced, is_sdh)
-                     VALUES ($1, 'sidecar', $2, $3, $4, $5, $6)",
-                )
-                .bind(file_id)
-                .bind(&sc.abs_path)
-                .bind(&sc.format)
-                .bind(&sc.language)
-                .bind(sc.is_forced)
-                .bind(sc.is_sdh)
-                .execute(pool)
-                .await?;
-            }
-        }
+        // Its tracks were all deleted above: add every sidecar.
+        sync_sidecar_subtitles(pool, file_id, file_sidecars, &HashSet::new(), false).await?;
 
         if let Some(job) = job_id {
             let _ = parlour_jobs::set_progress(pool, job, done, total).await;
