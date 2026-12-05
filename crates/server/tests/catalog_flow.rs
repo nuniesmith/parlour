@@ -335,6 +335,35 @@ async fn full_catalog_flow() {
         .iter()
         .any(|s| s["source"] == "sidecar" && s["language"] == "en"));
 
+    // A subtitle dropped beside the unchanged movie is picked up by the
+    // next scan, and one taken away is dropped, though the video itself
+    // is unchanged (so not re-probed).
+    let movie_dir = movies.join("Test Movie (2021)");
+    std::fs::write(
+        movie_dir.join("Test Movie (2021).fr.srt"),
+        "1\n00:00:00,000 --> 00:00:01,500\nLigne.\n",
+    )
+    .unwrap();
+    std::fs::remove_file(movie_dir.join("Test Movie (2021).en.srt")).unwrap();
+    scan_and_wait(&client, &admin, &movies_id).await;
+    let (_, detail) = client
+        .req(
+            Method::GET,
+            &format!("/api/v1/items/{movie_id}"),
+            Some(&admin),
+            None,
+        )
+        .await;
+    let subs = detail["files"][0]["subtitles"].as_array().unwrap();
+    let mut sidecar_langs: Vec<&str> = subs
+        .iter()
+        .filter(|s| s["source"] == "sidecar")
+        .map(|s| s["language"].as_str().unwrap())
+        .collect();
+    sidecar_langs.sort();
+    assert_eq!(sidecar_langs, ["fr"], "{subs:?}");
+    assert_eq!(subs.len(), 2, "the embedded track stays: {subs:?}");
+
     // Shows: series -> season -> episode (C5).
     let (status, items) = client
         .req(
