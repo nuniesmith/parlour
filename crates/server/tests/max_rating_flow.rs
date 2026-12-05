@@ -287,7 +287,13 @@ async fn max_rating_flow() {
             .unwrap();
         assert!(report.errors.is_empty(), "{:?}", report.errors);
         for profile in [&adult_profile, &kid_profile] {
-            let (s, v) = adult.grant(&id, profile, Value::Null).await;
+            let (s, v) = adult
+                .req(
+                    Method::POST,
+                    &format!("/api/v1/admin/libraries/{id}/access"),
+                    Some(json!({"profile_id": profile})),
+                )
+                .await;
             assert_eq!(s, 204, "{v}");
         }
         libs.insert(kind, id);
@@ -394,6 +400,30 @@ async fn max_rating_flow() {
     ]);
     let movies = format!("/api/v1/libraries/{}/items", libs["movies"]);
     let shows = format!("/api/v1/libraries/{}/items", libs["shows"]);
+
+    // The same untouched profile can select an explicitly marked podcast.
+    let (lib,): (Uuid,) = sqlx::query_as(
+        "INSERT INTO libraries (name, kind) VALUES ('Podcasts', 'podcasts') RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let (pod,): (Uuid,) = sqlx::query_as("INSERT INTO podcasts (library_id, feed_url, title, sort_title, explicit) VALUES ($1, 'https://fixture.invalid/feed', 'Explicit show', 'explicit show', true) RETURNING id").bind(lib).fetch_one(&pool).await.unwrap();
+    assert_eq!(
+        adult
+            .req(
+                Method::POST,
+                &format!("/api/v1/admin/libraries/{lib}/access"),
+                Some(json!({"profile_id": kid_profile}))
+            )
+            .await
+            .0,
+        204
+    );
+    assert_eq!(
+        kid.get(&format!("/api/v1/podcasts/{pod}")).await["title"],
+        "Explicit show"
+    );
 
     // ------------------------------------------------ the cap is checked
     for bad in ["14A", "NR", "PG13", "Unrated"] {

@@ -7,7 +7,7 @@
 //!    (the match without its file fingerprint).
 //! 2. **Import on the same server.** With the library and the profile
 //!    removed, importing the bundle brings them back with their
-//!    explicit flag and metadata order, and the book its match — which
+//!    local default explicit flag and imported metadata order, and the book its match — which
 //!    the next scan reads, so the book takes the matched title. A
 //!    second import changes nothing; a newer match here is kept over
 //!    the bundle's older one.
@@ -392,7 +392,12 @@ async fn format_v2_flow() {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert!(!allow, "the profile's explicit flag came back off");
+    assert!(allow, "D45: the imported profile starts unrestricted");
+    for r in [&dry, &report] {
+        assert!(r["notes"]
+            .to_string()
+            .contains("parental restrictions are not applied"));
+    }
     let (precedence,): (Vec<String>,) =
         sqlx::query_as("SELECT metadata_precedence FROM libraries WHERE name = 'Books'")
             .fetch_one(&pool)
@@ -461,6 +466,9 @@ async fn format_v2_flow() {
     .await
     .unwrap();
     assert_eq!(n_off, 0);
+    let (caps,): (i64,) = sqlx::query_as("SELECT count(max_rating) FROM library_access a JOIN profiles p ON a.profile_id = p.id JOIN users u ON p.user_id = u.id WHERE u.username IN ('ada', 'ben', 'cora')")
+        .fetch_one(&pool).await.unwrap();
+    assert_eq!(caps, 0, "D45: v1 grants do not impose the source caps");
     let (precedence,): (Vec<String>,) =
         sqlx::query_as("SELECT metadata_precedence FROM libraries WHERE name = 'Audiobooks'")
             .fetch_one(&pool)

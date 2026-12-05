@@ -39,6 +39,8 @@ them beside the sidecars, is XFER6 (§13.13–§13.14).
 - **D40 (decided 2026-12-02, review/fix loop): format version 2.** A
   book's match, an audiobooks library's metadata precedence and a
   profile's `allow_explicit` (D41) travel (§3, §5.3–§5.5, §13.15).
+  *D45 (2026-12-03): `allow_explicit` and grants' `max_rating` are
+  exported but not applied on import.*
   The server writes version 2 and still reads version 1. D36 and the
   Live TV / radio tables (§17) are still not carried; if D36 is
   answered yes, it needs a further format change.
@@ -265,7 +267,7 @@ every hash in the bundle in this one file.
 | `preferences.home_rail_order`, `.home_rails_hidden` | UI7's Home Screen, **as stored**: the order may be partial, and the server fills in the rest when it reads them |
 | `preferences.segment_skip`, `.autoplay_next` | UI7's Playback choices (SEG5/SEG6) |
 | `recent_searches[]` | `{query, searched_at}`, newest first, at most what the server keeps (10) — D25 |
-| `allow_explicit` | **v2** (D40, D41): `profiles.allow_explicit`, whether the profile may reach shows marked explicit. Absent from v1. On import, a profile the import creates takes it; an existing profile keeps its own (the setting has no clock) |
+| `allow_explicit` | **v2** (D40, D41): source profile's permission to reach explicit shows. Absent from v1. D45: import leaves this setting alone; new profiles allow explicit content. |
 
 ### 5.4 `libraries.json` — `libraries`
 
@@ -273,7 +275,7 @@ every hash in the bundle in this one file.
 |---|---|
 | `name`, `kind`, `created_at` | `libraries` |
 | `paths[]` | `library_paths.path`: root folders **as the old host saw them** |
-| `access[]` | `library_access`: `{username, profile, max_rating}`. Grants are per profile, so a grant names the profile's user and the profile. `max_rating` is enforced since the review/fix loop (video only; the rating ladder is `libraries::RATING_LADDER`) |
+| `access[]` | `library_access`: `{username, profile, max_rating}`. Grants are per profile. D45: import restores membership, not the source cap; new grants have no cap and existing grants keep theirs. Locally set caps apply to video only (`libraries::RATING_LADDER`). |
 | `metadata_precedence` | **v2** (D40), **audiobooks libraries only**: `libraries.metadata_precedence`, the order the books' local metadata sources merge in (AB6, D30), as stored. Absent from v1 and from other kinds; a list that isn't one of D30's source ids, each once, is a problem. A library the import creates takes it; an existing library keeps its own |
 
 ### 5.5 `catalog.json` — `items`

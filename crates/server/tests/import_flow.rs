@@ -723,7 +723,11 @@ async fn import_flow() {
     );
     assert_eq!(again.users, source_bundle.users);
     assert_eq!(again.profiles, source_bundle.profiles);
-    assert_eq!(again.libraries, source_bundle.libraries);
+    let mut expected = source_bundle.libraries.clone();
+    for grant in expected.libraries.iter_mut().flat_map(|l| &mut l.access) {
+        grant.max_rating = None; // D45: restore membership, not parental policy.
+    }
+    assert_eq!(again.libraries, expected);
     assert_eq!(again.catalog, source_bundle.catalog);
     assert_eq!(again.user_data.profiles, source_bundle.user_data.profiles);
     for entry in &source_bundle.user_data.activity {

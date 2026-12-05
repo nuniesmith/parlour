@@ -3931,6 +3931,7 @@ route for running the flow tests, and the LTV9/LTV10 discrepancies.
 ---
 
 ## Cross-cutting (every phase)
+- [x] D45: new profiles and grants are unrestricted; bundle imports do not set parental policy on this server.
 - [ ] Tests: decision-engine tables (T2), matcher fixtures from
   the *real* library's folder names, API tests per milestone;
   CI keeps fmt + clippy `-D warnings` + tests mandatory
