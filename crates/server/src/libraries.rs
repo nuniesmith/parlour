@@ -281,19 +281,28 @@ fn validate_paths(paths: &[String]) -> Result<(), AppError> {
     Ok(())
 }
 
-async fn replace_paths(state: &AppState, id: Uuid, paths: &[String]) -> Result<(), AppError> {
+async fn replace_paths(
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+    paths: &[String],
+) -> Result<(), AppError> {
     sqlx::query("DELETE FROM library_paths WHERE library_id = $1")
         .bind(id)
-        .execute(&state.pool)
+        .execute(&mut *conn)
         .await
         .map_err(AppError::from)?;
     for p in paths {
         sqlx::query("INSERT INTO library_paths (library_id, path) VALUES ($1, $2)")
             .bind(id)
             .bind(p.trim())
-            .execute(&state.pool)
+            .execute(&mut *conn)
             .await
-            .map_err(AppError::from)?;
+            .map_err(|e| match &e {
+                sqlx::Error::Database(db) if db.is_unique_violation() => {
+                    AppError::BadRequest("duplicate library path".into())
+                }
+                _ => AppError::from(e),
+            })?;
     }
     Ok(())
 }
@@ -317,12 +326,13 @@ async fn create_library(
     validate_library(&body.name, &body.kind)?;
     validate_paths(&body.paths)?;
     validate_kind_paths(&body.kind, &body.paths)?;
+    let mut tx = state.pool.begin().await?;
     let row = sqlx::query_as::<_, LibraryDto>(
         "INSERT INTO libraries (name, kind) VALUES ($1, $2) RETURNING id, name, kind, created_at",
     )
     .bind(body.name.trim())
     .bind(&body.kind)
-    .fetch_one(&state.pool)
+    .fetch_one(&mut *tx)
     .await
     .map_err(|e| match &e {
         sqlx::Error::Database(db) if db.is_unique_violation() => {
@@ -330,7 +340,8 @@ async fn create_library(
         }
         _ => AppError::from(e),
     })?;
-    replace_paths(&state, row.id, &body.paths).await?;
+    replace_paths(&mut tx, row.id, &body.paths).await?;
+    tx.commit().await?;
     Ok((
         StatusCode::CREATED,
         Json(library_detail(&state, row.id).await?),
@@ -372,11 +383,12 @@ async fn update_library(
         validate_paths(paths)?;
     }
     validate_kind_paths(kind, body.paths.as_ref().unwrap_or(&current.paths))?;
+    let mut tx = state.pool.begin().await?;
     sqlx::query("UPDATE libraries SET name = $2, kind = $3 WHERE id = $1")
         .bind(id)
         .bind(name.trim())
         .bind(kind)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await
         .map_err(|e| match &e {
             sqlx::Error::Database(db) if db.is_unique_violation() => {
@@ -385,8 +397,9 @@ async fn update_library(
             _ => AppError::from(e),
         })?;
     if let Some(paths) = &body.paths {
-        replace_paths(&state, id, paths).await?;
+        replace_paths(&mut tx, id, paths).await?;
     }
+    tx.commit().await?;
     Ok(Json(library_detail(&state, id).await?))
 }
 

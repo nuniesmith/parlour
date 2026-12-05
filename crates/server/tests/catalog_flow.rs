@@ -249,6 +249,20 @@ async fn full_catalog_flow() {
     assert_eq!(status, 201, "{movies_lib}");
     let movies_id = movies_lib["id"].as_str().unwrap().to_string();
     assert_eq!(movies_lib["paths"].as_array().unwrap().len(), 1);
+    let url = format!("/api/v1/admin/libraries/{movies_id}");
+    let (status, _) = client
+        .req(
+            Method::PATCH,
+            &url,
+            Some(&admin),
+            Some(json!({"name":"Renamed", "paths":["/different", "/different"]})),
+        )
+        .await;
+    assert_eq!(status, 400);
+    let (status, unchanged) = client.req(Method::GET, &url, Some(&admin), None).await;
+    assert_eq!(status, 200);
+    assert_eq!(unchanged["name"], movies_lib["name"]);
+    assert_eq!(unchanged["paths"], movies_lib["paths"]);
     let (status, shows_lib) = client
         .req(
             Method::POST,
