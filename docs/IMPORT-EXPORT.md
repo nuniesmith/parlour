@@ -39,6 +39,8 @@ them beside the sidecars, is XFER6 (§13.13–§13.14).
 - **D40 (decided 2026-12-02, review/fix loop): format version 2.** A
   book's match, an audiobooks library's metadata precedence and a
   profile's `allow_explicit` (D41) travel (§3, §5.3–§5.5, §13.15).
+  *D45 (2026-12-03): `allow_explicit` and grants' `max_rating` are
+  exported but not applied on import.*
   The server writes version 2 and still reads version 1. D36 and the
   Live TV / radio tables (§17) are still not carried; if D36 is
   answered yes, it needs a further format change.

@@ -892,6 +892,8 @@ on 2026-11-20, which is still open and isn't touched here.)
   - **(c) D41's flag rides the same bump.** `profiles.allow_explicit`
     travels in `profiles.json`, as D41 named the format-v2 step its
     bundle home.
+    *(D45, 2026-12-03: it still travels, but import no longer applies
+    it to this server's profiles.)*
   - **(d) Versions.** `format_version` goes from 1 to 2. The writer
     emits 2, and the reader takes 1 and 2. The version is still read
     first (IMPORT-EXPORT.md §3), so a version-3 bundle is refused by
