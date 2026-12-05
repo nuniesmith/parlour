@@ -237,13 +237,15 @@ async fn full_catalog_flow() {
         .await;
     assert_eq!(status, 200);
 
-    // C2: libraries with root paths.
+    // C2: libraries with root paths. The movies root is given with a
+    // trailing slash, as an admin may type it: its sidecar subtitle
+    // and its missing-file marking (below) must still find the files.
     let (status, movies_lib) = client
         .req(
             Method::POST,
             "/api/v1/admin/libraries",
             Some(&admin),
-            Some(json!({"name": "Movies", "kind": "movies", "paths": [movies.to_string_lossy()] })),
+            Some(json!({"name": "Movies", "kind": "movies", "paths": [format!("{}/", movies.display())] })),
         )
         .await;
     assert_eq!(status, 201, "{movies_lib}");

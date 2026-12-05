@@ -27,7 +27,7 @@
 //!    (`sidecar::nfo_sync`).
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -271,7 +271,7 @@ pub(crate) async fn mark_missing(
     .fetch_all(pool)
     .await?;
     let empty = empty_roots(walked_roots);
-    let under = |path: &str, root: &str| path.starts_with(&format!("{root}/"));
+    let under = |path: &str, root: &str| Path::new(path).starts_with(root);
     let mut trusted: Vec<&str> = Vec::new();
     for root in walked_roots {
         if !empty.contains(&root.as_str()) {
@@ -397,7 +397,7 @@ pub async fn scan_library_with(
     // Walk all roots first: totals are known before probing starts,
     // and missing-marking can be scoped to roots that walked clean.
     let mut videos = Vec::new();
-    let mut sidecars: HashMap<String, Vec<SidecarSubtitle>> = HashMap::new();
+    let mut sidecars: HashMap<PathBuf, Vec<SidecarSubtitle>> = HashMap::new();
     let mut walked_roots: Vec<String> = Vec::new();
     for (root,) in &paths {
         let result = walk_library(Path::new(root));
@@ -414,7 +414,7 @@ pub async fn scan_library_with(
         report.skipped_extras += result.skipped_extras as i32;
         for sc in result.sidecars {
             sidecars
-                .entry(format!("{root}/{}", sc.video_stem_rel))
+                .entry(Path::new(root).join(&sc.video_stem_rel))
                 .or_default()
                 .push(sc);
         }
@@ -564,11 +564,7 @@ pub async fn scan_library_with(
             }
         }
         // Sidecar subtitles belonging to this file (same stem).
-        let stem_abs = video
-            .abs_path
-            .rsplit_once('.')
-            .map(|(s, _)| s.to_string())
-            .unwrap_or_else(|| video.abs_path.clone());
+        let stem_abs = Path::new(&video.abs_path).with_extension("");
         if let Some(list) = sidecars.get(&stem_abs) {
             for sc in list {
                 sqlx::query(
