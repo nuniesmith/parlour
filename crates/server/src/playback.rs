@@ -2733,6 +2733,39 @@ async fn mark(
 // ---------------------------------------------------------------------
 // P6: subtitle extraction to WebVTT
 
+/// Run `program args… <temp file>` and, only when it succeeds, move the
+/// temp file to `cache_file`. A run that fails, or a server stopped
+/// mid-run, never leaves a partial file at `cache_file` for the next
+/// request to serve as if it were whole, and a second request racing
+/// the first never reads a file still being written.
+async fn extract_to_cache(
+    program: &str,
+    args: &[String],
+    cache_file: &std::path::Path,
+) -> Result<(), AppError> {
+    let mut part = cache_file.as_os_str().to_owned();
+    part.push(format!(".{}.part", Uuid::new_v4().simple()));
+    let part = PathBuf::from(part);
+    let status = tokio::process::Command::new(program)
+        .args(args)
+        .arg(&part)
+        .status()
+        .await;
+    let result = match status {
+        Ok(s) if s.success() => tokio::fs::rename(&part, cache_file)
+            .await
+            .map_err(|e| AppError::Internal(e.to_string())),
+        Ok(s) => Err(AppError::Internal(format!(
+            "subtitle extraction exited {s}"
+        ))),
+        Err(e) => Err(AppError::Internal(e.to_string())),
+    };
+    if result.is_err() {
+        let _ = tokio::fs::remove_file(&part).await;
+    }
+    result
+}
+
 async fn subtitle_vtt(
     State(app): State<AppState>,
     user: MaybeUser,
@@ -2769,48 +2802,24 @@ async fn subtitle_vtt(
             .await
             .map_err(|e| AppError::Internal(e.to_string()))?;
         let ffmpeg = std::env::var("PARLOUR_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
-        let out = cache_file.to_str().unwrap_or_default().to_string();
-        let status = match track.source.as_str() {
+        let mut args: Vec<String> = vec!["-y".into(), "-v".into(), "error".into(), "-i".into()];
+        match track.source.as_str() {
             "sidecar" => {
                 let src = track
                     .sub_path
                     .clone()
                     .ok_or_else(|| AppError::NotFound("not found".into()))?;
-                tokio::process::Command::new(&ffmpeg)
-                    .args(["-y", "-v", "error", "-i", &src, "-f", "webvtt", &out])
-                    .status()
-                    .await
+                args.push(src);
             }
             _ => {
                 let idx = track
                     .stream_index
                     .ok_or_else(|| AppError::NotFound("not found".into()))?;
-                tokio::process::Command::new(&ffmpeg)
-                    .args([
-                        "-y",
-                        "-v",
-                        "error",
-                        "-i",
-                        &track.media_path,
-                        "-map",
-                        &format!("0:{idx}"),
-                        "-f",
-                        "webvtt",
-                        &out,
-                    ])
-                    .status()
-                    .await
+                args.extend([track.media_path.clone(), "-map".into(), format!("0:{idx}")]);
             }
-        };
-        match status {
-            Ok(s) if s.success() => {}
-            Ok(s) => {
-                return Err(AppError::Internal(format!(
-                    "subtitle extraction exited {s}"
-                )))
-            }
-            Err(e) => return Err(AppError::Internal(e.to_string())),
         }
+        args.extend(["-f".into(), "webvtt".into()]);
+        extract_to_cache(&ffmpeg, &args, &cache_file).await?;
     }
     let bytes = tokio::fs::read(&cache_file)
         .await
@@ -2844,6 +2853,38 @@ mod tests {
             .position(|a| a == flag)
             .and_then(|i| args.get(i + 1))
             .map(|s| s.as_str())
+    }
+
+    /// `sh -c <script> <out>`: the output path is the script's `$0`.
+    fn sh(script: &str) -> Vec<String> {
+        vec!["-c".into(), script.into()]
+    }
+
+    #[tokio::test]
+    async fn a_failed_extraction_leaves_nothing_in_the_cache() {
+        let dir = std::env::temp_dir().join(format!("parlour-vtt-{}", Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache_file = dir.join("track.vtt");
+
+        // ffmpeg wrote half a file, then died.
+        let err = extract_to_cache(
+            "sh",
+            &sh("printf 'WEBVTT\\n\\n00:' > \"$0\"; exit 1"),
+            &cache_file,
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("exited"), "{err}");
+        assert!(!cache_file.exists(), "no partial file is cached");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "temp removed");
+
+        // A whole run lands at the cache path, and only there.
+        extract_to_cache("sh", &sh("printf 'WEBVTT\\n' > \"$0\""), &cache_file)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&cache_file).unwrap(), "WEBVTT\n");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
