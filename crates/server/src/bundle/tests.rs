@@ -28,6 +28,16 @@ const LIBRARIES: &str = include_str!("../../tests/fixtures/bundle-v1/libraries.j
 const CATALOG: &str = include_str!("../../tests/fixtures/bundle-v1/catalog.json");
 const USER_DATA: &str = include_str!("../../tests/fixtures/bundle-v1/user_data.json");
 
+// D36(a): the current format's worked example — the v1 fixtures plus
+// version 2's profile flags and precedence, a podcasts library, and
+// version 3's per-profile book and episode progress.
+const V3_MANIFEST: &str = include_str!("../../tests/fixtures/bundle-v3/manifest.json");
+const V3_USERS: &str = include_str!("../../tests/fixtures/bundle-v3/users.json");
+const V3_PROFILES: &str = include_str!("../../tests/fixtures/bundle-v3/profiles.json");
+const V3_LIBRARIES: &str = include_str!("../../tests/fixtures/bundle-v3/libraries.json");
+const V3_CATALOG: &str = include_str!("../../tests/fixtures/bundle-v3/catalog.json");
+const V3_USER_DATA: &str = include_str!("../../tests/fixtures/bundle-v3/user_data.json");
+
 /// Parse a fixture and write it back: the JSON must come back equal
 /// (no field dropped or added, no value changed), and byte for byte
 /// what the writer stores — so the fixtures show exactly what an
@@ -50,6 +60,17 @@ fn fixture() -> Bundle {
         libraries: round_trip(LIBRARIES_JSON, LIBRARIES),
         catalog: round_trip(CATALOG_JSON, CATALOG),
         user_data: round_trip(USER_DATA_JSON, USER_DATA),
+    }
+}
+
+fn fixture_v3() -> Bundle {
+    Bundle {
+        manifest: round_trip(MANIFEST_JSON, V3_MANIFEST),
+        users: round_trip(USERS_JSON, V3_USERS),
+        profiles: round_trip(PROFILES_JSON, V3_PROFILES),
+        libraries: round_trip(LIBRARIES_JSON, V3_LIBRARIES),
+        catalog: round_trip(CATALOG_JSON, V3_CATALOG),
+        user_data: round_trip(USER_DATA_JSON, V3_USER_DATA),
     }
 }
 
@@ -399,13 +420,13 @@ fn a_newer_version_is_named_before_its_fields_are_read() {
     let newer = replace(
         fixture_documents(),
         MANIFEST_JSON,
-        br#"{"format": "parlour-export", "format_version": 3, "something_new": true}"#,
+        br#"{"format": "parlour-export", "format_version": 4, "something_new": true}"#,
     );
     let err = refusal(zip_of(&newer));
-    assert!(matches!(err, BundleError::UnsupportedVersion(3)), "{err}");
+    assert!(matches!(err, BundleError::UnsupportedVersion(4)), "{err}");
     assert_eq!(
         err.to_string(),
-        "the bundle is format version 3; this server reads versions 1 to 2"
+        "the bundle is format version 4; this server reads versions 1 to 3"
     );
     let older = replace(
         fixture_documents(),
@@ -418,8 +439,9 @@ fn a_newer_version_is_named_before_its_fields_are_read() {
     ));
 }
 
-/// D40: the version-1 fixtures (a bundle an older server wrote) still
-/// read on this version-2 server, with none of version 2's fields.
+/// D40, D36(a): the version-1 fixtures (a bundle an older server
+/// wrote) still read on this version-3 server, with none of version 2's
+/// or 3's fields.
 #[test]
 fn a_version_1_bundle_still_reads() {
     let (_, read) = open(write(&fixture())).expect("a v1 bundle opens");
@@ -435,7 +457,18 @@ fn a_version_1_bundle_still_reads() {
         .iter()
         .all(|l| l.metadata_precedence.is_none()));
     assert!(read.catalog.items.iter().all(|i| i.book_match.is_none()));
-    assert!(reads_version(1) && reads_version(2) && !reads_version(3) && !reads_version(0));
+    assert!(read
+        .user_data
+        .profiles
+        .iter()
+        .all(|g| g.books.is_none() && g.episodes.is_none()));
+    assert!(
+        reads_version(1)
+            && reads_version(2)
+            && reads_version(3)
+            && !reads_version(4)
+            && !reads_version(0)
+    );
 }
 
 /// A valid audiobook sidecar document, as a match stores it.
@@ -561,6 +594,139 @@ fn version_2_fields_are_checked_where_they_sit() {
         assert!(
             problems.iter().any(|p| p.contains(want)),
             "{want}: {problems:?}"
+        );
+    }
+}
+
+// ------------------------------------------------------------ format v3 (D36a)
+
+#[test]
+fn the_v3_fixture_round_trips_is_consistent_and_goes_through_the_zip() {
+    let bundle = fixture_v3();
+    assert_eq!(bundle.manifest.format_version, FORMAT_VERSION);
+    assert_eq!(bundle.problems(), Vec::<Problem>::new());
+    let (_, read) = open(write(&bundle)).expect("a v3 bundle opens");
+    assert_eq!(read, bundle);
+    let books: usize = read
+        .user_data
+        .profiles
+        .iter()
+        .map(|g| g.books.as_ref().expect("v3 groups carry books").len())
+        .sum();
+    let episodes: usize = read
+        .user_data
+        .profiles
+        .iter()
+        .map(|g| g.episodes.as_ref().expect("v3 groups carry episodes").len())
+        .sum();
+    assert_eq!((books, episodes), (1, 2));
+    // AB11's two columns, both ways round, and a pre-AB11 row's null.
+    let ada = &read.user_data.profiles[0];
+    assert_eq!(ada.profile, "Ada");
+    let episode = &ada.episodes.as_ref().unwrap()[0];
+    assert!(episode.hidden && episode.finished);
+    assert!(episode.client_updated_at.is_some());
+    assert_eq!(
+        episode.show,
+        ShowRef {
+            library: "Podcasts".into(),
+            feed_url: "https://podcasts.example.org/night-signals/feed.xml".into(),
+        }
+    );
+    assert!(read
+        .user_data
+        .profiles
+        .iter()
+        .flat_map(|g| g.episodes.iter().flatten())
+        .any(|e| e.client_updated_at.is_none()));
+    let text = entry_text(&write(&bundle), USER_DATA_JSON);
+    assert_eq!(text, V3_USER_DATA, "the writer writes the fixture");
+}
+
+/// D36(a), as D40 did for its fields: the version says what may be in
+/// the bundle, so v3's lists under version 1 or 2 are problems.
+#[test]
+fn version_3_lists_under_an_older_version_are_problems() {
+    for older in [1, 2] {
+        let mut bundle = fixture_v3();
+        bundle.manifest.format_version = older;
+        let problems: Vec<String> = bundle.problems().iter().map(|p| p.to_string()).collect();
+        for field in ["books", "episodes"] {
+            assert!(
+                problems.iter().any(|p| p.contains(&format!(
+                    "{field} is a format-version-3 field, but the manifest says version {older}"
+                ))),
+                "v{older} {field}: {problems:?}"
+            );
+        }
+        // Even an empty list is a v3 field.
+        let mut empty = fixture_v3();
+        empty.manifest.format_version = older;
+        for group in &mut empty.user_data.profiles {
+            group.books = Some(vec![]);
+            group.episodes = None;
+        }
+        assert_problem(&empty, "books is a format-version-3 field");
+    }
+}
+
+#[test]
+fn a_version_2_bundle_carrying_progress_is_refused_as_inconsistent() {
+    let mut bundle = fixture_v3();
+    bundle.manifest.format_version = 2;
+    match refusal(zip_of(&documents_of(&bundle))) {
+        BundleError::Invalid(problems) => assert!(
+            problems
+                .iter()
+                .any(|p| p.to_string().contains("format-version-3 field")),
+            "{problems:?}"
+        ),
+        e => panic!("wrong error: {e}"),
+    }
+    // Without the lists, the same bundle as version 2 reads.
+    for group in &mut bundle.user_data.profiles {
+        group.books = None;
+        group.episodes = None;
+    }
+    let (_, read) = open(zip_of(&documents_of(&bundle))).expect("a v2 bundle opens");
+    assert_eq!(read.manifest.format_version, 2);
+}
+
+#[test]
+fn version_3_entries_are_checked_where_they_sit() {
+    let mut bundle = fixture_v3();
+    let ada = &mut bundle.user_data.profiles[0];
+    let books = ada.books.as_mut().unwrap();
+    let mut gone = books[0].clone();
+    gone.item.stable_key = "audiobook:gone".into();
+    let mut movie = books[0].clone();
+    movie.item = ItemRef {
+        library: "Films".into(),
+        stable_key: "movie:the-long-thaw-2017:the-long-thaw:2017".into(),
+    };
+    let mut twice = books[0].clone();
+    twice.position_ms = -1;
+    books.extend([gone, movie, twice]);
+    let episodes = ada.episodes.as_mut().unwrap();
+    let mut wrong_library = episodes[0].clone();
+    wrong_library.show.library = "Audiobooks".into();
+    let mut no_guid = episodes[0].clone();
+    no_guid.guid = String::new();
+    let twice = episodes[0].clone();
+    episodes.extend([wrong_library, no_guid, twice]);
+    let problems: Vec<String> = bundle.problems().iter().map(|p| p.to_string()).collect();
+    for want in [
+        "'audiobook:gone' in 'Audiobooks' names an item not in catalog.json",
+        "in 'Films' names an item that is not a book",
+        "The Cartographer's Daughter' in 'Audiobooks' appears more than once",
+        "has a position before 0",
+        "in 'Audiobooks' names no podcasts library in libraries.json",
+        "has an empty feed_url or guid",
+        "episode 'night-signals-0042' of 'https://podcasts.example.org/night-signals/feed.xml' in 'Podcasts' appears more than once",
+    ] {
+        assert!(
+            problems.iter().any(|p| p.contains(want)),
+            "{want}: {problems:#?}"
         );
     }
 }

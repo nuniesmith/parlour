@@ -15,8 +15,15 @@
 //!   row changes only when the bundle's copy is newer by the row's
 //!   own clock (watch state and segments by `updated_at`, recent
 //!   searches by `searched_at`, an item's metadata by
-//!   `last_metadata_at`). Rows with no clock (accounts, profiles,
-//!   grants, people) are only ever added.
+//!   `last_metadata_at`, a book's match by `matched_at`, listening
+//!   progress by `client_updated_at`, else `updated_at`). Rows with no
+//!   clock (accounts, profiles, grants, people) are only ever added.
+//! - **D36(a), format v3: listening progress resolves by name.** A
+//!   book's progress finds its book by (library, `stable_key`), an
+//!   episode's by its show's library and feed URL and its `guid`,
+//!   never by the old server's ids. A row whose book or episode isn't
+//!   here is counted as skipped and said in a note, and never attached
+//!   to anything else.
 //! - **Users match by username, ignoring case.** The same account
 //!   (same username *and* the same `created_at`, to the microsecond)
 //!   is matched; any other holder of the name is a conflict, reported
@@ -36,6 +43,7 @@ use uuid::Uuid;
 use crate::auth::{is_locked_hash, locked_hash};
 use crate::bundle::{
     parse_artwork_name, Bundle, ItemRef, LibraryKind, Manifest, MetadataStatus, ProfileRef,
+    ProfileUserData,
 };
 
 // ------------------------------------------------------------ options
@@ -101,7 +109,7 @@ pub struct Progress<'a> {
 }
 
 /// The steps [`run`] reports progress over.
-const STEPS: i32 = 8;
+const STEPS: i32 = 9;
 
 // ------------------------------------------------------------ the report
 
@@ -231,6 +239,13 @@ pub struct Report {
     /// Artwork files written into this server's artwork cache.
     pub artwork_files: Tally,
     pub watch_state: Tally,
+    /// Format v3 (D36a): audiobook progress (`book_progress` rows of
+    /// books). Newer by `client_updated_at`, else `updated_at`, wins;
+    /// a row whose book isn't here is skipped.
+    pub book_progress: Tally,
+    /// Format v3 (D36a): podcast-episode progress, by show feed URL and
+    /// episode guid; a row whose episode isn't here is skipped.
+    pub episode_progress: Tally,
     pub recent_searches: Tally,
     pub activity: Tally,
     /// Plain sentences the admin should read before applying.
@@ -257,6 +272,8 @@ impl Report {
             book_matches: Tally::default(),
             artwork_files: Tally::default(),
             watch_state: Tally::default(),
+            book_progress: Tally::default(),
+            episode_progress: Tally::default(),
             recent_searches: Tally::default(),
             activity: Tally::default(),
             notes: Vec::new(),
@@ -444,8 +461,10 @@ pub async fn run(
     step(5).await;
     watch_state(conn, bundle, &mut report, &placed).await?;
     step(6).await;
-    recent_searches(conn, bundle, &mut report, &placed).await?;
+    listening_progress(conn, bundle, &mut report, &placed).await?;
     step(7).await;
+    recent_searches(conn, bundle, &mut report, &placed).await?;
+    step(8).await;
     activity(conn, bundle, &mut report, &placed).await?;
     step(STEPS).await;
     notes(bundle, &mut report);
@@ -1432,7 +1451,166 @@ async fn watch_state(
     Ok(())
 }
 
-/// Step 7: recent searches (D25), one per query ignoring case; the
+/// D36(a): whether the bundle's listening progress replaces the
+/// server's. Each side's clock is its `client_updated_at` (the writer's
+/// own time of the change, AB11), else its `updated_at` — the rule
+/// CL4's offline replay already uses — and only a strictly newer
+/// bundle row wins, so importing the same bundle again changes nothing.
+pub(crate) fn progress_clock(
+    client_updated_at: Option<DateTime<Utc>>,
+    updated_at: DateTime<Utc>,
+) -> DateTime<Utc> {
+    client_updated_at.unwrap_or(updated_at)
+}
+
+/// Step 7, format v3 (D36a): each profile's audiobook and podcast-
+/// episode progress (`book_progress`). Resolved by name only; the newer
+/// row wins (see [`progress_clock`]). A written row keeps the bundle's
+/// clock as its `client_updated_at` and takes this server's time as
+/// its `updated_at`, which is the CL2 sync feed's cursor: apps already
+/// synced with this server then see the change on their next sync.
+async fn listening_progress(
+    conn: &mut PgConnection,
+    bundle: &Bundle,
+    report: &mut Report,
+    placed: &Placed,
+) -> Result<(), String> {
+    let mut unresolved_books = 0u64;
+    let mut unresolved_episodes = 0u64;
+    for group in &bundle.user_data.profiles {
+        let ProfileUserData {
+            username,
+            profile,
+            books,
+            episodes,
+            ..
+        } = group;
+        let books = books.as_deref().unwrap_or_default();
+        let episodes = episodes.as_deref().unwrap_or_default();
+        let key = ProfileRef {
+            username: username.clone(),
+            profile: profile.clone(),
+        };
+        let Some(&profile_id) = placed.profiles.get(&key) else {
+            report.book_progress.skipped += books.len() as u64;
+            report.episode_progress.skipped += episodes.len() as u64;
+            continue;
+        };
+        let who = format!("{username}/{profile}");
+        for row in books {
+            let Some(&(item_id, _)) = placed.items.get(&row.item) else {
+                report.book_progress.skipped += 1;
+                unresolved_books += 1;
+                continue;
+            };
+            let returned: Option<(bool,)> = sqlx::query_as(
+                "INSERT INTO book_progress
+                     (profile_id, item_id, position_ms, duration_ms, finished, finished_at,
+                      last_listened_at, created_at, updated_at, hidden, client_updated_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now(), $9, $10)
+                 ON CONFLICT (profile_id, item_id) DO UPDATE
+                     SET position_ms = EXCLUDED.position_ms,
+                         duration_ms = EXCLUDED.duration_ms, finished = EXCLUDED.finished,
+                         finished_at = EXCLUDED.finished_at,
+                         last_listened_at = EXCLUDED.last_listened_at, updated_at = now(),
+                         hidden = EXCLUDED.hidden,
+                         client_updated_at = EXCLUDED.client_updated_at
+                     WHERE COALESCE(book_progress.client_updated_at, book_progress.updated_at)
+                           < EXCLUDED.client_updated_at
+                 RETURNING (xmax = 0)",
+            )
+            .bind(profile_id)
+            .bind(item_id)
+            .bind(row.position_ms)
+            .bind(row.duration_ms)
+            .bind(row.finished)
+            .bind(row.finished_at)
+            .bind(row.last_listened_at)
+            .bind(row.created_at)
+            .bind(row.hidden)
+            .bind(progress_clock(row.client_updated_at, row.updated_at))
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(|e| {
+                format!(
+                    "book progress of {who} in {} / {}: {e}",
+                    row.item.library, row.item.stable_key
+                )
+            })?;
+            count(&mut report.book_progress, returned.map(|r| r.0));
+        }
+        for row in episodes {
+            let episode_id = match placed.libraries.get(&row.show.library) {
+                None => None,
+                Some(&library_id) => sqlx::query_as::<_, (Uuid,)>(
+                    "SELECT e.id FROM podcast_episodes e
+                     JOIN podcasts p ON p.id = e.podcast_id
+                     WHERE p.library_id = $1 AND p.feed_url = $2 AND e.guid = $3",
+                )
+                .bind(library_id)
+                .bind(&row.show.feed_url)
+                .bind(&row.guid)
+                .fetch_optional(&mut *conn)
+                .await
+                .map_err(|e| format!("finding an episode of {}: {e}", row.show.feed_url))?
+                .map(|(id,)| id),
+            };
+            let Some(episode_id) = episode_id else {
+                report.episode_progress.skipped += 1;
+                unresolved_episodes += 1;
+                continue;
+            };
+            let returned: Option<(bool,)> = sqlx::query_as(
+                "INSERT INTO book_progress
+                     (profile_id, episode_id, position_ms, duration_ms, finished, finished_at,
+                      last_listened_at, created_at, updated_at, hidden, client_updated_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now(), $9, $10)
+                 ON CONFLICT (profile_id, episode_id) DO UPDATE
+                     SET position_ms = EXCLUDED.position_ms,
+                         duration_ms = EXCLUDED.duration_ms, finished = EXCLUDED.finished,
+                         finished_at = EXCLUDED.finished_at,
+                         last_listened_at = EXCLUDED.last_listened_at, updated_at = now(),
+                         hidden = EXCLUDED.hidden,
+                         client_updated_at = EXCLUDED.client_updated_at
+                     WHERE COALESCE(book_progress.client_updated_at, book_progress.updated_at)
+                           < EXCLUDED.client_updated_at
+                 RETURNING (xmax = 0)",
+            )
+            .bind(profile_id)
+            .bind(episode_id)
+            .bind(row.position_ms)
+            .bind(row.duration_ms)
+            .bind(row.finished)
+            .bind(row.finished_at)
+            .bind(row.last_listened_at)
+            .bind(row.created_at)
+            .bind(row.hidden)
+            .bind(progress_clock(row.client_updated_at, row.updated_at))
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(|e| {
+                format!(
+                    "episode progress of {who} for {} ({}): {e}",
+                    row.guid, row.show.feed_url
+                )
+            })?;
+            count(&mut report.episode_progress, returned.map(|r| r.0));
+        }
+    }
+    if unresolved_books > 0 {
+        report.notes.push(format!(
+            "{unresolved_books} audiobook progress row(s) name a book that isn't imported here; they are skipped, never attached to another book."
+        ));
+    }
+    if unresolved_episodes > 0 {
+        report.notes.push(format!(
+            "{unresolved_episodes} podcast-episode progress row(s) name an episode this server doesn't have. Shows don't travel in the bundle: add the show to the same podcasts library here, let its feed check list the episodes, and import again. Until then they are skipped, never attached to another episode."
+        ));
+    }
+    Ok(())
+}
+
+/// Step 8: recent searches (D25), one per query ignoring case; the
 /// newer search wins.
 async fn recent_searches(
     conn: &mut PgConnection,
@@ -1474,7 +1652,7 @@ async fn recent_searches(
     Ok(())
 }
 
-/// Step 8: the Activity feed (D25). An entry has no key, so one is
+/// Step 9: the Activity feed (D25). An entry has no key, so one is
 /// already here when its own fields — time, kind, actor, summary and
 /// detail — all match; its user, profile and item are where it
 /// attaches on this server, resolved by name (null when that wasn't
@@ -1622,7 +1800,7 @@ fn notes(bundle: &Bundle, report: &mut Report) {
         );
     }
     report.notes.push(
-        "Audiobook progress, listening history and chapters are not part of the format (the audio proposal in IMPORT-EXPORT.md §9, D36, is still open), so none is imported."
+        "Listening history (sessions) and book chapters are not part of the format (IMPORT-EXPORT.md §9): a scan rebuilds the chapters, and the history stays on the old server."
             .into(),
     );
     if bundle.manifest.format_version < 2 {
@@ -1630,5 +1808,11 @@ fn notes(bundle: &Bundle, report: &mut Report) {
             "This is a format version 1 bundle: it has no books' matches, no audiobooks libraries' metadata order and no profiles' explicit-content setting. New libraries get the default order, new profiles the default setting (on), and a book's match arrives only as a book.parlour.json beside it."
                 .into(),
         );
+    }
+    if bundle.manifest.format_version < 3 {
+        report.notes.push(format!(
+            "This is a format version {} bundle: it carries no audiobook or podcast-episode progress (format v3, D36), so none is imported.",
+            bundle.manifest.format_version
+        ));
     }
 }

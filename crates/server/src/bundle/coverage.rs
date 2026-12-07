@@ -33,7 +33,7 @@ pub enum Table {
         name: &'static str,
         why: &'static str,
     },
-    /// Not in the format (v1 or v2) — an open proposal waiting for the
+    /// Not in the format (v1 to v3) — an open proposal waiting for the
     /// owner's answer (`docs/IMPORT-EXPORT.md`, "Proposed").
     Proposed {
         name: &'static str,
@@ -156,21 +156,21 @@ pub const SCHEMA: &[Table] = &[
                 "parse_subtitles",
                 Left(
                     "an audiobooks library's parse-subtitles setting (AB11); not in the \
-                     format (v1 or v2) — an imported library starts with it off, ABS's default",
+                     format (v1 to v3) — an imported library starts with it off, ABS's default",
                 ),
             ),
             (
                 "finish_remaining_seconds",
                 Left(
                     "an audiobooks library's auto-finish time rule (AB11); not in the format \
-                     (v1 or v2) — an imported library starts with ABS's 10 s",
+                     (v1 to v3) — an imported library starts with ABS's 10 s",
                 ),
             ),
             (
                 "finish_percent",
                 Left(
                     "an audiobooks library's auto-finish share (AB11); not in the format \
-                     (v1 or v2) — an imported library starts with it off, ABS's default",
+                     (v1 to v3) — an imported library starts with it off, ABS's default",
                 ),
             ),
         ],
@@ -437,17 +437,73 @@ pub const SCHEMA: &[Table] = &[
         name: "audio_fingerprints",
         why: "a cache keyed by file content; segment detection on the new host rebuilds it",
     },
-    Table::Proposed {
+    Table::LeftOut {
         name: "book_chapters",
-        proposal: "not carried — rebuilt by every scan of the book; needs the owner's yes",
+        why: "a book's chapters, rebuilt by every scan of the book from its files' tags \
+              and chapters (D36(a) leaves them behind)",
     },
-    Table::Proposed {
+    Table::Carried {
         name: "book_progress",
-        proposal: "carried under user_data.json profiles[].books[] like watch state; needs the \
-                   owner's yes (D36). AB11's columns (hidden, client_updated_at) are part of \
-                   the same open question and are not carried either. POD1's podcast-episode \
-                   rows (episode_id set, item_id NULL) share the table (D29) and are not \
-                   carried: the episodes they point at stay behind (podcast_episodes)",
+        columns: &[
+            (
+                "profile_id",
+                Reference("user_data.json profiles[].username + .profile — format v3 (D36a)"),
+            ),
+            (
+                "item_id",
+                Reference("user_data.json profiles[].books[].item — a book's row"),
+            ),
+            (
+                "position_ms",
+                Value("user_data.json profiles[].books[] / .episodes[] .position_ms"),
+            ),
+            (
+                "duration_ms",
+                Value("user_data.json profiles[].books[] / .episodes[] .duration_ms"),
+            ),
+            (
+                "finished",
+                Value("user_data.json profiles[].books[] / .episodes[] .finished"),
+            ),
+            (
+                "finished_at",
+                Value("user_data.json profiles[].books[] / .episodes[] .finished_at"),
+            ),
+            (
+                "last_listened_at",
+                Value("user_data.json profiles[].books[] / .episodes[] .last_listened_at"),
+            ),
+            (
+                "created_at",
+                Value("user_data.json profiles[].books[] / .episodes[] .created_at"),
+            ),
+            (
+                "updated_at",
+                Value(
+                    "user_data.json profiles[].books[] / .episodes[] .updated_at; the \
+                     newer-wins clock when client_updated_at is null. Import stamps its own \
+                     time here (the CL2 sync cursor)",
+                ),
+            ),
+            (
+                "episode_id",
+                Reference(
+                    "user_data.json profiles[].episodes[] .show {library, feed_url} + .guid — \
+                     an episode's row (POD1); the episode itself stays behind",
+                ),
+            ),
+            (
+                "hidden",
+                Value("user_data.json profiles[].books[] / .episodes[] .hidden (AB11)"),
+            ),
+            (
+                "client_updated_at",
+                Value(
+                    "user_data.json profiles[].books[] / .episodes[] .client_updated_at \
+                     (AB11); import's newer-wins clock",
+                ),
+            ),
+        ],
     },
     Table::LeftOut {
         name: "sidecar_artwork",
@@ -514,8 +570,9 @@ pub const SCHEMA: &[Table] = &[
     Table::Proposed {
         name: "listening_sessions",
         proposal: "a profile's listening sessions — its listening history and stats (AB8, \
-                   D29/D35); per-profile state like book_progress, so whether and how they \
-                   travel is the same open question (D36) and a format change; not carried. \
+                   D29/D35); per-profile state like book_progress, but D36(a) (2026-12-07) \
+                   carried only book_progress in format v3 and left these out (the review's \
+                   'part to cut'), so they stay open and a later format change; not carried. \
                    A closed session's Activity line travels with the Activity feed (D25)",
     },
     Table::LeftOut {
@@ -533,8 +590,8 @@ pub const SCHEMA: &[Table] = &[
     Table::LeftOut {
         name: "playlists",
         why: "a profile's own playlists, per library (POD8, D35); per-profile audio state \
-              like book_progress, so their place in the bundle waits on D36 and a later \
-              format change; not in format v1 or v2",
+              that D36(a)'s format v3 did not take up, so their place in the bundle is a \
+              later format change; not in format v1 to v3",
     },
     Table::LeftOut {
         name: "playlist_items",
@@ -544,7 +601,7 @@ pub const SCHEMA: &[Table] = &[
     Table::LeftOut {
         name: "collections",
         why: "a library's shared book collections, an admin's work (POD8, D35); not in \
-              format v1 or v2 — their place in the bundle is a later format change \
+              format v1 to v3 — their place in the bundle is a later format change \
               (v2 shipped with D40's three only)",
     },
     Table::LeftOut {
@@ -554,8 +611,8 @@ pub const SCHEMA: &[Table] = &[
     Table::LeftOut {
         name: "bookmarks",
         why: "a profile's bookmarks in its books (POD8, D35); per-profile audio state \
-              like book_progress, so their place in the bundle waits on D36 and a later \
-              format change; not in format v1 or v2",
+              that D36(a)'s format v3 did not take up, so their place in the bundle is a \
+              later format change; not in format v1 to v3",
     },
     Table::LeftOut {
         name: "device_tokens",
@@ -566,8 +623,8 @@ pub const SCHEMA: &[Table] = &[
     Table::LeftOut {
         name: "sync_tombstones",
         why: "what the CL2 sync feed tells apps was deleted, for 90 days; sync state never \
-              travels (as book_progress doesn't under D36), and every app resyncs from \
-              scratch against the new host",
+              travels, and every app resyncs from scratch against the new host (progress \
+              itself travels from format v3, D36a)",
     },
     Table::LeftOut {
         name: "offline_file_hashes",
@@ -605,7 +662,7 @@ pub const SCHEMA: &[Table] = &[
         name: "livetv_channels",
         proposal: "a Live TV library's channels — numbers, names, groups, hidden flags and \
                    guide links (and whether a link was set by hand, LTV5) — an admin's work, like D40's match (LTV1, reading 12); not \
-                   in format v1 or v2 (v2 shipped with D40's three only; these wait on \
+                   in format v1 to v3 (v2 shipped with D40's three only; these wait on \
                    their own decision). Carrying them is a later format step: a guide \
                    link would travel as (guide source name, XMLTV id), since guide rows stay behind. \
                    The library itself and its grants do travel (libraries.json)",
@@ -615,12 +672,12 @@ pub const SCHEMA: &[Table] = &[
         proposal: "a channel's streams in failover order — the picks (LTV1, reading 12); \
                    they go with livetv_channels in a later format step, each stream named \
                    by (source name, identity key) since streams stay behind; not in \
-                   format v1 or v2",
+                   format v1 to v3",
     },
     Table::Proposed {
         name: "radio_favourites",
         proposal: "each profile's starred radio stations (LTV10): a listener's own list, \
-                   like a podcast subscription; not in format v1 or v2, since it names \
+                   like a podcast subscription; not in format v1 to v3, since it names \
                    livetv_channels rows neither carries. It goes with livetv_channels in \
                    a later format step, keyed by (profile, library name, channel). A radio \
                    library's station list (a `stations` source, no address) is a \

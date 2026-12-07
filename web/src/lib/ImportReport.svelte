@@ -41,7 +41,8 @@
     conflict: 'Conflict — skipped',
   };
 
-  const tallies = $derived<[string, ImportTally][]>([
+  // A report stored before D36(a) has no progress tallies: skip them.
+  const rows: [string, ImportTally | undefined][] = $derived([
     ['Profiles', report.profiles],
     ['Library access', report.access],
     ['Catalog items', report.items],
@@ -52,9 +53,14 @@
     ['Book matches', report.book_matches],
     ['Artwork files', report.artwork_files],
     ['Watch history', report.watch_state],
+    ['Audiobook progress', report.book_progress],
+    ['Episode progress', report.episode_progress],
     ['Recent searches', report.recent_searches],
     ['Activity entries', report.activity],
   ]);
+  const tallies = $derived(
+    rows.filter((row): row is [string, ImportTally] => row[1] !== undefined),
+  );
 
   function plural(n: number, one: string, many: string): string {
     return `${n} ${n === 1 ? one : many}`;
