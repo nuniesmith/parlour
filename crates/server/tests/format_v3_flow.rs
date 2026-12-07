@@ -138,9 +138,15 @@ fn v1_zip() -> Vec<u8> {
 /// older or hand-edited bundle reaches the reader.
 fn raw_zip(bundle: &Bundle) -> Vec<u8> {
     zip_of(&[
-        ("manifest.json", serde_json::to_vec(&bundle.manifest).unwrap()),
+        (
+            "manifest.json",
+            serde_json::to_vec(&bundle.manifest).unwrap(),
+        ),
         ("users.json", serde_json::to_vec(&bundle.users).unwrap()),
-        ("profiles.json", serde_json::to_vec(&bundle.profiles).unwrap()),
+        (
+            "profiles.json",
+            serde_json::to_vec(&bundle.profiles).unwrap(),
+        ),
         (
             "libraries.json",
             serde_json::to_vec(&bundle.libraries).unwrap(),
@@ -571,7 +577,11 @@ async fn format_v3_flow() {
     assert_eq!(dry["dry_run"], true);
     assert_eq!(tally(&dry, "book_progress"), (1, 0, 0, 1));
     assert_eq!(tally(&dry, "episode_progress"), (1, 0, 0, 1));
-    assert_eq!(progress_rows(&target_pool).await, 0, "the dry run wrote nothing");
+    assert_eq!(
+        progress_rows(&target_pool).await,
+        0,
+        "the dry run wrote nothing"
+    );
     let report = target.apply(&uploaded).await;
     let mut applied = report.clone();
     applied["dry_run"] = json!(true);
@@ -580,7 +590,11 @@ async fn format_v3_flow() {
         "1 audiobook progress row(s) name a book that isn't imported here",
         "1 podcast-episode progress row(s) name an episode this server doesn't have",
     ] {
-        assert!(notes(&report).contains(needle), "{needle}: {}", notes(&report));
+        assert!(
+            notes(&report).contains(needle),
+            "{needle}: {}",
+            notes(&report)
+        );
     }
     assert!(!notes(&report).contains("carries no audiobook"));
 
