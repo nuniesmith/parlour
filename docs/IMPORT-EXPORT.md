@@ -1,4 +1,4 @@
-# Parlour — the export bundle (`parlour-export` v2)
+# Parlour — the export bundle (`parlour-export` v3)
 
 Written 2026-11-24 for Phase 8, task XFER1. This is the format spec
 for the export bundle that D14 asks for: one file that carries the
@@ -32,18 +32,24 @@ them beside the sidecars, is XFER6 (§13.13–§13.14).
   holds it, keyed by usernames and item `stable_key`s, not database
   ids. Password and PIN hashes may sit in the plain, unencrypted zip,
   but D14's confirm and warning still stand.
-- **One open proposal:** the audio tables (§9, D36). They are not
-  decided, so the format doesn't carry them. *2026-11-26: a second
-  open question, D40, asked whether a book's match and a library's
-  metadata precedence (AB6) travel (§13.15).*
+- **The audio tables (§9, D36).** Long an open proposal. *2026-11-26:
+  a second open question, D40, asked whether a book's match and a
+  library's metadata precedence (AB6) travel (§13.15).* D36(a)
+  answered the first half for `book_progress` (below); listening
+  sessions are still open.
 - **D40 (decided 2026-12-02, review/fix loop): format version 2.** A
   book's match, an audiobooks library's metadata precedence and a
   profile's `allow_explicit` (D41) travel (§3, §5.3–§5.5, §13.15).
   *D45 (2026-12-03): `allow_explicit` and grants' `max_rating` are
   exported but not applied on import.*
-  The server writes version 2 and still reads version 1. D36 and the
-  Live TV / radio tables (§17) are still not carried; if D36 is
-  answered yes, it needs a further format change.
+  Version 2 is still read (§3).
+- **D36(a) (decided 2026-12-07, owner): format version 3.** Each
+  profile's audiobook and podcast-episode progress (`book_progress`,
+  AB11's `hidden` and `client_updated_at` included) travels in
+  `user_data.json` (§3, §5.6, §9). The server writes version 3 and
+  reads 1 to 3. Listening sessions, chapters and the Live TV / radio
+  tables (§17) are still not carried. D36(b), sign-in IPs in the
+  Activity feed, is still open.
 - **Readings this spec made inside D14/D25:** listed in §10 for the
   owner to veto.
 
@@ -147,8 +153,8 @@ with `-` between words.
 ## 3. Versioning
 
 - **Identity:** `manifest.json` says `"format": "parlour-export"` and
-  `"format_version": 2`. That is the version this server writes.
-- **Versions read: 1 and 2** (D40, 2026-12-02).
+  `"format_version": 3`. That is the version this server writes.
+- **Versions read: 1 to 3** (D40, 2026-12-02; D36(a), 2026-12-07).
   - **Version 2** is version 1 plus three optional fields:
     - `profiles[].allow_explicit` (§5.3);
     - an audiobooks library's `metadata_precedence` (§5.4);
@@ -158,9 +164,17 @@ with `-` between words.
     libraries get D30's order.
   - **A version-1 bundle that carries any of the three** is
     inconsistent (§4). The version says what may be in the bundle.
+  - **Version 3** is version 2 plus two lists in each profile's group
+    in `user_data.json`, nothing else: `books` and `episodes`, the
+    profile's audiobook and podcast-episode progress (§5.6, D36(a)).
+    The server writes both lists in every group, empty or not.
+  - **A version-1 or version-2 bundle** still imports. It simply has
+    no progress: none is imported, and the report says so.
+  - **A version-1 or version-2 bundle that carries either list**,
+    even empty, is inconsistent (§4), as for D40's fields.
 - **Version check first:** the reader checks those two before it
   parses anything else. So a newer bundle gets "the bundle is format
-  version 3; this server reads versions 1 to 2", not an error about
+  version 4; this server reads versions 1 to 3", not an error about
   some field.
 - **Strict:** an unknown field in any document is an error. This
   version never drops data it doesn't understand: an older server
@@ -170,7 +184,7 @@ with `-` between words.
   bundles before then, so no v1 bundle exists yet. Changes made
   before XFER2 ships (the §9 proposal, say) amend v1 directly. From
   XFER2 on, every change bumps the version. D40 is the first such
-  bump (v2).
+  bump (v2), D36(a) the second (v3).
 
 ## 4. Consistency
 
@@ -181,7 +195,10 @@ that opens is one an import can apply as it stands. The checks are
 the rules the database itself enforces, plus the references between
 documents:
 
-- **Keys:** no key from the table in §2 repeats.
+- **Keys:** no key from the table in §2 repeats. Within a profile's
+  group, a book's progress appears once per book, an episode's once
+  per (library, feed URL, guid).
+- **Progress follows the database's CHECK:** `position_ms ≥ 0`.
 - **References resolve:**
   - every profile belongs to a user;
   - every grant names a profile;
@@ -189,7 +206,12 @@ documents:
   - every parent is an item in the same library, and no parent chain
     loops;
   - every watch state row, and every Activity user, profile and item,
-    names something in the bundle.
+    names something in the bundle;
+  - **v3:** every `books` entry names a book (an `audiobook` item) in
+    `catalog.json`, and every `episodes` entry a podcasts library in
+    `libraries.json`, with a feed URL and a guid. The show and the
+    episode themselves stay behind (§8), so they can't be checked
+    here; import resolves them (§12).
 - **Segments follow the database's CHECKs:**
   - `0 ≤ start_ms < end_ms`;
   - confidence is between 0 and 1;
@@ -212,7 +234,12 @@ rule and isn't checked.
 ## 5. The documents
 
 The complete example is `crates/server/tests/fixtures/bundle-v1/`: a
-consistent bundle, byte for byte what the writer produces. It uses
+consistent bundle, byte for byte what the writer produces. The
+current format's example is `crates/server/tests/fixtures/bundle-v3/`:
+the same bundle as version 3, with version 2's profile flags and
+audiobooks precedence, a podcasts library, and book and episode
+progress in `user_data.json` (no book match: the v2 tests build
+theirs in code). It uses
 every item kind, every segment kind and source (a D21 marker
 included) and every subtitle and skip mode, and it has an Activity
 row whose profile belongs to someone other than its user. All of it is fictional: the people, the
@@ -225,7 +252,7 @@ text that no password produces.
 ```json
 {
   "format": "parlour-export",
-  "format_version": 2,
+  "format_version": 3,
   "server_version": "0.1.0",
   "exported_at": "2026-11-24T16:05:42.318406Z",
   "hashes_included": true,
@@ -235,7 +262,7 @@ text that no password produces.
 
 | field | meaning |
 |---|---|
-| `format`, `format_version` | always `parlour-export`, `1` |
+| `format`, `format_version` | always `parlour-export`; the version (§3), `3` from this server |
 | `server_version` | the exporting server's version, as `/api/v1/version` reports it |
 | `exported_at` | when the export ran |
 | `hashes_included` | whether `users.json` carries password and PIN hashes (§6) |
@@ -304,15 +331,69 @@ covers, and the new host makes them again.
 
 ### 5.6 `user_data.json` — `profiles` and `activity`
 
-`profiles[]` holds one group per profile that has watch state:
-`{username, profile, items[]}`. Each item row is one `user_data`
-row:
+`profiles[]` holds one group per profile that has watch state or,
+from version 3, listening progress: `{username, profile, items[]}`,
+plus `books[]` and `episodes[]` in version 3. Each item row is one
+`user_data` row:
 
 | field | from |
 |---|---|
 | `item` | `{library, stable_key}` |
 | `position_ms`, `duration_ms`, `played`, `is_favorite`, `play_count`, `last_played_at` | the row |
 | `created_at`, `updated_at` | `updated_at` is Continue Watching's tie-break after `last_played_at` |
+
+**`books[]` and `episodes[]` (v3, D36(a)).** Each is one
+`book_progress` row: a book's (`item_id` set) or a podcast episode's
+(`episode_id` set, POD1/D29). D29 keeps progress out of `user_data`,
+so it sits in sibling lists, not mixed into `items`. Both lists are
+in every v3 group, sorted by book, and by show then guid:
+
+| field | from |
+|---|---|
+| `item` (books) | `{library, stable_key}`, the book as `catalog.json` names it |
+| `show`, `guid` (episodes) | `{library, feed_url}`: the show's podcasts library and feed URL (unique per library); and the episode's feed `guid` (unique per show). Shows and episodes stay behind (§8), so this names one on the importing server |
+| `position_ms` | book-global for a book, as AB4 stores it |
+| `duration_ms`, `finished`, `finished_at`, `last_listened_at` | the row |
+| `created_at`, `updated_at` | the row; `updated_at` is the exporting server's time of the last change |
+| `hidden` | AB11: hidden from Continue Listening |
+| `client_updated_at` | AB11: the writer's own time of the last change; null on a row nothing has written since AB11 |
+
+```json
+{
+  "username": "ada",
+  "profile": "Ada",
+  "items": [],
+  "books": [
+    {
+      "item": {"library": "Audiobooks", "stable_key": "audiobook:M. R. Ellison/The Cartographer's Daughter"},
+      "position_ms": 5423100,
+      "duration_ms": 41870000,
+      "finished": false,
+      "finished_at": null,
+      "last_listened_at": "2026-11-23T21:14:02.551870Z",
+      "created_at": "2026-11-23T20:02:41.119036Z",
+      "updated_at": "2026-11-23T21:14:02.551870Z",
+      "hidden": false,
+      "client_updated_at": "2026-11-23T21:14:01.903127Z"
+    }
+  ],
+  "episodes": [
+    {
+      "show": {"library": "Podcasts", "feed_url": "https://podcasts.example.org/night-signals/feed.xml"},
+      "guid": "night-signals-0042",
+      "position_ms": 1802000,
+      "duration_ms": 1802000,
+      "finished": true,
+      "finished_at": "2026-11-27T07:48:19.204411Z",
+      "last_listened_at": "2026-11-27T07:48:19.204411Z",
+      "created_at": "2026-11-27T07:18:03.661029Z",
+      "updated_at": "2026-11-27T07:48:19.204411Z",
+      "hidden": true,
+      "client_updated_at": "2026-11-27T07:48:18.517342Z"
+    }
+  ]
+}
+```
 
 `activity[]` is the Activity feed (D25): every `activity` row the
 server holds, oldest first. The 90-day purge already bounds it. Each
@@ -399,7 +480,8 @@ AB7 `series` and `book_series`, AB8 `listening_sessions`, POD1
 `playlist_items`, `collections`, `collection_items` and
 `bookmarks`, CL1 `device_tokens`, CL2 `sync_tombstones`, CL4
 `offline_file_hashes`), 13 of them
-carried in format v1, 14 in format v2 (D40 adds `book_sidecars`).
+carried in format v1, 14 in format v2 (D40 adds `book_sidecars`), 15
+in format v3 (D36(a) adds `book_progress`).
 The Live TV tables and the review/fix loop's migration (a pair of SQL
 functions, no table) came after:
 
@@ -411,16 +493,19 @@ functions, no table) came after:
 | `media_items`, `people`, `item_people`, `images` (rows with a `source_url`), `media_segments` | `catalog.json` |
 | `book_sidecars` (**v2**, D40) | `catalog.json` `items[].match` |
 | `user_data`, `activity` | `user_data.json` |
+| `book_progress` (**v3**, D36(a)) | `user_data.json` `profiles[].books[]` (a book's row) and `profiles[].episodes[]` (an episode's) |
 
 Columns of those tables that stay behind:
 
-- every row's own `id`;
+- every row's own `id`, and every id column (a reference is a name
+  instead: a book's `item_id` its `item`, an episode's `episode_id`
+  its `show` + `guid`);
 - `media_items.available` (file state);
 - `libraries.write_sidecars` (the host's sidecar opt-in, §13.8);
 - `libraries.parse_subtitles`, `libraries.finish_remaining_seconds`,
   `libraries.finish_percent` (an audiobooks library's own settings,
   AB11; POD5 edits the last two on a podcasts library too): not in
-  format v1 or v2, so an imported library starts with
+  format v1 to v3, so an imported library starts with
   Audiobookshelf's defaults (subtitles off, 10 s, no percentage);
 - `book_sidecars.file_fingerprint` (v2): the old host's path, size
   and mtime of the `book.parlour.json` at the match (§5.5);
@@ -448,116 +533,117 @@ the Activity feed. The rest of the schema stays on the old host:
 | `backup_settings` | this host's nightly backup folder, count and hash choice (D39, §16.4): a server setting, and the new host's folders are its own |
 | `_sqlx_migrations` | the new host keeps its own ledger |
 | `book_metadata` | a book's merged book-only fields and its sources fingerprint (AB6); the new host's scan rebuilds them from the book's files and its match |
-| `book_chapters`, `book_progress` | **open — §9** (AB11's `book_progress.hidden` and `client_updated_at` included) |
+| `book_chapters` | a book's chapters; every scan of the book rebuilds them from its files' tags and chapters. D36(a) leaves them behind (§9) |
 | `series`, `book_series` | audiobook series and each book's place in them (AB7); the new host's scan rebuilds them from each book's series folder and tags. Nothing but a scan writes them, so nothing is lost |
-| `listening_sessions` | each profile's listening sessions, its listening history and stats (AB8): **open — §9**, with `book_progress`. A closed session's Activity line (`playback.listened`) is part of the Activity feed, which travels (D25) |
-| `podcasts` | a podcasts library's shows and their per-show settings (POD1, D31/D32). Not in format v1 or v2: their place in the bundle is later work (a format change). Until then an admin adds them again on the new host (POD4's OPML export can carry the list). A show's cached artwork (`image_path`, POD6) lives in this host's artwork cache; the new host's first check fetches its own copy |
+| `listening_sessions` | each profile's listening sessions, its listening history and stats (AB8): **still open — §9**. D36(a) carried `book_progress` in format v3 and left the sessions behind, the part the 2026-12-03 review named to cut. A closed session's Activity line (`playback.listened`) is part of the Activity feed, which travels (D25) |
+| `podcasts` | a podcasts library's shows and their per-show settings (POD1, D31/D32). Not in format v1 to v3: their place in the bundle is later work (a format change). Until then an admin adds them again on the new host (POD4's OPML export can carry the list). A show's cached artwork (`image_path`, POD6) lives in this host's artwork cache; the new host's first check fetches its own copy |
 | `podcast_episodes` | a show's episodes as its feed lists them, and where this host downloaded them (POD1, D32). The new host's feed checks rebuild the list; the downloaded files live in this host's own podcast store |
-| `playlists`, `playlist_items` | each profile's own playlists, per library, with their books or episodes in order (POD8, D35). Per-profile audio state like `book_progress`, so their place in the bundle waits on **D36** and a later format change; not in format v1 or v2. Episode entries would also need their episodes, which stay behind |
-| `collections`, `collection_items` | a library's shared book collections and their books in order, an admin's work (POD8, D35). Not in format v1 or v2 (v2 carries D40's three only); their place in the bundle is a later format change. Until then an admin makes them again on the new host |
-| `bookmarks` | each profile's bookmarks in its books, a time and a title (POD8, D35). Per-profile audio state like `book_progress`, so they wait on **D36** and a later format change; not in format v1 or v2 |
+| `playlists`, `playlist_items` | each profile's own playlists, per library, with their books or episodes in order (POD8, D35). Per-profile audio state that D36(a)'s format v3 did not take up, so their place in the bundle is a later format change; not in format v1 to v3. Episode entries would name their episodes as v3's progress does (show feed URL + guid) |
+| `collections`, `collection_items` | a library's shared book collections and their books in order, an admin's work (POD8, D35). Not in format v1 to v3; their place in the bundle is a later format change. Until then an admin makes them again on the new host |
+| `bookmarks` | each profile's bookmarks in its books, a time and a title (POD8, D35). Per-profile audio state that D36(a)'s format v3 did not take up, so they wait on a later format change; not in format v1 to v3 |
 | `device_tokens` | native apps' sign-ins (CL1): each token's hash, label, profile and last use. A hash is a credential, so it **never** travels, in any format and whatever D36 decides (§6); the apps sign in again on the new host |
-| `sync_tombstones` | what the CL2 sync feed tells apps was deleted, kept 90 days. Sync state never travels, as `book_progress` doesn't under D36: every app resyncs from scratch against the new host. Format v1 is unchanged |
+| `sync_tombstones` | what the CL2 sync feed tells apps was deleted, kept 90 days. Sync state never travels: every app resyncs from scratch against the new host. (Progress itself travels from format v3, D36(a); a tombstone is the feed's record, not the listener's.) Format v1 is unchanged |
 | `offline_file_hashes` | the CL4 download manifests' cache of whole-file SHA-256s, keyed by each file's path on this host, with the size and modification time each was taken at. A cache: the new host hashes its own files on their first manifest, and the paths mean nothing there. Format v1 is unchanged |
 | `livetv_sources` | a Live TV library's playlists and tuners (LTV1, D42/D43): kind, name, address, User-Agent, stream limit, selection mode, schedule, refresh state, and a tuner's DeviceID (LTV8). An address may carry a provider's credentials (Phase 13 reading 5), and server secrets never travel (§6, D14): the admin adds the sources again on the new host (§17) |
 | `livetv_streams` | what each Live TV source lists (LTV1), with a tuner's `drm` / `favorite` tags (LTV8). The new host's first refresh rebuilds them, and their URLs may carry credentials (§17) |
-| `livetv_channels`, `livetv_channel_streams` | a Live TV library's channels (numbers, names, groups, hidden flags, guide links and whether a link was set by hand, LTV5) and each channel's streams in failover order: an admin's work. **Proposed** (§17), like D40's match; not in format v1 or v2 — v2 shipped with D40's three only, and these wait on their own decision |
+| `livetv_channels`, `livetv_channel_streams` | a Live TV library's channels (numbers, names, groups, hidden flags, guide links and whether a link was set by hand, LTV5) and each channel's streams in failover order: an admin's work. **Proposed** (§17), like D40's match; not in format v1 to v3 — these wait on their own decision |
 | `livetv_guide_sources`, `livetv_guide_channels`, `livetv_programmes` | a Live TV library's XMLTV guides, the channels they list and the programmes in the kept window (LTV1, LTV5). Guide addresses may carry credentials; the rest is re-fetched from the guide on the new host (§17) |
 
-## 9. Proposed — needs the owner's yes: the audio tables
+## 9. The audio tables: `book_progress` carried (D36(a)); listening sessions still proposed
 
-D25 didn't cover the tables Phase 10 added. The proposal follows
-D14's split between catalog and per-person state. **It is not
-decided, and format v1 doesn't carry either table until the owner
-says yes.**
+D25 didn't cover the tables Phase 10 added. This section proposed
+carrying them, following D14's split between catalog and per-person
+state. The 2026-12-03 review evaluated it (`docs/REVIEW-2026-12-03.md`,
+"D36 — evaluated, not decided", part (a)), and **the owner decided
+the `book_progress` half on 2026-12-07 (D36(a))**. Listening sessions
+are still a proposal.
 
-- **`book_progress`: carry it, under `user_data.json`.** It is
-  per-profile state, like watch history. D29 keeps it in its own table
-  rather than in `user_data`, so in the bundle it would be a sibling
-  list in each profile's group, not mixed into `items`:
+### 9.1 Decided and built: `book_progress` in format v3
 
-  ```json
-  {
-    "username": "ada",
-    "profile": "Ada",
-    "items": [],
-    "books": [
-      {
-        "item": {"library": "Audiobooks", "stable_key": "audiobook:M. R. Ellison/The Cartographer's Daughter"},
-        "position_ms": 5423100,
-        "duration_ms": 41870000,
-        "finished": false,
-        "finished_at": null,
-        "last_listened_at": "2026-11-23T21:14:02.551870Z",
-        "created_at": "2026-11-23T20:02:41.119036Z",
-        "updated_at": "2026-11-23T21:14:02.551870Z"
-      }
-    ]
-  }
-  ```
+- **What travels.** Every `book_progress` row, under
+  `user_data.json`, as two sibling lists in each profile's group
+  (§5.6): `books[]` for a book's rows and `episodes[]` for a podcast
+  episode's (POD1 put episode progress in the same table, D29). Every
+  column goes, AB11's `hidden` and `client_updated_at` included; the
+  id columns become names. `position_ms` is book-global, as AB4
+  stores it.
+- **How rows are named.** A book by library + `stable_key`, the
+  scheme `user_data` uses. An episode by its show's library and feed
+  URL (`podcasts` is unique per library and feed URL) and its own
+  `guid` (unique per show). Shows and episodes stay behind (§8), so
+  the bundle names an episode the new host's own feed check lists.
+- **Format.** v2 had shipped, so this is **version 3**. The reader
+  still takes 1 and 2 (§3). The lists are optional in the types, as
+  D40's fields are; a version-1 or version-2 bundle that carries either
+  is inconsistent (§4).
+- **Import** (§12):
+  - each row is resolved by those names against this server, **never
+    by the old server's ids**. A book is the item the import placed
+    for that (library, `stable_key`); an episode is the one with that
+    guid under the show with that feed URL in the podcasts library of
+    that name;
+  - a row that can't be resolved (its book wasn't imported; the show
+    isn't here yet, or doesn't list that episode) is counted as
+    **skipped** and named in a note, **never attached to another book
+    or episode**. Adding the show and letting its feed check run, then
+    importing again, picks those rows up;
+  - when this server already has a row for the same profile and book
+    or episode, **the newer row wins**. Each side's clock is its
+    `client_updated_at`, else its `updated_at`: the rule CL4's offline
+    replay uses, and the same newer-wins shape D40 gave a book's
+    match (`matched_at`). Equal clocks keep this server's row, so
+    importing the same bundle again changes nothing;
+  - a row only the bundle has is inserted with this server's own
+    profile, item or episode;
+  - a written row takes the bundle's clock as its
+    `client_updated_at`, and **this server's time as its
+    `updated_at`**. `updated_at` is the CL2 sync feed's cursor (AB11),
+    so apps already synced with this server see the change on their
+    next sync. That is why an imported row's `updated_at` is not the
+    bundle's;
+  - the dry run reports all of it (the `book_progress` and
+    `episode_progress` tallies) without writing.
+- **`book_chapters`: left behind.** Every scan of the book rebuilds it
+  from the files' tags and chapters, as it does the file rows.
+- **Audiobook items themselves were never part of the question.**
+  They are ordinary catalog rows (`media_items`, kind `audiobook`),
+  already in `catalog.json` under D14 with their author and narrator
+  credits.
 
-  `position_ms` is book-global, as AB4 stores it.
-- **AB11 (2026-11-26) added two columns** to `book_progress`:
-  `hidden` (hide from Continue Listening) and `client_updated_at` (the
-  client's own time of the last update). They are per-profile state of
-  the same row, so they follow the same answer; until then neither is
-  carried.
+### 9.2 Still proposed: `listening_sessions`
+
+D36(a) carried `book_progress` only. The review named the sessions
+"the part to cut if the bump must stay small", and the decision took
+that cut: `coverage.rs` still lists the table as *Proposed*, and no
+format version carries it.
+
 - **AB8 (2026-11-26) added `listening_sessions`**: each profile's
   listening sessions, from which its listening history and stats are
-  read (D29/D35). They are per-profile state like `book_progress`, so
-  they follow the same answer; `coverage.rs` lists the table as
-  *Proposed* and format v1 doesn't carry it. If the answer is yes, a
-  profile's group would gain a sibling list of its sessions (book by
-  library + `stable_key`, times, positions, listening time, client
-  labels). The closed sessions' Activity lines already travel with the
-  Activity feed (D25), so a migrated server's feed shows past listens
-  even while the sessions themselves stay behind.
-- **POD1 (2026-11-26) put podcast-episode progress in
-  `book_progress`** (D29): a row is a book's (`item_id`) or an
-  episode's (`episode_id`). Episode rows are per-profile state of the
-  same table, so they follow the same answer and are not carried. If
-  the answer is yes they need more than `books[]`: the episodes they
-  point at stay behind (§8), so an episode would have to be named by
-  its show's feed URL and its guid.
+  read (D29/D35). They are per-profile state like `book_progress`. If
+  the answer is yes, a profile's group would gain a sibling list of
+  its sessions (book by library + `stable_key`, times, positions,
+  listening time, client labels). The closed sessions' Activity lines
+  already travel with the Activity feed (D25), so a migrated server's
+  feed shows past listens even while the sessions themselves stay
+  behind.
 - **POD5 (2026-11-27) gave `listening_sessions` an `episode_id`**,
   as POD1 did `book_progress`: a session is a book's or an episode's.
-  The table stays *Proposed* with its new column. An episode's sessions
-  would be named the same way as its progress (feed URL + guid) if the
-  answer is yes.
+  An episode's sessions would be named the same way as its progress
+  (show library + feed URL + guid, §9.1) if the answer is yes.
 - **CL2 (2026-11-29) gave `listening_sessions` an `updated_at`**: the
   server's time of the session's last change, which the sync feed
-  reads. The table stays *Proposed*. If the answer is yes, the column
-  need not travel, because the new host stamps rows as it writes them.
+  reads. If the answer is yes, the column need not travel, because
+  the new host stamps rows as it writes them.
 - **CL3 (2026-11-29) gave `listening_sessions` an `uploaded_at`**: the
   server's time an app uploaded a session it recorded offline (null for
-  one the player reported live). The table stays *Proposed*, and no new
-  table was added, so format v1 is unchanged. If the answer is yes, the
-  column would travel with its session: it says the times are the app's
-  own clock, which is worth keeping.
-- **`book_chapters`: leave it out.** Every scan of the book rebuilds
-  it from the files' tags and chapters, as it does the file rows.
-- **If the answer is yes:**
-  - add the field to `ProfileUserData`;
-  - move `book_progress` in `coverage.rs` from `Proposed` to `Carried`;
-  - extend the fixture.
-
-  Before XFER2 ships, that amends v1 in place (§3). **At XFER2
-  (2026-11-24) the proposal was still open**, so the exporter writes
-  v1 without either table: a yes before XFER2 merges amends v1 in
-  place, a yes after it bumps the format to version 2. Podcast-episode
-  progress (POD1) shares `book_progress`'s shape (D29), so it would
-  follow the same answer when it exists.
-- **2026-12-02: format version 2 shipped without these** (D40, the
-  review/fix loop). D40's recommendation hoped to share one bump with
-  D36. D36 is still open, so v2 carries only D40's three fields
-  (§3). A yes to D36 now needs a further format change. That is either
-  an addition to v2, or **version 3**. The documents are strict, so a
-  server that predates the addition refuses a bundle carrying it,
-  which is the argument for version 3.
-- **Audiobook items themselves are not part of the question.** They
-  are ordinary catalog rows (`media_items`, kind `audiobook`), already
-  in `catalog.json` under D14 with their author and narrator credits.
-  Only the two audio tables are open.
+  one the player reported live). If the answer is yes, the column would
+  travel with its session: it says the times are the app's own clock,
+  which is worth keeping.
+- **If the answer is yes:** a further format change (version 4): add
+  the list to `ProfileUserData`, move `listening_sessions` in
+  `coverage.rs` from `Proposed` to `Carried`, extend the v3 fixture
+  into a v4 one, and gate the field in `check.rs` as D40 and D36(a)
+  did theirs.
 
 ## 10. Readings of D14/D25 made here — for the owner's veto
 
@@ -634,8 +720,9 @@ route):
     bundle. The cache directory is the compose stack's `/cache`
     volume;
   - records the counts on the job's result: users, profiles,
-    libraries, items, watch state rows, recent searches, Activity
-    rows, artwork files, artwork left out, duplicate images left
+    libraries, items, watch state rows, book and episode progress
+    rows (`book_progress`, `episode_progress`; v3), recent searches,
+    Activity rows, artwork files, artwork left out, duplicate images left
     out, the file's name and its bytes;
   - adds an `export.completed` or `export.failed` Activity row by the
     requesting admin. A completed row's summary says when hashes
@@ -657,6 +744,8 @@ route):
     §2 lists the values (`intro` `credits` `recap`; `poster`
     `backdrop` `logo` `still`), not alphabetically;
   - watch state by username, profile, then item;
+  - (v3) each group's `books` by item, its `episodes` by show
+    (library, then feed URL), then guid;
   - recent searches newest first;
   - Activity oldest first, with the row id breaking a tie in the same
     microsecond.
@@ -740,14 +829,17 @@ A failed apply rolls back whole and changes nothing.
 
 **Insert order** is the one these notes asked for: users; then
 profiles; then libraries, paths and access; then items, parents
-first; then people, segments and images; then watch state, recent
-searches and Activity.
+first; then people, segments and images; then watch state,
+listening progress (v3), recent searches and Activity.
 
 **Never delete; change only what's newer.** Nothing in the import
 issues a `DELETE`. Rows that carry their own clock change only when
 the bundle's copy is newer by that clock:
 
 - watch state and segments by `updated_at`;
+- (v3) listening progress by `client_updated_at`, else `updated_at`
+  (§9.1). A written row keeps that clock as its `client_updated_at`
+  and takes this server's time as its `updated_at`, the sync cursor;
 - recent searches by `searched_at`;
 - an item's metadata by `last_metadata_at`. A freshly scanned,
   never-matched item takes the bundle's metadata; an item matched
@@ -770,6 +862,8 @@ therefore changes nothing and duplicates nothing.
 | segment | (item, kind, source) | newer `updated_at` wins |
 | image | (item, kind, variant) | added, or re-pointed at the bundle's `source_url`, only on an item whose metadata came from the bundle. A row still waiting for its download gets the bundle's file when there is one |
 | watch state | (profile, item) | newer `updated_at` wins |
+| book progress (v3) | (profile, the item placed for its library + `stable_key`) | newer `client_updated_at`, else `updated_at`, wins (§9.1). A book that wasn't imported: skipped, with a note |
+| episode progress (v3) | (profile, the episode with that `guid` under the show with that feed URL in the podcasts library of that name) | the same rule. An episode this server doesn't have (shows don't travel): skipped, with a note saying to add the show and import again |
 | recent search | (profile, query ignoring case) | newer `searched_at` wins |
 | Activity entry | its own fields: `created_at`, `kind`, `actor`, `summary` and `detail` | present: not added again |
 
@@ -842,8 +936,9 @@ provider-id fallback catches what it can.
 - **Activity entries** whose user, profile or item wasn't imported
   keep their text, without that link, like a deleted account's. The
   report counts them.
-- **The audio tables** are not imported. Format v1 doesn't carry them,
-  and §9's proposal is still open.
+- **Listening progress** comes only from a version-3 bundle. A
+  version-1 or version-2 bundle has none, and a note says so.
+  Listening sessions and chapters are not in any version (§9.2, §8).
 
 **The report** (`import::Report`, the dry run's and the job's
 `result`):
@@ -859,8 +954,9 @@ provider-id fallback catches what it can.
 - `conflicts[]`: `{what, key, reason}`, listing at most 500, with
   `conflicts_total` counting them all;
 - a tally `{created, updated, existing, skipped}` for each of profiles,
-  access, items, people, credits, segments, images, artwork files,
-  watch state, recent searches and Activity. There is also
+  access, items, people, credits, segments, images, book matches (v2),
+  artwork files, watch state, book progress and episode progress
+  (v3), recent searches and Activity. There is also
   `items_matched_by_provider_id`;
 - `notes[]`, plain sentences for the admin.
 
@@ -1206,6 +1302,7 @@ TODO where they don't spell the detail out.
 12. **The audio proposal (§9, D36) is still open.** It doesn't touch
     sidecars either way: audiobook progress is per-user state, so it
     lives only in the bundle, never in a sidecar.
+    *2026-12-07: D36(a) decided — `book_progress` now travels in the bundle (format v3, §9.1); never in a sidecar.*
 
 ### 13.10 Poster and backdrop beside the media (XFER5)
 
@@ -1409,6 +1506,7 @@ TODO where they don't spell the detail out.
 10. **The audio proposal (§9, D36) is still open.** XFER5 doesn't
     touch it: no `book_progress` / `book_chapters` anywhere, and
     audiobook progress, being per-user state, never goes in a sidecar.
+    *2026-12-07: D36(a) decided — `book_progress` now travels in the bundle (format v3, §9.1); never in a sidecar.*
 
 ### 13.13 NFO files: read as an input, written beside the sidecar (XFER6)
 
@@ -1662,6 +1760,7 @@ where they don't spell the detail out.
 11. **The audio proposal (§9, D36) is still open.** XFER6 doesn't
     touch it. An NFO holds no per-user state, and nothing about
     `book_progress` / `book_chapters`.
+    *2026-12-07: D36(a) decided — `book_progress` now travels in the bundle (format v3, §9.1); never in a sidecar.*
 
 ### 13.15 Audiobooks: `book.parlour.json` (AB6)
 
@@ -1717,6 +1816,7 @@ Built 2026-11-26 with AB6 (D30). The full rules for a book's metadata
 - **The audio proposal (§9, D36) is still open.** AB6 doesn't touch
   `book_progress` / `book_chapters`, and no sidecar ever holds
   progress, which is per-user state.
+  *2026-12-07: D36(a) decided — `book_progress` now travels in the bundle (format v3, §9.1); never in a sidecar.*
 
 ## 14. In the code
 
@@ -1786,7 +1886,8 @@ Built 2026-11-26 with AB6 (D30). The full rules for a book's metadata
   `book_sidecars` in `bundle/coverage.rs`. Migration
   `20261129000000_book_metadata.sql`. Flow:
   `crates/server/tests/book_match_flow.rs`.
-- **Fixtures:** `crates/server/tests/fixtures/bundle-v1/`;
+- **Fixtures:** `crates/server/tests/fixtures/bundle-v1/` and
+  `bundle-v3/` (the current format, D36(a));
   `crates/catalog/tests/fixtures/sidecar-v1/`;
   `crates/catalog/tests/fixtures/nfo/`;
   `crates/catalog/tests/fixtures/books/` (AB6).
@@ -1812,6 +1913,15 @@ Built 2026-11-26 with AB6 (D30). The full rules for a book's metadata
     of another kind, a provider-id match, replacement folders, and a
     later import that fills in a locked PIN. Its database role must be
     allowed to create databases.
+  - `tests/format_v3_flow.rs` (D36(a)): a source's book and episode
+    progress exported as v3 and imported into a fresh database the test
+    creates: the dry run writes nothing and equals the apply; rows land
+    on the right book and episode (a same-feed show in another podcasts
+    library is never matched); unresolvable rows are skipped with
+    notes; a re-import is a no-op; the newer row wins both ways; v1 and
+    v2 bundles still import; a v2 bundle with the lists, and a v4
+    bundle, are refused. Its database role must be allowed to create
+    databases.
   - `tests/sidecar_flow.rs` (XFER4): stub TMDB and ffmpeg-made files.
     It checks that a folder without sidecars scans as before and that
     a library that hasn't opted in is never written to. It checks the
@@ -1881,7 +1991,9 @@ Built 2026-11-26 with AB6 (D30). The full rules for a book's metadata
 
 Built 2026-11-25 to D14 and D25, with format v1 as it stands (the
 §9 audio proposal, D36, is still open, so audiobook progress is not
-in these bundles either). Code: `crates/server/src/backup.rs`, and
+in these bundles either). *Since D36(a) (2026-12-07) a nightly
+bundle is format v3, so it carries each profile's audiobook and
+podcast-episode progress (§9.1).* Code: `crates/server/src/backup.rs`, and
 `run_backup_job` in `crates/server/src/export/mod.rs`. **Restore is
 §12's import:** upload the nightly bundle, read the dry run, apply.
 
@@ -2012,8 +2124,9 @@ on its own:
 
 - **logins:** no password or PIN hashes (above), so everyone needs a
   new password from an admin;
-- **audiobook progress** (`book_progress`): the format (v1 or v2)
-  doesn't carry it until the owner answers §9 (D36);
+- **listening history** (`listening_sessions`): no format version
+  carries it yet (§9.2). Audiobook and episode progress do, from
+  format v3 (D36(a), §9.1);
 - what §8 leaves behind on purpose: sessions, invites, job history,
   notices, file rows (a scan rebuilds them), fingerprints, each
   library's `write_sidecars` opt-in and the sidecar ledgers;
@@ -2065,7 +2178,9 @@ folder the job wrote to (§16.4). The rest of §15 stands.
 Built 2026-11-25 to D14, D25, D37, D38 and **D39** (decided 2026-11-25,
 recorded in `docs/DECISIONS.md`), with format v1 as it stands. The §9
 audio proposal (D36) is still open, so nothing here carries
-`book_progress` or `book_chapters`. This section sits after §15
+`book_progress` or `book_chapters`. *2026-12-07: D36(a) carries
+`book_progress` in format v3 (§9.1); the page shows its two tallies
+in the import report.* This section sits after §15
 because the page is the admin surface over §11, §12, §13.10–§13.12 and
 §15: it adds no export, import or sidecar logic of its own.
 
@@ -2284,6 +2399,8 @@ out:
     need a decision before they join it).
 12. **The audio proposal (§9, D36) is still open.** Nothing here
     carries audiobook progress or chapters.
+    *2026-12-07: D36(a) carries `book_progress` in format v3 (§9.1);
+    the page's import report shows its tallies. Chapters stay behind.*
 
 ## 17. Live TV (LTV1)
 
