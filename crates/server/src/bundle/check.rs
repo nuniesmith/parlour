@@ -54,7 +54,100 @@ pub(super) fn problems(bundle: &Bundle) -> Vec<Problem> {
     let items = catalog(bundle, &libraries, &mut p);
     user_data(bundle, &users, &profiles, &items, &mut p);
     version_two(bundle, &mut p);
+    version_three(bundle, &items, &mut p);
     p.0
+}
+
+/// D36(a)'s format-v3 lists: absent from a version-1 or version-2
+/// bundle (the version says what may be in it, as for D40's fields),
+/// and each entry naming something that is, or could be, there.
+fn version_three(bundle: &Bundle, items: &HashSet<ItemKey<'_>>, p: &mut Problems) {
+    let before_v3 = bundle.manifest.format_version < 3;
+    let only_v3 = |field: &str| {
+        format!(
+            "{field} is a format-version-3 field, but the manifest says version {}",
+            bundle.manifest.format_version
+        )
+    };
+    let books: HashSet<ItemKey<'_>> = bundle
+        .catalog
+        .items
+        .iter()
+        .filter(|i| i.kind == ItemKind::Audiobook)
+        .map(|i| (i.library.as_str(), i.stable_key.as_str()))
+        .collect();
+    let podcast_libraries: HashSet<&str> = bundle
+        .libraries
+        .libraries
+        .iter()
+        .filter(|l| l.kind == LibraryKind::Podcasts)
+        .map(|l| l.name.as_str())
+        .collect();
+    for group in &bundle.user_data.profiles {
+        let who = format!("profile '{}' of '{}'", group.profile, group.username);
+        if let Some(rows) = &group.books {
+            if before_v3 {
+                p.add(USER_DATA_JSON, format!("{who}: {}", only_v3("books")));
+            }
+            let mut seen = HashSet::new();
+            for row in rows {
+                let item = (row.item.library.as_str(), row.item.stable_key.as_str());
+                let at = format!("{who}: the progress of '{}' in '{}'", item.1, item.0);
+                if !items.contains(&item) {
+                    p.add(
+                        USER_DATA_JSON,
+                        format!("{at} names an item not in {CATALOG_JSON}"),
+                    );
+                } else if !books.contains(&item) {
+                    p.add(
+                        USER_DATA_JSON,
+                        format!("{at} names an item that is not a book"),
+                    );
+                }
+                if !seen.insert(item) {
+                    p.add(USER_DATA_JSON, format!("{at} appears more than once"));
+                }
+                if row.position_ms < 0 {
+                    p.add(USER_DATA_JSON, format!("{at} has a position before 0"));
+                }
+            }
+        }
+        if let Some(rows) = &group.episodes {
+            if before_v3 {
+                p.add(USER_DATA_JSON, format!("{who}: {}", only_v3("episodes")));
+            }
+            let mut seen = HashSet::new();
+            for row in rows {
+                let key = (
+                    row.show.library.as_str(),
+                    row.show.feed_url.as_str(),
+                    row.guid.as_str(),
+                );
+                let at = format!(
+                    "{who}: the progress of episode '{}' of '{}' in '{}'",
+                    key.2, key.1, key.0
+                );
+                if !podcast_libraries.contains(key.0) {
+                    p.add(
+                        USER_DATA_JSON,
+                        format!("{at} names no podcasts library in {LIBRARIES_JSON}"),
+                    );
+                }
+                if key.1.trim().is_empty() || key.2.is_empty() {
+                    p.add(
+                        USER_DATA_JSON,
+                        format!("{at} has an empty feed_url or guid"),
+                    );
+                }
+                if !seen.insert(key) {
+                    p.add(USER_DATA_JSON, format!("{at} appears more than once"));
+                }
+                if row.position_ms < 0 {
+                    p.add(USER_DATA_JSON, format!("{at} has a position before 0"));
+                }
+            }
+        }
+    }
 }
 
 /// D40's format-v2 fields: absent from a version-1 bundle (the version

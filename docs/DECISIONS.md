@@ -901,6 +901,8 @@ on 2026-11-20, which is still open and isn't touched here.)
     three fields, and new rows get the defaults (D30's order, explicit
     on). A version-1 bundle that carries any of the three is
     inconsistent.
+    *(D36(a), 2026-12-07: version 3 now exists and is read; a version-4
+    bundle is the one refused by its number.)*
   - **(e) Not in this bump.** `listening_sessions` and the rest of D36
     stay *Proposed*. So do `livetv_channels`, `livetv_channel_streams`
     and `radio_favourites`, whose own decisions are pending; they are
@@ -1087,3 +1089,45 @@ on 2026-11-20, which is still open and isn't touched here.)
   API or turn off explicit shows in Server → Users. This does not grant
   access to unshared libraries or remove credentials: new profiles have no
   PIN by default, and D37 still protects previously PIN-locked profiles.
+
+## 2026-12-07 — Listening progress in the export bundle
+
+- **D36(a) — DECIDED 2026-12-07 (owner): `book_progress` travels in
+  format v3.** Following the evaluated design in
+  `docs/REVIEW-2026-12-03.md` ("D36 — evaluated, not decided", part
+  (a)) and the proposal in `docs/IMPORT-EXPORT.md` §9. What it
+  settles:
+  - **(a) Shape.** Each profile's group in `user_data.json` gains two
+    lists beside `items`: `books` (a book's rows, the book named by
+    library + `stable_key`, as `user_data` names items) and `episodes`
+    (a podcast episode's rows, named by its show's library + feed URL
+    and its own `guid`, because shows and episodes stay behind). Each
+    entry carries every column of the row: position, duration,
+    finished and when, last listened, created and updated, and AB11's
+    `hidden` and `client_updated_at`. IMPORT-EXPORT.md §5.6.
+  - **(b) Version.** `format_version` goes from 2 to 3. The writer
+    emits 3; the reader takes 1 to 3. A version-1 or version-2 bundle
+    that carries either list is inconsistent, as D40 made its fields.
+  - **(c) Import.** Rows resolve by those names on the importing
+    server, never by the old server's ids. A row that can't be
+    resolved is counted as skipped and named in a note, never
+    attached to another book or episode. When both sides have a row,
+    the newer wins by `client_updated_at`, else `updated_at` (CL4's
+    replay rule; D40's newer-wins shape for a match). A written row
+    keeps that clock as `client_updated_at` and takes the importing
+    server's time as `updated_at`, the CL2 sync cursor, so apps
+    already synced there see it. A re-import changes nothing. §9.1,
+    §12.
+  - **(d) Scope.** `book_chapters` stays behind (a scan rebuilds it).
+    `listening_sessions` stays *Proposed*: the review named it the
+    part to cut, and this decision cut it. `device_tokens` and
+    `sync_tombstones` never travel (§8, unchanged).
+  - **Still open: D36(b)**, whether sign-in IPs are stripped from the
+    Activity rows a bundle carries (the review recommends stripping on
+    export, comparing without `detail.ip` on import). Activity is
+    exported verbatim until it is answered.
+
+  *Why:* a host move kept every video's watch state and lost every
+  audiobook position, finished flag and episode's progress, the loss
+  a listener notices first. Books and episodes already have stable
+  names, so the rows can travel without database ids.

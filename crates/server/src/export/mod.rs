@@ -1,5 +1,6 @@
-//! XFER2: export the whole server as a `parlour-export` v1 bundle
-//! (D14, D25; spec `docs/IMPORT-EXPORT.md`, §11 for this task).
+//! XFER2: export the whole server as a `parlour-export` bundle, today
+//! format v3 (D14, D25, D40, D36a; spec `docs/IMPORT-EXPORT.md`, §11
+//! for this task).
 //!
 //! - `GET /api/v1/admin/export/estimate`: what opting into artwork
 //!   would add (files and bytes), so a client can warn about the
@@ -41,11 +42,11 @@ use uuid::Uuid;
 
 use crate::auth::AdminUser;
 use crate::bundle::{
-    artwork_file_name, AccessGrant, ActivityEntry, BookMatch, Bundle, BundleWriter, CatalogFile,
-    Credit, Image, ImageKind, Item, ItemKind, ItemRef, ItemUserData, LibrariesFile, Library,
-    LibraryKind, Manifest, MatchMode, MetadataStatus, Preferences, Profile, ProfileRef,
-    ProfileUserData, ProfilesFile, RecentSearch, Segment, SegmentKind, SegmentSkip, SegmentSource,
-    SubtitleMode, User, UserDataFile, UsersFile,
+    artwork_file_name, AccessGrant, ActivityEntry, BookMatch, BookProgress, Bundle, BundleWriter,
+    CatalogFile, Credit, EpisodeProgress, Image, ImageKind, Item, ItemKind, ItemRef, ItemUserData,
+    LibrariesFile, Library, LibraryKind, Manifest, MatchMode, MetadataStatus, Preferences, Profile,
+    ProfileRef, ProfileUserData, ProfilesFile, RecentSearch, Segment, SegmentKind, SegmentSkip,
+    SegmentSource, ShowRef, SubtitleMode, User, UserDataFile, UsersFile,
 };
 use crate::error::AppError;
 use crate::http::AppState;
@@ -228,6 +229,42 @@ struct UserDataRow {
     updated_at: DateTime<Utc>,
 }
 
+/// A `book_progress` row of a book, format v3 (D36a).
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct BookProgressRow {
+    profile_id: Uuid,
+    item_id: Uuid,
+    position_ms: i64,
+    duration_ms: Option<i64>,
+    finished: bool,
+    finished_at: Option<DateTime<Utc>>,
+    last_listened_at: Option<DateTime<Utc>>,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+    hidden: bool,
+    client_updated_at: Option<DateTime<Utc>>,
+}
+
+/// A `book_progress` row of a podcast episode, format v3 (D36a), with
+/// the names that identify its episode: the show's library and feed
+/// URL, and the episode's guid. Shows and episodes stay behind.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct EpisodeProgressRow {
+    profile_id: Uuid,
+    library_id: Uuid,
+    feed_url: String,
+    guid: String,
+    position_ms: i64,
+    duration_ms: Option<i64>,
+    finished: bool,
+    finished_at: Option<DateTime<Utc>>,
+    last_listened_at: Option<DateTime<Utc>>,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+    hidden: bool,
+    client_updated_at: Option<DateTime<Utc>>,
+}
+
 #[derive(Debug, Clone, sqlx::FromRow)]
 struct ActivityRow {
     id: Uuid,
@@ -259,6 +296,8 @@ struct Snapshot {
     user_data: Vec<UserDataRow>,
     activity: Vec<ActivityRow>,
     book_matches: Vec<BookMatchRow>,
+    book_progress: Vec<BookProgressRow>,
+    episode_progress: Vec<EpisodeProgressRow>,
 }
 
 /// Read every `Value` column of `bundle::coverage::SCHEMA`, plus the
@@ -347,6 +386,23 @@ async fn read_snapshot(pool: &parlour_db::PgPool) -> Result<Snapshot, sqlx::Erro
     )
     .fetch_all(&mut *tx)
     .await?;
+    let book_progress = sqlx::query_as::<_, BookProgressRow>(
+        "SELECT profile_id, item_id, position_ms, duration_ms, finished, finished_at,
+                last_listened_at, created_at, updated_at, hidden, client_updated_at
+         FROM book_progress WHERE item_id IS NOT NULL",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    let episode_progress = sqlx::query_as::<_, EpisodeProgressRow>(
+        "SELECT bp.profile_id, p.library_id, p.feed_url, e.guid, bp.position_ms,
+                bp.duration_ms, bp.finished, bp.finished_at, bp.last_listened_at,
+                bp.created_at, bp.updated_at, bp.hidden, bp.client_updated_at
+         FROM book_progress bp
+         JOIN podcast_episodes e ON e.id = bp.episode_id
+         JOIN podcasts p ON p.id = e.podcast_id",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(Snapshot {
         taken_at,
@@ -363,6 +419,8 @@ async fn read_snapshot(pool: &parlour_db::PgPool) -> Result<Snapshot, sqlx::Erro
         user_data,
         activity,
         book_matches,
+        book_progress,
+        episode_progress,
     })
 }
 
@@ -738,12 +796,20 @@ fn build(
             .then_with(|| a.stable_key.cmp(&b.stable_key))
     });
 
-    // user_data.json — one group per profile with watch state.
-    let mut watch: BTreeMap<ProfileRef, Vec<ItemUserData>> = BTreeMap::new();
+    // user_data.json — one group per profile with watch state or
+    // listening progress (format v3, D36a).
+    #[derive(Default)]
+    struct Group {
+        items: Vec<ItemUserData>,
+        books: Vec<BookProgress>,
+        episodes: Vec<EpisodeProgress>,
+    }
+    let mut groups: BTreeMap<ProfileRef, Group> = BTreeMap::new();
     for row in &snapshot.user_data {
-        watch
+        groups
             .entry(profile_ref(row.profile_id)?)
             .or_default()
+            .items
             .push(ItemUserData {
                 item: item_ref(row.item_id)?,
                 position_ms: row.position_ms,
@@ -756,14 +822,60 @@ fn build(
                 updated_at: row.updated_at,
             });
     }
-    let watch = watch
+    for row in &snapshot.book_progress {
+        groups
+            .entry(profile_ref(row.profile_id)?)
+            .or_default()
+            .books
+            .push(BookProgress {
+                item: item_ref(row.item_id)?,
+                position_ms: row.position_ms,
+                duration_ms: row.duration_ms,
+                finished: row.finished,
+                finished_at: row.finished_at,
+                last_listened_at: row.last_listened_at,
+                created_at: row.created_at,
+                updated_at: row.updated_at,
+                hidden: row.hidden,
+                client_updated_at: row.client_updated_at,
+            });
+    }
+    for row in &snapshot.episode_progress {
+        groups
+            .entry(profile_ref(row.profile_id)?)
+            .or_default()
+            .episodes
+            .push(EpisodeProgress {
+                show: ShowRef {
+                    library: library_name(row.library_id)?,
+                    feed_url: row.feed_url.clone(),
+                },
+                guid: row.guid.clone(),
+                position_ms: row.position_ms,
+                duration_ms: row.duration_ms,
+                finished: row.finished,
+                finished_at: row.finished_at,
+                last_listened_at: row.last_listened_at,
+                created_at: row.created_at,
+                updated_at: row.updated_at,
+                hidden: row.hidden,
+                client_updated_at: row.client_updated_at,
+            });
+    }
+    let watch = groups
         .into_iter()
-        .map(|(profile, mut rows)| {
-            rows.sort_by(|a, b| a.item.cmp(&b.item));
+        .map(|(profile, mut group)| {
+            group.items.sort_by(|a, b| a.item.cmp(&b.item));
+            group.books.sort_by(|a, b| a.item.cmp(&b.item));
+            group
+                .episodes
+                .sort_by(|a, b| a.show.cmp(&b.show).then_with(|| a.guid.cmp(&b.guid)));
             ProfileUserData {
                 username: profile.username,
                 profile: profile.profile,
-                items: rows,
+                items: group.items,
+                books: Some(group.books),
+                episodes: Some(group.episodes),
             }
         })
         .collect();
@@ -874,6 +986,9 @@ struct ExportSummary {
     libraries: usize,
     items: usize,
     watch_state: usize,
+    /// Format v3 (D36a): audiobook and podcast-episode progress rows.
+    book_progress: usize,
+    episode_progress: usize,
     recent_searches: usize,
     activity: usize,
     artwork_files: usize,
@@ -1003,6 +1118,18 @@ async fn export(
             .profiles
             .iter()
             .map(|p| p.items.len())
+            .sum(),
+        book_progress: bundle
+            .user_data
+            .profiles
+            .iter()
+            .map(|p| p.books.as_ref().map_or(0, Vec::len))
+            .sum(),
+        episode_progress: bundle
+            .user_data
+            .profiles
+            .iter()
+            .map(|p| p.episodes.as_ref().map_or(0, Vec::len))
             .sum(),
         recent_searches: bundle
             .profiles

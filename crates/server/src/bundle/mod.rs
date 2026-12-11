@@ -1,14 +1,23 @@
-//! The export bundle format, `parlour-export` version 2 (Phase 8,
-//! XFER1; D14, D25; version 2 by D40, review/fix loop 2026-12-02).
-//! Spec: `docs/IMPORT-EXPORT.md`.
+//! The export bundle format, `parlour-export` version 3 (Phase 8,
+//! XFER1; D14, D25; version 2 by D40, review/fix loop 2026-12-02;
+//! version 3 by D36(a), 2026-12-07). Spec: `docs/IMPORT-EXPORT.md`.
 //!
 //! Version 2 adds three things to version 1, nothing else: a book's
 //! match (`catalog.json` `items[].match`, the server's copy of its
 //! `book.parlour.json` — D30's `book_sidecars`), an audiobooks
 //! library's `metadata_precedence` (`libraries.json`), and a profile's
-//! `allow_explicit` (`profiles.json`, D41). This server writes version
-//! 2 and reads both: a version-1 bundle simply lacks the three, and
-//! carrying any of them under version 1 is a problem.
+//! `allow_explicit` (`profiles.json`, D41).
+//!
+//! Version 3 adds two lists to each profile's group in
+//! `user_data.json`, nothing else: its audiobook progress (`books`)
+//! and its podcast-episode progress (`episodes`), the two kinds of
+//! `book_progress` row (D29). A book is named like any item; an
+//! episode, whose show and catalog row stay behind, by its show's
+//! library and feed URL and its own `guid`.
+//!
+//! This server writes version 3 and reads 1 to 3: an older bundle
+//! simply lacks the newer fields, and carrying a field under a version
+//! older than the one that added it is a problem.
 //!
 //! A bundle is a plain zip (no encryption — D25) holding six JSON
 //! documents and, optionally, artwork files:
@@ -20,7 +29,7 @@
 //! | `profiles.json`  | [`ProfilesFile`] | profiles, preferences, recent searches (D25)      |
 //! | `libraries.json` | [`LibrariesFile`]| definitions, paths, access grants by name         |
 //! | `catalog.json`   | [`CatalogFile`]  | items by library + stable_key, people, segments   |
-//! | `user_data.json` | [`UserDataFile`] | watch state per profile, the Activity feed (D25)  |
+//! | `user_data.json` | [`UserDataFile`] | watch + listening state per profile, Activity     |
 //! | `artwork/…`      | image bytes      | only when the export opted in (XFER2)             |
 //!
 //! Nothing in a bundle is a database id: users are their usernames,
@@ -51,9 +60,9 @@ pub use check::Problem;
 /// `manifest.json`'s `format`: says "this zip is a Parlour bundle".
 pub const FORMAT_NAME: &str = "parlour-export";
 /// The format version this server writes, and the newest it reads.
-pub const FORMAT_VERSION: u32 = 2;
-/// The oldest format version this server still reads (version 1
-/// bundles import on a version-2 server: D40).
+pub const FORMAT_VERSION: u32 = 3;
+/// The oldest format version this server still reads (version 1 and 2
+/// bundles import on a version-3 server: D40, D36(a)).
 pub const OLDEST_READABLE_VERSION: u32 = 1;
 
 /// Whether this server reads bundles of this format version.
@@ -540,13 +549,24 @@ pub struct UserDataFile {
     pub activity: Vec<ActivityEntry>,
 }
 
-/// One profile's watch state.
+/// One profile's watch state and, from format v3, its listening
+/// progress.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileUserData {
     pub username: String,
     pub profile: String,
     pub items: Vec<ItemUserData>,
+    /// Format v3 (D36a): the profile's audiobook progress, one entry
+    /// per `book_progress` row of a book. Absent from a version-1 or
+    /// version-2 bundle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub books: Option<Vec<BookProgress>>,
+    /// Format v3 (D36a): the profile's podcast-episode progress, one
+    /// entry per `book_progress` row of an episode (POD1, D29). Absent
+    /// from a version-1 or version-2 bundle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub episodes: Option<Vec<EpisodeProgress>>,
 }
 
 /// One `user_data` row.
@@ -563,6 +583,57 @@ pub struct ItemUserData {
     pub created_at: DateTime<Utc>,
     /// Continue Watching's tie-break after `last_played_at`.
     pub updated_at: DateTime<Utc>,
+}
+
+/// A podcast show, by name: `(library name, feed_url)` is unique
+/// (`podcasts`' `UNIQUE (library_id, feed_url)`). Shows themselves stay
+/// behind; this names one on the importing server.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShowRef {
+    pub library: String,
+    pub feed_url: String,
+}
+
+/// Format v3 (D36a): one `book_progress` row of a book (AB4, AB11).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BookProgress {
+    /// The book, as `catalog.json` names it.
+    pub item: ItemRef,
+    /// Book-global, as AB4 stores it.
+    pub position_ms: i64,
+    pub duration_ms: Option<i64>,
+    pub finished: bool,
+    pub finished_at: Option<DateTime<Utc>>,
+    pub last_listened_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+    /// The exporting server's time of the row's last change.
+    pub updated_at: DateTime<Utc>,
+    /// AB11: hidden from Continue Listening.
+    pub hidden: bool,
+    /// AB11: when the writer says it made the last change (its own
+    /// clock); null on a row no write has stamped since AB11.
+    pub client_updated_at: Option<DateTime<Utc>>,
+}
+
+/// Format v3 (D36a): one `book_progress` row of a podcast episode
+/// (POD1, D29). The episode stays behind with its show, so it is named
+/// by its show and its feed `guid` (`UNIQUE (podcast_id, guid)`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EpisodeProgress {
+    pub show: ShowRef,
+    pub guid: String,
+    pub position_ms: i64,
+    pub duration_ms: Option<i64>,
+    pub finished: bool,
+    pub finished_at: Option<DateTime<Utc>>,
+    pub last_listened_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub hidden: bool,
+    pub client_updated_at: Option<DateTime<Utc>>,
 }
 
 /// One `activity` row as the server holds it (D25), with names in

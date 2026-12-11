@@ -3932,6 +3932,15 @@ route for running the flow tests, and the LTV9/LTV10 discrepancies.
 
 ## Cross-cutting (every phase)
 - [x] D45: new profiles and grants are unrestricted; bundle imports do not set parental policy on this server.
+- [x] D36(a) (decided 2026-12-07): `book_progress` travels in export
+  format v3 — each profile's `books[]` and `episodes[]` in
+  `user_data.json`, resolved by name on import, newer row wins.
+  *Done 2026-12-07:* `bundle/` (types, the v3 gate in `check.rs`,
+  `coverage.rs`), `export/`, `import/apply.rs`, the web import report's
+  two tallies; fixture `tests/fixtures/bundle-v3/`; flow
+  `format_v3_flow.rs`. Spec IMPORT-EXPORT.md §3, §5.6, §9.1, §12;
+  DECISIONS D36(a). `listening_sessions` stays *Proposed* (§9.2);
+  D36(b) (sign-in IPs in Activity) is still open.
 - [ ] Tests: decision-engine tables (T2), matcher fixtures from
   the *real* library's folder names, API tests per milestone;
   CI keeps fmt + clippy `-D warnings` + tests mandatory

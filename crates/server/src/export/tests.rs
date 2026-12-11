@@ -316,6 +316,8 @@ fn snapshot() -> Snapshot {
             },
         ],
         book_matches: vec![],
+        book_progress: vec![],
+        episode_progress: vec![],
     }
 }
 
@@ -348,6 +350,66 @@ fn snapshot_v2() -> Snapshot {
         provider_id: "fixture-volume-1".into(),
         mode: "overwrite".into(),
         matched_at: at(8, 0),
+    });
+    s
+}
+
+// Format v3 (D36a): Ada's progress in the book and in a podcast
+// episode (whose show and episode rows stay behind).
+const PODS: u128 = 34;
+const FEED: &str = "https://example.org/feeds/night-signals.xml";
+
+fn snapshot_v3() -> Snapshot {
+    let mut s = snapshot_v2();
+    s.libraries.push(LibraryRow {
+        id: id(PODS),
+        name: "Podcasts".into(),
+        kind: "podcasts".into(),
+        created_at: at(1, 1),
+        metadata_precedence: vec![],
+    });
+    s.book_progress.push(BookProgressRow {
+        profile_id: id(ADA_P),
+        item_id: id(BOOK),
+        position_ms: 5_423_100,
+        duration_ms: Some(41_870_000),
+        finished: false,
+        finished_at: None,
+        last_listened_at: Some(at(9, 2)),
+        created_at: at(9, 0),
+        updated_at: at(9, 3),
+        hidden: true,
+        client_updated_at: Some(at(9, 1)),
+    });
+    s.episode_progress.push(EpisodeProgressRow {
+        profile_id: id(ADA_P),
+        library_id: id(PODS),
+        feed_url: FEED.into(),
+        guid: "night-signals-0042".into(),
+        position_ms: 1_800_000,
+        duration_ms: Some(1_800_000),
+        finished: true,
+        finished_at: Some(at(10, 5)),
+        last_listened_at: Some(at(10, 5)),
+        created_at: at(10, 0),
+        updated_at: at(10, 6),
+        hidden: false,
+        client_updated_at: Some(at(10, 4)),
+    });
+    // Ben has progress and no watch state: he still gets a group.
+    s.user_data.retain(|r| r.profile_id != id(BEN_P));
+    s.book_progress.push(BookProgressRow {
+        profile_id: id(BEN_P),
+        item_id: id(BOOK),
+        position_ms: 0,
+        duration_ms: None,
+        finished: false,
+        finished_at: None,
+        last_listened_at: None,
+        created_at: at(11, 0),
+        updated_at: at(11, 0),
+        hidden: false,
+        client_updated_at: None,
     });
     s
 }
@@ -410,7 +472,8 @@ fn a_snapshot_becomes_a_consistent_bundle_that_reads_back_the_same() {
 #[test]
 fn format_v2_carries_the_match_the_precedence_and_the_explicit_flag() {
     let bundle = build(&snapshot_v2(), off(), &HashMap::new()).expect("build");
-    assert_eq!(bundle.manifest.format_version, 2);
+    // Written as version 3 now (D36a), which keeps all of version 2.
+    assert_eq!(bundle.manifest.format_version, 3);
     assert!(bundle.problems().is_empty(), "{:?}", bundle.problems());
     let (_, read) = BundleReader::open(Cursor::new(zip_of(&bundle, &[]))).expect("open");
     assert_eq!(read, bundle);
@@ -459,6 +522,92 @@ fn format_v2_carries_the_match_the_precedence_and_the_explicit_flag() {
         .unwrap();
     assert_eq!(wire["match"]["mode"], "overwrite");
     assert!(wire["match"].get("file_fingerprint").is_none());
+}
+
+#[test]
+fn format_v3_carries_each_profiles_book_and_episode_progress_by_name() {
+    let bundle = build(&snapshot_v3(), off(), &HashMap::new()).expect("build");
+    assert_eq!(bundle.manifest.format_version, 3);
+    assert!(bundle.problems().is_empty(), "{:?}", bundle.problems());
+    let (_, read) = BundleReader::open(Cursor::new(zip_of(&bundle, &[]))).expect("open");
+    assert_eq!(read, bundle);
+
+    let group = |name: &str| {
+        bundle
+            .user_data
+            .profiles
+            .iter()
+            .find(|g| g.profile == name)
+            .unwrap_or_else(|| panic!("no group for {name}"))
+    };
+    let ada = group("Ada");
+    let books = ada.books.as_deref().expect("v3 always writes books");
+    assert_eq!(
+        books,
+        &[BookProgress {
+            item: ItemRef {
+                library: "Books".into(),
+                stable_key: "audiobook:ann/a-book".into(),
+            },
+            position_ms: 5_423_100,
+            duration_ms: Some(41_870_000),
+            finished: false,
+            finished_at: None,
+            last_listened_at: Some(at(9, 2)),
+            created_at: at(9, 0),
+            updated_at: at(9, 3),
+            hidden: true,
+            client_updated_at: Some(at(9, 1)),
+        }]
+    );
+    let episodes = ada.episodes.as_deref().expect("v3 always writes episodes");
+    assert_eq!(
+        episodes,
+        &[EpisodeProgress {
+            show: ShowRef {
+                library: "Podcasts".into(),
+                feed_url: FEED.into(),
+            },
+            guid: "night-signals-0042".into(),
+            position_ms: 1_800_000,
+            duration_ms: Some(1_800_000),
+            finished: true,
+            finished_at: Some(at(10, 5)),
+            last_listened_at: Some(at(10, 5)),
+            created_at: at(10, 0),
+            updated_at: at(10, 6),
+            hidden: false,
+            client_updated_at: Some(at(10, 4)),
+        }]
+    );
+    // A profile with progress and no watch state has its group, and
+    // every group carries both lists.
+    let ben = group("Ben");
+    assert!(ben.items.is_empty());
+    assert_eq!(ben.books.as_ref().map(Vec::len), Some(1));
+    assert_eq!(ben.episodes.as_deref(), Some(&[][..]));
+    // The wire shape: names only, no ids.
+    let json = serde_json::to_value(&bundle.user_data).unwrap();
+    let wire = json["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["profile"] == "Ada")
+        .unwrap();
+    assert_eq!(
+        wire["books"][0]["item"],
+        serde_json::json!({"library": "Books", "stable_key": "audiobook:ann/a-book"})
+    );
+    assert_eq!(wire["books"][0]["hidden"], true);
+    assert_eq!(
+        wire["episodes"][0]["show"],
+        serde_json::json!({"library": "Podcasts", "feed_url": FEED})
+    );
+    assert_eq!(wire["episodes"][0]["guid"], "night-signals-0042");
+    let text = json.to_string();
+    for raw in [id(BOOK), id(PODS), id(ADA_P)] {
+        assert!(!text.contains(&raw.to_string()), "{raw} leaked");
+    }
 }
 
 #[test]

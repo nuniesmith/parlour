@@ -555,6 +555,12 @@ export interface ImportReport {
   book_matches: ImportTally;
   artwork_files: ImportTally;
   watch_state: ImportTally;
+  /** Format v3 (D36a): audiobook progress, by library + stable_key.
+   * Absent from a report a server older than D36(a) stored. */
+  book_progress?: ImportTally;
+  /** Format v3 (D36a): podcast-episode progress, by show feed URL + guid.
+   * Absent from a report a server older than D36(a) stored. */
+  episode_progress?: ImportTally;
   recent_searches: ImportTally;
   activity: ImportTally;
   notes: string[];
