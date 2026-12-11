@@ -508,6 +508,10 @@ mod tests {
             &Method::GET,
             "/api/v1/items/{id}/playback-info"
         ));
+        // A listed route is open only for its listed methods.
+        assert!(!bearer_allowed(&Method::POST, "/api/v1/collections"));
+        assert!(!bearer_allowed(&Method::DELETE, "/api/v1/audiobooks/{id}"));
+        assert!(!bearer_allowed(&Method::GET, "/api/v1/sync/progress"));
     }
 
     #[test]
