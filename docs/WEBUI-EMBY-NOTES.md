@@ -196,7 +196,10 @@ should show the same anatomy with *its* reasons
   video and audio stream), the client's self-description +
   User-Agent, the socket peer IP / protocol (plus the
   proxy's unverified `X-Forwarded-For` first hop, shown
-  separately), position/duration, and series/season/episode
+  separately; *since T19 (D59)* the IP is the client's own
+  address read through the trusted proxies, and the
+  unverified hop is left out once that list is set),
+  position/duration, and series/season/episode
   for the S:E line. `POST /api/v1/admin/sessions/{id}/stop`
   revokes the stream tokens issued to that profile for that
   file and marks the session stopped; the player's next

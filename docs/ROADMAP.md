@@ -165,7 +165,8 @@ Phase 13.
 
 1. Phase 2's streaming Stages 0 and A, which need no GPU (H3, the
    trusted proxy, the remux fixes, audio-only transcode,
-   device-reported capabilities, hls.js recovery).
+   device-reported capabilities, hls.js recovery). Stage 0 (H3 and
+   the trusted proxy) is done: T18 and T19, 2026-12-12.
 2. Stage B: software transcoding on the segment model.
 3. Stages C and D: NVENC first, then the other GPUs, admission
    control and the full ladder.

@@ -65,7 +65,7 @@ open questions (DECISIONS.md D36(b), D46–D60), among them:
 
 **Next, in order (D49):**
 1. Phase 2's Stages 0 and A (T18–T24, under "Build order" below).
-   T18 is done (2026-12-12); T19 is next.
+   Stage 0 (T18, T19) is done (2026-12-12); T20 is next.
 2. Stage B (software transcoding).
 3. Stages C and D (NVENC, the other GPUs, the full ladder).
 4. Recommendations (REC1–REC7) and the mobile app (KMP0, then
@@ -395,7 +395,7 @@ shares its uplink.
 | E (not yet placed) | T4; T5; T14; T17; T28 | Yes |
 
 T9 (public-listener hardening) isn't a streaming stage. It lands
-before any public listener, with T19 and N10's PIN limit.
+before any public listener, with T19 (done) and N10's PIN limit.
 
 - [x] T18 (S) **Stage 0: clean shutdown and interrupted jobs.**
   Review H3 (2026-12-03 H1); STREAMING.md §5 item 7.
@@ -435,7 +435,7 @@ before any public listener, with T19 and N10's PIN limit.
     scan at its next `await`, which can fall between a file's row and
     its streams, just as a kill could. M6 has its own task under
     Cross-cutting.
-- [ ] T19 (M) **Stage 0: trusted proxies, and the server decides
+- [x] T19 (M) **Stage 0: trusted proxies, and the server decides
   the network.** D59; review M9, M5; S-4.
   - An admin-set list of trusted proxy addresses or CIDRs. The
     build proposes where it's set (environment or an admin page).
@@ -454,6 +454,47 @@ before any public listener, with T19 and N10's PIN limit.
   Tests: a spoofed header from an unlisted peer is ignored; the
   rightmost-untrusted rule; a table of addresses and their network
   kinds.
+
+  *Done 2026-12-12:*
+  - **The list.** It lives in the environment, as
+    `PARLOUR_TRUSTED_PROXIES`: addresses or CIDR ranges separated by
+    commas or spaces. A bad entry stops startup and names itself, and
+    `/0` is refused. Unset or empty keeps the old behaviour. The
+    reasons for the environment over an admin page are in D59's
+    build note. The server logs at startup how many ranges it
+    trusts.
+  - **The address** (`crates/server/src/client_addr.rs`). From a
+    listed peer, it is the rightmost `X-Forwarded-For` address that
+    isn't a listed proxy. It reads across repeated header lines, and
+    takes `ip:port` and `[v6]:port` hops. An unparseable hop stops
+    the walk at the last good address. `ClientIp` (`auth.rs`) uses
+    it, so it feeds the limiters for web and device sign-in,
+    `sessions.ip`, the sign-in's Activity entry and Now Playing's IP.
+  - **The network.** `client_addr::network_kind`: Tailscale's ranges
+    are the tailnet; private, loopback, link-local and IPv6
+    unique-local are the LAN; the rest is public. The ranges are
+    built in. Video, live TV, audiobook and podcast playback-info
+    all decide from the address and ignore `network=`. The web no
+    longer sends it.
+  - **Now Playing** shows the proxy's unverified first hop only
+    while the list is empty. Once it's set, the card's IP is already
+    the client.
+  - **What changes for users.** Video's remote-bitrate-cap check
+    now really runs. A profile that still has a cap, playing a file
+    above it from a tailnet or public address, sees the "over the
+    profile's remote bitrate cap" warning. The original is still
+    sent (D46 retires the cap; Stage B acts on bandwidth). A device
+    at home on Tailscale counts as tailnet, because the address
+    can't tell home from away (ARCHITECTURE §3).
+  - **Tests.** There are unit tests for the list, the walk (15
+    cases, spoofing included), header lines that aren't text, and
+    a table of addresses and their networks. Three mutations each
+    failed them: no trusted-peer check, the leftmost address, and
+    Tailscale counted as LAN. `trusted_proxy_flow` runs two servers
+    on one database, one listing its proxy and one not. It checks
+    sign-in, `sessions.ip`, Activity, the per-address lockout,
+    playback-info's network and Now Playing's addresses, and that
+    the server without a list ignores a forged header.
 - [ ] T20 (M) **Stage A: the remux path.** Review H1, M4; S-1.
   Separate PRs are fine.
   - The player catches and shows errors: `<video>` `onerror`, an

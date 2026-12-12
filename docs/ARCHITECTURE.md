@@ -77,6 +77,26 @@ proxy), rate-limited auth, short-lived stream tokens, admin routes
 not reachable without auth. Tailnet/LAN traffic is already encrypted
 (WireGuard) / local.
 
+**Which route a request came by (T19, D59).** The server decides
+this from the client's address. Clients don't say which route they
+used; a `network` parameter is ignored.
+- **The address.** It is the connection's peer, unless that peer is
+  on `PARLOUR_TRUSTED_PROXIES` (addresses or CIDR ranges; `/0`
+  refused). From a listed peer, the client is the rightmost
+  `X-Forwarded-For` address that isn't itself a listed proxy.
+  Anyone else's `X-Forwarded-For` is ignored, so a client can't fake
+  its address (`crates/server/src/client_addr.rs`).
+- **What reads it.** The address feeds the login rate limiter,
+  `sessions.ip`, the Activity entry for a sign-in, Now Playing's IP,
+  and the network kind.
+- **The network kind.** Tailscale's ranges (`100.64.0.0/10`,
+  `fd7a:115c:a1e0::/48`) are the tailnet. Private, loopback and
+  link-local addresses, plus IPv6 unique-local, are the LAN.
+  Everything else is public. The ranges are built in, not settings.
+- **Caveat.** A device at home that reaches Parlour over Tailscale
+  has a tailnet address, so it counts as tailnet. The address can't
+  tell "at home over Tailscale" from "away over Tailscale".
+
 ## 4. Playback — direct play first
 
 For each (file, client, network, subtitle choice):

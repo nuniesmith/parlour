@@ -11,6 +11,8 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
+use crate::client_addr::TrustedProxies;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     /// Address the HTTP server binds (`PARLOUR_BIND` + `PARLOUR_PORT`).
@@ -31,6 +33,11 @@ pub struct Config {
     /// Set the Secure flag on the session cookie
     /// (`PARLOUR_COOKIE_SECURE`) — on behind the HTTPS proxy.
     pub cookie_secure: bool,
+    /// T19 (D59): the reverse proxies whose `X-Forwarded-For` is
+    /// believed (`PARLOUR_TRUSTED_PROXIES`: addresses or CIDR ranges,
+    /// separated by commas or spaces). Empty, the default, believes no
+    /// one, and every request's socket peer is its client.
+    pub trusted_proxies: TrustedProxies,
     /// TMDB API key (Milestone 1.4): `PARLOUR_TMDB_API_KEY`, or
     /// `TMDB_API_KEY` (the name Jordan's .env already uses).
     pub tmdb_api_key: Option<String>,
@@ -153,6 +160,14 @@ impl Config {
             .get("PARLOUR_COOKIE_SECURE")
             .map(|s| matches!(s.as_str(), "true" | "1" | "TRUE"))
             .unwrap_or(false);
+        let trusted_proxies = match vars.get("PARLOUR_TRUSTED_PROXIES") {
+            None => TrustedProxies::default(),
+            Some(list) => TrustedProxies::parse(list).map_err(|bad| ConfigError::InvalidVar {
+                name: "PARLOUR_TRUSTED_PROXIES",
+                value: bad.entry,
+                reason: bad.reason,
+            })?,
+        };
 
         let tmdb_api_key = vars
             .get("PARLOUR_TMDB_API_KEY")
@@ -230,6 +245,7 @@ impl Config {
             admin_user,
             admin_password,
             cookie_secure,
+            trusted_proxies,
             tmdb_api_key,
             tvdb_api_key,
             tmdb_base,
@@ -342,6 +358,7 @@ mod tests {
         assert_eq!(cfg.web_dir, None);
         assert_eq!(cfg.admin_user, None);
         assert!(!cfg.cookie_secure);
+        assert!(cfg.trusted_proxies.is_empty());
         assert_eq!(cfg.server_name, "Parlour");
         assert_eq!(cfg.url_lan, None);
         assert_eq!(cfg.url_tailnet, None);
@@ -423,5 +440,32 @@ mod tests {
         ]))
         .unwrap_err();
         assert!(err.to_string().contains("PARLOUR_PORT"), "{err}");
+    }
+
+    #[test]
+    fn trusted_proxies_are_read_and_a_bad_entry_is_named() {
+        let db = ("PARLOUR_DATABASE_URL", "postgres://u:p@localhost/parlour");
+        let cfg = Config::from_vars(&vars(&[
+            db,
+            ("PARLOUR_TRUSTED_PROXIES", "192.168.1.10, 172.18.0.0/16"),
+        ]))
+        .unwrap();
+        assert_eq!(cfg.trusted_proxies.len(), 2);
+        assert!(cfg.trusted_proxies.contains("172.18.0.5".parse().unwrap()));
+        let blank = Config::from_vars(&vars(&[db, ("PARLOUR_TRUSTED_PROXIES", " ")])).unwrap();
+        assert!(blank.trusted_proxies.is_empty());
+
+        let err = Config::from_vars(&vars(&[
+            db,
+            ("PARLOUR_TRUSTED_PROXIES", "192.168.1.10, princess"),
+        ]))
+        .unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("PARLOUR_TRUSTED_PROXIES"), "{msg}");
+        assert!(msg.contains("\"princess\""), "{msg}");
+        assert!(msg.contains("not an IP address or a CIDR range"), "{msg}");
+        let err =
+            Config::from_vars(&vars(&[db, ("PARLOUR_TRUSTED_PROXIES", "0.0.0.0/0")])).unwrap_err();
+        assert!(err.to_string().contains("/0"), "{err}");
     }
 }

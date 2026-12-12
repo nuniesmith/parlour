@@ -293,9 +293,13 @@ pub struct ClientInfo {
     pub user_agent: Option<String>,
 }
 
-/// Where the start report came from. `ip` is the socket peer —
-/// behind a reverse proxy that is the proxy, so the proxy's
-/// `X-Forwarded-For` claim is carried separately, unverified.
+/// Where the start report came from. `ip` is the client's address
+/// (`ClientIp`): the socket peer, or the address a trusted proxy
+/// forwards for (T19). With no trusted proxies set, behind a reverse
+/// proxy `ip` is the proxy, so the first hop of its `X-Forwarded-For`
+/// is carried separately, unverified. Once proxies are listed the
+/// server either believes that header or ignores it, so no unverified
+/// claim is shown.
 #[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
 pub struct RemoteInfo {
     pub ip: Option<String>,
@@ -663,7 +667,8 @@ pub(crate) fn content_type_for(container: Option<&str>, path: &str) -> &'static 
 #[derive(Deserialize)]
 struct PlaybackInfoQuery {
     client: Option<String>,
-    network: Option<String>,
+    // No `network`: the server decides it from the client's address
+    // (T19); a `network=` the client sends is ignored.
 }
 
 #[derive(Serialize, FromRow)]
@@ -864,16 +869,6 @@ pub(crate) fn client_name(client: ClientKind) -> &'static str {
     }
 }
 
-/// The network a client says it is on (`?network=`); LAN unless it
-/// says otherwise.
-pub(crate) fn parse_network(name: Option<&str>) -> NetworkKind {
-    match name {
-        Some("tailnet") => NetworkKind::Tailnet,
-        Some("public") => NetworkKind::Public,
-        _ => NetworkKind::Lan,
-    }
-}
-
 pub(crate) fn network_name(network: NetworkKind) -> &'static str {
     match network {
         NetworkKind::Lan => "lan",
@@ -885,6 +880,7 @@ pub(crate) fn network_name(network: NetworkKind) -> &'static str {
 async fn playback_info(
     State(app): State<AppState>,
     user: AuthUser,
+    ClientIp(ip): ClientIp,
     Path(item_id): Path<Uuid>,
     Query(q): Query<PlaybackInfoQuery>,
 ) -> Result<Json<PlaybackInfo>, AppError> {
@@ -974,7 +970,9 @@ async fn playback_info(
 
     // Video reads a missing or unknown profile name as the browser's.
     let client = parse_client(q.client.as_deref()).unwrap_or(ClientKind::Web);
-    let network = parse_network(q.network.as_deref());
+    // T19: the network is the server's call, from the client's address
+    // (`ClientIp`), never what the client says.
+    let network = crate::client_addr::network_of(ip);
     let plan = decide(
         &FileFacts {
             container: file.container.clone(),
@@ -1887,6 +1885,7 @@ fn active_profile(user: &AuthUser) -> Result<Uuid, AppError> {
 /// The display-only facts about a reporting client (UI3): what it
 /// said about itself, its User-Agent, and where the request came from.
 fn client_and_remote(
+    app: &AppState,
     body: &ReportBody,
     ip: Option<std::net::IpAddr>,
     version: Version,
@@ -1904,7 +1903,11 @@ fn client_and_remote(
     let remote = RemoteInfo {
         ip: ip.map(|a| a.to_string()),
         // First hop only: the address the proxy says it saw.
-        forwarded_for: header_text(header::HeaderName::from_static("x-forwarded-for"), 200)
+        forwarded_for: app
+            .trusted_proxies
+            .is_empty()
+            .then(|| header_text(header::HeaderName::from_static("x-forwarded-for"), 200))
+            .flatten()
             .and_then(|v| clean_label(v.split(',').next(), 64)),
         protocol: protocol_name(version),
     };
@@ -1921,7 +1924,7 @@ async fn report_start(
 ) -> Result<Json<serde_json::Value>, AppError> {
     let profile_id = active_profile(&user)?;
     let kind = report_kind(&app, &user, profile_id, &mut body).await?;
-    let (client, remote) = client_and_remote(&body, ip, version, &headers);
+    let (client, remote) = client_and_remote(&app, &body, ip, version, &headers);
     match report_target(&kind, body.item_id) {
         ReportTarget::Listen(target) => {
             return listen_start(&app, profile_id, target, body, client, remote).await
@@ -1994,7 +1997,7 @@ async fn report_progress(
     let kind = report_kind(&app, &user, profile_id, &mut body).await?;
     match report_target(&kind, body.item_id) {
         ReportTarget::Listen(target) => {
-            let (client, remote) = client_and_remote(&body, ip, version, &headers);
+            let (client, remote) = client_and_remote(&app, &body, ip, version, &headers);
             return listen_progress(&app, profile_id, target, body, client, remote).await;
         }
         // LTV6: a live session keeps its place in Now Playing; nothing

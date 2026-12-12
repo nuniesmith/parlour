@@ -1517,6 +1517,31 @@ fact, had none.
 
   With an empty list, nothing changes from today. The build proposes
   where the list is set: the environment or an admin page.
+  *Built 2026-12-12 (T19):*
+  - **The list is set in the environment:** `PARLOUR_TRUSTED_PROXIES`,
+    not an admin page. It holds addresses or CIDR ranges, separated by
+    commas or spaces. A bad entry stops startup and names itself. A
+    `/0` range is refused, since it would believe every client's own
+    `X-Forwarded-For`. It's an environment setting because it describes
+    the deployment (where the proxy sits) rather than a preference.
+    Getting it wrong is also easier to undo there: with an admin page,
+    a bad list could lock the admin out of the page that fixes it.
+  - **Which route a request came by is decided on the server.** It
+    looks only at the client's address. Tailscale's ranges
+    (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) are the tailnet. Private,
+    loopback and link-local addresses, plus IPv6 unique-local, are the
+    LAN, and everything else is public. The ranges are built in, not
+    settings. The four playback-info routes (video, live TV,
+    audiobooks, podcasts) ignore a `network` parameter, and the web no
+    longer sends one.
+  - **Caveat:** a device on the home Wi-Fi that talks to Parlour over
+    Tailscale has a tailnet address, so it counts as tailnet, not LAN.
+    The address can't tell those apart. Use the server's LAN name at
+    home to be counted as LAN.
+  - **Now Playing hides the unverified forwarded address once the list
+    is set.** The card's IP is then the client's real address, so the
+    proxy's unverified first hop (UI3) would only repeat it or be a
+    spoof. With an empty list it is still shown, as before.
   *Question as put (DN-11):* "Behind your reverse proxy, Parlour
   sees every request as coming from the proxy. So login rate
   limiting, sign-in logs and home-vs-remote detection (needed for

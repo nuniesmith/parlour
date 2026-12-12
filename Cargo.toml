@@ -47,6 +47,8 @@ mime_guess = "2"
 dotenvy = "0.15"
 notify = "8"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+# Trusted-proxy ranges (T19, D59). Already built through axum's hyper-util.
+ipnet = "2"
 # The export bundle (Phase 8, XFER1): plain deflate only — no
 # encryption (D25) and no exotic codecs; zlib-rs is pure Rust.
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }

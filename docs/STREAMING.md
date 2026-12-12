@@ -166,7 +166,10 @@ Severity is for a single-household install like sullivan.
   capabilities (`MediaSource.isTypeSupported`, `MediaCapabilities`),
   which DN-12 asked about and D60 decides.
 - **S-4 (Medium, carried: REVIEW-2026-12-11 M5, M9). The server can't
-  tell remote from LAN.**
+  tell remote from LAN.** *Fixed 2026-12-12 by T19 (D59),* once
+  `PARLOUR_TRUSTED_PROXIES` names the reverse proxy: the server works
+  out the network from the client's address and ignores `network=`
+  (ARCHITECTURE §3).
   - The web hard-codes `network=lan`.
   - Behind the reverse proxy every peer address is the proxy's.
   - Any server-side cap in the ABR design depends on remote
@@ -242,7 +245,13 @@ device and the server's own load. Nothing here adds a menu.
      bitrate.
    - It is divided among remote sessions, and each session's master
      playlist drops rungs above its share.
-   - This replaces the per-user cap (D46), and needs S-4 fixed first.
+   - This replaces the per-user cap (D46), and needs S-4 fixed first
+     (done: T19).
+   - A caveat for whoever builds it: a device at home that reaches
+     Parlour over Tailscale also has a tailnet address. So counting
+     every tailnet session as remote would charge that device to the
+     budget too, and the address alone can't tell the two apart
+     (ARCHITECTURE §3).
 4. **Pre-warm, within the GPU budget:**
    - the first segments of the Next Up episode when the credits
      marker starts (autoplay, D23);
@@ -302,7 +311,7 @@ Each stage is shippable on its own and leaves production better.
 
 | Stage | Contents | Needs a GPU? | TODO items |
 |---|---|---|---|
-| 0 | Clean shutdown and job reset (H3, done: T18); trusted-proxy setting (D59) | No | review H3, M9 |
+| 0 | Clean shutdown and job reset (H3, done: T18); trusted-proxy setting (D59, done: T19) | No | review H3, M9 |
 | A | Fix the remux path (H1, H2, M4); audio-only transcode (S-2); client-reported capabilities (D60); hls.js recovery and QoE logging | No | part of T2, T15 |
 | B | Backend probing; ladder table; decision engine v2; software transcode with 1–2 rungs; full VOD playlist and seek restarts; ahead window; segment cache index; the new FFmpeg image | No | T1, T2, T3 (subset), T10, T12, T13 |
 | C | NVENC, then VAAPI (Intel and AMD), then QSV; admission control, fallback chain and speed watchdog; uplink budget | Yes | T6, T11, §5 items 1–3 |

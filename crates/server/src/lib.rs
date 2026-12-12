@@ -11,6 +11,7 @@ pub mod book_settings;
 pub mod bookmarks;
 pub mod bundle;
 pub mod catalog;
+pub mod client_addr;
 pub mod collections;
 pub mod config;
 pub mod dashboard;

@@ -31,6 +31,10 @@ pub struct AppState {
     /// Set the Secure flag on session cookies (production, behind
     /// the HTTPS reverse proxy).
     pub cookie_secure: bool,
+    /// T19 (D59): the reverse proxies whose `X-Forwarded-For` the
+    /// client address comes from (`crate::auth::ClientIp`). Empty by
+    /// default; `main` fills it from `Config`.
+    pub trusted_proxies: std::sync::Arc<crate::client_addr::TrustedProxies>,
     /// Milestone 1.4 provider settings (keys, artwork cache).
     /// Defaults to unconfigured; `main` fills it from `Config`.
     pub metadata: crate::metadata::MetadataSettings,
@@ -73,6 +77,7 @@ impl AppState {
             web_dir,
             limiter: std::sync::Arc::new(crate::limiter::LoginLimiter::new()),
             cookie_secure,
+            trusted_proxies: std::sync::Arc::default(),
             metadata: crate::metadata::MetadataSettings::default(),
             playback: std::sync::Arc::new(crate::playback::PlaybackState::new()),
             emby: parlour_catalog::EmbySettings::default(),

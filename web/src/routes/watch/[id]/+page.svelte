@@ -329,7 +329,7 @@
     // episode stays, paused, and the overlay says why.
     const loaded = await Promise.all([
       api<ItemDetail>(`/api/v1/items/${next.id}`),
-      api<PlaybackInfo>(`/api/v1/items/${next.id}/playback-info?client=web&network=lan`),
+      api<PlaybackInfo>(`/api/v1/items/${next.id}/playback-info?client=web`),
     ]).then(
       ([d, p]) =>
         d.data && p.data
@@ -554,7 +554,7 @@
   onMount(async () => {
     const [d, p] = await Promise.all([
       api<ItemDetail>(`/api/v1/items/${itemId}`),
-      api<PlaybackInfo>(`/api/v1/items/${itemId}/playback-info?client=web&network=lan`),
+      api<PlaybackInfo>(`/api/v1/items/${itemId}/playback-info?client=web`),
     ]);
     detail = d.data;
     if (p.data) {
