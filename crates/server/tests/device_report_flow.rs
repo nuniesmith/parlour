@@ -735,6 +735,8 @@ async fn device_report_flow() {
         .await
         .unwrap();
     assert_eq!(resp.status(), 400, "not JSON");
+    let (status, _) = app.posted(&plus, json!({"caps": {"hls": ["h264"]}})).await;
+    assert_eq!(status, 422, "JSON of the wrong shape");
     let huge = json!({"caps": {"hdr": vec!["x".repeat(30); 600]}});
     let resp = app
         .http

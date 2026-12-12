@@ -736,8 +736,8 @@ struct PlaybackInfoQuery {
 // T23 (D60): what a device reports it plays. The shape is documented for
 // the apps in ARCHITECTURE §4, "What a device reports".
 
-/// The most a request with a report may weigh. A real report is under
-/// 2 KiB.
+/// The most a request with a report may weigh. A real report is a few
+/// hundred bytes.
 const CAPS_REPORT_BYTES: usize = 16 * 1024;
 /// The most file formats one report may list under `direct`.
 const MAX_REPORT_FORMATS: usize = 16;
@@ -758,9 +758,9 @@ pub struct PlaybackInfoBody {
 }
 
 /// A client's report of what it plays. Names are ffprobe's, in lower
-/// case: containers as the catalog stores them (`mp4`, `webm`,
-/// `matroska`), codecs as ffprobe's `codec_name` (`h264`, `hevc`, `aac`,
-/// `eac3`).
+/// case: containers as its first format name (`matroska`, `avi`,
+/// `mpegts`), with `mp4` for the catalog's `mov` and `webm` for a `.webm`
+/// file; codecs as its `codec_name` (`h264`, `hevc`, `aac`, `eac3`).
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct CapsReport {
@@ -1086,9 +1086,9 @@ async fn playback_info(
 
 /// T23 (D60): playback-info with the client's own report of what it
 /// plays, which the plan is made from: the same answer as `GET`, with
-/// `decided_from: "report"`. A report that doesn't read is a 400. One
-/// that names no video codec is set aside for the table
-/// ([`caps_from_report`]).
+/// `decided_from: "report"`. A bad name, or too many, is a 400 (JSON
+/// of the wrong shape is axum's 422). A report that names no video codec
+/// is set aside for the table ([`caps_from_report`]).
 async fn playback_info_reported(
     State(app): State<AppState>,
     user: AuthUser,
