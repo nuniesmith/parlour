@@ -210,6 +210,10 @@ export interface PlaybackInfo {
   reason: string;
   stream_kind: string;
   stream_url: string;
+  /** The file's length as the scan measured it, or null. While a
+   *  remux's playlist still grows (T20), the player takes this one, not
+   *  the browser's measure of what is listed so far. */
+  duration_ms: number | null;
   resume_position_ms: number;
   played: boolean;
   subtitles: SubtitleTrackInfo[];

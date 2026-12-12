@@ -121,6 +121,40 @@ static per-kind tables as the fallback (D60); session context (LAN /
 tailnet / public, read through the trusted-proxy list of D59; the
 session's uplink share, D46).
 
+*The video remux, as T20 built it (2026-12-12):*
+- **What it makes.** A stream copy of the file's first video stream
+  and first audio stream into single-rendition fMP4 HLS (6 s
+  segments), under `<cache>/remux/<file id>`
+  (`parlour_server::playback::remux_args`).
+- **When it plays.** FFmpeg writes an *event* playlist, so the
+  player starts once the first segments exist, not after the whole
+  copy. The playlist grows until it ends with `#EXT-X-ENDLIST`.
+- **How the playlist is served.** The server adds
+  `#EXT-X-START:TIME-OFFSET=0`; otherwise a player starts a growing
+  playlist near its end, as it would live TV. It sends
+  `Cache-Control: no-cache`. Before the first segment, the playlist
+  answers 503 with `Retry-After` and a JSON code: `remux_queued`
+  (waiting for a slot) or `remux_running`.
+- **What starts it.** Playback-info and the playlist request start a
+  remux; segment requests only read.
+- **The stamp.** A remux is stamped with its recipe and the file's
+  size and mtime. A file changed in place is remuxed again, and
+  nothing in its folder is served until the old copy is cleared.
+- **Failures.** A failed remux answers `conversion_failed` until its
+  file changes or the server restarts, the rule AB10 set for audio
+  copies.
+- **Limits.** At most three remuxes run at once (`MAX_REMUXES`,
+  D61), and the next one waits. HEVC is tagged `hvc1`.
+- **The web player.** It waits for the playlist to reach the start
+  point plus 12 s. It uses hls.js wherever the browser has Media
+  Source Extensions, and native HLS only without them (D61): in
+  Chromium, native HLS can't play a growing playlist. Video
+  playback-info carries the file's length as `duration_ms`, and the
+  player reports that length while a playlist grows. So a part-made
+  playlist doesn't count as the whole title.
+- **Not yet.** Nothing limits the cache's size or deletes a copy:
+  that is T21 (D58).
+
 Audio-only media (book tracks; downloaded podcast episodes since
 POD5) has its own profiles under the same rule (AB10, CL5's profiles:
 `parlour_playback::AudioProfile`): container + codec pairs per

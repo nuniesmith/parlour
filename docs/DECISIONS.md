@@ -1571,3 +1571,42 @@ fact, had none.
   real codec/HDR support (MediaSource / MediaCapabilities) and apps
   report from the OS when playback starts; fixed tables stay only as
   a fallback.").
+
+## 2026-12-12 — The remux path (T20)
+
+These were set by the assistant while building T20. They are
+recorded here so that the remux's tests and later stages can rely on
+them. The owner can change any of them with a word.
+
+- **D61 Remux limits, failures, the finished playlist and the player's HLS:**
+  - **At most three video remuxes run at once.** This is
+    `playback::MAX_REMUXES`, a fixed number, not a setting.
+    - A remux is a stream copy, so it costs disk reads and writes,
+      not CPU.
+    - Three covers a household's evening. A fourth waits for a slot
+      and says so (`remux_queued`) rather than being refused.
+    - It isn't a quality control (D46). If remuxes ever share a
+      budget with transcodes, Stage C's admission control (T11)
+      takes its place.
+  - **A failed remux stays failed until its file changes** (a new
+    size or mtime) **or the server restarts.** This is the rule AB10
+    set for audio copies. The player says "This video could not be
+    prepared for the browser." and offers "Try again".
+  - **A finished remux keeps FFmpeg's playlist type.** T20 asked for
+    an event playlist that "ends as `vod`". The finished playlist
+    stays `EVENT`, ending with `#EXT-X-ENDLIST`, rather than being
+    rewritten as `VOD`. In RFC 8216, `#EXT-X-ENDLIST` means no
+    segment will be added, so the playlist is complete either way.
+    The rewrite would be a second writer of a file a player may be
+    reading. hls.js treats the playlist as not live once it ends,
+    whatever its type: its parser sets `live = false` at
+    `#EXT-X-ENDLIST` (1.7.4, `src/loader/m3u8-parser.ts`). Safari's
+    handling is untested here, like M4's `hvc1`.
+  - **The VOD player uses hls.js wherever the browser has Media
+    Source Extensions,** as the live TV and radio players already
+    did. The browser's own HLS is used only without MSE (iPhones
+    before iOS 17.1).
+    - Chromium claims native HLS now, and its player can't play a
+      playlist that is still growing.
+    - Desktop Safari and iOS 17.1+ move from native HLS to hls.js
+      for remuxes. M4's Safari test covers that path.

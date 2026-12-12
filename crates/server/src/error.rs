@@ -50,7 +50,8 @@ pub enum AppError {
     /// CL6 reading 5: an AAC copy the server can't make (ffmpeg can't
     /// read the source). Still a 500 — the trouble is the server's file,
     /// not the request — but with its own code and a message a player
-    /// can show, matching a manifest's `conversion_failed`.
+    /// can show, matching a manifest's `conversion_failed`. T20: a video
+    /// remux that failed answers the same.
     #[error("conversion failed: {0}")]
     ConversionFailed(String),
     #[error("database error")]

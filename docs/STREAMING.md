@@ -50,14 +50,17 @@ robustness additions (§5) before it is built. The safe build order
   - The video plus the first audio track only (`playback.rs:1372-1375`).
   - The playlist is written by FFmpeg as `vod`, so it exists only
     once the whole copy has finished (`:1387-1388`). That's
-    REVIEW-2026-12-11 H1.
+    REVIEW-2026-12-11 H1. *Since T20 it's an event playlist, served
+    as it grows.*
 - **There's no ABR anywhere in the video path.**
   - No master playlist, no variants and no ladder. The only
     `EXT-X-STREAM-INF` matches in the code are the Live TV M3U
     parser and a radio test
     (`crates/catalog/src/livetv_m3u.rs:262`, `crates/catalog/src/radio.rs:878`).
   - The VOD player builds `new Hls()` with defaults and no error
-    handler (`web/src/routes/watch/[id]/+page.svelte:450-452`). The
+    handler (`web/src/routes/watch/[id]/+page.svelte:450-452`).
+    *Since T20 the player shows its errors, and uses hls.js wherever
+    the browser has MSE (D61); hls.js recovery is T24's.* The
     live player does configure hls.js and handle fatal errors
     (`web/src/routes/watch/live/[id]/+page.svelte:178-185`).
 - **The transcode crate is a placeholder.**
@@ -139,12 +142,18 @@ Notes:
 Severity is for a single-household install like sullivan.
 
 - **S-1 (High, carried: REVIEW-2026-12-11 H1, H2, M4). The remux path
-  everything builds on is fragile.**
+  everything builds on is fragile.** *Mostly fixed 2026-12-12 by
+  T20* (ARCHITECTURE §4). The first play starts from the first
+  segments, and a broken file runs FFmpeg once per change and says
+  so. A changed file is remuxed again, at most three remuxes run at
+  once, and HEVC is tagged `hvc1`. Still open: the cache has no size
+  budget and nothing deletes a copy (T21), and `hvc1` is untested on
+  Safari.
   - A large file's first play can fail silently.
   - A broken file restarts FFmpeg on every poll.
   - The remux cache is unbounded and never invalidated.
   - HEVC isn't tagged `hvc1`.
-  - All four are still open on main.
+  - All four were still open on main when this review was written.
 - **S-2 (High, new). "Codec unsupported" is answered with a stream
   copy, which can't fix it.**
   - The web table has no DTS or TrueHD audio and no MPEG-2 or VC-1
@@ -265,7 +274,7 @@ device and the server's own load. Nothing here adds a menu.
 6. **HTTP behaviour:**
    - immutable `Cache-Control` on segments, whose key includes the
      source stamp;
-   - `no-cache` on playlists;
+   - `no-cache` on playlists (the remux's has it since T20);
    - `Range` on segments.
 7. **Clean shutdown** (REVIEW-2026-12-11 H3), so a deploy doesn't
    orphan FFmpeg. Reap sessions whose client heartbeat stops.
@@ -312,7 +321,7 @@ Each stage is shippable on its own and leaves production better.
 | Stage | Contents | Needs a GPU? | TODO items |
 |---|---|---|---|
 | 0 | Clean shutdown and job reset (H3, done: T18); trusted-proxy setting (D59, done: T19) | No | review H3, M9 |
-| A | Fix the remux path (H1, H2, M4); audio-only transcode (S-2); client-reported capabilities (D60); hls.js recovery and QoE logging | No | part of T2, T15 |
+| A | Fix the remux path (H1, M4 and H2's stamp, done: T20; H2's budget: T21); audio-only transcode (S-2); client-reported capabilities (D60); hls.js recovery and QoE logging | No | part of T2, T15 |
 | B | Backend probing; ladder table; decision engine v2; software transcode with 1–2 rungs; full VOD playlist and seek restarts; ahead window; segment cache index; the new FFmpeg image | No | T1, T2, T3 (subset), T10, T12, T13 |
 | C | NVENC, then VAAPI (Intel and AMD), then QSV; admission control, fallback chain and speed watchdog; uplink budget | Yes | T6, T11, §5 items 1–3 |
 | D | The full 5-rung ladder; the web ABR profile; the truck test; the admin playback dashboard | Yes | T3, T7, T8, T15, T16 |

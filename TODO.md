@@ -65,7 +65,7 @@ open questions (DECISIONS.md D36(b), D46–D60), among them:
 
 **Next, in order (D49):**
 1. Phase 2's Stages 0 and A (T18–T24, under "Build order" below).
-   Stage 0 (T18, T19) is done (2026-12-12); T20 is next.
+   Stage 0 (T18, T19) and T20 are done (2026-12-12); T21 is next.
 2. Stage B (software transcoding).
 3. Stages C and D (NVENC, the other GPUs, the full ladder).
 4. Recommendations (REC1–REC7) and the mobile app (KMP0, then
@@ -495,7 +495,7 @@ before any public listener, with T19 (done) and N10's PIN limit.
     sign-in, `sessions.ip`, Activity, the per-address lockout,
     playback-info's network and Now Playing's addresses, and that
     the server without a list ignores a forged header.
-- [ ] T20 (M) **Stage A: the remux path.** Review H1, M4; S-1.
+- [x] T20 (M) **Stage A: the remux path.** Review H1, M4; S-1.
   Separate PRs are fine.
   - The player catches and shows errors: `<video>` `onerror`, an
     hls.js error handler, and failures of `attach()`.
@@ -506,6 +506,106 @@ before any public listener, with T19 (done) and N10's PIN limit.
     until its source changes, as AB10 does for audio.
   - Concurrent remuxes are capped.
   - HEVC gets `-tag:v hvc1`, then a Safari test.
+
+  *Done 2026-12-12, in one PR (Safari test still to do):*
+  - **The playlist from the first segments.** FFmpeg writes the
+    remux as an event playlist. With `temp_file`, each segment and
+    each version of the playlist appears only once complete.
+    `…/hls/playlist.m3u8` answers once the playlist lists a segment,
+    and grows until FFmpeg adds `#EXT-X-ENDLIST`. The server adds
+    `#EXT-X-START:TIME-OFFSET=0`, so a player starts at the beginning
+    rather than near the end, as it would with a live stream. It sends
+    `Cache-Control: no-cache`. Before the first segment, the answer is
+    503 with `Retry-After: 2` and a JSON code: `remux_queued` or
+    `remux_running`. "Ends as `vod`" is taken to mean "ends": the
+    finished playlist keeps FFmpeg's `EVENT` type plus
+    `#EXT-X-ENDLIST` (D61).
+  - **The status first; failures stick.** A remux is stamped with
+    its recipe and the file's size and mtime
+    (`playback::remux_stamp`). A failed remux answers
+    `conversion_failed` (500, "this video could not be prepared for
+    the browser"). It isn't run again until its file changes or the
+    server restarts, AB10's rule. Only the playlist request and
+    playback-info start a remux; segment requests only read. A file
+    changed in place is remuxed again, and its old copy is never
+    served for it: nothing is served until the job has emptied the
+    folder (the `Starting` state). Every remux made before T20 has the
+    old, empty stamp, so each is made again once, at its next play.
+  - **The cap.** At most three remuxes run at once (`MAX_REMUXES`,
+    D61). The next one waits for a slot, and the player says so.
+  - **`hvc1`.** HEVC is copied with `-tag:v hvc1`. The Safari test
+    is still to do: there's no Apple device here.
+  - **The player.** It waits until the playlist reaches the start
+    point plus 12 s, resume points included. Meanwhile it shows
+    "Preparing the stream: 1:20 of 45:00 ready…" or "Waiting for
+    another video to finish preparing…". It shows a message and a
+    "Try again" button for:
+    - a failed remux;
+    - a playlist that hasn't grown for a minute (a wait for a slot
+      excepted);
+    - a fatal hls.js error;
+    - a `<video>` error;
+    - a failed `attach()`.
+
+    While the playlist grows, the length the player reports is the
+    file's. playback-info now carries `duration_ms`, so a part-made
+    playlist can't mark the title played at 90%. hls.js gets
+    `startPosition: 0`; T24 gives it the rest of its config, and
+    recovery.
+  - **hls.js first.** The player now uses hls.js wherever the
+    browser has Media Source Extensions, as the live TV and radio
+    players already did. The browser's own HLS is used only without
+    them (iPhones before iOS 17.1). It used to try native HLS first,
+    and Chromium now claims native HLS (`canPlayType` answers
+    "maybe" in Chromium 158). But Chromium's player stops with
+    `DEMUXER_ERROR_COULD_NOT_PARSE` on a playlist FFmpeg is still
+    writing, while hls.js plays it; reproduced with a plain file
+    server too. Desktop Safari and iOS 17.1+ therefore play remuxes
+    through hls.js now (D61).
+  - **What a viewer sees that's new.** A large file starts within
+    seconds of the first segments, not after the whole copy. While
+    the copy goes on, the scrubber covers only the part copied so
+    far, and grows; seeking further waits for Stage B's seek
+    restarts.
+  - **Not fixed by this:**
+    - the cache still grows, and nothing deletes a copy (T21);
+    - the audio track is still the first one (review M1);
+    - a remux nobody watches any more still runs to its end, and
+      now holds a slot while it does. Nothing stops abandoned work
+      yet. T12 (Stage B) reaps idle transcode sessions and could
+      take remuxes too;
+    - after a failure, "Try again" gets the same answer until the
+      file changes or the server restarts.
+  - **Tests.**
+    - Unit tests: the arguments (an event playlist; `hvc1` for HEVC
+      only), the stamp, and the served playlist's start tag.
+    - Web tests (`web/tests/remux.test.mjs`) for the player's
+      helpers in `web/src/lib/remux.ts`.
+    - `remux_flow` runs the real server with a stand-in FFmpeg:
+      - a real-time remux is served while it grows, then ends;
+      - a file changed in place answers 503 rather than its old
+        copy, then grows again;
+      - a segment request starts nothing;
+      - a broken file runs once per change of the file, asks for
+        `hvc1` and tells the player;
+      - a fourth remux waits for a slot, then runs.
+    - Five mutations each failed the flow: failures retried, no
+      serving while it grows, no cap, no `hvc1`, and serving before
+      the folder is emptied.
+    - A browser smoke test (Playwright's Chromium 158; not
+      committed) ran the real server and web UI. Its stand-in FFmpeg
+      remuxed at real time, so the playlist grew during playback.
+      - A 60 s H.264/AAC MKV showed "Preparing the stream…". It
+        played from 0:00 after about 13 s and kept playing while the
+        playlist grew. Its reports carried the file's 60 s length.
+      - A resume at 0:20 counted "0:06 of 0:32 ready…" up to the
+        target, then played from 0:20.
+      - A broken file showed its message and "Try again".
+    - `transcode_fallback_flow` (AB10) had a race of its own. It
+      looked for the AAC job's folder once, right after the first
+      503, but the job makes it a moment later. It failed 3 runs in
+      6 on the code before T20. It now waits up to 5 s for the
+      folder.
 - [ ] T21 (M) **Stage A: the cache budget.** D58; review H2;
   STREAMING.md §5 item 5.
   - One cache manager for what playback writes: remux output now,
@@ -518,6 +618,9 @@ before any public listener, with T19 (done) and N10's PIN limit.
   - A remux job is stamped with the source's size and mtime. A
     file's cached output is deleted when its row goes away or
     changes, so a file replaced in place stops serving the old copy.
+    *The stamp is done (T20):* a changed file is remuxed again, and
+    its old copy is cleared then. What remains is deleting the copy
+    of a file whose row goes away, or that is never played again.
 
   The build proposes what happens when the floor can't be met
   without evicting pinned titles.
