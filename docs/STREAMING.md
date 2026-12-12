@@ -1,0 +1,315 @@
+# Adaptive streaming and transcoding: review and build plan (2026-12-12)
+
+Phase 2 of `docs/ROADMAP.md`: the "Netflix-style" adaptive streaming
+of D8 and the segment cache of D9, plus the transcoding backends
+under them. Base: `18259e9` on main. Every claim about the code cites
+a file and line at that commit. Anything this document proposes is a
+**proposal** until it is recorded in DECISIONS.md. The open questions
+are in §7.
+
+## 1. Verdict
+
+**The Netflix-style buffering system is designed in detail but not
+built.** D8 (ABR ladder), D9 (filesystem segment cache), Phase 2
+tasks T1–T17 and Milestone 2.1 (`TODO.md:347-442`) are all
+unchecked, and the code agrees: there is no video transcoding of any
+kind, software or hardware.
+
+What runs today is Phase 1's path:
+
+- direct play;
+- or a stream-copy remux into a single-rendition fMP4 HLS playlist;
+- played in the browser by hls.js on its default settings.
+
+The design itself is sound. It needs five corrections (§4) and some
+robustness additions (§5) before it is built. The safe build order
+(§6) starts with fixes that need no GPU at all.
+
+## 2. What exists today (verified)
+
+- **The decision engine never plans a transcode.** `decide()`
+  returns DirectPlay or Remux only (`crates/playback/src/lib.rs:109-159`).
+- **A codec the client can't decode still gets a remux.**
+  `CodecUnsupported` → Remux (`lib.rs:135-142`). The server serves
+  every Remux as the HLS remux (`crates/server/src/playback.rs:991-996`),
+  and the remux is `-c copy` (`playback.rs:1361-1400`). See S-2.
+- **The remux output is a single rendition.**
+  - fMP4 HLS with 6 s segments.
+  - The video plus the first audio track only (`playback.rs:1372-1375`).
+  - The playlist is written by FFmpeg as `vod`, so it exists only
+    once the whole copy has finished (`:1387-1388`). That's
+    REVIEW-2026-12-11 H1.
+- **There's no ABR anywhere in the video path.**
+  - No master playlist, no variants and no ladder. The only
+    `EXT-X-STREAM-INF` matches in the code are the Live TV M3U
+    parser and a radio test
+    (`crates/catalog/src/livetv_m3u.rs:262`, `crates/catalog/src/radio.rs:878`).
+  - The VOD player builds `new Hls()` with defaults and no error
+    handler (`web/src/routes/watch/[id]/+page.svelte:450-452`). The
+    live player does configure hls.js and handle fatal errors
+    (`web/src/routes/watch/live/[id]/+page.svelte:178-185`).
+- **The transcode crate is a placeholder.**
+  - `crates/transcode/src/lib.rs` is 57 lines.
+  - Its `BackendKind` enum names NVENC, QuickSync, VAAPI, AMF,
+    VideoToolbox and Software.
+  - Its `HwBackend` trait (`probe`, `build_args`) has no
+    implementation.
+  - The server doesn't depend on the crate
+    (`crates/server/Cargo.toml:14-20`).
+- **The only encode Parlour runs is audio.** AB10's AAC copy covers
+  audiobook tracks and podcast episodes, and "a video file's sound is
+  never converted this way" (`crates/server/tests/transcode_fallback_flow.rs`,
+  header).
+- **A quality control exists, but it does nothing.**
+  - Settings → Playback has a free-text "Remote bitrate cap, kbps"
+    field (`web/src/routes/settings/playback/+page.svelte:61-62`),
+    stored as `profiles.remote_bitrate_cap_kbps`.
+  - The web always tells the server it is on the LAN
+    (`watch/[id]/+page.svelte:332`, `:557`), so the cap never
+    applies.
+  - When it would apply, the server only adds a warning
+    (`playback.rs:1041-1049`).
+- **The image carries no GPU plumbing.**
+  - The runtime image is `debian:bookworm-slim` plus Debian's
+    `ffmpeg` package, installed with `--no-install-recommends`
+    (`Dockerfile`). Debian 12 ships FFmpeg 5.1.
+  - `--no-install-recommends` also skips the VA-API drivers that
+    libva recommends. No Intel or AMD driver
+    (`intel-media-va-driver`, `mesa-va-drivers`) and no oneVPL
+    runtime is in the image.
+  - GPU passthrough is only a commented hint in `docker-compose.yml:73-76`.
+  - Which hardware encoders that FFmpeg build exposes inside the
+    container wasn't checked (no Docker here). On the host, these
+    two commands show it:
+    - `ffmpeg -hide_banner -encoders | grep -E 'nvenc|qsv|vaapi|amf'`
+    - `ffmpeg -hide_banner -hwaccels`
+
+## 3. Hardware and software support
+
+None of these paths is built yet. Each row lists what a working
+backend needs. Preference order stays NVENC → QSV → VAAPI → software
+(`docs/ARCHITECTURE.md:120-121`), behind real startup probes (T1).
+
+| Path | Encoders | Decode | Scale / tone map / burn-in | What a Linux container needs |
+|---|---|---|---|---|
+| **Software** | `libx264` (v1 ladder); `libx265` and `libsvtav1` for later ladders | FFmpeg's own decoders | `scale`, `zscale`+`tonemap`, `overlay` | Nothing beyond FFmpeg |
+| **NVIDIA** | `h264_nvenc`, `hevc_nvenc` | NVDEC (`-hwaccel cuda -hwaccel_output_format cuda`) | `scale_cuda`, `overlay_cuda`; tone map via `libplacebo` (Vulkan) or `tonemap_opencl` | NVIDIA Container Toolkit; `NVIDIA_DRIVER_CAPABILITIES` with `video,compute,utility` (+`graphics` for Vulkan) |
+| **Intel Quick Sync** | `h264_qsv`, `hevc_qsv`; or `h264_vaapi`, `hevc_vaapi` | `-hwaccel qsv` or `-hwaccel vaapi` | `vpp_qsv`; `scale_vaapi`, `tonemap_vaapi` | `/dev/dri` plus the render group; `intel-media-va-driver-non-free`; oneVPL runtime for QSV |
+| **AMD** | `h264_vaapi`, `hevc_vaapi` on Linux; `h264_amf` on Windows | `-hwaccel vaapi` | `scale_vaapi`; tone map via `libplacebo` or `tonemap_opencl` | `/dev/dri` plus the render group; `mesa-va-drivers` (+`mesa-vulkan-drivers` for libplacebo) |
+| **Apple VideoToolbox** | `h264_videotoolbox` | VideoToolbox | — | macOS hosts only; not for the Docker deploy. Keep the enum; no work planned |
+
+Notes:
+
+- **NVENC session cap.** On GeForce cards the NVENC application note
+  now gives 12 concurrent encode sessions per system ([NVIDIA NVENC
+  Application Note](https://docs.nvidia.com/video-technologies/video-codec-sdk/13.0/nvenc-application-note/)).
+  vMix reports the step from 8 to 12 arriving with driver 591.44 in
+  December 2025 ([vMix](https://blog.vmix.com/?p=4331)). D8's "12
+  sessions per system" holds, but only on a current driver; older
+  drivers allow 8 or 5. T11's rule stays right: probe the real
+  budget rather than trust a constant. Professional cards aren't
+  capped this way.
+- **Intel.** QSV through oneVPL (needed for Arc and recent iGPUs)
+  arrived in FFmpeg 6.0. Debian 12's FFmpeg 5.1 has only the older
+  Media SDK path. VAAPI through the iHD driver covers most
+  generations and is the sturdier first Intel path.
+- **AMD on Linux.** VAAPI (Mesa) is the practical path. AMF on Linux
+  needs AMD's proprietary runtime, so AMF is only worth building if
+  a Windows host appears.
+- **Mixed pipelines must work.** Hardware decode with software
+  encode, and software decode with hardware encode, both happen in
+  practice: a codec the GPU can't decode, or a filter only the CPU
+  has. Picture-subtitle burn-in on a GPU pipeline either uses the
+  vendor overlay filter or downloads frames for a CPU `overlay`.
+
+## 4. Issues
+
+Severity is for a single-household install like sullivan.
+
+- **S-1 (High, carried: REVIEW-2026-12-11 H1, H2, M4). The remux path
+  everything builds on is fragile.**
+  - A large file's first play can fail silently.
+  - A broken file restarts FFmpeg on every poll.
+  - The remux cache is unbounded and never invalidated.
+  - HEVC isn't tagged `hvc1`.
+  - All four are still open on main.
+- **S-2 (High, new). "Codec unsupported" is answered with a stream
+  copy, which can't fix it.**
+  - The web table has no DTS or TrueHD audio and no MPEG-2 or VC-1
+    video (`crates/playback/src/lib.rs:49-55`). Those are common in
+    Blu-ray and DVD rips.
+  - Such a file is still sent to the remux (`lib.rs:135-142`,
+    `playback.rs:991-996`). `-c copy` carries the same codec into
+    the HLS output, so the browser still can't decode it.
+  - The VOD player has no error handler (S-1), so the user sees a
+    dead player, or video with no sound. Which of the two depends on
+    the browser; that wasn't tested here.
+  - **Fix, no GPU needed:** when only the audio fails, remux with
+    `-c:v copy -c:a aac`. Audio encoding is cheap on any CPU. When
+    the video fails, refuse with a plain message until a video
+    transcoder exists.
+- **S-3 (Medium, carried: REVIEW-2026-12-11 M3). The web capability
+  table is static and optimistic.** It lists AC-3, E-AC-3 and HEVC as
+  playable for every browser. The real fix is client-reported
+  capabilities (`MediaSource.isTypeSupported`, `MediaCapabilities`),
+  which is DN-12.
+- **S-4 (Medium, carried: REVIEW-2026-12-11 M5, M9). The server can't
+  tell remote from LAN.**
+  - The web hard-codes `network=lan`.
+  - Behind the reverse proxy every peer address is the proxy's.
+  - Any server-side cap in the ABR design depends on remote
+    detection (§5 item 3), so it waits on the trusted-proxy setting
+    (DN-11).
+- **S-5 (Medium, new). The image can't do hardware work yet.** §2
+  covers the missing drivers, the old FFmpeg and the commented
+  passthrough. Two ways to fix it:
+  - **Base the runtime on a release whose FFmpeg has oneVPL and
+    current filters,** for example Debian 13's FFmpeg 7.1. Add the
+    VA drivers and the oneVPL runtime, plus `vainfo` for checks.
+  - **Ship a static GPL FFmpeg build.**
+
+  Either way, add compose profiles for NVIDIA, Intel and AMD.
+- **S-6 (Medium, design). Gaps in T3, T12 and T13.**
+  1. **The lock is finer than the process.** T13 single-flights per
+     (file, rendition), but T3 runs one multi-output process for the
+     whole ladder. The lock must match the process: (file, ladder
+     spec, start segment). Otherwise a second viewer can start a
+     second full ladder.
+  2. **The full VOD playlist isn't specified.**
+     - Seeking anywhere, and AVPlayer, need a complete VOD playlist
+       synthesised from the duration.
+     - Keyframes must be forced at fixed boundaries
+       (`-force_key_frames "expr:gte(t,n_forced*2)"`, 6 s segments).
+     - FFmpeg is restarted at the requested segment with a matching
+       start number and timestamps.
+     - T3 says "seek = restart FFmpeg" but not the rest.
+       REVIEW-2026-12-11 §7.4 has the list.
+  3. **Pausing holds GPU sessions.** T12 allows "pause". A
+     SIGSTOP-paused FFmpeg still holds its NVENC sessions, so under
+     the session cap prefer kill-and-resume at a segment boundary.
+  4. **Software can't run the full ladder.** A 5-rung 1080p
+     `libx264` ladder is unlikely to run in real time on a home
+     server CPU (not measured here). Admission control (T11) must
+     give the software backend fewer rungs, and measure rather than
+     assume (§5 item 2).
+  5. **The two start-time targets disagree.** T7 says under 5 s;
+     Milestone 2.1's done-when says about 1 s. With 6 s segments, a
+     cold JIT start must encode the first segment before playback.
+     About 1 s is reachable from the cache or a pre-warm (§5 item
+     4). Make the targets about 1 s warm and under 5 s cold.
+- **S-7 (Low, design). T15's cellular start estimate needs a
+  connection type.** Safari and Firefox don't expose the Network
+  Information API. Seed the start rung from the last measured
+  bandwidth instead, stored per device (§5 item 11).
+- **S-8 (needs an owner answer).** D8 keeps one user control, the
+  per-profile remote bitrate cap, and the settings page shows it. The
+  owner now wants no quality options at all. See Q-S1.
+
+## 5. Making it robust (no quality picker anywhere)
+
+Quality is chosen automatically, from the measured network, the
+device and the server's own load. Nothing here adds a menu.
+
+**Server:**
+
+1. **Fallback chain per session**, with the reason shown in Now
+   Playing:
+   - NVENC → VAAPI or QSV → software.
+   - It includes failover on spawn errors, such as hitting the NVENC
+     session cap.
+2. **Encoder speed watchdog.**
+   - Read FFmpeg's `-progress` output.
+   - When `speed` stays below about 1.1×, drop the top rung(s).
+   - When no new segment appears within two segment durations,
+     restart from the last complete segment.
+3. **An uplink budget, shared fairly.**
+   - The home upload link is the real limit; Netflix has a CDN and
+     Parlour doesn't.
+   - One server setting (or a measurement) holds the total remote
+     bitrate.
+   - It is divided among remote sessions, and each session's master
+     playlist drops rungs above its share.
+   - This replaces a per-user cap, and needs S-4 fixed first.
+4. **Pre-warm, within the GPU budget:**
+   - the first segments of the Next Up episode when the credits
+     marker starts (autoplay, D23);
+   - the resume point of Continue Watching items, overnight;
+   - a speculative start when an item page opens, cancelled after a
+     short time.
+5. **One cache manager.** T13's index (LRU, pinning, single-flight)
+   for ABR segments, the remux output, AB10's audio copies and
+   extracted subtitles, under one size budget (DN-10).
+6. **HTTP behaviour:**
+   - immutable `Cache-Control` on segments, whose key includes the
+     source stamp;
+   - `no-cache` on playlists;
+   - `Range` on segments.
+7. **Clean shutdown** (REVIEW-2026-12-11 H3), so a deploy doesn't
+   orphan FFmpeg. Reap sessions whose client heartbeat stops.
+8. **Capped-quality rate control:** constrained VBR or capped CRF,
+   for example `-crf 23 -maxrate R -bufsize 2R` on x264 and `-cq`
+   with `-maxrate` on NVENC.
+   - Easy content then uses fewer bits than the rung allows: a cheap
+     cousin of per-title encoding.
+   - The cap keeps each variant's `BANDWIDTH` honest.
+9. **Audio:** a shared AAC stereo track (T10), plus an optional 5.1
+   rendition for clients that report support.
+
+**Client** (the web first; Media3 and AVPlayer do ABR natively):
+
+10. **T15's hls.js profile**, plus:
+    - `capLevelToPlayerSize` and `capLevelOnFPSDrop`;
+    - a recovery ladder: `startLoad` → `recoverMediaError` →
+      `swapAudioCodec` → reload the session from the current
+      position → a plain message.
+11. **Seed the start rung** from the last session's measured
+    bandwidth (stored per device), and from `navigator.connection`
+    where it exists.
+12. **QoE report** with the stopped report:
+    - startup time;
+    - rebuffer count and duration;
+    - rung switches;
+    - dropped frames;
+    - average bitrate.
+
+    An admin view shows it. It stays on the server.
+13. **Client-reported capabilities** (codecs, profiles, HDR via
+    `MediaCapabilities`) instead of static tables (DN-12).
+14. **Trickplay thumbnails** for scrubbing, made by a background job.
+
+## 6. Build order (proposal)
+
+Each stage is shippable on its own and leaves production better.
+
+| Stage | Contents | Needs a GPU? | TODO items |
+|---|---|---|---|
+| 0 | Clean shutdown and job reset (H3); trusted-proxy setting (DN-11) | No | review H3, M9 |
+| A | Fix the remux path (H1, H2, M4); audio-only transcode (S-2); client-reported capabilities (DN-12); hls.js recovery and QoE logging | No | part of T2, T15 |
+| B | Backend probing; ladder table; decision engine v2; software transcode with 1–2 rungs; full VOD playlist and seek restarts; ahead window; segment cache index; the new FFmpeg image | No | T1, T2, T3 (subset), T10, T12, T13 |
+| C | NVENC, then VAAPI (Intel and AMD), then QSV; admission control, fallback chain and speed watchdog; uplink budget | Yes | T6, T11, §5 items 1–3 |
+| D | The full 5-rung ladder; the web ABR profile; the truck test; the admin playback dashboard | Yes | T3, T7, T8, T15, T16 |
+| E | Pre-transcode and pre-warm; tone mapping; burn-in; the HEVC ladder; trickplay | Yes | T4, T5, T14, T17 |
+
+Stage A alone fixes most of what web viewers hit today. Stage B
+proves the segment model on any machine before GPU work starts.
+
+## 7. Open questions for the owner
+
+- **Q-S1.** D8 keeps one control: the per-profile remote bitrate
+  cap. Should it be removed, so quality is fully automatic and the
+  server's uplink budget (§5 item 3) does the job?
+- **Q-S2.** Which FFmpeg should the image ship?
+  - Debian 13's packaged build, plus drivers (recommended:
+    distro-maintained, no clean-room question);
+  - a static GPL build;
+  - Jellyfin's FFmpeg fork. It's media-server tuned, but it's
+    Jellyfin's, which raises AGENTS.md's clean-room rule.
+- **Q-S3.** What GPU and CPU does sullivan have? This sets which
+  hardware backend Stage C builds first.
+- **Q-S4.** Build order: Stage 0 and A next, before recommendations
+  and before the mobile app?
+
+## Sources
+
+- [NVIDIA NVENC Application Note (Video Codec SDK 13.0)](https://docs.nvidia.com/video-technologies/video-codec-sdk/13.0/nvenc-application-note/)
+- [vMix: NVIDIA GeForce GPUs now support up to 12 NVENC hardware encodes](https://blog.vmix.com/?p=4331)
