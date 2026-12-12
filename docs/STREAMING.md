@@ -260,6 +260,10 @@ device and the server's own load. Nothing here adds a menu.
    - `Range` on segments.
 7. **Clean shutdown** (REVIEW-2026-12-11 H3), so a deploy doesn't
    orphan FFmpeg. Reap sessions whose client heartbeat stops.
+   - *Shutdown done 2026-12-12 (T18):* SIGTERM, a 5 s grace for open
+     requests, `init: true`, and running jobs failed at boot
+     (ARCHITECTURE.md §1). Reaping sessions whose heartbeat stops is
+     T12's, in Stage B.
 8. **Capped-quality rate control:** constrained VBR or capped CRF,
    for example `-crf 23 -maxrate R -bufsize 2R` on x264 and `-cq`
    with `-maxrate` on NVENC.
@@ -298,7 +302,7 @@ Each stage is shippable on its own and leaves production better.
 
 | Stage | Contents | Needs a GPU? | TODO items |
 |---|---|---|---|
-| 0 | Clean shutdown and job reset (H3); trusted-proxy setting (D59) | No | review H3, M9 |
+| 0 | Clean shutdown and job reset (H3, done: T18); trusted-proxy setting (D59) | No | review H3, M9 |
 | A | Fix the remux path (H1, H2, M4); audio-only transcode (S-2); client-reported capabilities (D60); hls.js recovery and QoE logging | No | part of T2, T15 |
 | B | Backend probing; ladder table; decision engine v2; software transcode with 1–2 rungs; full VOD playlist and seek restarts; ahead window; segment cache index; the new FFmpeg image | No | T1, T2, T3 (subset), T10, T12, T13 |
 | C | NVENC, then VAAPI (Intel and AMD), then QSV; admission control, fallback chain and speed watchdog; uplink budget | Yes | T6, T11, §5 items 1–3 |

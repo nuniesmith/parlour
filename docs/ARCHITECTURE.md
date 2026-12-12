@@ -16,6 +16,22 @@ Redis, no S3 requirement, no plugin runtime, no multi-node clustering.
 Deployment target today: the owner's media host (sullivan), replacing
 Emby. A Docker Compose of `parlour + postgres` is the install.
 
+**One server per database.** No clustering also means the job queue
+has no leases. Starting and stopping rely on that (T18, 2026-12-12):
+- **At boot**, before any worker starts, every job still `running`
+  is failed with "interrupted by a server restart", because nothing
+  else can own it. Without this, a job cut short stayed `running` for
+  good, and automatic scans of its library stopped.
+- **On SIGTERM** (what `docker stop` sends) **or Ctrl-C**, the server
+  stops taking connections and gives open requests 5 s. A player
+  mid-stream never finishes on its own. The server then exits, and
+  any job still running is failed at the next boot.
+- **In Compose**, `init: true` makes Docker's init (tini) PID 1. It
+  passes SIGTERM on and reaps any process left without a parent.
+
+Several servers on one database would need job leases first, and a
+DECISIONS entry.
+
 ## 2. Users — multi-user from day one
 
 Friends and family connect to the owner's server; they do not run

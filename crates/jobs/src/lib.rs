@@ -233,6 +233,34 @@ pub async fn fail(pool: &parlour_db::PgPool, id: Uuid, message: &str) -> Result<
     Ok(())
 }
 
+/// The error [`fail_interrupted`] adds to each job it fails. The jobs
+/// page shows it.
+pub const INTERRUPTED: &str = "interrupted by a server restart";
+
+/// Fail every job still marked `running`, adding [`INTERRUPTED`] to its
+/// errors, and return how many there were (T18; review 2026-12-03 H1).
+///
+/// Only the worker that claimed a job ever moves it out of `running`.
+/// A job that a stop or crash cut short would otherwise stay `running`
+/// for good, and automatic scans of its library, which wait for any
+/// queued or running scan, would never run again.
+///
+/// Call this at boot, before any worker starts. Parlour runs one server
+/// per database, so at that point nothing can own those rows. Several
+/// servers on one database would need leases instead, and a DECISIONS
+/// entry first.
+pub async fn fail_interrupted(pool: &parlour_db::PgPool) -> Result<u64, sqlx::Error> {
+    let entry = serde_json::json!([{ "path": null, "message": INTERRUPTED }]);
+    let done = sqlx::query(
+        "UPDATE jobs SET status = 'failed', finished_at = now(), errors = errors || $1::jsonb
+         WHERE status = 'running'",
+    )
+    .bind(entry)
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected())
+}
+
 pub async fn get(pool: &parlour_db::PgPool, id: Uuid) -> Result<Option<Job>, sqlx::Error> {
     sqlx::query_as::<_, Job>(
         "SELECT id, kind, library_id, payload, status, progress_done, progress_total,

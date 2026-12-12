@@ -19,6 +19,10 @@ services:
 
   parlour:
     build: .
+    # T18: a tiny init (Docker's own tini) runs as PID 1 and starts
+    # Parlour under it. It passes `docker stop`'s SIGTERM on, so Parlour
+    # shuts down cleanly, and it reaps any process left without a parent.
+    init: true
     depends_on:
       db:
         condition: service_healthy

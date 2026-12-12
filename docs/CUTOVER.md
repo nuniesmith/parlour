@@ -14,6 +14,11 @@ for X" moments. This checklist is the run.
    `PARLOUR_EMBY_URL` + `PARLOUR_EMBY_API_KEY` for the import,
    `PARLOUR_STREAM_SECRET` so stream tokens survive restarts,
    `PARLOUR_COOKIE_SECURE=true` behind Caddy).
+   Stopping or recreating the container is clean (T18): Parlour
+   stops within about 5 s of `docker stop`. A job that a restart cut
+   short shows as failed, "interrupted by a server restart". The
+   nightly scan runs a cut-short scan again; start anything else
+   again by hand.
 2. **Libraries**: create the real movie/show libraries in Admin,
    point them at the media paths, grant each profile access,
    scan, then run metadata matching; clear the review queue.

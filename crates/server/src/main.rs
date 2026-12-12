@@ -1,4 +1,6 @@
+use std::future::IntoFuture;
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use parlour_server::config::Config;
 use parlour_server::http::AppState;
@@ -49,6 +51,18 @@ async fn main() {
     if let Err(e) = parlour_server::auth::bootstrap_admin(&pool, &config).await {
         tracing::error!(error = %e, "admin bootstrap failed");
         std::process::exit(1);
+    }
+
+    // T18: a job still `running` now was cut short when the server last
+    // stopped, since only the worker that claimed it ever moves it on.
+    // Fail those before any worker starts, so they stop holding back
+    // automatic scans and the jobs page tells the truth. This relies on
+    // one server per database (docs/ARCHITECTURE.md). If it fails, the
+    // server still runs, just as it did before this step existed.
+    match parlour_jobs::fail_interrupted(&pool).await {
+        Ok(0) => {}
+        Ok(jobs) => tracing::warn!(jobs, "marked jobs a restart interrupted as failed"),
+        Err(e) => tracing::error!(error = %e, "could not fail the jobs a restart interrupted"),
     }
 
     // C6/C7: background scan worker, filesystem watcher, and the
@@ -136,16 +150,75 @@ async fn main() {
         }
     };
 
-    if let Err(e) = axum::serve(
+    // T18: stop on Ctrl-C or SIGTERM (what `docker stop` sends), and
+    // give open requests SHUTDOWN_GRACE to finish before stopping anyway.
+    let (signalled, on_signal) = tokio::sync::oneshot::channel::<()>();
+    let server = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(async {
-        let _ = tokio::signal::ctrl_c().await;
-    })
-    .await
-    {
+    .with_graceful_shutdown(async move {
+        shutdown_signal().await;
+        let _ = signalled.send(());
+    });
+    let grace_over = async move {
+        match on_signal.await {
+            Ok(()) => tokio::time::sleep(SHUTDOWN_GRACE).await,
+            // The server ended without a signal; its own branch wins.
+            Err(_) => std::future::pending().await,
+        }
+    };
+    let result = tokio::select! {
+        result = server.into_future() => result,
+        () = grace_over => {
+            tracing::warn!(
+                grace_secs = SHUTDOWN_GRACE.as_secs(),
+                "requests still open after the grace period; stopping anyway"
+            );
+            Ok(())
+        }
+    };
+    if let Err(e) = result {
         tracing::error!(error = %e, "server error");
         std::process::exit(1);
+    }
+    tracing::info!("parlour stopped");
+}
+
+/// How long open requests get to finish once a stop signal arrives. A
+/// player mid-stream never finishes on its own, so without a bound the
+/// server would sit out Docker's whole stop timeout (10 s unless
+/// `stop_grace_period` says otherwise) and then be killed. This stays
+/// well under it.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+
+/// Resolves on Ctrl-C (SIGINT) or SIGTERM. `docker stop` sends SIGTERM.
+/// Before T18 only Ctrl-C counted, so as PID 1 in its container the
+/// server ignored SIGTERM, and every stop ended in Docker's SIGKILL.
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        if let Err(e) = tokio::signal::ctrl_c().await {
+            tracing::error!(error = %e, "could not listen for Ctrl-C");
+            std::future::pending::<()>().await;
+        }
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        use tokio::signal::unix::{signal, SignalKind};
+        match signal(SignalKind::terminate()) {
+            Ok(mut sigterm) => {
+                sigterm.recv().await;
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "could not listen for SIGTERM");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        () = ctrl_c => tracing::info!("Ctrl-C received; shutting down"),
+        () = terminate => tracing::info!("SIGTERM received; shutting down"),
     }
 }
