@@ -802,7 +802,6 @@ struct ProfilePrefs {
     audio_lang: Option<String>,
     subtitle_lang: Option<String>,
     subtitle_mode: String,
-    remote_bitrate_cap_kbps: Option<i32>,
     segment_skip: String,
     autoplay_next: bool,
 }
@@ -990,8 +989,7 @@ async fn playback_info(
     };
 
     let profile = sqlx::query_as::<_, ProfilePrefs>(
-        "SELECT audio_lang, subtitle_lang, subtitle_mode, remote_bitrate_cap_kbps, segment_skip,
-                autoplay_next
+        "SELECT audio_lang, subtitle_lang, subtitle_mode, segment_skip, autoplay_next
          FROM profiles WHERE id = $1",
     )
     .bind(profile_id)
@@ -1012,8 +1010,6 @@ async fn playback_info(
             bitrate_kbps,
         },
         client,
-        network,
-        profile.remote_bitrate_cap_kbps,
     );
 
     let token = make_token(&app.playback, file.id, profile_id, user.device_id());
@@ -1065,13 +1061,6 @@ async fn playback_info(
     }
 
     let mut warnings = Vec::new();
-    if plan.reason == parlour_core::PlaybackReason::RemoteBandwidth {
-        warnings.push(
-            "This file is over the profile's remote bitrate cap; Phase 1 plays the original \
-             (adaptive transcoding arrives in Phase 2)."
-                .to_string(),
-        );
-    }
     if plan.reason == parlour_core::PlaybackReason::CodecUnsupported {
         warnings.push(
             "This file uses a codec the web player may not decode; full transcoding arrives \

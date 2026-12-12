@@ -479,13 +479,12 @@ before any public listener, with T19 (done) and N10's PIN limit.
   - **Now Playing** shows the proxy's unverified first hop only
     while the list is empty. Once it's set, the card's IP is already
     the client.
-  - **What changes for users.** Video's remote-bitrate-cap check
-    now really runs. A profile that still has a cap, playing a file
-    above it from a tailnet or public address, sees the "over the
-    profile's remote bitrate cap" warning. The original is still
-    sent (D46 retires the cap; Stage B acts on bandwidth). A device
-    at home on Tailscale counts as tailnet, because the address
-    can't tell home from away (ARCHITECTURE §3).
+  - **What changes for users.** The network a session records is
+    now the real one. That would have made video's remote-bitrate-cap
+    check run, so the same PR removed the check, its Settings box and
+    its warning, at the owner's word (D46's note; T6 keeps the
+    column). A device at home on Tailscale counts as tailnet, because
+    the address can't tell home from away (ARCHITECTURE §3).
   - **Tests.** There are unit tests for the list, the walk (15
     cases, spoofing included), header lines that aren't text, and
     a table of addresses and their networks. Three mutations each
@@ -737,9 +736,11 @@ before any public listener, with T19 (done) and N10's PIN limit.
     The build proposes which.
   - It is divided among remote sessions. Each session's master
     playlist drops rungs above its share.
-  - No per-user cap: D46 retires the Settings → Playback box, the
-    plan input, the warning (`playback.rs:1039-1045`) and the
-    `profiles` column. Older bundles are still read.
+  - No per-user cap (D46). The Settings → Playback box, the plan
+    input and the warning went early, in PR #84 (2026-12-12). Still
+    to retire here: the `profiles` column, the profile API's field
+    and the bundle field (a format change). Older bundles are still
+    read.
 - [ ] T7 (S) Truck test: **web client** from the truck on the
   public route (the D12 test vehicle), bandwidth-limited stream
   starts < 5 s, ramps up without a manual quality choice.

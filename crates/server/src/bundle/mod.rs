@@ -376,6 +376,8 @@ pub struct Preferences {
     pub audio_lang: Option<String>,
     pub subtitle_lang: Option<String>,
     pub subtitle_mode: SubtitleMode,
+    /// Nothing reads it since D46 (2026-12-12). Still written and read
+    /// as it is; T6 retires it with its column.
     pub remote_bitrate_cap_kbps: Option<i32>,
     /// Rail ids as stored: the profile's chosen order (may be partial).
     pub home_rail_order: Vec<String>,

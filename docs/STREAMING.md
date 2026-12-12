@@ -75,7 +75,9 @@ robustness additions (§5) before it is built. The safe build order
   audiobook tracks and podcast episodes, and "a video file's sound is
   never converted this way" (`crates/server/tests/transcode_fallback_flow.rs`,
   header).
-- **A quality control exists, but it does nothing.**
+- **A quality control exists, but it does nothing.** *Removed
+  2026-12-12 (D46): the box, the plan input and the warning went in
+  PR #84, with T19 and T20. The stored column waits for T6.*
   - Settings → Playback has a free-text "Remote bitrate cap, kbps"
     field (`web/src/routes/settings/playback/+page.svelte:61-62`),
     stored as `profiles.remote_bitrate_cap_kbps`.
@@ -228,7 +230,9 @@ Severity is for a single-household install like sullivan.
 - **S-8 (answered: D46).** D8 kept one user control, the
   per-profile remote bitrate cap, and the settings page shows it. The
   owner wants no quality options at all. D46 removes the cap and puts
-  the uplink budget (§5 item 3) in its place.
+  the uplink budget (§5 item 3) in its place. *The box, the plan input
+  and the warning went 2026-12-12 (PR #84). The column and the
+  budget are T6.*
 
 ## 5. Making it robust (no quality picker anywhere)
 

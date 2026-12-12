@@ -280,8 +280,9 @@ should show the same anatomy with *its* reasons
   "Skip Intro with no manual work" needs the button on by
   default) and `autoplay_next` (default on, D15). Home
   renders its rails in the profile's order and skips hidden
-  ones. Playback holds audio language, the remote bitrate
-  cap, and the two Phase 9 choices. Since SEG5 the player
+  ones. Playback holds audio language and the two Phase 9
+  choices; its remote bitrate cap box went 2026-12-12 (D46:
+  no quality controls). Since SEG5 the player
   acts on the skip choice (playback-info carries it as
   `segment_skip`; the fieldset now says intros, recaps and
   credits, per D22), and since SEG6 on autoplay-next too

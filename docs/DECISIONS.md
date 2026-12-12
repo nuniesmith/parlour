@@ -1202,6 +1202,30 @@ fact, had none.
   remote streams (one admin setting for total upload, or measured).
   Amends D8.").
 
+  *Partly built 2026-12-12, in PR #84 with T19 and T20, at the
+  owner's word.* T19 made the warning reachable: the network became
+  the server's call, so a profile with a cap set would have seen it
+  from a tailnet or public address. So the user-facing part came
+  forward from T6:
+  - The Settings → Playback box is gone.
+  - `decide()` no longer takes the cap, or the network it applied
+    to. `RemoteBandwidth` is no longer a plan reason.
+  - The warning went from both places it showed: playback-info's
+    `warnings`, and Now Playing's reason line.
+
+  The stored column, the profile API's field and the bundle field
+  stay for T6, which still lists them. Retiring them drops a column
+  and changes the bundle format, which is more than the question
+  asked. Until then a cap already set is kept, travels in bundles as
+  before, and nothing acts on it.
+  *Question as put:* "Should I move D46's removal of the remote
+  bitrate cap box in Settings, and its "over the profile's remote
+  bitrate cap" warning, into a small PR of its own once #84 merges?
+  Since T19, that warning can appear for profiles that still have a
+  cap set, when they play from Tailscale or public addresses.
+  Otherwise both stay until T6 in Stage C." *Answer:* "We can add
+  these to PR 84".
+
 - **D47 — DECIDED 2026-12-12 (owner): the image ships Debian 13's
   FFmpeg and the GPU drivers.** The runtime image moves from
   `debian:bookworm-slim` (FFmpeg 5.1) to Debian 13 (FFmpeg 7.1).

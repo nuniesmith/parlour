@@ -15,6 +15,7 @@ export interface Profile {
   audio_lang: string | null;
   subtitle_lang: string | null;
   subtitle_mode: string;
+  /** Retired by D46: nothing reads it, and T6 removes it with its column. */
   remote_bitrate_cap_kbps: number | null;
   /** Home Screen rails in display order (UI7). */
   home_rails: HomeRail[];

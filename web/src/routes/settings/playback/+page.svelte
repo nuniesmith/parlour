@@ -1,16 +1,15 @@
 <script lang="ts">
-  // Preferences → Playback: audio language, the remote bitrate
-  // cap, what the player does with intros, recaps and credits
-  // (SEG5, D22), and whether the next episode plays after a
-  // countdown (SEG6, D23). playback-info hands the player this
-  // profile's two Phase 9 choices with every playback.
+  // Preferences → Playback: audio language, what the player does
+  // with intros, recaps and credits (SEG5, D22), and whether the
+  // next episode plays after a countdown (SEG6, D23). playback-info
+  // hands the player this profile's two Phase 9 choices with every
+  // playback. There is no quality or bitrate choice (D46).
   import { session } from '$lib/session.svelte';
   import { updateActiveProfile } from '$lib/preferences';
 
   const p = session.me?.active_profile;
   let form = $state({
     audio_lang: p?.audio_lang ?? '',
-    remote_cap: p?.remote_bitrate_cap_kbps ? String(p.remote_bitrate_cap_kbps) : '',
     segment_skip: p?.segment_skip ?? 'button',
     autoplay_next: p?.autoplay_next ?? true,
   });
@@ -29,17 +28,6 @@
     const lang = form.audio_lang.trim();
     if (lang) body.audio_lang = lang;
     else body.clear_audio_lang = true;
-    const cap = form.remote_cap.trim();
-    if (cap) {
-      const kbps = Number(cap);
-      if (!Number.isInteger(kbps) || kbps <= 0) {
-        error = 'Bitrate cap must be a whole number of kbps, or blank for no cap.';
-        return;
-      }
-      body.remote_bitrate_cap_kbps = kbps;
-    } else {
-      body.clear_bitrate_cap = true;
-    }
     saving = true;
     const r = await updateActiveProfile(body);
     saving = false;
@@ -56,10 +44,6 @@
   <div class="field">
     <label for="audiolang">Preferred audio language (e.g. en; blank = the file's default)</label>
     <input id="audiolang" bind:value={form.audio_lang} maxlength="8" />
-  </div>
-  <div class="field">
-    <label for="cap">Remote bitrate cap, kbps (blank = no cap)</label>
-    <input id="cap" bind:value={form.remote_cap} inputmode="numeric" />
   </div>
 
   <fieldset>

@@ -49,10 +49,11 @@ their own. So accounts are core, not polish:
 - `profiles` — household members under a user (e.g. kids), with
   optional PINs, their own watch state, library access, rating limits.
 - `watch_state` is per profile + item: position, played, favourites.
-- Per-user defaults: audio language, subtitle language/mode, remote
-  bitrate cap. The cap is still stored, but D46 (2026-12-12) retires
-  it: there are no quality controls, and the server's uplink budget
-  takes its place.
+- Per-user defaults: audio language, subtitle language/mode. There
+  are no quality controls (D46). The remote bitrate cap's box, plan
+  input and warning went on 2026-12-12, and the server's uplink
+  budget (T6) will take its place. The cap's column is still
+  stored, and nothing reads it, until T6 drops it.
 - Roles: `admin` (owner) vs normal. Admin surfaces (settings, *arr
   keys, users, jobs) are never exposed to normal users, and never on
   the public listener's unauthenticated surface.
