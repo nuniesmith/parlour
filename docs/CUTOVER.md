@@ -13,7 +13,14 @@ for X" moments. This checklist is the run.
    `PARLOUR_TMDB_API_KEY` if set separately,
    `PARLOUR_EMBY_URL` + `PARLOUR_EMBY_API_KEY` for the import,
    `PARLOUR_STREAM_SECRET` so stream tokens survive restarts,
-   `PARLOUR_COOKIE_SECURE=true` behind Caddy).
+   `PARLOUR_COOKIE_SECURE=true` behind Caddy, and
+   `PARLOUR_TRUSTED_PROXIES` set to Caddy's address as Parlour sees
+   it, T19). Without that list every remote client looks like
+   Caddy: one client's bad sign-ins lock everyone out, sign-in logs
+   show Caddy, and everyone counts as on the LAN. To check it,
+   play something from outside, then find its card under Server →
+   Sessions ("Now playing"). It should show your own address, not
+   Caddy's, with no "as reported by proxy" note.
    Stopping or recreating the container is clean (T18): Parlour
    stops within about 5 s of `docker stop`. A job that a restart cut
    short shows as failed, "interrupted by a server restart". The

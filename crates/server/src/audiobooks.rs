@@ -43,7 +43,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
 
-use crate::auth::AuthUser;
+use crate::auth::{AuthUser, ClientIp};
 use crate::error::AppError;
 use crate::http::AppState;
 use crate::playback::{authorise_media, content_type_for, make_token, serve_range, MaybeUser};
@@ -614,8 +614,6 @@ struct BookQuery {
     /// `androidtv` / `firetv`, `ios`, `tvos`). Without one, every
     /// track's `stream_url` is the original file (AB3).
     client: Option<String>,
-    /// As for video's playback-info; recorded with the plan only.
-    network: Option<String>,
 }
 
 /// How far each action goes, for the book's overall plan: the
@@ -631,6 +629,7 @@ fn action_rank(action: parlour_core::PlaybackAction) -> u8 {
 async fn get_book(
     State(app): State<AppState>,
     user: AuthUser,
+    ClientIp(ip): ClientIp,
     Path(id): Path<String>,
     Query(q): Query<BookQuery>,
 ) -> Result<Json<BookDetailDto>, AppError> {
@@ -692,7 +691,7 @@ async fn get_book(
                     d,
                     delivery,
                     c,
-                    crate::playback::parse_network(q.network.as_deref()),
+                    crate::client_addr::network_of(ip),
                     r.container.clone(),
                     bitrate_kbps,
                     r.codec.clone(),

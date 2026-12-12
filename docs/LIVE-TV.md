@@ -1108,15 +1108,16 @@ empty list, not a 404.
 Modules `parlour_server::livetv_play` and `live_runner` (LTV6), plus
 `parlour_server::playback` for the sessions.
 
-### 17.1 `GET /api/v1/livetv/channels/{id}/playback-info?client=&network=`
+### 17.1 `GET /api/v1/livetv/channels/{id}/playback-info?client=`
 
 This starts the channel, or joins its run, and waits for its first
 playlist (up to 45 s).
 - `client`: `web` (the default, and the answer for any unknown name),
   `android`, `androidtv` / `firetv`, `ios` or `tvos`. It picks the codec
   sets (§9).
-- `network`: `lan` (the default), `tailnet` or `public`. It is only
-  recorded in the session's plan.
+- There is no `network` parameter any more (one sent is ignored): the
+  server works out `lan`, `tailnet` or `public` from the client's
+  address (T19, D59) and records it in the session's plan.
 
 **200:**
 

@@ -54,7 +54,7 @@ use crate::audiobooks::{
     active_profile, apply_write, clamp_position, FinishRule, FinishedAt, ProgressDto,
     ProgressWrite, StoredProgress,
 };
-use crate::auth::{AdminUser, AuthUser};
+use crate::auth::{AdminUser, AuthUser, ClientIp};
 use crate::error::AppError;
 use crate::http::AppState;
 use crate::playback::{content_type_for, make_token, serve_range, MaybeUser};
@@ -344,9 +344,12 @@ pub(crate) async fn episodes_by_ids(
     Ok(rows
         .iter()
         .map(|r| {
+            // Only the episode is kept, not its plan, so the plan's
+            // network doesn't matter here.
+            let network = parlour_core::NetworkKind::Lan;
             (
                 r.id,
-                episode_dto(app, profile_id, r, client, None, device).0,
+                episode_dto(app, profile_id, r, client, network, device).0,
             )
         })
         .collect())
@@ -398,9 +401,9 @@ pub(crate) struct EpisodeDto {
 #[derive(Deserialize, Default)]
 struct ClientQuery {
     /// AB10's client profile (`web`, `android`, `androidtv` / `firetv`,
-    /// `ios`, `tvos`).
+    /// `ios`, `tvos`). A `network` the client names is ignored: the
+    /// server decides it from the address (T19).
     client: Option<String>,
-    network: Option<String>,
 }
 
 fn parse_client(q: &ClientQuery) -> Result<Option<parlour_core::ClientKind>, AppError> {
@@ -409,13 +412,13 @@ fn parse_client(q: &ClientQuery) -> Result<Option<parlour_core::ClientKind>, App
 
 /// Turn a row into what a listener sees, deciding its stream for the
 /// client named. Returns whether the AAC fallback is wanted, and the
-/// plan to remember for the listening session.
+/// plan to remember for the listening session, which records `network`.
 fn episode_dto(
     app: &AppState,
     profile_id: Uuid,
     row: &EpisodeRow,
     client: Option<parlour_core::ClientKind>,
-    network: Option<&str>,
+    network: parlour_core::NetworkKind,
     device: Option<Uuid>,
 ) -> (EpisodeDto, Option<crate::playback::StreamPlan>) {
     let token = make_token(&app.playback, row.id, profile_id, device);
@@ -467,7 +470,7 @@ fn episode_dto(
             d,
             delivery,
             c,
-            crate::playback::parse_network(network),
+            network,
             row.file_container.clone(),
             bitrate_kbps,
             row.file_codec.clone(),
@@ -517,6 +520,7 @@ struct ShowDetailDto {
 async fn get_show(
     State(app): State<AppState>,
     user: AuthUser,
+    ClientIp(ip): ClientIp,
     Path(id): Path<String>,
     Query(q): Query<ClientQuery>,
 ) -> Result<Json<ShowDetailDto>, AppError> {
@@ -540,7 +544,7 @@ async fn get_show(
                 profile_id,
                 r,
                 client,
-                q.network.as_deref(),
+                crate::client_addr::network_of(ip),
                 user.device_id(),
             )
             .0
@@ -552,6 +556,7 @@ async fn get_show(
 async fn get_episode(
     State(app): State<AppState>,
     user: AuthUser,
+    ClientIp(ip): ClientIp,
     Path(id): Path<String>,
     Query(q): Query<ClientQuery>,
 ) -> Result<Json<EpisodeDto>, AppError> {
@@ -564,7 +569,7 @@ async fn get_episode(
         profile_id,
         &row,
         client,
-        q.network.as_deref(),
+        crate::client_addr::network_of(ip),
         user.device_id(),
     );
     if dto.delivery == "aac" {

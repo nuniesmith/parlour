@@ -173,7 +173,7 @@
 
   async function ask(id: string): Promise<LivePlaybackInfo | string> {
     const { status, data, error: err } = await api<LivePlaybackInfo>(
-      `/api/v1/livetv/channels/${id}/playback-info?client=web&network=lan`,
+      `/api/v1/livetv/channels/${id}/playback-info?client=web`,
     );
     return data ?? refusalText(status, err);
   }

@@ -110,8 +110,6 @@
       'The client cannot open this container, so the streams are repackaged without re-encoding.',
     CodecUnsupported:
       'A codec in this file is outside what the client supports. It is repackaged only, and may not play until transcoding exists.',
-    RemoteBandwidth:
-      "This file is over the profile's remote bitrate cap. The original is sent until transcoding exists.",
     HdrToneMap: 'HDR source on an SDR client: tone mapping is needed.',
     SubtitleBurnIn: 'The chosen subtitle has to be drawn into the picture for this client.',
     Live: "A live channel: its streams are copied as they are into Parlour's live HLS, shared by everyone watching it.",

@@ -1,9 +1,9 @@
 //! Parlour playback decision engine (Milestone 1.6, P1 + P6).
 //!
-//! A **pure decision function**: given the file's probe facts, the
-//! client's capability profile, the network the request arrived
-//! on, and the profile's remote bitrate cap, decide DirectPlay or
-//! Remux — with a reason the UI can show. Phase 1 never plans a
+//! A **pure decision function**: given the file's probe facts and
+//! the client's capability profile, decide DirectPlay or Remux —
+//! with a reason the UI can show. Quality is never a setting (D46):
+//! no per-profile bitrate cap enters the plan. Phase 1 never plans a
 //! Transcode (that is the Phase 2 engine); when a codec is outside
 //! the client's set the plan is Remux with reason
 //! `CodecUnsupported` — the best Phase 1 can offer, and the UI
@@ -19,8 +19,7 @@
 //! agree on them.
 
 use parlour_core::{
-    ClientKind, MediaSegment, NetworkKind, PlaybackAction, PlaybackPlan, PlaybackReason,
-    SegmentKind,
+    ClientKind, MediaSegment, PlaybackAction, PlaybackPlan, PlaybackReason, SegmentKind,
 };
 
 /// Probe facts about one media file (from `media_streams`).
@@ -105,13 +104,8 @@ fn container_ok(caps: &ClientCaps, container: &str) -> bool {
         || (container.eq_ignore_ascii_case("mov") && contains(caps.containers, "mp4"))
 }
 
-/// Decide the Phase 1 plan for one file + client + network.
-pub fn decide(
-    facts: &FileFacts,
-    client: ClientKind,
-    network: NetworkKind,
-    remote_cap_kbps: Option<i32>,
-) -> PlaybackPlan {
+/// Decide the Phase 1 plan for one file and client.
+pub fn decide(facts: &FileFacts, client: ClientKind) -> PlaybackPlan {
     let caps = caps_for(client);
     let video_ok = facts
         .video_codec
@@ -126,12 +120,6 @@ pub fn decide(
     let container = facts.container.as_deref().unwrap_or("");
     let container_is_ok = container_ok(&caps, container);
 
-    let over_cap = network != NetworkKind::Lan
-        && match (remote_cap_kbps, facts.bitrate_kbps) {
-            (Some(cap), Some(rate)) if cap > 0 => rate > i64::from(cap),
-            _ => false,
-        };
-
     if !(video_ok && audio_ok) {
         // A codec the client cannot decode. Phase 1's only tool
         // is the remuxer; the reason carries the truth.
@@ -144,15 +132,6 @@ pub fn decide(
         return PlaybackPlan {
             action: PlaybackAction::Remux,
             reason: PlaybackReason::ContainerUnsupported,
-        };
-    }
-    if over_cap {
-        // Direct play still works — it will just use more than
-        // the cap. The plan says so (reason = RemoteBandwidth)
-        // instead of pretending; Phase 2 transcode will act on it.
-        return PlaybackPlan {
-            action: PlaybackAction::DirectPlay,
-            reason: PlaybackReason::RemoteBandwidth,
         };
     }
     PlaybackPlan::direct()
@@ -534,60 +513,37 @@ mod tests {
 
     #[test]
     fn mp4_h264_aac_direct_plays_on_web() {
-        let plan = decide(
-            &facts("mp4", "h264", "aac"),
-            ClientKind::Web,
-            NetworkKind::Lan,
-            None,
-        );
+        let plan = decide(&facts("mp4", "h264", "aac"), ClientKind::Web);
         assert_eq!(plan, PlaybackPlan::direct());
     }
 
     #[test]
     fn mkv_with_good_codecs_remuxes_for_container() {
-        let plan = decide(
-            &facts("matroska", "h264", "aac"),
-            ClientKind::Web,
-            NetworkKind::Lan,
-            None,
-        );
+        let plan = decide(&facts("matroska", "h264", "aac"), ClientKind::Web);
         assert_eq!(plan.action, PlaybackAction::Remux);
         assert_eq!(plan.reason, PlaybackReason::ContainerUnsupported);
     }
 
     #[test]
     fn mkv_direct_plays_on_native() {
-        let plan = decide(
-            &facts("matroska", "h264", "aac"),
-            ClientKind::AndroidTv,
-            NetworkKind::Lan,
-            None,
-        );
+        let plan = decide(&facts("matroska", "h264", "aac"), ClientKind::AndroidTv);
         assert_eq!(plan.action, PlaybackAction::DirectPlay);
     }
 
     #[test]
     fn unsupported_codec_remuxes_with_codec_reason() {
-        let plan = decide(
-            &facts("mp4", "mpeg2video", "aac"),
-            ClientKind::Web,
-            NetworkKind::Lan,
-            None,
-        );
+        let plan = decide(&facts("mp4", "mpeg2video", "aac"), ClientKind::Web);
         assert_eq!(plan.action, PlaybackAction::Remux);
         assert_eq!(plan.reason, PlaybackReason::CodecUnsupported);
     }
 
     #[test]
-    fn over_remote_cap_is_flagged_not_blocked() {
+    fn bitrate_is_never_a_reason() {
+        // D46: no per-profile cap, so however high the file's
+        // bitrate, a file the client plays is played as it is.
         let mut f = facts("mp4", "h264", "aac");
-        f.bitrate_kbps = Some(20_000);
-        let plan = decide(&f, ClientKind::Web, NetworkKind::Public, Some(8_000));
-        assert_eq!(plan.action, PlaybackAction::DirectPlay);
-        assert_eq!(plan.reason, PlaybackReason::RemoteBandwidth);
-        // On LAN the cap does not apply.
-        let plan = decide(&f, ClientKind::Web, NetworkKind::Lan, Some(8_000));
-        assert_eq!(plan, PlaybackPlan::direct());
+        f.bitrate_kbps = Some(80_000);
+        assert_eq!(decide(&f, ClientKind::Web), PlaybackPlan::direct());
     }
 
     fn track(lang: &str, forced: bool, text: bool) -> SubtitleChoice {

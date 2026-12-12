@@ -450,7 +450,16 @@ async fn transcode_fallback_flow() {
     let (status, headers, _) = app.media(Method::HEAD, &copy1_url, None).await;
     assert_eq!(status, 503, "the first request for a new copy waits");
     assert_eq!(headers["retry-after"], "2");
-    assert!(dir1.exists());
+    // The job makes its folder once it is under way, which can be just
+    // after the answer: looking only once raced it (T20 found this).
+    let started = std::time::Instant::now();
+    while !dir1.exists() {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the first request started no copy"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 
     let full = app.wait_copy(&copy0_url).await;
     assert_eq!(&full[4..8], b"ftyp");

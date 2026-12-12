@@ -5,7 +5,7 @@
 //! Routes (a signed-in profile with a grant to the channel's library; a
 //! hidden channel to admins only, as LTV4's logo route has it; anyone
 //! else gets a 404):
-//! - `GET /api/v1/livetv/channels/{id}/playback-info?client=&network=`
+//! - `GET /api/v1/livetv/channels/{id}/playback-info?client=`
 //!   — start the channel (or join its run, when someone is watching
 //!   it), wait until its first playlist is written, and answer with a
 //!   channel-scoped stream URL. The client gets HLS, always. The
@@ -46,7 +46,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::auth::AuthUser;
+use crate::auth::{AuthUser, ClientIp};
 use crate::error::AppError;
 use crate::http::AppState;
 use crate::live_runner::{drm_refusal, failover_order, Candidate, Failure, RunState, PLAYLIST};
@@ -145,7 +145,6 @@ async fn attempts(
 #[derive(Deserialize)]
 struct InfoQuery {
     client: Option<String>,
-    network: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -180,6 +179,7 @@ struct LivePlaybackInfo {
 async fn playback_info(
     State(app): State<AppState>,
     user: AuthUser,
+    ClientIp(ip): ClientIp,
     Path(channel_id): Path<String>,
     Query(q): Query<InfoQuery>,
 ) -> Result<Json<LivePlaybackInfo>, AppError> {
@@ -190,7 +190,7 @@ async fn playback_info(
     let channel = require_channel(&app, user.is_admin, profile_id, channel_id).await?;
     let client =
         crate::playback::parse_client(q.client.as_deref()).unwrap_or(parlour_core::ClientKind::Web);
-    let network = crate::playback::parse_network(q.network.as_deref());
+    let network = crate::client_addr::network_of(ip);
     let live = &app.playback.live;
     let run = live.ensure(channel_id, attempts(&app, channel_id).await?);
     let facts = match live.settle(channel_id, run, START_WAIT).await {

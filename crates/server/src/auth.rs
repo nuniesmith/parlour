@@ -325,9 +325,13 @@ fn cookie_from_headers(headers: &HeaderMap, name: &str) -> Option<String> {
     None
 }
 
-/// The client's IP address, if the server was started with
-/// connect-info (it is in `main`); tests and other embedders may
-/// not provide it, so this extractor never fails.
+/// The client's IP address: the socket peer, or, when the peer is a
+/// trusted proxy, the address it forwards for (T19, D59;
+/// `crate::client_addr::client_address`). The login limiter,
+/// `sessions.ip`, the Activity IP, Now Playing and the network kind
+/// all take it from here. `None` when the server was started without
+/// connect-info (it is in `main`); tests and other embedders may not
+/// provide it, so this extractor never fails.
 pub struct ClientIp(pub Option<IpAddr>);
 
 impl FromRequestParts<AppState> for ClientIp {
@@ -335,14 +339,13 @@ impl FromRequestParts<AppState> for ClientIp {
 
     async fn from_request_parts(
         parts: &mut Parts,
-        _state: &AppState,
+        state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        Ok(Self(
-            parts
-                .extensions
-                .get::<ConnectInfo<SocketAddr>>()
-                .map(|c| c.0.ip()),
-        ))
+        Ok(Self(parts.extensions.get::<ConnectInfo<SocketAddr>>().map(
+            |c| {
+                crate::client_addr::client_address(c.0.ip(), &parts.headers, &state.trusted_proxies)
+            },
+        )))
     }
 }
 

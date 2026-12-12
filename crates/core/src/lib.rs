@@ -38,7 +38,9 @@ pub enum ClientKind {
     TvOs,
 }
 
-/// How the client reached the server. Drives remote bitrate caps.
+/// How the client reached the server, decided from its address
+/// (T19). Recorded with each plan; the uplink budget (T6, D46) will
+/// share the server's upload among the remote ones.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NetworkKind {
     Lan,
@@ -58,14 +60,12 @@ pub enum PlaybackAction {
 /// "better" includes explaining the decision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaybackReason {
-    /// File is compatible and bandwidth is fine.
+    /// The client plays the file as it is.
     Direct,
     /// Codecs are fine, the container is not.
     ContainerUnsupported,
     /// A codec the client cannot decode.
     CodecUnsupported,
-    /// Remote connection / per-user bitrate cap.
-    RemoteBandwidth,
     /// HDR source, SDR client: tone mapping required.
     HdrToneMap,
     /// A selected picture subtitle must be burned in for this client.

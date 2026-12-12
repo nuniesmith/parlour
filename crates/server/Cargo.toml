@@ -19,6 +19,7 @@ parlour-jobs = { path = "../jobs" }
 parlour-metadata = { path = "../metadata" }
 parlour-playback = { path = "../playback" }
 reqwest.workspace = true
+ipnet.workspace = true
 notify.workspace = true
 tokio.workspace = true
 axum.workspace = true

@@ -290,7 +290,7 @@ every hash in the bundle in this one file.
 | `created_at` | `profiles.created_at` (orders Who's watching) |
 | `has_pin` | whether `profiles.pin_hash` is set. Always carried; the hash itself is §6's |
 | `avatar_color` | `profiles.avatar_color` |
-| `preferences.audio_lang`, `.subtitle_lang`, `.subtitle_mode`, `.remote_bitrate_cap_kbps` | the A5 defaults |
+| `preferences.audio_lang`, `.subtitle_lang`, `.subtitle_mode`, `.remote_bitrate_cap_kbps` | the A5 defaults. Nothing reads `.remote_bitrate_cap_kbps` since D46 (2026-12-12); it still travels as it is until TODO T6 retires it |
 | `preferences.home_rail_order`, `.home_rails_hidden` | UI7's Home Screen, **as stored**: the order may be partial, and the server fills in the rest when it reads them |
 | `preferences.segment_skip`, `.autoplay_next` | UI7's Playback choices (SEG5/SEG6) |
 | `recent_searches[]` | `{query, searched_at}`, newest first, at most what the server keeps (10) — D25 |
