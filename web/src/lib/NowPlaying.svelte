@@ -162,7 +162,19 @@
     const v = p.video;
     if (!v) return '';
     const res = v.height ? (v.height >= 2160 ? '4K' : `${v.height}p`) : '';
-    return [res, upper(v.codec), v.hdr_format?.toUpperCase()].filter(Boolean).join(' ');
+    // T23: the client's report says whether it shows the HDR as HDR.
+    const hdr = v.hdr_format
+      ? `${v.hdr_format.toUpperCase()}${v.hdr_shown === false ? ' (shown as SDR)' : ''}`
+      : null;
+    return [res, upper(v.codec), hdr].filter(Boolean).join(' ');
+  }
+
+  /** T23 (D60): what a video's plan was made from. */
+  function decidedFrom(p: StreamPlan): string {
+    if (p.decided_from === 'report') return 'Planned from what the client reported it can play.';
+    if (p.decided_from === 'table')
+      return "The client didn't report what it can play, so this was planned from Parlour's table for its kind.";
+    return '';
   }
 
   function languageName(code: string | null): string {
@@ -300,7 +312,7 @@
               </div>
             {/if}
           </dl>
-          <p class="why dim">{reasonText(s.plan)}</p>
+          <p class="why dim">{reasonText(s.plan)} {decidedFrom(s.plan)}</p>
         {:else if s.item_kind === 'audiobook'}
           <p class="why dim">The book's audio files are sent as they are, track by track.</p>
         {:else if s.item_kind === 'podcast_episode'}

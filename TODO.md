@@ -65,7 +65,7 @@ open questions (DECISIONS.md D36(b), D46–D60), among them:
 
 **Next, in order (D49):**
 1. Phase 2's Stages 0 and A (T18–T24, under "Build order" below).
-   Stage 0 (T18, T19) and T20–T22 are done (2026-12-12); T23 is next.
+   Stage 0 (T18, T19) and T20–T23 are done (2026-12-12); T24 is next.
 2. Stage B (software transcoding).
 3. Stages C and D (NVENC, the other GPUs, the full ladder).
 4. Recommendations (REC1–REC7) and the mobile app (KMP0, then
@@ -389,7 +389,7 @@ shares its uplink.
 |---|---|---|
 | 0 | T18, T19 | No |
 | A | T20, T21, T22, T23, T24 | No |
-| B | T25; T1 (software); T10; T2; T3 (software, 1–2 rungs); T13; T12 | No |
+| B | T25; T1 (software); T10; T29; T2; T3 (software, 1–2 rungs); T13; T12 | No |
 | C | T26 (NVENC, then VAAPI, then QSV: D48); T1 (hardware); T11; T6; T27 | Yes |
 | D | T3 (the full ladder); T15; T16; T7; T8 | Yes |
 | E (not yet placed) | T4; T5; T14; T17; T28 | Yes |
@@ -773,14 +773,14 @@ before any public listener, with T19 (done) and N10's PIN limit.
       address skipping the access check; the plan ignoring the sound;
       every client given the browser's table; and the cache manager
       not knowing the new folder.
-- [ ] T23 (M) **Stage A: devices report what they can play.** D60;
+- [x] T23 (M) **Stage A: devices report what they can play.** D60;
   review M3; S-3, §5 item 13.
   - The web probes `MediaSource.isTypeSupported` and
     `MediaCapabilities.decodingInfo`: containers, video codecs and
     profiles (HEVC as `hvc1`), audio codecs and HDR. It sends the
     result with playback-info.
   - The decision engine plans from the report. `WEB_CAPS` and
-    `NATIVE_CAPS` (`crates/playback/src/lib.rs:49`, `:59`) stay as
+    `NATIVE_CAPS` (`crates/playback/src/lib.rs:62`, `:73`) stay as
     the fallback for a client that reports nothing.
   - `decide()` starts reading `hdr_format`.
   - The PR documents the report's shape for the apps, which report
@@ -792,6 +792,77 @@ before any public listener, with T19 (done) and N10's PIN limit.
     browser that can't decode them there.
 
   Pure-function tests use fixture reports for the main browsers.
+
+  *Done 2026-12-12 (the judgment calls are D64):*
+  - **The report.** `POST /api/v1/items/{id}/playback-info` takes
+    `{"caps": …}`: the containers the device plays as files, each
+    with its codecs; the codecs it decodes in HLS; the video codecs
+    it decodes at 10 bits; and the HDR formats it shows. The `GET`
+    stays, for a client that sends nothing. ARCHITECTURE §4 ("What a
+    device reports") has the contract for the apps.
+    - A report with a bad name, or too many, is a 400 that says
+      why. JSON of the wrong shape is a 422, and over 16 KiB a 413.
+      One that names no video codec is set aside for the table.
+    - Nothing is kept. The answer and the session's plan say what
+      the plan came from (`decided_from`: `report` or `table`).
+  - **The plan.** `decide()` (`crates/playback/src/lib.rs`) plans
+    from the report, in T22's order: direct play when a listed
+    container opens the file with both its codecs; else the video
+    refused, the sound converted, or the remux, by the HLS lists.
+    - HDR10 and Dolby Vision video needs its codec in `ten_bit`.
+      HLG doesn't.
+    - The HDR screen changes no plan until T4. The session records
+      `hdr_shown`, and Now Playing says "shown as SDR".
+    - WebM is told from Matroska by the extension
+      (`container_for_plan`), so a `.webm` file can play as it is.
+    - `WEB_CAPS` and `NATIVE_CAPS` stay, as `DeviceCaps::table`,
+      the fallback. All of T22's rows plan as before.
+  - **The web.** `web/src/lib/caps.ts` tests the browser once per
+    page load, within 2 s: Media Source Extensions for HLS (sound in
+    MP4, as the note above says), MediaCapabilities for files, and
+    HDR only on an HDR screen. The player sends the report with
+    playback-info, and the next episode's too. Now Playing says
+    what the plan came from.
+  - **Measured** in headless Chromium 158 on Linux, with no GPU:
+    H.264, VP9 and AV1, all at 10 bits too; no HEVC and no Dolby
+    Vision. AAC, Opus and FLAC in HLS; MP3 too as an MP4 file. No
+    AC-3, E-AC-3, DTS, TrueHD or ALAC. The test took 53 ms.
+  - **What changes for users.**
+    - In such a browser, AC-3 and E-AC-3 sound is converted to AAC,
+      where the table sent it on unchanged, and HEVC video is
+      refused with a plain message.
+    - A browser whose test says it plays them gets them as they
+      are. Only headless Chromium was measured.
+    - A WebM file plays as it is rather than through a remux.
+  - **Not done:** bit depth and the Dolby Vision profile aren't in
+    the catalog (T29). An app's report waits for the apps (Phase 3).
+  - **Tests.**
+    - Unit tests: the tables as the fallback (every T22 row
+      unchanged); 13 files against four browsers' reports; the
+      10-bit rule; `hdr_shown`; WebM by its extension; names matched
+      without case; the report read, set aside and refused; the web
+      probe against stand-in answers (MSE, `canPlayType` alone, HDR
+      screens, containers with no video).
+    - `device_report_flow` runs the real server and FFmpeg on six
+      films (AC-3 in MP4, E-AC-3 and MP3 in MKV, two WebMs, and
+      10-bit HDR10 HEVC). It checks the table against a measured
+      Chromium report and an example Safari one:
+      - the plan and its address;
+      - FFmpeg's arguments, and ffprobe on the served segments;
+      - direct play of WebM with no job started;
+      - the 10-bit rule's refusal;
+      - `hdr_shown` and `decided_from` in the session;
+      - 400, 422 and 413 for bad reports, with no job started;
+      - the set-aside reports, and that nothing is kept.
+    - Fourteen mutations each failed a test: the report ignored;
+      `decided_from` always `report`; WebM not told by its extension;
+      MP4 not opening as `mp4`; no 10-bit rule; HLS sound judged by
+      the file lists; the table claiming an HDR screen; `hdr_shown`
+      never set; no name check; no body limit; an empty report not
+      set aside; and, in the web probe, "maybe" counted, HDR tested
+      on an SDR screen, and a container with no video kept.
+  - **Found:** the apps' table lists `ts` and `m2ts`, which never
+    match the catalog's `mpegts` (D64). Left as it is.
 - [ ] T24 (M) **Stage A: hls.js recovery and QoE.** §5 items
   10–12; part of T15, brought forward.
   - Pin hls.js (R9) and give the VOD player a config.
@@ -845,6 +916,20 @@ before any public listener, with T19 (done) and N10's PIN limit.
 - [ ] T28 (M) **Stage E: trickplay thumbnails.** §5 item 14. A
   background job makes scrub thumbnails per file, and the web
   scrubber shows them. Not placed yet (D49).
+- [ ] T29 (S) **Stage B: the scan records bit depth and the Dolby
+  Vision profile.** Found by T23 (D64). Before T2, which plans from
+  them.
+  - `media_streams` gains the video stream's bit depth (ffprobe's
+    `bits_per_raw_sample`, else its pixel format: `yuv420p10le` is
+    10) and its Dolby Vision profile (the `DOVI configuration
+    record` side data's `dv_profile`).
+  - `decide()` then asks for `ten_bit` for any 10-bit video, such as
+    the SDR 10-bit H.264 of anime encodes, not only for HDR10 and
+    Dolby Vision. A Dolby Vision profile 5 file, which has no HDR10
+    base layer, needs a device that shows Dolby Vision. Today the
+    probe's comment assumes every Dolby Vision stream has one.
+  - The scan skips unchanged files, so files already in the catalog
+    need a one-time re-probe.
 
 ### The original Phase 2 list (2026-11-11)
 

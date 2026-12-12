@@ -1771,3 +1771,100 @@ change any of them with a word.
     Its one warning, a codec the client can't decode, is gone: the
     sound is converted and the video refused. The field stays so the
     API doesn't change shape.
+
+## 2026-12-12 — Devices report what they play (T23)
+
+These were set by the assistant while building T23. The owner can
+change any of them with a word.
+
+- **D64 The device report:**
+  - **A report has four parts** (ARCHITECTURE §4, "What a device
+    reports"):
+    - `direct`: the containers the device plays as files, each with
+      the video and sound codecs that play in it;
+    - `hls`: the codecs it decodes in Parlour's HLS;
+    - `ten_bit`: the video codecs it decodes at 10 bits;
+    - `hdr`: the HDR formats it shows as HDR.
+    - The codecs are listed per container, not in one list, because
+      the answer depends on the container. Headless Chromium plays
+      VP8 in WebM but not in MP4, and MP3 sound in an MP4 file but
+      not through Media Source Extensions.
+    - The names are ffprobe's, as the catalog stores them, and are
+      matched without case. A catalog MP4 (`mov`) opens as `mp4`.
+  - **HLS sound is tested in MP4.** A remux carries the sound in fMP4
+    segments, whatever the file's container (T22's note in TODO.md).
+    So the web asks Media Source Extensions about
+    `audio/mp4; codecs=…`, the path hls.js takes. In headless
+    Chromium an MP4 with MP3 sound plays as it is, while an MKV with
+    MP3 sound has its sound converted.
+  - **The report goes with playback-info, as a `POST`** of
+    `{"caps": …}`. The `GET` stays, for a client that sends nothing.
+    - A body, not a query string: a report is a few hundred bytes of
+      lists.
+    - Another site's `POST` carries no session cookie (SameSite=Lax),
+      so it can't plan anything for a signed-in user.
+  - **Nothing is kept.** Each play sends its report. A browser's
+    answers can change between visits: an update, another screen.
+  - **A report that doesn't read is refused,** and nothing is
+    started. A bad name, or too many, is a 400 that says what is
+    wrong (`capability report: …`). JSON that doesn't parse is a 400,
+    and JSON of the wrong shape a 422, as on Parlour's other JSON
+    routes (axum's own answers).
+    - A name is 1 to 32 letters, digits, `_`, `.` or `-`.
+    - A list has at most 64 names, and `direct` at most 16 formats.
+    - The body is at most 16 KiB, else 413. Headless Chromium's
+      report is 288 bytes.
+  - **A report that names no video codec is set aside,** and the
+    table used, as if nothing had been sent. No real player decodes
+    no video at all, so such a report means the client's test went
+    wrong. The table is better than refusing every file.
+  - **HDR10 and Dolby Vision need 10-bit decoding.** Their video is
+    10-bit, so its codec must also be in `ten_bit`, both to play as a
+    file and in HLS. HLG isn't assumed to be 10-bit: some cameras
+    record it at 8 bits.
+  - **Whether the screen shows HDR doesn't change the plan yet.** A
+    device that decodes the video but has no HDR screen plays it
+    anyway and shows it as well as it can, until T4 maps HDR to SDR
+    on the server. That is better than a refusal. The session records
+    `hdr_shown`, and Now Playing says "shown as SDR".
+  - **WebM is told from Matroska by the file's extension.** ffprobe
+    names both `matroska,webm`, and the catalog keeps the first name.
+    So a `.webm` file is planned as `webm`
+    (`parlour_playback::container_for_plan`).
+    - This also changes the web's table, the fallback: it lists
+      `webm`, which no file matched before. A WebM file now plays
+      as it is where it used to be remuxed. The apps' table lists
+      both names, so nothing changes for them.
+  - **The web doesn't claim Matroska.** Chromium answers "maybe" for
+    `video/x-matroska`, and only "probably" counts. MKV files stay on
+    the remux.
+  - **How the web tests.**
+    - HLS: Media Source Extensions (`MediaSource`, or
+      `ManagedMediaSource` on Safari), as hls.js gets them.
+    - Files: MediaCapabilities (`decodingInfo`, type `file`).
+    - Where an API is missing: `canPlayType`'s "probably".
+    - HDR: only on an HDR screen (`dynamic-range: high`).
+    - The test runs once per page load and has 2 s. Past that,
+      playback goes ahead without it, and the server uses the
+      table. In headless Chromium it took 53 ms.
+  - **The tables are otherwise unchanged.** `WEB_CAPS` and
+    `NATIVE_CAPS` now plan only for a client that sends no report:
+    an app until it reports, or a page whose test failed. Such a
+    client is planned as it was before T23, apart from WebM (above).
+    - Found while building T23: the apps' table lists `ts` and
+      `m2ts`, but ffprobe names both `mpegts`, so neither ever
+      matches. An app that sends no report gets a TS file remuxed,
+      as before T23. No app plays video yet (Phase 3), and an app's
+      report names `mpegts`, so the table is left as it is.
+  - **What the catalog can't say yet.** The scan stores no bit depth
+    and no Dolby Vision profile.
+    - An SDR 10-bit file, common in anime encodes, isn't known to
+      need 10-bit decoding.
+    - A Dolby Vision profile 5 file, which has no HDR10 base layer,
+      counts as any Dolby Vision.
+    - T29 adds both to the scan.
+  - **Live TV and audio-only media are unchanged.** Live TV's refusal
+    and the audio profiles (AB10, CL5) keep their tables.
+  - **Playback-info says what its plan came from:** `decided_from`,
+    `report` or `table`, in the answer and in the session's plan.
+    Now Playing shows it.

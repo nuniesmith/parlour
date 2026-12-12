@@ -1,9 +1,15 @@
 //! Parlour playback decision engine (Milestone 1.6, P1 + P6).
 //!
 //! A **pure decision function**: given the file's probe facts and
-//! the client's capability profile, decide how a video plays, with a
-//! reason the UI can show. Quality is never a setting (D46): no
-//! per-profile bitrate cap enters the plan.
+//! what the client plays, decide how a video plays, with a reason the
+//! UI can show. Quality is never a setting (D46): no per-profile
+//! bitrate cap enters the plan.
+//!
+//! What the client plays is its own report (T23, D60): the device tests
+//! itself and sends the result with playback-info, read into
+//! [`DeviceCaps`]. A client that sends none is planned from its kind's
+//! static table, as before ([`DeviceCaps::table`]: [`WEB_CAPS`],
+//! [`NATIVE_CAPS`]).
 //!
 //! Stage A (T22, STREAMING.md S-2) plans one transcode: when only the
 //! sound is outside the client's set, the video is copied and the
@@ -32,10 +38,14 @@ pub struct FileFacts {
     pub audio_codec: Option<String>,
     /// Overall bit rate of the file, kbps, when known.
     pub bitrate_kbps: Option<i64>,
+    /// The first video stream's HDR format as the catalog names it
+    /// (`HDR10`, `HLG`, `Dolby Vision`), or `None` for SDR (T23).
+    pub hdr_format: Option<String>,
 }
 
-/// What a client family can play natively. Never guessed from a
-/// User-Agent: the client declares its kind, the profile is here.
+/// What a client family plays: the static table [`DeviceCaps::table`]
+/// reads for a client that sends no report (T23, D60). Never guessed
+/// from a User-Agent: the client declares its kind.
 #[derive(Debug, Clone, Copy)]
 pub struct ClientCaps {
     pub containers: &'static [&'static str],
@@ -43,14 +53,12 @@ pub struct ClientCaps {
     pub audio_codecs: &'static [&'static str],
 }
 
-/// Browser `<video>` (Phase 1's only real client). The sets are
-/// deliberately generous — Chromium/Firefox/Safari between them
-/// cover these in an MP4/WebM wrapper. A container outside goes to the
-/// remux, a sound codec outside is converted to AAC, and a video codec
-/// outside is refused until Stage B (T22, [`decide`]). AC-3, E-AC-3 and
-/// HEVC are in it although not every browser plays them: T23 (D60) has
-/// each browser report what it really plays, and this table stays as
-/// the fallback for a client that reports nothing.
+/// Browser `<video>`, for a browser that sends no report. Since T23
+/// (D60) the web player reports what its browser really plays, so this
+/// is only the fallback. The sets are deliberately generous:
+/// Chromium, Firefox and Safari between them cover these in an MP4 or
+/// WebM wrapper. AC-3, E-AC-3 and HEVC are in it although not every
+/// browser plays them.
 pub const WEB_CAPS: ClientCaps = ClientCaps {
     containers: &["mp4", "m4v", "webm", "mov"],
     video_codecs: &["h264", "hevc", "vp9", "av1", "vp8"],
@@ -59,8 +67,9 @@ pub const WEB_CAPS: ClientCaps = ClientCaps {
     ],
 };
 
-/// Native-app clients play essentially anything the OS ships;
-/// for Phase 1 they get the same generous table with MKV added.
+/// Native-app clients play essentially anything the OS ships; for an
+/// app that sends no report, the same generous table with MKV added.
+/// An app reports from the OS (T23, D60), and this stays the fallback.
 pub const NATIVE_CAPS: ClientCaps = ClientCaps {
     containers: &[
         "mp4", "m4v", "webm", "mov", "matroska", "mkv", "avi", "ts", "m2ts",
@@ -97,66 +106,190 @@ pub fn caps_for(client: ClientKind) -> ClientCaps {
     }
 }
 
-fn contains(set: &[&str], value: &str) -> bool {
-    set.iter().any(|v| v.eq_ignore_ascii_case(value))
+/// Whether `set` names `value`, case-blind.
+fn contains<S: AsRef<str>>(set: &[S], value: &str) -> bool {
+    set.iter().any(|v| v.as_ref().eq_ignore_ascii_case(value))
 }
 
-/// Normalise container names: ffprobe reports "matroska,webm"
-/// (already split by the catalog probe) and "mov,mp4,..." — the
-/// scanner stored the first token, so "mov" means the QuickTime
-/// family and plays like mp4 in browsers.
-fn container_ok(caps: &ClientCaps, container: &str) -> bool {
-    contains(caps.containers, container)
-        || (container.eq_ignore_ascii_case("mov") && contains(caps.containers, "mp4"))
+/// Where a client's [`DeviceCaps`] came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CapsSource {
+    /// The client tested itself and sent the result (T23, D60).
+    Report,
+    /// It sent nothing, so its kind's static table stands in.
+    Table,
 }
 
-/// Decide the plan for one video file and client (Stage A, T22). The
-/// first video and first audio stream decide, as they are the ones a
-/// remux carries:
+/// One container a client opens as a file, with the codecs that play
+/// in it: a direct-play claim (T23). Names are ffprobe's, in lower
+/// case: the container as the catalog stores it, and the codecs as
+/// ffprobe's `codec_name`. `mp4` covers the catalog's `mov`, and `webm`
+/// is a WebM file ([`container_for_plan`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileFormat {
+    pub container: String,
+    pub video: Vec<String>,
+    pub audio: Vec<String>,
+}
+
+/// What one client plays (T23, D60): what [`decide`] plans from.
 ///
-/// | video | sound | container | plan |
-/// |---|---|---|---|
-/// | plays | plays | opens | DirectPlay, `Direct` |
-/// | plays | plays | doesn't | Remux, `ContainerUnsupported`: both streams copied into HLS |
-/// | plays | doesn't | either | Transcode, `AudioCodecUnsupported`: the video copied and the sound converted to AAC, into HLS |
-/// | doesn't | either | either | Transcode, `VideoCodecUnsupported`: refused for now (below) |
+/// - `direct`: the files it plays as they are, by container.
+/// - `hls_video` and `hls_audio`: what it decodes in Parlour's HLS, the
+///   fMP4 segments a remux makes. A remux copies the video, and copies
+///   the sound or converts it to AAC. The sound is in MP4 there,
+///   whatever the source's container, so a browser tests it as
+///   `audio/mp4`.
+/// - `ten_bit`: the video codecs it decodes at 10 bits. HDR10 and Dolby
+///   Vision video is 10-bit. The catalog doesn't record bit depth
+///   otherwise (D64).
+/// - `hdr`: the HDR formats it shows as HDR (`hdr10`, `hlg`,
+///   `dolby_vision`). The plan doesn't use it: there is no tone mapping
+///   until T4. Now Playing shows it ([`shows_hdr`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceCaps {
+    pub direct: Vec<FileFormat>,
+    pub hls_video: Vec<String>,
+    pub hls_audio: Vec<String>,
+    pub ten_bit: Vec<String>,
+    pub hdr: Vec<String>,
+    pub source: CapsSource,
+}
+
+impl DeviceCaps {
+    /// For a client that sends no report: its kind's table, planned as
+    /// before T23. Every container in the table opens with every codec
+    /// in it, HLS carries them all, and each decodes at 10 bits. The
+    /// tables say nothing about HDR screens.
+    pub fn table(client: ClientKind) -> Self {
+        let caps = caps_for(client);
+        let names = |set: &[&str]| set.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        Self {
+            direct: caps
+                .containers
+                .iter()
+                .map(|c| FileFormat {
+                    container: c.to_string(),
+                    video: names(caps.video_codecs),
+                    audio: names(caps.audio_codecs),
+                })
+                .collect(),
+            hls_video: names(caps.video_codecs),
+            hls_audio: names(caps.audio_codecs),
+            ten_bit: names(caps.video_codecs),
+            hdr: Vec::new(),
+            source: CapsSource::Table,
+        }
+    }
+}
+
+/// Whether a file the catalog stores as `container` opens as a
+/// `claimed` container. The catalog keeps ffprobe's first format name,
+/// so an MP4 is `mov` (ffprobe's `mov,mp4,m4a,…`) and opens as `mp4`.
+fn opens_as(claimed: &str, container: &str) -> bool {
+    claimed.eq_ignore_ascii_case(container)
+        || (container.eq_ignore_ascii_case("mov") && claimed.eq_ignore_ascii_case("mp4"))
+}
+
+/// The container [`decide`] plans a file with: the catalog's, except
+/// that a WebM file is `webm`. ffprobe names WebM and Matroska alike
+/// (`matroska,webm`), and the catalog keeps the first name, so the
+/// file's extension tells them apart (T23).
+pub fn container_for_plan(stored: Option<&str>, path: &str) -> Option<String> {
+    let ext = std::path::Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("");
+    match stored {
+        Some(c) if c.eq_ignore_ascii_case("matroska") && ext.eq_ignore_ascii_case("webm") => {
+            Some("webm".to_string())
+        }
+        other => other.map(str::to_string),
+    }
+}
+
+/// An HDR format's name without case, spaces or punctuation, so the
+/// catalog's labels (`HDR10`, `Dolby Vision`) match a report's (`hdr10`,
+/// `dolby_vision`).
+fn hdr_key(name: &str) -> String {
+    name.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+/// Whether video in this HDR format is certainly 10-bit. HDR10 (PQ) and
+/// Dolby Vision are. HLG isn't assumed to be, because some cameras
+/// record it at 8 bits.
+fn is_ten_bit(hdr: Option<&str>) -> bool {
+    matches!(hdr.map(hdr_key).as_deref(), Some("hdr10" | "dolbyvision"))
+}
+
+/// Whether the client shows the file's HDR as HDR: `None` for an SDR
+/// file, and for a client that sent no report, because the tables don't
+/// say (T23). Now Playing shows it. No plan depends on it until T4 maps
+/// HDR to SDR.
+pub fn shows_hdr(caps: &DeviceCaps, hdr_format: Option<&str>) -> Option<bool> {
+    let key = hdr_key(hdr_format?);
+    if caps.source == CapsSource::Table {
+        return None;
+    }
+    Some(caps.hdr.iter().any(|h| hdr_key(h) == key))
+}
+
+/// Decide the plan for one video file and client (Stage A: T22, T23).
+/// The first video and first audio stream decide, as they are the ones
+/// a remux carries. In order:
 ///
-/// A codec the probe didn't name counts as playable. A file with no
-/// sound has nothing to convert.
+/// | the client | plan |
+/// |---|---|
+/// | opens the file's container with both its codecs | DirectPlay, `Direct` |
+/// | doesn't decode the video in HLS | Transcode, `VideoCodecUnsupported`: refused for now (below) |
+/// | decodes the video in HLS, but not the sound | Transcode, `AudioCodecUnsupported`: the video copied and the sound converted to AAC, into HLS |
+/// | decodes both in HLS | Remux, `ContainerUnsupported`: both streams copied into HLS |
+///
+/// HDR10 and Dolby Vision video is 10-bit, so the client must also list
+/// its codec in `ten_bit`, both to play the file and in HLS. A codec the
+/// probe didn't name counts as playable. A file with no sound has
+/// nothing to convert.
 ///
 /// A video the client can't decode needs a video transcode. The plan
 /// says so, but there is no video transcoder until Stage B, so the
 /// server refuses the plan and tells the viewer why ([`video_refusal`]).
 /// A copy can't help: it carries the same video.
-pub fn decide(facts: &FileFacts, client: ClientKind) -> PlaybackPlan {
-    let caps = caps_for(client);
-    let video_ok = facts
-        .video_codec
-        .as_deref()
-        .map(|c| contains(caps.video_codecs, c))
-        .unwrap_or(true);
-    let audio_ok = facts
-        .audio_codec
-        .as_deref()
-        .map(|c| contains(caps.audio_codecs, c))
-        .unwrap_or(true);
+pub fn decide(facts: &FileFacts, caps: &DeviceCaps) -> PlaybackPlan {
+    let ten_bit = is_ten_bit(facts.hdr_format.as_deref());
+    let video_in = |set: &[String]| match facts.video_codec.as_deref() {
+        None => true,
+        Some(c) => contains(set, c) && (!ten_bit || contains(&caps.ten_bit, c)),
+    };
+    let sound_in = |set: &[String]| {
+        facts
+            .audio_codec
+            .as_deref()
+            .map(|c| contains(set, c))
+            .unwrap_or(true)
+    };
     let container = facts.container.as_deref().unwrap_or("");
-    let container_is_ok = container_ok(&caps, container);
-
-    let (action, reason) = if !video_ok {
+    if caps
+        .direct
+        .iter()
+        .any(|f| opens_as(&f.container, container) && video_in(&f.video) && sound_in(&f.audio))
+    {
+        return PlaybackPlan::direct();
+    }
+    let (action, reason) = if !video_in(&caps.hls_video) {
         (
             PlaybackAction::Transcode,
             PlaybackReason::VideoCodecUnsupported,
         )
-    } else if !audio_ok {
+    } else if !sound_in(&caps.hls_audio) {
         (
             PlaybackAction::Transcode,
             PlaybackReason::AudioCodecUnsupported,
         )
-    } else if !container_is_ok {
-        (PlaybackAction::Remux, PlaybackReason::ContainerUnsupported)
     } else {
-        return PlaybackPlan::direct();
+        (PlaybackAction::Remux, PlaybackReason::ContainerUnsupported)
     };
     PlaybackPlan { action, reason }
 }
@@ -164,15 +297,22 @@ pub fn decide(facts: &FileFacts, client: ClientKind) -> PlaybackPlan {
 /// T22: what a viewer is told when the file's video is `codec`, which
 /// `client` can't decode: [`decide`]'s `VideoCodecUnsupported`, which
 /// the server refuses until Stage B can transcode video. Worded like
-/// [`live_refusal`]. `None` (a codec the probe didn't name) can't come
-/// from [`decide`], but reads plainly too.
-pub fn video_refusal(codec: Option<&str>, client: ClientKind) -> String {
+/// [`live_refusal`]. An HDR video names its format (T23), since that
+/// is often why: HDR10 is 10-bit. `None` (a codec the probe didn't
+/// name) can't come from [`decide`], but reads plainly too.
+pub fn video_refusal(codec: Option<&str>, hdr: Option<&str>, client: ClientKind) -> String {
     let player = match client {
         ClientKind::Web => "the web player",
         _ => "this app",
     };
     let video = match codec {
-        Some(codec) => format!("is {}, which {player} can't decode", codec_label(codec)),
+        Some(codec) => {
+            let hdr = hdr.map(|h| format!(" in {h}")).unwrap_or_default();
+            format!(
+                "is {}{hdr}, which {player} can't decode",
+                codec_label(codec)
+            )
+        }
         None => format!("isn't in a format {player} can decode"),
     };
     format!("This file's video {video}. Parlour can't convert video until transcoding arrives.")
@@ -518,7 +658,12 @@ mod tests {
             video_codec: Some(video.into()),
             audio_codec: Some(audio.into()),
             bitrate_kbps: None,
+            hdr_format: None,
         }
+    }
+
+    fn table(client: ClientKind) -> DeviceCaps {
+        DeviceCaps::table(client)
     }
 
     #[test]
@@ -554,24 +699,29 @@ mod tests {
 
     #[test]
     fn mp4_h264_aac_direct_plays_on_web() {
-        let plan = decide(&facts("mp4", "h264", "aac"), ClientKind::Web);
+        let plan = decide(&facts("mp4", "h264", "aac"), &table(ClientKind::Web));
         assert_eq!(plan, PlaybackPlan::direct());
     }
 
     #[test]
     fn mkv_with_good_codecs_remuxes_for_container() {
-        let plan = decide(&facts("matroska", "h264", "aac"), ClientKind::Web);
+        let plan = decide(&facts("matroska", "h264", "aac"), &table(ClientKind::Web));
         assert_eq!(plan.action, PlaybackAction::Remux);
         assert_eq!(plan.reason, PlaybackReason::ContainerUnsupported);
     }
 
     #[test]
     fn mkv_direct_plays_on_native() {
-        let plan = decide(&facts("matroska", "h264", "aac"), ClientKind::AndroidTv);
+        let plan = decide(
+            &facts("matroska", "h264", "aac"),
+            &table(ClientKind::AndroidTv),
+        );
         assert_eq!(plan.action, PlaybackAction::DirectPlay);
     }
 
     /// T22: every row of `decide`'s table, for the browser and an app.
+    /// Since T23 these are the fallback tables', for a client that sends
+    /// no report: every row is as it was.
     #[test]
     fn the_stage_a_table() {
         use PlaybackAction::{DirectPlay, Remux, Transcode};
@@ -625,9 +775,10 @@ mod tests {
                 video_codec: video.map(str::to_string),
                 audio_codec: audio.map(str::to_string),
                 bitrate_kbps: None,
+                hdr_format: None,
             };
             assert_eq!(
-                decide(&file, client),
+                decide(&file, &table(client)),
                 PlaybackPlan { action, reason },
                 "{client:?} {container:?} {video:?} {audio:?}"
             );
@@ -637,16 +788,27 @@ mod tests {
     #[test]
     fn a_video_the_client_cant_decode_is_refused_in_plain_words() {
         assert_eq!(
-            video_refusal(Some("vc1"), ClientKind::Web),
+            video_refusal(Some("vc1"), None, ClientKind::Web),
             "This file's video is VC-1, which the web player can't decode. Parlour can't \
              convert video until transcoding arrives."
         );
-        let why = video_refusal(Some("mpeg2video"), ClientKind::Web);
+        let why = video_refusal(Some("mpeg2video"), None, ClientKind::Web);
         assert!(why.starts_with("This file's video is MPEG-2,"), "{why}");
-        let why = video_refusal(Some("wmv3"), ClientKind::Ios);
+        let why = video_refusal(Some("wmv3"), None, ClientKind::Ios);
         assert!(why.contains("WMV3, which this app can't decode"), "{why}");
+        // T23: an HDR video names its format.
         assert_eq!(
-            video_refusal(None, ClientKind::Web),
+            video_refusal(Some("hevc"), Some("HDR10"), ClientKind::Web),
+            "This file's video is HEVC (H.265) in HDR10, which the web player can't decode. \
+             Parlour can't convert video until transcoding arrives."
+        );
+        let why = video_refusal(Some("hevc"), Some("Dolby Vision"), ClientKind::AndroidTv);
+        assert!(
+            why.contains("HEVC (H.265) in Dolby Vision, which this app"),
+            "{why}"
+        );
+        assert_eq!(
+            video_refusal(None, None, ClientKind::Web),
             "This file's video isn't in a format the web player can decode. Parlour can't \
              convert video until transcoding arrives."
         );
@@ -658,7 +820,298 @@ mod tests {
         // bitrate, a file the client plays is played as it is.
         let mut f = facts("mp4", "h264", "aac");
         f.bitrate_kbps = Some(80_000);
-        assert_eq!(decide(&f, ClientKind::Web), PlaybackPlan::direct());
+        assert_eq!(decide(&f, &table(ClientKind::Web)), PlaybackPlan::direct());
+    }
+
+    /// T23: a client that sends no report gets its kind's table, read so
+    /// that it plans as the table always did.
+    #[test]
+    fn the_tables_are_the_fallback() {
+        let web = table(ClientKind::Web);
+        assert_eq!(web.source, CapsSource::Table);
+        let containers: Vec<&str> = web.direct.iter().map(|f| f.container.as_str()).collect();
+        assert_eq!(containers, WEB_CAPS.containers);
+        for f in &web.direct {
+            assert_eq!(f.video, WEB_CAPS.video_codecs);
+            assert_eq!(f.audio, WEB_CAPS.audio_codecs);
+        }
+        assert_eq!(web.hls_video, WEB_CAPS.video_codecs);
+        assert_eq!(web.hls_audio, WEB_CAPS.audio_codecs);
+        assert_eq!(web.ten_bit, WEB_CAPS.video_codecs);
+        assert!(web.hdr.is_empty());
+        let app = table(ClientKind::Ios);
+        assert_eq!(app.hls_video, NATIVE_CAPS.video_codecs);
+        assert!(app.direct.iter().any(|f| f.container == "matroska"));
+    }
+
+    /// A client's report: each file format (container, video, sound),
+    /// then what it decodes in HLS (video, sound), the codecs it decodes
+    /// at 10 bits and the HDR formats it shows.
+    fn report(
+        direct: &[(&str, &[&str], &[&str])],
+        hls: (&[&str], &[&str]),
+        ten_bit: &[&str],
+        hdr: &[&str],
+    ) -> DeviceCaps {
+        let names = |set: &[&str]| set.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        DeviceCaps {
+            direct: direct
+                .iter()
+                .map(|(container, video, audio)| FileFormat {
+                    container: container.to_string(),
+                    video: names(video),
+                    audio: names(audio),
+                })
+                .collect(),
+            hls_video: names(hls.0),
+            hls_audio: names(hls.1),
+            ten_bit: names(ten_bit),
+            hdr: names(hdr),
+            source: CapsSource::Report,
+        }
+    }
+
+    // Reports shaped like the main browsers' (T23). Only the first is a
+    // measurement: the web player's probe in HeadlessChrome 158 on Linux,
+    // with no GPU. The others are examples modelled on what each browser
+    // is known to play, to show the differences the engine must handle:
+    // HEVC, Dolby sound, MP3 in HLS, 10-bit and HDR.
+
+    /// Measured: no HEVC, no AC-3 or E-AC-3, and neither MP3 nor Vorbis in
+    /// MP4 under Media Source Extensions (MP3 does play from an MP4 file,
+    /// and Vorbis from WebM).
+    fn chromium_linux() -> DeviceCaps {
+        report(
+            &[
+                (
+                    "mp4",
+                    &["h264", "vp9", "av1"],
+                    &["aac", "mp3", "opus", "flac"],
+                ),
+                ("webm", &["vp8", "vp9", "av1"], &["opus", "vorbis"]),
+            ],
+            (&["h264", "vp9", "av1"], &["aac", "opus", "flac"]),
+            &["h264", "vp9", "av1"],
+            &[],
+        )
+    }
+
+    /// Chrome on Windows with hardware HEVC and an HDR screen.
+    fn chrome_windows() -> DeviceCaps {
+        report(
+            &[
+                (
+                    "mp4",
+                    &["h264", "hevc", "vp9", "av1"],
+                    &["aac", "mp3", "opus", "flac"],
+                ),
+                ("webm", &["vp8", "vp9", "av1"], &["opus", "vorbis"]),
+            ],
+            (&["h264", "hevc", "vp9", "av1"], &["aac", "opus", "flac"]),
+            &["h264", "hevc", "vp9", "av1"],
+            &["hdr10", "hlg"],
+        )
+    }
+
+    /// Firefox on a desktop: no HEVC, but MP3 in HLS.
+    fn firefox() -> DeviceCaps {
+        report(
+            &[
+                (
+                    "mp4",
+                    &["h264", "vp9", "av1"],
+                    &["aac", "mp3", "opus", "flac"],
+                ),
+                ("webm", &["vp8", "vp9", "av1"], &["opus", "vorbis"]),
+            ],
+            (&["h264", "vp9", "av1"], &["aac", "mp3", "opus", "flac"]),
+            &["vp9", "av1"],
+            &[],
+        )
+    }
+
+    /// Safari on a Mac with an HDR screen: HEVC, AC-3 and E-AC-3, and
+    /// Dolby Vision.
+    fn safari_mac() -> DeviceCaps {
+        let sound: &[&str] = &["aac", "mp3", "alac", "flac", "opus", "ac3", "eac3"];
+        report(
+            &[
+                ("mp4", &["h264", "hevc", "vp9"], sound),
+                ("webm", &["vp8", "vp9"], &["opus", "vorbis"]),
+            ],
+            (&["h264", "hevc", "vp9"], sound),
+            &["hevc", "vp9"],
+            &["hdr10", "hlg", "dolby_vision"],
+        )
+    }
+
+    /// A browser whose hardware decodes HEVC only at 8 bits.
+    fn hevc_8_bit_only() -> DeviceCaps {
+        report(
+            &[("mp4", &["h264", "hevc"], &["aac"])],
+            (&["h264", "hevc"], &["aac"]),
+            &["h264"],
+            &[],
+        )
+    }
+
+    /// T23: what each report plans for the same files.
+    #[test]
+    fn the_main_browsers_reports() {
+        use PlaybackAction::{DirectPlay, Remux, Transcode};
+        use PlaybackReason::{
+            AudioCodecUnsupported, ContainerUnsupported, Direct, VideoCodecUnsupported,
+        };
+        let d = PlaybackPlan {
+            action: DirectPlay,
+            reason: Direct,
+        };
+        let r = PlaybackPlan {
+            action: Remux,
+            reason: ContainerUnsupported,
+        };
+        let s = PlaybackPlan {
+            action: Transcode,
+            reason: AudioCodecUnsupported,
+        };
+        let v = PlaybackPlan {
+            action: Transcode,
+            reason: VideoCodecUnsupported,
+        };
+        // Container (as planned), video, sound, HDR.
+        type File = (
+            &'static str,
+            &'static str,
+            &'static str,
+            Option<&'static str>,
+        );
+        let files: [(&str, File); 13] = [
+            ("mp4", ("mov", "h264", "aac", None)),
+            ("mkv", ("matroska", "h264", "aac", None)),
+            ("mp4 ac3", ("mov", "h264", "ac3", None)),
+            ("mkv eac3", ("matroska", "h264", "eac3", None)),
+            ("mkv hevc", ("matroska", "hevc", "aac", None)),
+            ("mkv hdr10", ("matroska", "hevc", "aac", Some("HDR10"))),
+            ("webm vp9", ("webm", "vp9", "opus", None)),
+            ("webm vp8", ("webm", "vp8", "vorbis", None)),
+            ("mkv vorbis", ("matroska", "vp9", "vorbis", None)),
+            ("mkv mp3", ("matroska", "h264", "mp3", None)),
+            ("mp4 dv", ("mov", "hevc", "eac3", Some("Dolby Vision"))),
+            ("mkv hlg", ("matroska", "h264", "aac", Some("HLG"))),
+            ("avi", ("avi", "mpeg4", "mp3", None)),
+        ];
+        #[rustfmt::skip]
+        let expected: [(&str, DeviceCaps, [PlaybackPlan; 13]); 4] = [
+            //                          mp4 mkv ac3 eac3 hevc hdr10 vp9 vp8 vorbis mp3 dv hlg avi
+            ("chromium_linux", chromium_linux(), [d, r, s, s, v, v, d, d, s, s, v, r, v]),
+            ("chrome_windows", chrome_windows(), [d, r, s, s, r, r, d, d, s, s, s, r, v]),
+            ("firefox", firefox(), [d, r, s, s, v, v, d, d, s, r, v, r, v]),
+            ("safari_mac", safari_mac(), [d, r, d, r, r, r, d, d, s, r, d, r, v]),
+        ];
+        for (browser, caps, plans) in &expected {
+            for ((name, (container, video, audio, hdr)), plan) in files.iter().zip(plans) {
+                let file = FileFacts {
+                    container: Some(container.to_string()),
+                    video_codec: Some(video.to_string()),
+                    audio_codec: Some(audio.to_string()),
+                    bitrate_kbps: None,
+                    hdr_format: hdr.map(str::to_string),
+                };
+                assert_eq!(&decide(&file, caps), plan, "{browser}: {name}");
+            }
+        }
+    }
+
+    /// T23: HDR10 and Dolby Vision video is 10-bit, so a client that
+    /// decodes its codec only at 8 bits can't play it. HLG may be 8-bit,
+    /// so it isn't held to that.
+    #[test]
+    fn hdr10_and_dolby_vision_need_ten_bit_decoding() {
+        let caps = hevc_8_bit_only();
+        let mut f = facts("matroska", "hevc", "aac");
+        for (hdr, plays) in [
+            (None, true),
+            (Some("HDR10"), false),
+            (Some("Dolby Vision"), false),
+            (Some("HLG"), true),
+        ] {
+            f.hdr_format = hdr.map(str::to_string);
+            let refused = decide(&f, &caps).reason == PlaybackReason::VideoCodecUnsupported;
+            assert_eq!(!refused, plays, "{hdr:?}");
+        }
+        // Direct play is held to it too.
+        let mut mp4 = facts("mov", "hevc", "aac");
+        assert_eq!(decide(&mp4, &caps), PlaybackPlan::direct());
+        mp4.hdr_format = Some("HDR10".into());
+        assert_eq!(
+            decide(&mp4, &caps).reason,
+            PlaybackReason::VideoCodecUnsupported
+        );
+        // The tables decode everything at 10 bits, as before T23.
+        f.hdr_format = Some("HDR10".into());
+        assert_eq!(
+            decide(&f, &table(ClientKind::Web)).action,
+            PlaybackAction::Remux
+        );
+    }
+
+    /// T23: Now Playing's HDR answer comes only from a report.
+    #[test]
+    fn hdr_is_shown_only_as_a_report_says() {
+        let chrome = chrome_windows();
+        assert_eq!(shows_hdr(&chrome, None), None);
+        assert_eq!(shows_hdr(&chrome, Some("HDR10")), Some(true));
+        assert_eq!(shows_hdr(&chrome, Some("HLG")), Some(true));
+        assert_eq!(shows_hdr(&chrome, Some("Dolby Vision")), Some(false));
+        assert_eq!(shows_hdr(&safari_mac(), Some("Dolby Vision")), Some(true));
+        assert_eq!(shows_hdr(&chromium_linux(), Some("HDR10")), Some(false));
+        assert_eq!(shows_hdr(&table(ClientKind::Web), Some("HDR10")), None);
+    }
+
+    /// T23: ffprobe names WebM and Matroska alike, so a WebM file is told
+    /// apart by its extension.
+    #[test]
+    fn a_webm_file_is_planned_as_webm() {
+        let planned = |stored: Option<&str>, path: &str| container_for_plan(stored, path);
+        assert_eq!(
+            planned(Some("matroska"), "/m/Film (2020)/Film.webm").as_deref(),
+            Some("webm")
+        );
+        assert_eq!(
+            planned(Some("matroska"), "/m/a.WEBM").as_deref(),
+            Some("webm")
+        );
+        assert_eq!(
+            planned(Some("matroska"), "/m/a.mkv").as_deref(),
+            Some("matroska")
+        );
+        assert_eq!(
+            planned(Some("matroska"), "/m/webm").as_deref(),
+            Some("matroska")
+        );
+        assert_eq!(planned(Some("mov"), "/m/a.webm").as_deref(), Some("mov"));
+        assert_eq!(planned(None, "/m/a.webm"), None);
+        // A WebM plays as it is where WebM opens; an MKV still remuxes.
+        let mut f = facts("webm", "vp9", "opus");
+        assert_eq!(decide(&f, &chromium_linux()), PlaybackPlan::direct());
+        assert_eq!(decide(&f, &table(ClientKind::Web)), PlaybackPlan::direct());
+        f.container = Some("matroska".into());
+        assert_eq!(decide(&f, &chromium_linux()).action, PlaybackAction::Remux);
+    }
+
+    /// Reported names are matched case-blind, as the tables' are.
+    #[test]
+    fn report_names_match_case_blind() {
+        let caps = report(
+            &[("MP4", &["H264"], &["AAC"])],
+            (&["H264"], &["AAC"]),
+            &[],
+            &[],
+        );
+        assert_eq!(
+            decide(&facts("mov", "h264", "aac"), &caps),
+            PlaybackPlan::direct()
+        );
     }
 
     fn track(lang: &str, forced: bool, text: bool) -> SubtitleChoice {

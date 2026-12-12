@@ -187,7 +187,19 @@ Severity is for a single-household install like sullivan.
     the video fails, refuse with a plain message until a video
     transcoder exists.
 - **S-3 (Medium, carried: REVIEW-2026-12-11 M3). The web capability
-  table is static and optimistic.** It lists AC-3, E-AC-3 and HEVC as
+  table is static and optimistic.** *Fixed 2026-12-12 by T23* (D60,
+  D64, ARCHITECTURE §4, "What a device reports").
+  - The web player tests its browser (Media Source Extensions,
+    MediaCapabilities) and sends what it plays with playback-info.
+    The plan is made from that.
+  - In headless Chromium, AC-3 and E-AC-3 sound is now converted,
+    and HEVC video refused with a plain message. The table sent both
+    on unchanged, as the file or in a copy, which that browser can't
+    decode.
+  - HDR10 and Dolby Vision video needs 10-bit decoding.
+  - The table stays as the fallback for a client that sends nothing.
+
+  The review's finding: the table lists AC-3, E-AC-3 and HEVC as
   playable for every browser. The real fix is client-reported
   capabilities (`MediaSource.isTypeSupported`, `MediaCapabilities`),
   which DN-12 asked about and D60 decides.
@@ -333,7 +345,8 @@ device and the server's own load. Nothing here adds a menu.
     An admin view shows it. It stays on the server.
 13. **Client-reported capabilities** (codecs, profiles, HDR via
     `MediaCapabilities`) instead of static tables (DN-12, decided as
-    D60).
+    D60). *Done 2026-12-12: T23 (D64).* The scan doesn't record bit
+    depth or the Dolby Vision profile yet (T29).
 14. **Trickplay thumbnails** for scrubbing, made by a background job.
 
 ## 6. Build order (decided: D49)
@@ -343,7 +356,7 @@ Each stage is shippable on its own and leaves production better.
 | Stage | Contents | Needs a GPU? | TODO items |
 |---|---|---|---|
 | 0 | Clean shutdown and job reset (H3, done: T18); trusted-proxy setting (D59, done: T19) | No | review H3, M9 |
-| A | Fix the remux path (H1, M4 and H2, done: T20 and T21); audio-only transcode (S-2, done: T22); client-reported capabilities (D60); hls.js recovery and QoE logging | No | part of T2, T15 |
+| A | Fix the remux path (H1, M4 and H2, done: T20 and T21); audio-only transcode (S-2, done: T22); client-reported capabilities (D60, done: T23); hls.js recovery and QoE logging | No | part of T2, T15 |
 | B | Backend probing; ladder table; decision engine v2; software transcode with 1–2 rungs; full VOD playlist and seek restarts; ahead window; segment cache index; the new FFmpeg image | No | T1, T2, T3 (subset), T10, T12, T13 |
 | C | NVENC, then VAAPI (Intel and AMD), then QSV; admission control, fallback chain and speed watchdog; uplink budget | Yes | T6, T11, §5 items 1–3 |
 | D | The full 5-rung ladder; the web ABR profile; the truck test; the admin playback dashboard | Yes | T3, T7, T8, T15, T16 |
