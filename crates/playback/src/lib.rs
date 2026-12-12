@@ -619,6 +619,26 @@ mod tests {
         // picture subs are never picked
         let pics = vec![track("en", true, false)];
         assert_eq!(pick_subtitle(&pics, "auto", Some("en"), Some("en")), None);
+        // ...in "always" mode either, on any of its three steps: the
+        // language match, the default track, and the first-track
+        // fallback.
+        assert_eq!(pick_subtitle(&pics, "always", Some("en"), Some("en")), None);
+        let lang_only_pic = vec![track("en", false, false), track("fr", false, true)];
+        assert_eq!(
+            pick_subtitle(&lang_only_pic, "always", Some("en"), Some("en")),
+            Some(1)
+        );
+        let default_pic = vec![
+            SubtitleChoice {
+                is_default: true,
+                ..track("de", false, false)
+            },
+            track("fr", false, true),
+        ];
+        assert_eq!(
+            pick_subtitle(&default_pic, "always", Some("en"), Some("en")),
+            Some(1)
+        );
     }
 
     fn seg(

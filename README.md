@@ -34,22 +34,37 @@ browse, and play.
 
 ## Status
 
-Design phase. Repo created 2026-11-10. Nothing here runs yet.
+In use. Parlour runs in production on the owner's server (since the
+2026-12-04 cutover) with the web UI as its only client.
+
+- **Built:** Phase 1 (server, catalog, scanning, direct play and
+  stream-copy remux, watch state, accounts and profiles) and
+  Phases 7–13 (Emby-style web UI, import/export and sidecars,
+  intro/credits segments, audiobooks, podcasts, the audio-client
+  sync API, and watch-live TV and radio).
+- **Not built yet:** video transcoding (Phase 2: no ABR, HDR tone mapping
+  or subtitle burn-in), requests and integrations (Phase 4), and the
+  native apps.
+
 The working checklist — phases, milestones, and open decisions —
-lives in `TODO.md`.
+lives in `TODO.md`. The latest code review is
+`docs/REVIEW-2026-12-11.md`.
 
 Roadmap, in order:
 
 1. **Web UI first** — server, catalog, scanning, direct play / remux,
-   watch state, multi-user accounts and profiles.
+   watch state, multi-user accounts and profiles. *(Done.)*
 2. **Transcoding** — decision engine, all hardware backends, HDR
    tone mapping, subtitle burn-in where a client truly needs it.
 3. **Android app** — one Kotlin app for phone, Android TV, and Fire TV
    (the Fire TV build is streaming-only). Sideloadable, and planned
    for the Amazon Appstore so friends and family can install it easily.
-4. **Compatibility APIs** — Jellyfin and Audiobookshelf surfaces, if
-   still wanted once the native clients exist.
+4. **Compatibility APIs** — a Jellyfin surface, if still wanted once
+   the native clients exist. (No Audiobookshelf bridge: D26.)
 5. **iOS app** — Swift, last.
+
+The client plan (items 3 and 5) is being reconsidered: a Kotlin
+Multiplatform proposal from 2026-12-11 is open and not yet decided.
 
 ## Stack
 
