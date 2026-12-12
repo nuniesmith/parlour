@@ -65,6 +65,7 @@ open questions (DECISIONS.md D36(b), D46–D60), among them:
 
 **Next, in order (D49):**
 1. Phase 2's Stages 0 and A (T18–T24, under "Build order" below).
+   T18 is done (2026-12-12); T19 is next.
 2. Stage B (software transcoding).
 3. Stages C and D (NVENC, the other GPUs, the full ladder).
 4. Recommendations (REC1–REC7) and the mobile app (KMP0, then
@@ -396,7 +397,7 @@ shares its uplink.
 T9 (public-listener hardening) isn't a streaming stage. It lands
 before any public listener, with T19 and N10's PIN limit.
 
-- [ ] T18 (S) **Stage 0: clean shutdown and interrupted jobs.**
+- [x] T18 (S) **Stage 0: clean shutdown and interrupted jobs.**
   Review H3 (2026-12-03 H1); STREAMING.md §5 item 7.
   - At boot, before the workers spawn, mark every `running` job
     `failed` with "interrupted by a server restart".
@@ -407,6 +408,33 @@ before any public listener, with T19 and N10's PIN limit.
 
   Test: a DB flow seeds a `running` row and sees it failed after
   the recovery runs. Depends on: nothing.
+
+  *Done 2026-12-12:*
+  - **Boot reset.** `parlour_jobs::fail_interrupted` fails every
+    `running` job. It adds "interrupted by a server restart"
+    (`parlour_jobs::INTERRUPTED`) after the job's earlier errors and
+    keeps its progress and start time. `main.rs` runs it after the
+    migrations and the admin bootstrap, before any worker, and logs a
+    warning with the count. If that update fails, the server logs it
+    and starts anyway, as it did before.
+  - **Stopping.** The server stops on SIGTERM or Ctrl-C. It stops
+    taking connections and gives open requests 5 s
+    (`SHUTDOWN_GRACE` in `main.rs`), then exits with status 0. A
+    player mid-stream never finishes on its own, so without the bound
+    every stop during playback would still end in Docker's SIGKILL.
+  - **Init.** `docker-compose.yml` sets `init: true`, chosen over
+    tini in the image because the cutover deploys with this compose
+    file (CUTOVER.md). Docker's init is tini anyway.
+  - **Test.** `interrupted_jobs_flow` seeds two `running` jobs (a
+    scan with a file error, and an export) and one job each that is
+    queued, succeeded and failed. One run fails exactly the two, and
+    the library's automatic scans are no longer held back. The other
+    three rows are unchanged, a second run finds nothing, and the
+    queued job can still be claimed.
+  - **Not fixed by this: review M6.** A stop still cancels a running
+    scan at its next `await`, which can fall between a file's row and
+    its streams, just as a kill could. M6 has its own task under
+    Cross-cutting.
 - [ ] T19 (M) **Stage 0: trusted proxies, and the server decides
   the network.** D59; review M9, M5; S-4.
   - An admin-set list of trusted proxy addresses or CIDRs. The
@@ -4299,6 +4327,21 @@ route for running the flow tests, and the LTV9/LTV10 discrepancies.
 
   The spec goes in IMPORT-EXPORT.md. A flow checks that a bundle
   carries no IP and that a re-import adds no row.
+- [ ] Review M6 (S, added 2026-12-12; REVIEW-2026-12-11 M6): **one
+  transaction per file in the scanner.** For a new or changed file,
+  the scanner upserts the `media_files` row with the new size and
+  mtime (`catalog/src/scan.rs:568-591`). It then deletes and
+  re-inserts the file's streams and subtitles (`:594-640`), each
+  statement on the pool.
+  - A stop, a crash or a database error between those statements
+    leaves the file looking unchanged, with no streams, until the
+    file itself changes.
+  - T18 made stops clean but not atomic: a stop still cancels a
+    running scan at its next `await`.
+  - Fix: one transaction for each file's writes.
+
+  Test: a flow makes one file's stream insert fail (a test trigger
+  can refuse it) and sees the file re-probed at the next scan.
 - [ ] Tests: decision-engine tables (T2), matcher fixtures from
   the *real* library's folder names, API tests per milestone;
   CI keeps fmt + clippy `-D warnings` + tests mandatory
