@@ -167,8 +167,9 @@ Phase 13.
    trusted proxy, the remux fixes, audio-only transcode,
    device-reported capabilities, hls.js recovery). Stage 0 (H3 and
    the trusted proxy) is done: T18 and T19, 2026-12-12. So are
-   Stage A's first two tasks, the remux fixes (T20) and the cache
-   budget (T21). Audio-only transcode (T22) is next.
+   Stage A's first three tasks: the remux fixes (T20), the cache
+   budget (T21) and the audio-only transcode (T22). Device-reported
+   capabilities (T23) are next.
 2. Stage B: software transcoding on the segment model.
 3. Stages C and D: NVENC first, then the other GPUs, admission
    control and the full ladder.

@@ -83,7 +83,11 @@ fn set_mtime(path: &Path, when: SystemTime) {
 fn seed_remux(cache: &Path, file: &FileRow, bytes: u64, age: SystemTime) {
     let dir = cache.join("remux").join(file.id.to_string());
     std::fs::create_dir_all(&dir).unwrap();
-    let stamp = parlour_server::playback::remux_stamp(file.size_bytes, file.mtime);
+    let stamp = parlour_server::playback::remux_stamp(
+        parlour_server::playback::RemuxSound::Copy,
+        file.size_bytes,
+        file.mtime,
+    );
     std::fs::write(dir.join(".ready"), stamp).unwrap();
     std::fs::write(
         dir.join("playlist.m3u8"),

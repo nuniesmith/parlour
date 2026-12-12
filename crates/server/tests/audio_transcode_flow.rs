@@ -1,0 +1,622 @@
+//! T22: the audio-only transcode (STREAMING.md S-2).
+//!
+//! Checked, with real files made by ffmpeg:
+//! - a video whose sound the browser can't decode (DTS 5.1, TrueHD 5.1)
+//!   is planned as a Transcode for `AudioCodecUnsupported` and served at
+//!   `…/hls-aac/`: the video copied, the sound converted to stereo AAC
+//!   at 48 kHz, as ffprobe reads it back out of the served segments;
+//! - the session records each stream's mode: the video copied, the
+//!   sound transcoded;
+//! - a client that decodes the sound (`?client=androidtv`) gets the file
+//!   as it is;
+//! - a video the browser can't decode (MPEG-2) is refused with 422
+//!   `unplayable` and a plain message, and nothing is started for it;
+//! - a file that only its container keeps out is still a plain copy at
+//!   `…/hls/`, its sound untouched;
+//! - one file's two remuxes are kept apart, each in its own folder and
+//!   indexed under its own key, and making one doesn't remake the other;
+//! - `…/hls-aac/` asks for the same access as `…/hls/`.
+//!
+//! The ffmpeg the server runs is a script (`PARLOUR_FFMPEG`) that writes
+//! down the arguments of every remux and runs the real ffmpeg.
+//!
+//! Ignored by default; needs PARLOUR_TEST_DATABASE_URL (a fresh
+//! database) and ffmpeg/ffprobe on PATH, with ffmpeg's own DTS and
+//! TrueHD encoders (default builds include them; both are marked
+//! experimental, hence `-strict -2`).
+
+use std::net::SocketAddr;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::process::Command;
+
+use reqwest::header::{COOKIE, SET_COOKIE};
+use serde_json::{json, Value};
+use tokio::time::{sleep, Duration, Instant};
+
+const ADMIN: &str = "jordan";
+const PASSWORD: &str = "admin-pass-123";
+
+/// H.264 as the tests' films have it: a keyframe every second.
+const X264: [&str; 8] = [
+    "-c:v",
+    "libx264",
+    "-preset",
+    "ultrafast",
+    "-g",
+    "25",
+    "-pix_fmt",
+    "yuv420p",
+];
+
+/// A 320×240 MKV of `secs` seconds: `video` and `sound` are its ffmpeg
+/// codec arguments. The sound is a 48 kHz tone, in 5.1 when `surround`
+/// (otherwise mono).
+fn make_mkv(dir: &Path, name: &str, secs: u32, video: &[&str], sound: &[&str], surround: bool) {
+    std::fs::create_dir_all(dir).unwrap();
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-y", "-v", "error", "-f", "lavfi", "-i"])
+        .arg(format!("testsrc2=s=320x240:r=25:d={secs}"))
+        .args(["-f", "lavfi", "-i"])
+        .arg(format!(
+            "sine=frequency=440:duration={secs}:sample_rate=48000"
+        ));
+    if surround {
+        cmd.args([
+            "-filter_complex",
+            "[1:a]pan=5.1|FL=c0|FR=c0|FC=c0|LFE=c0|BL=c0|BR=c0[a]",
+            "-map",
+            "0:v",
+            "-map",
+            "[a]",
+        ]);
+    } else {
+        cmd.args(["-map", "0:v", "-map", "1:a"]);
+    }
+    let status = cmd
+        .args(video)
+        .args(sound)
+        .arg("-shortest")
+        .arg(dir.join(name))
+        .status()
+        .expect("ffmpeg available");
+    assert!(status.success(), "ffmpeg failed for {name}");
+}
+
+/// The test's ffmpeg: see the module comment.
+fn write_ffmpeg_script(path: &Path, log: &Path) {
+    let script = format!(
+        r#"#!/bin/sh
+case "$*" in
+  *playlist.m3u8*) printf '%s\n' "$*" >> '{log}' ;;
+esac
+exec ffmpeg "$@"
+"#,
+        log = log.display()
+    );
+    std::fs::write(path, script).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// The remux runs written down for the film called `title`.
+fn runs(log: &Path, title: &str) -> Vec<String> {
+    std::fs::read_to_string(log)
+        .map(|s| {
+            s.lines()
+                .filter(|l| l.contains(title))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+struct App {
+    base: String,
+    http: reqwest::Client,
+    cookie: String,
+}
+
+impl App {
+    async fn get(&self, path: &str) -> reqwest::Response {
+        self.http
+            .get(format!("{}{path}", self.base))
+            .header(COOKIE, &self.cookie)
+            .send()
+            .await
+            .expect("request")
+    }
+
+    async fn json(&self, method: reqwest::Method, path: &str, body: Option<Value>) -> (u16, Value) {
+        let mut req = self
+            .http
+            .request(method, format!("{}{path}", self.base))
+            .header(COOKIE, &self.cookie);
+        if let Some(body) = body {
+            req = req.json(&body);
+        }
+        let resp = req.send().await.expect("request");
+        let status = resp.status().as_u16();
+        (status, resp.json().await.unwrap_or(Value::Null))
+    }
+
+    async fn info(&self, item: &str, client: &str) -> (u16, Value) {
+        self.json(
+            reqwest::Method::GET,
+            &format!("/api/v1/items/{item}/playback-info?client={client}"),
+            None,
+        )
+        .await
+    }
+
+    /// Poll a remux's playlist until it is whole (`#EXT-X-ENDLIST`),
+    /// within `secs`: its text. The 503s of a remux waiting for a slot or
+    /// writing its first segment are waited out; any other answer fails.
+    async fn until_ended(&self, url: &str, secs: u64) -> String {
+        let deadline = Instant::now() + Duration::from_secs(secs);
+        loop {
+            let resp = self.get(url).await;
+            let status = resp.status().as_u16();
+            let text = resp.text().await.unwrap_or_default();
+            let code = serde_json::from_str::<Value>(&text)
+                .ok()
+                .and_then(|v| v["error"]["code"].as_str().map(str::to_string));
+            match (status, code.as_deref()) {
+                (200, _) if text.contains("#EXT-X-ENDLIST") => return text,
+                (200, _) | (503, Some("remux_queued" | "remux_running")) => {}
+                _ => panic!("{url}: {status} {text}"),
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the remux never ended: {status} {text}"
+            );
+            sleep(Duration::from_millis(250)).await;
+        }
+    }
+
+    /// The streams ffprobe reads in a remux's init segment and first
+    /// media segment, as served (written to `out` to be read).
+    async fn probe_served(&self, url: &str, out: &Path) -> Vec<Value> {
+        let mut bytes = Vec::new();
+        for asset in ["init.mp4", "seg-00000.m4s"] {
+            let resp = self.get(&url.replace("playlist.m3u8", asset)).await;
+            assert_eq!(resp.status(), 200, "{asset}");
+            bytes.extend_from_slice(&resp.bytes().await.unwrap());
+        }
+        std::fs::write(out, &bytes).unwrap();
+        let probe = Command::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type,codec_name,channels,sample_rate",
+                "-of",
+                "json",
+            ])
+            .arg(out)
+            .output()
+            .expect("ffprobe available");
+        assert!(
+            probe.status.success(),
+            "{}",
+            String::from_utf8_lossy(&probe.stderr)
+        );
+        let found: Value = serde_json::from_slice(&probe.stdout).unwrap();
+        found["streams"].as_array().cloned().unwrap_or_default()
+    }
+}
+
+/// The stream of `kind` (`video`, `audio`) in what ffprobe read.
+fn stream<'a>(streams: &'a [Value], kind: &str) -> &'a Value {
+    streams
+        .iter()
+        .find(|s| s["codec_type"] == kind)
+        .unwrap_or_else(|| panic!("no {kind} stream in {streams:?}"))
+}
+
+#[tokio::test]
+#[ignore = "needs PARLOUR_TEST_DATABASE_URL and ffmpeg"]
+async fn audio_transcode_flow() {
+    let fixtures = std::env::temp_dir().join(format!("parlour-t22-{}", uuid::Uuid::new_v4()));
+    let media = fixtures.join("media");
+    let cache = fixtures.join("cache");
+    let log = fixtures.join("remux-runs.log");
+    let script = fixtures.join("ffmpeg.sh");
+    std::fs::create_dir_all(&fixtures).unwrap();
+    write_ffmpeg_script(&script, &log);
+    // Set before anything else runs: the server reads it at every job.
+    std::env::set_var("PARLOUR_FFMPEG", &script);
+
+    let dts = ["-c:a", "dca", "-strict", "-2"];
+    let truehd = ["-c:a", "truehd", "-strict", "-2"];
+    let aac = ["-c:a", "aac"];
+    let mpeg2 = ["-c:v", "mpeg2video", "-g", "25"];
+    for (title, secs, video, sound, surround) in [
+        ("Surround Film", 8, &X264[..], &dts[..], true),
+        ("Lossless Film", 4, &X264[..], &truehd[..], true),
+        ("Mpeg Two Movie", 2, &mpeg2[..], &aac[..], false),
+        ("Plain Movie", 3, &X264[..], &aac[..], false),
+    ] {
+        let name = format!("{title} (2020)");
+        make_mkv(
+            &media.join(&name),
+            &format!("{name}.mkv"),
+            secs,
+            video,
+            sound,
+            surround,
+        );
+    }
+
+    let db_url = std::env::var("PARLOUR_TEST_DATABASE_URL").expect("test database url");
+    let pool = parlour_db::connect(&db_url).await.expect("connect");
+    parlour_db::migrate(&pool).await.expect("migrate");
+    let mut vars = std::collections::HashMap::new();
+    vars.insert("PARLOUR_DATABASE_URL".to_string(), db_url.clone());
+    vars.insert("PARLOUR_ADMIN_USER".to_string(), ADMIN.to_string());
+    vars.insert("PARLOUR_ADMIN_PASSWORD".to_string(), PASSWORD.to_string());
+    let cfg = parlour_server::config::Config::from_vars(&vars).expect("config");
+    parlour_server::auth::bootstrap_admin(&pool, &cfg)
+        .await
+        .expect("bootstrap");
+
+    let mut state = parlour_server::http::AppState::new(pool.clone(), None, false);
+    std::sync::Arc::get_mut(&mut state.playback)
+        .expect("fresh playback state")
+        .configure(cache.clone(), None);
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        axum::serve(
+            listener,
+            parlour_server::http::router(state).into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let http = reqwest::Client::new();
+    let resp = http
+        .post(format!("{base}/api/v1/auth/login"))
+        .json(&json!({"username": ADMIN, "password": PASSWORD}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    let cookie = resp
+        .headers()
+        .get(SET_COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .expect("session cookie")
+        .to_string();
+    let app = App {
+        base: base.clone(),
+        http,
+        cookie,
+    };
+
+    // A library of the four films, granted to the admin's profile.
+    let (_, profiles) = app
+        .json(reqwest::Method::GET, "/api/v1/profiles", None)
+        .await;
+    let profile_id = profiles[0]["id"].as_str().unwrap().to_string();
+    let (status, _) = app
+        .json(
+            reqwest::Method::POST,
+            &format!("/api/v1/profiles/{profile_id}/select"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, 200);
+    let paths = json!([media.to_str().unwrap()]);
+    let (status, lib) = app
+        .json(
+            reqwest::Method::POST,
+            "/api/v1/admin/libraries",
+            Some(json!({"name": "Films", "kind": "movies", "paths": paths})),
+        )
+        .await;
+    assert_eq!(status, 201, "{lib}");
+    let library_id = lib["id"].as_str().unwrap().to_string();
+    let (status, _) = app
+        .json(
+            reqwest::Method::POST,
+            &format!("/api/v1/admin/libraries/{library_id}/access"),
+            Some(json!({"profile_id": profile_id})),
+        )
+        .await;
+    assert_eq!(status, 204);
+    let (status, job) = app
+        .json(
+            reqwest::Method::POST,
+            &format!("/api/v1/admin/libraries/{library_id}/scan"),
+            None,
+        )
+        .await;
+    assert_eq!(status, 202);
+    parlour_server::catalog::spawn_background(
+        pool.clone(),
+        parlour_server::metadata::MetadataSettings::default(),
+        parlour_catalog::EmbySettings::default(),
+        None,
+    );
+    let job_path = format!("/api/v1/admin/jobs/{}", job["id"].as_str().unwrap());
+    let mut scanned = false;
+    for _ in 0..120 {
+        let (_, job) = app.json(reqwest::Method::GET, &job_path, None).await;
+        match job["status"].as_str() {
+            Some("succeeded") => {
+                scanned = true;
+                break;
+            }
+            Some("failed") => panic!("scan failed: {job}"),
+            _ => sleep(Duration::from_millis(500)).await,
+        }
+    }
+    assert!(scanned, "the scan finished");
+    let (_, items) = app
+        .json(
+            reqwest::Method::GET,
+            &format!("/api/v1/libraries/{library_id}/items"),
+            None,
+        )
+        .await;
+    let item = |title: &str| -> String {
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["title"] == title)
+            .and_then(|i| i["id"].as_str())
+            .unwrap_or_else(|| panic!("{title} in {items}"))
+            .to_string()
+    };
+
+    // --- DTS 5.1 in MKV, for the browser: the video copied and the
+    // sound converted to stereo AAC, at its own address.
+    let dts_item = item("Surround Film");
+    let (status, info) = app.info(&dts_item, "web").await;
+    assert_eq!(status, 200, "{info}");
+    assert_eq!(info["action"], "Transcode", "{info}");
+    assert_eq!(info["reason"], "AudioCodecUnsupported", "{info}");
+    assert_eq!(info["stream_kind"], "hls", "{info}");
+    assert_eq!(info["warnings"], json!([]), "{info}");
+    let dts_file = info["file_id"].as_str().unwrap().to_string();
+    let dts_url = info["stream_url"].as_str().unwrap().to_string();
+    assert!(
+        dts_url.starts_with(&format!(
+            "/api/v1/stream/{dts_file}/hls-aac/playlist.m3u8?token="
+        )),
+        "{dts_url}"
+    );
+    let whole = app.until_ended(&dts_url, 60).await;
+    assert!(whole.contains("#EXT-X-START:TIME-OFFSET=0"), "{whole}");
+    assert!(whole.matches("#EXTINF:").count() >= 2, "{whole}");
+    let dts_runs = runs(&log, "Surround Film");
+    assert_eq!(dts_runs.len(), 1, "{dts_runs:?}");
+    assert!(
+        dts_runs[0].contains("-map 0:v:0 -map 0:a:0? -c:v copy -c:a aac -ac 2 -ar 48000 -b:a 192k"),
+        "{}",
+        dts_runs[0]
+    );
+    assert!(!dts_runs[0].contains("-c copy"), "{}", dts_runs[0]);
+    assert!(
+        cache.join("remux-aac").join(&dts_file).is_dir(),
+        "its own folder"
+    );
+    assert!(
+        !cache.join("remux").join(&dts_file).exists(),
+        "no plain copy was made"
+    );
+    let streams = app
+        .probe_served(&dts_url, &fixtures.join("dts-served.mp4"))
+        .await;
+    assert_eq!(stream(&streams, "video")["codec_name"], "h264");
+    let sound = stream(&streams, "audio");
+    assert_eq!(sound["codec_name"], "aac", "{sound}");
+    assert_eq!(sound["channels"], 2, "the 5.1 mixed down: {sound}");
+    assert_eq!(sound["sample_rate"], "48000", "{sound}");
+
+    // The session it starts records each stream's mode.
+    let (status, started) = app
+        .json(
+            reqwest::Method::POST,
+            "/api/v1/playback/start",
+            Some(json!({"item_id": dts_item, "file_id": dts_file, "position_ms": 0})),
+        )
+        .await;
+    assert_eq!(status, 200, "{started}");
+    let (_, sessions) = app
+        .json(reqwest::Method::GET, "/api/v1/admin/sessions", None)
+        .await;
+    let s = sessions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["session_id"] == started["session_id"])
+        .unwrap_or_else(|| panic!("the session in {sessions}"));
+    assert_eq!(s["plan"]["action"], "Transcode", "{s}");
+    assert_eq!(s["plan"]["reason"], "AudioCodecUnsupported", "{s}");
+    assert_eq!(s["plan"]["delivery"], "hls", "{s}");
+    assert_eq!(s["plan"]["video"]["codec"], "h264", "{s}");
+    assert_eq!(s["plan"]["video"]["mode"], "copy", "{s}");
+    assert_eq!(s["plan"]["audio"]["codec"], "dts", "{s}");
+    assert_eq!(s["plan"]["audio"]["channels"], 6, "{s}");
+    assert_eq!(s["plan"]["audio"]["mode"], "transcode", "{s}");
+
+    // An app that decodes DTS and opens MKV gets the file as it is.
+    let (status, tv) = app.info(&dts_item, "androidtv").await;
+    assert_eq!(status, 200, "{tv}");
+    assert_eq!(tv["action"], "DirectPlay", "{tv}");
+    assert!(
+        tv["stream_url"]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!("/api/v1/stream/{dts_file}?token=")),
+        "{tv}"
+    );
+
+    // --- TrueHD 5.1: the same conversion.
+    let (status, info) = app.info(&item("Lossless Film"), "web").await;
+    assert_eq!(status, 200, "{info}");
+    assert_eq!(
+        (info["action"].as_str(), info["reason"].as_str()),
+        (Some("Transcode"), Some("AudioCodecUnsupported")),
+        "{info}"
+    );
+    let truehd_url = info["stream_url"].as_str().unwrap().to_string();
+    assert!(
+        truehd_url.contains("/hls-aac/playlist.m3u8?token="),
+        "{info}"
+    );
+    app.until_ended(&truehd_url, 60).await;
+    let streams = app
+        .probe_served(&truehd_url, &fixtures.join("truehd-served.mp4"))
+        .await;
+    assert_eq!(stream(&streams, "video")["codec_name"], "h264");
+    let sound = stream(&streams, "audio");
+    assert_eq!(
+        (
+            &sound["codec_name"],
+            &sound["channels"],
+            &sound["sample_rate"]
+        ),
+        (&json!("aac"), &json!(2), &json!("48000")),
+        "{sound}"
+    );
+
+    // --- MPEG-2 video: no transcoder for it until Stage B, so the plan
+    // is refused in plain words and nothing is started.
+    let mpeg_item = item("Mpeg Two Movie");
+    let (status, body) = app.info(&mpeg_item, "web").await;
+    assert_eq!(status, 422, "{body}");
+    assert_eq!(body["error"]["code"], "unplayable", "{body}");
+    assert_eq!(
+        body["error"]["message"],
+        "This file's video is MPEG-2, which the web player can't decode. \
+         Parlour can't convert video until transcoding arrives.",
+    );
+    let (mpeg_file,): (uuid::Uuid,) =
+        sqlx::query_as("SELECT id FROM media_files WHERE path LIKE '%Mpeg Two Movie%'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    sleep(Duration::from_millis(500)).await;
+    for folder in ["remux", "remux-aac"] {
+        assert!(
+            !cache.join(folder).join(mpeg_file.to_string()).exists(),
+            "{folder}: a remux was started for a video the browser can't decode"
+        );
+    }
+    assert!(runs(&log, "Mpeg Two Movie").is_empty());
+    // An app that decodes MPEG-2 plays it.
+    let (status, tv) = app.info(&mpeg_item, "androidtv").await;
+    assert_eq!(status, 200, "{tv}");
+    assert_eq!(tv["action"], "DirectPlay", "{tv}");
+
+    // --- H.264 and AAC in MKV: only the container is in the way, so it
+    // is T20's plain copy, its mono sound untouched.
+    let (status, info) = app.info(&item("Plain Movie"), "web").await;
+    assert_eq!(status, 200, "{info}");
+    assert_eq!(
+        (info["action"].as_str(), info["reason"].as_str()),
+        (Some("Remux"), Some("ContainerUnsupported")),
+        "{info}"
+    );
+    let plain_file = info["file_id"].as_str().unwrap().to_string();
+    let plain_url = info["stream_url"].as_str().unwrap().to_string();
+    assert!(
+        plain_url.starts_with(&format!(
+            "/api/v1/stream/{plain_file}/hls/playlist.m3u8?token="
+        )),
+        "{plain_url}"
+    );
+    app.until_ended(&plain_url, 60).await;
+    let plain_runs = runs(&log, "Plain Movie");
+    assert_eq!(plain_runs.len(), 1, "{plain_runs:?}");
+    assert!(
+        plain_runs[0].contains("-map 0:v:0 -map 0:a:0? -c copy"),
+        "{}",
+        plain_runs[0]
+    );
+    assert!(!plain_runs[0].contains("-c:a aac"), "{}", plain_runs[0]);
+    let streams = app
+        .probe_served(&plain_url, &fixtures.join("plain-served.mp4"))
+        .await;
+    let sound = stream(&streams, "audio");
+    assert_eq!(
+        (&sound["codec_name"], &sound["channels"]),
+        (&json!("aac"), &json!(1)),
+        "{sound}"
+    );
+
+    // --- One file, both remuxes: a plain copy of the DTS film (asked
+    // for at its address, as a client might) goes in its own folder, and
+    // the converted one is kept, served, and not made again.
+    let copy_url = dts_url.replace("/hls-aac/", "/hls/");
+    app.until_ended(&copy_url, 60).await;
+    let dts_runs = runs(&log, "Surround Film");
+    assert_eq!(dts_runs.len(), 2, "{dts_runs:?}");
+    assert!(dts_runs[1].contains("-c copy"), "{}", dts_runs[1]);
+    for folder in ["remux", "remux-aac"] {
+        assert!(
+            cache
+                .join(folder)
+                .join(&dts_file)
+                .join("playlist.m3u8")
+                .is_file(),
+            "{folder}"
+        );
+    }
+    let again = app.until_ended(&dts_url, 10).await;
+    assert_eq!(again, whole, "the converted copy is the one made first");
+    assert_eq!(runs(&log, "Surround Film").len(), 2, "not made again");
+    // Each is indexed under its own key, as a remux (T21).
+    let dts_uuid: uuid::Uuid = dts_file.parse().unwrap();
+    let mut want = vec![
+        (format!("remux/{dts_file}"), "remux".to_string()),
+        (format!("remux-aac/{dts_file}"), "remux".to_string()),
+    ];
+    want.sort();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let mut rows: Vec<(String, String)> =
+            sqlx::query_as("SELECT path, kind FROM cache_entries WHERE owner_id = $1")
+                .bind(dts_uuid)
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        rows.sort();
+        if rows == want {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{rows:?}");
+        sleep(Duration::from_millis(200)).await;
+    }
+
+    // --- `…/hls-aac/` asks for the same access as `…/hls/`: no cookie
+    // and no token, or another file's token, is turned away.
+    let anon = reqwest::Client::new();
+    let bare = format!("{base}/api/v1/stream/{dts_file}/hls-aac/playlist.m3u8");
+    let resp = anon.get(&bare).send().await.unwrap();
+    assert_eq!(resp.status(), 401);
+    let other_token = plain_url.split("token=").nth(1).unwrap();
+    let resp = anon
+        .get(format!("{bare}?token={other_token}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 401, "another file's token");
+    let resp = anon
+        .get(format!(
+            "{base}{}",
+            dts_url.replace("playlist.m3u8", "seg-00000.m4s")
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "its own token, with no cookie");
+
+    let _ = std::fs::remove_dir_all(&fixtures);
+}

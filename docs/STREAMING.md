@@ -31,6 +31,8 @@ What runs today is Phase 1's path:
 
 - direct play;
 - or a stream-copy remux into a single-rendition fMP4 HLS playlist;
+  *since T22, the sound is converted to AAC in it when the browser
+  can't decode it (S-2);*
 - played in the browser by hls.js on its default settings.
 
 The design itself is sound. It needs five corrections (§4) and some
@@ -41,10 +43,12 @@ robustness additions (§5) before it is built. The safe build order
 
 - **The decision engine never plans a transcode.** `decide()`
   returns DirectPlay or Remux only (`crates/playback/src/lib.rs:109-159`).
+  *Since T22 it plans one, for the sound alone (S-2).*
 - **A codec the client can't decode still gets a remux.**
   `CodecUnsupported` → Remux (`lib.rs:135-142`). The server serves
   every Remux as the HLS remux (`crates/server/src/playback.rs:991-996`),
   and the remux is `-c copy` (`playback.rs:1361-1400`). See S-2.
+  *Fixed by T22.*
 - **The remux output is a single rendition.**
   - fMP4 HLS with 6 s segments.
   - The video plus the first audio track only (`playback.rs:1372-1375`).
@@ -157,7 +161,18 @@ Severity is for a single-household install like sullivan.
   - HEVC isn't tagged `hvc1`.
   - All four were still open on main when this review was written.
 - **S-2 (High, new). "Codec unsupported" is answered with a stream
-  copy, which can't fix it.**
+  copy, which can't fix it.** *Fixed 2026-12-12 by T22* (D63,
+  ARCHITECTURE §4).
+  - A sound the browser can't decode is converted to stereo AAC
+    while the video is copied, in a remux of its own.
+  - A video it can't decode is refused at once, in plain words,
+    until Stage B can transcode video.
+  - In headless Chromium with hls.js, a copy of a DTS 5.1 file
+    didn't play: one try stalled for the probe's whole minute, and
+    in another the page closed. The same file with its sound
+    converted played with sound.
+
+  The review's findings:
   - The web table has no DTS or TrueHD audio and no MPEG-2 or VC-1
     video (`crates/playback/src/lib.rs:49-55`). Those are common in
     Blu-ray and DVD rips.
@@ -328,7 +343,7 @@ Each stage is shippable on its own and leaves production better.
 | Stage | Contents | Needs a GPU? | TODO items |
 |---|---|---|---|
 | 0 | Clean shutdown and job reset (H3, done: T18); trusted-proxy setting (D59, done: T19) | No | review H3, M9 |
-| A | Fix the remux path (H1, M4 and H2, done: T20 and T21); audio-only transcode (S-2); client-reported capabilities (D60); hls.js recovery and QoE logging | No | part of T2, T15 |
+| A | Fix the remux path (H1, M4 and H2, done: T20 and T21); audio-only transcode (S-2, done: T22); client-reported capabilities (D60); hls.js recovery and QoE logging | No | part of T2, T15 |
 | B | Backend probing; ladder table; decision engine v2; software transcode with 1–2 rungs; full VOD playlist and seek restarts; ahead window; segment cache index; the new FFmpeg image | No | T1, T2, T3 (subset), T10, T12, T13 |
 | C | NVENC, then VAAPI (Intel and AMD), then QSV; admission control, fallback chain and speed watchdog; uplink budget | Yes | T6, T11, §5 items 1–3 |
 | D | The full 5-rung ladder; the web ABR profile; the truck test; the admin playback dashboard | Yes | T3, T7, T8, T15, T16 |

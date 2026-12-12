@@ -4,9 +4,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   START_MARGIN_SECS,
+  asSentence,
   hlsErrorMessage,
   mediaErrorMessage,
   mediaLengthMs,
+  planLine,
   playlistEnded,
   playlistErrorMessage,
   playlistSeconds,
@@ -111,4 +113,22 @@ test("while the playlist grows the file's own length stands in for the stream's"
   assert.equal(mediaLengthMs(5_399.5, false, 5_400_000), 5_399_500);
   assert.equal(mediaLengthMs(Number.NaN, false, 5_400_000), null);
   assert.equal(mediaLengthMs(Number.POSITIVE_INFINITY, false, null), null);
+});
+
+test('server messages read as sentences', () => {
+  assert.equal(asSentence('this item has no playable file yet'), 'This item has no playable file yet.');
+  assert.equal(asSentence('  Already one.  '), 'Already one.');
+  assert.equal(asSentence('is it?'), 'Is it?');
+  assert.equal(asSentence('   '), '');
+});
+
+test("T22: the plan line says how the video reaches the browser", () => {
+  assert.equal(planLine('DirectPlay', 'Direct'), 'Direct play');
+  assert.match(planLine('Remux', 'ContainerUnsupported'), /^Remuxed for your browser, .*container$/);
+  assert.equal(
+    planLine('Transcode', 'AudioCodecUnsupported'),
+    "Sound converted for your browser, which can't decode this file's sound",
+  );
+  // Anything newer still says something.
+  assert.equal(planLine('Transcode', 'HdrToneMap'), 'Transcode · HdrToneMap');
 });

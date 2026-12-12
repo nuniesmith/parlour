@@ -1713,3 +1713,61 @@ T21 asked for. The owner can change any of them with a word.
     itself), export and import bundles (XFER's own lifecycle) and
     backups (their own folder and retention). None of them is a
     playback copy.
+
+## 2026-12-12 — The audio-only transcode (T22)
+
+These were set by the assistant while building T22. The owner can
+change any of them with a word.
+
+- **D63 The sound's conversion and the video's refusal:**
+  - **A sound the client can't decode becomes AAC-LC, stereo,
+    48 kHz, 192 kb/s,** while the video is copied. T22 said "stereo
+    first".
+    - Every browser decodes stereo AAC-LC at 48 kHz. 192 kb/s is
+      ample for stereo AAC, and small next to the copied video.
+    - A 5.1 or 7.1 source is mixed down by FFmpeg's default matrix,
+      and a 96 kHz one resampled. A 5.1 AAC rendition, for a client
+      that plays it, is STREAMING.md §5 item 9's later option.
+  - **The converted copy is a remux of its own,** with its own folder
+    (`remux-aac/<file id>`), address (`…/hls-aac/`) and recipe
+    (`remux-aac-1`). It doesn't replace the plain copy in its folder.
+    - Once devices report what they play (T23, D60), one browser may
+      decode a file's sound and another not. Separate folders let
+      both copies exist, each with its own stamp.
+    - Everything else is the remux's: the three slots (D61), the
+      stamp, the failure rule, room made first, and the cache
+      manager's `remux` kind (D62). Encoding one stereo AAC track is
+      light on any CPU. Stage C's admission control (T11) takes over
+      if it ever isn't.
+  - **A video the client can't decode is refused** with 422
+    `unplayable` and a plain message, such as "This file's video is
+    MPEG-2, which the web player can't decode. Parlour can't convert
+    video until transcoding arrives." Nothing is started.
+    - That's the status and code Live TV gives a channel the client
+      can't play (LTV6). The player shows the message.
+    - The plan already names what is needed
+      (`VideoCodecUnsupported`). Stage B replaces the refusal with a
+      transcode.
+  - **The web table stays as it is until T23.** AC-3, E-AC-3 and HEVC
+    stay in `WEB_CAPS`, although not every browser plays them (S-3).
+    T22 puts converting AC-3 and E-AC-3 behind the device reports.
+    Taking them out of the table now would convert the sound for the
+    browsers that do play it.
+  - **A codec the probe didn't name counts as playable,** as before.
+    If it doesn't play, the player shows its error (T20). Refusing it
+    would block files that may well play.
+  - **The playlist addresses don't check the plan.** Playback-info
+    decides, and each address makes the copy it names when asked, as
+    T20's did. A client that asks for the other copy by its address
+    gets it. That only makes a copy of a file the user may already
+    watch.
+  - **Copies made before T22 are left to the cache.** The web no
+    longer asks for a plain copy of a file whose sound it can't
+    decode. That copy goes when it is the least recently used (D62).
+    While the title is partway through, both of its copies are
+    pinned, so the old one stays until the title is finished or the
+    floor needs the space.
+  - **Video playback-info's `warnings` stays, now always empty.**
+    Its one warning, a codec the client can't decode, is gone: the
+    sound is converted and the video refused. The field stays so the
+    API doesn't change shape.

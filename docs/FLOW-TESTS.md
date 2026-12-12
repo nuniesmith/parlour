@@ -55,6 +55,9 @@ How the script works:
   end, and exits non-zero if any flow failed. Each flow's output is in
   `target/flow-logs/<name>.log`.
 - **ffmpeg.** Most flows need `ffmpeg` and `ffprobe` on the `PATH`.
+  `audio_transcode_flow` also makes DTS and TrueHD files with ffmpeg's
+  own encoders (`dca`, `truehd`), which default builds include. Both
+  are marked experimental, so the flow passes `-strict -2`.
 
 What it deliberately doesn't do:
 - start, stop or remove a container;

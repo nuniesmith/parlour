@@ -1,13 +1,15 @@
 //! Parlour playback decision engine (Milestone 1.6, P1 + P6).
 //!
 //! A **pure decision function**: given the file's probe facts and
-//! the client's capability profile, decide DirectPlay or Remux —
-//! with a reason the UI can show. Quality is never a setting (D46):
-//! no per-profile bitrate cap enters the plan. Phase 1 never plans a
-//! Transcode (that is the Phase 2 engine); when a codec is outside
-//! the client's set the plan is Remux with reason
-//! `CodecUnsupported` — the best Phase 1 can offer, and the UI
-//! says so plainly.
+//! the client's capability profile, decide how a video plays, with a
+//! reason the UI can show. Quality is never a setting (D46): no
+//! per-profile bitrate cap enters the plan.
+//!
+//! Stage A (T22, STREAMING.md S-2) plans one transcode: when only the
+//! sound is outside the client's set, the video is copied and the
+//! sound converted to AAC. When the video is outside it, the plan
+//! names the video transcode the file needs, and the server refuses it
+//! with [`video_refusal`] until Stage B builds a video transcoder.
 //!
 //! AB10: audio-only media (book tracks) has its own explicit
 //! profiles, [`AudioProfile`], and [`decide_audio`] does plan a
@@ -43,8 +45,12 @@ pub struct ClientCaps {
 
 /// Browser `<video>` (Phase 1's only real client). The sets are
 /// deliberately generous — Chromium/Firefox/Safari between them
-/// cover these in an MP4/WebM wrapper; anything outside goes the
-/// Remux path.
+/// cover these in an MP4/WebM wrapper. A container outside goes to the
+/// remux, a sound codec outside is converted to AAC, and a video codec
+/// outside is refused until Stage B (T22, [`decide`]). AC-3, E-AC-3 and
+/// HEVC are in it although not every browser plays them: T23 (D60) has
+/// each browser report what it really plays, and this table stays as
+/// the fallback for a client that reports nothing.
 pub const WEB_CAPS: ClientCaps = ClientCaps {
     containers: &["mp4", "m4v", "webm", "mov"],
     video_codecs: &["h264", "hevc", "vp9", "av1", "vp8"],
@@ -104,7 +110,24 @@ fn container_ok(caps: &ClientCaps, container: &str) -> bool {
         || (container.eq_ignore_ascii_case("mov") && contains(caps.containers, "mp4"))
 }
 
-/// Decide the Phase 1 plan for one file and client.
+/// Decide the plan for one video file and client (Stage A, T22). The
+/// first video and first audio stream decide, as they are the ones a
+/// remux carries:
+///
+/// | video | sound | container | plan |
+/// |---|---|---|---|
+/// | plays | plays | opens | DirectPlay, `Direct` |
+/// | plays | plays | doesn't | Remux, `ContainerUnsupported`: both streams copied into HLS |
+/// | plays | doesn't | either | Transcode, `AudioCodecUnsupported`: the video copied and the sound converted to AAC, into HLS |
+/// | doesn't | either | either | Transcode, `VideoCodecUnsupported`: refused for now (below) |
+///
+/// A codec the probe didn't name counts as playable. A file with no
+/// sound has nothing to convert.
+///
+/// A video the client can't decode needs a video transcode. The plan
+/// says so, but there is no video transcoder until Stage B, so the
+/// server refuses the plan and tells the viewer why ([`video_refusal`]).
+/// A copy can't help: it carries the same video.
 pub fn decide(facts: &FileFacts, client: ClientKind) -> PlaybackPlan {
     let caps = caps_for(client);
     let video_ok = facts
@@ -120,21 +143,39 @@ pub fn decide(facts: &FileFacts, client: ClientKind) -> PlaybackPlan {
     let container = facts.container.as_deref().unwrap_or("");
     let container_is_ok = container_ok(&caps, container);
 
-    if !(video_ok && audio_ok) {
-        // A codec the client cannot decode. Phase 1's only tool
-        // is the remuxer; the reason carries the truth.
-        return PlaybackPlan {
-            action: PlaybackAction::Remux,
-            reason: PlaybackReason::CodecUnsupported,
-        };
-    }
-    if !container_is_ok {
-        return PlaybackPlan {
-            action: PlaybackAction::Remux,
-            reason: PlaybackReason::ContainerUnsupported,
-        };
-    }
-    PlaybackPlan::direct()
+    let (action, reason) = if !video_ok {
+        (
+            PlaybackAction::Transcode,
+            PlaybackReason::VideoCodecUnsupported,
+        )
+    } else if !audio_ok {
+        (
+            PlaybackAction::Transcode,
+            PlaybackReason::AudioCodecUnsupported,
+        )
+    } else if !container_is_ok {
+        (PlaybackAction::Remux, PlaybackReason::ContainerUnsupported)
+    } else {
+        return PlaybackPlan::direct();
+    };
+    PlaybackPlan { action, reason }
+}
+
+/// T22: what a viewer is told when the file's video is `codec`, which
+/// `client` can't decode: [`decide`]'s `VideoCodecUnsupported`, which
+/// the server refuses until Stage B can transcode video. Worded like
+/// [`live_refusal`]. `None` (a codec the probe didn't name) can't come
+/// from [`decide`], but reads plainly too.
+pub fn video_refusal(codec: Option<&str>, client: ClientKind) -> String {
+    let player = match client {
+        ClientKind::Web => "the web player",
+        _ => "this app",
+    };
+    let video = match codec {
+        Some(codec) => format!("is {}, which {player} can't decode", codec_label(codec)),
+        None => format!("isn't in a format {player} can decode"),
+    };
+    format!("This file's video {video}. Parlour can't convert video until transcoding arrives.")
 }
 
 // ---------------------------------------------------------------------
@@ -530,11 +571,85 @@ mod tests {
         assert_eq!(plan.action, PlaybackAction::DirectPlay);
     }
 
+    /// T22: every row of `decide`'s table, for the browser and an app.
     #[test]
-    fn unsupported_codec_remuxes_with_codec_reason() {
-        let plan = decide(&facts("mp4", "mpeg2video", "aac"), ClientKind::Web);
-        assert_eq!(plan.action, PlaybackAction::Remux);
-        assert_eq!(plan.reason, PlaybackReason::CodecUnsupported);
+    fn the_stage_a_table() {
+        use PlaybackAction::{DirectPlay, Remux, Transcode};
+        use PlaybackReason::{
+            AudioCodecUnsupported as Sound, ContainerUnsupported as Container, Direct,
+            VideoCodecUnsupported as Video,
+        };
+        /// Client, container, video, sound: the plan.
+        type Row = (
+            ClientKind,
+            Option<&'static str>,
+            Option<&'static str>,
+            Option<&'static str>,
+            PlaybackAction,
+            PlaybackReason,
+        );
+        let web = ClientKind::Web;
+        let app = ClientKind::AndroidTv;
+        #[rustfmt::skip]
+        let rows: &[Row] = &[
+            // Video plays, sound plays: the container decides.
+            (web, Some("mp4"), Some("h264"), Some("aac"), DirectPlay, Direct),
+            (web, Some("mov"), Some("h264"), Some("aac"), DirectPlay, Direct),
+            (web, Some("matroska"), Some("h264"), Some("aac"), Remux, Container),
+            (web, Some("avi"), Some("h264"), Some("mp3"), Remux, Container),
+            // Video plays, sound doesn't: converted, whatever the container.
+            (web, Some("matroska"), Some("h264"), Some("dts"), Transcode, Sound),
+            (web, Some("matroska"), Some("hevc"), Some("truehd"), Transcode, Sound),
+            (web, Some("mp4"), Some("h264"), Some("dts"), Transcode, Sound),
+            (web, Some("matroska"), Some("H264"), Some("DTS"), Transcode, Sound),
+            (web, Some("matroska"), Some("h264"), Some("pcm_s16le"), Transcode, Sound),
+            // Video doesn't play: the video decides, whatever else.
+            (web, Some("mp4"), Some("mpeg2video"), Some("aac"), Transcode, Video),
+            (web, Some("matroska"), Some("vc1"), Some("aac"), Transcode, Video),
+            (web, Some("matroska"), Some("vc1"), Some("truehd"), Transcode, Video),
+            (web, Some("avi"), Some("mpeg4"), Some("mp3"), Transcode, Video),
+            // What the probe didn't name counts as playable; no sound is fine.
+            (web, Some("mp4"), None, None, DirectPlay, Direct),
+            (web, Some("matroska"), Some("h264"), None, Remux, Container),
+            (web, None, Some("h264"), Some("aac"), Remux, Container),
+            // An app declares itself and gets the native sets.
+            (app, Some("matroska"), Some("h264"), Some("dts"), DirectPlay, Direct),
+            (app, Some("matroska"), Some("vc1"), Some("truehd"), DirectPlay, Direct),
+            (app, Some("asf"), Some("h264"), Some("aac"), Remux, Container),
+            (app, Some("matroska"), Some("h264"), Some("wmapro"), Transcode, Sound),
+            (app, Some("asf"), Some("wmv3"), Some("wmapro"), Transcode, Video),
+        ];
+        for &(client, container, video, audio, action, reason) in rows {
+            let file = FileFacts {
+                container: container.map(str::to_string),
+                video_codec: video.map(str::to_string),
+                audio_codec: audio.map(str::to_string),
+                bitrate_kbps: None,
+            };
+            assert_eq!(
+                decide(&file, client),
+                PlaybackPlan { action, reason },
+                "{client:?} {container:?} {video:?} {audio:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_video_the_client_cant_decode_is_refused_in_plain_words() {
+        assert_eq!(
+            video_refusal(Some("vc1"), ClientKind::Web),
+            "This file's video is VC-1, which the web player can't decode. Parlour can't \
+             convert video until transcoding arrives."
+        );
+        let why = video_refusal(Some("mpeg2video"), ClientKind::Web);
+        assert!(why.starts_with("This file's video is MPEG-2,"), "{why}");
+        let why = video_refusal(Some("wmv3"), ClientKind::Ios);
+        assert!(why.contains("WMV3, which this app can't decode"), "{why}");
+        assert_eq!(
+            video_refusal(None, ClientKind::Web),
+            "This file's video isn't in a format the web player can decode. Parlour can't \
+             convert video until transcoding arrives."
+        );
     }
 
     #[test]

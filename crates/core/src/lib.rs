@@ -64,8 +64,15 @@ pub enum PlaybackReason {
     Direct,
     /// Codecs are fine, the container is not.
     ContainerUnsupported,
-    /// A codec the client cannot decode.
+    /// A codec the client cannot decode. Audio-only media (AB10) uses
+    /// it; a video file names which of its streams instead (T22).
     CodecUnsupported,
+    /// T22: the video plays but the sound doesn't. The video is copied
+    /// and the sound converted to AAC.
+    AudioCodecUnsupported,
+    /// T22: the client can't decode the video. That needs a video
+    /// transcode, which the server refuses until Stage B builds one.
+    VideoCodecUnsupported,
     /// HDR source, SDR client: tone mapping required.
     HdrToneMap,
     /// A selected picture subtitle must be burned in for this client.

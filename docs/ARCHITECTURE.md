@@ -156,6 +156,31 @@ session's uplink share, D46).
 - **Its cache.** Since T21 a remux is one of the copies the cache
   manager keeps within its budget (below).
 
+*The plan, as T22 built it (2026-12-12; D63):*
+- **The table.** `decide()` (`parlour_playback`) checks the file's
+  first video and first audio stream, and its container, against the
+  client's set:
+  - all three play: direct play;
+  - only the container doesn't: the remux above
+    (`ContainerUnsupported`);
+  - the sound doesn't: Transcode, `AudioCodecUnsupported`, served as
+    a remux that copies the video and converts the sound;
+  - the video doesn't: Transcode, `VideoCodecUnsupported`. There is
+    no video transcoder until Stage B, so playback-info answers 422
+    `unplayable` with a plain message
+    (`parlour_playback::video_refusal`), and nothing is started.
+  - A codec the probe didn't name counts as playable.
+- **The sound converted.** AAC-LC, stereo, 48 kHz, 192 kb/s
+  (`AAC_SOUND`). FFmpeg's default matrix mixes 5.1 and 7.1 down.
+  - This remux has its own folder (`remux-aac/<file id>`), address
+    (`/api/v1/stream/{file}/hls-aac/…`) and recipe (`remux-aac-1`),
+    so one file can have both copies.
+  - The rest is the remux's: the event playlist, the slots, the
+    stamp, the failures, room made before it starts, and the cache
+    manager's `remux` kind.
+- **The session.** Its plan names each stream's mode: the video
+  `copy`, the sound `transcode`.
+
 *The streaming cache, as T21 built it (2026-12-12; D58, D62):*
 - **What it holds.** Every copy playback writes, under
   `PARLOUR_CACHE_DIR`: remuxes (`remux/<file id>`), AAC copies of

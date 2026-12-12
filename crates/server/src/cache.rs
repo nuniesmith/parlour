@@ -2,7 +2,9 @@
 //! playback writes to disk, so the cache can't fill it.
 //!
 //! **What it manages**, under `PARLOUR_CACHE_DIR`:
-//! - `remux/<media_files.id>/`: a video's remux (P3, T20);
+//! - `remux/<media_files.id>/`: a video's remux (P3, T20), and
+//!   `remux-aac/<media_files.id>/`: one whose sound is converted to AAC
+//!   (T22);
 //! - `audio-aac/<id>/`: an AAC copy (AB10) of a book track (a
 //!   `media_files.id`) or of a downloaded podcast episode (a
 //!   `podcast_episodes.id`, POD5);
@@ -100,6 +102,9 @@ const PART_STALE: Duration = Duration::from_secs(60 * 60);
 const FLOOR_NOTICE: &str = "cache_floor";
 
 const REMUX_DIR: &str = "remux";
+/// T22: remuxes whose sound is converted to AAC, kept apart from the
+/// plain ones (`playback::RemuxSound`).
+const REMUX_AAC_DIR: &str = "remux-aac";
 const AUDIO_DIR: &str = "audio-aac";
 const SUBTITLE_DIR: &str = "subtitles";
 
@@ -110,7 +115,8 @@ const SUBTITLE_DIR: &str = "subtitles";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
-    /// A video's remux, by `media_files.id`.
+    /// A video's remux, by `media_files.id`: with its sound copied, or
+    /// converted to AAC (T22).
     Remux,
     /// An AAC copy, by `media_files.id` or `podcast_episodes.id`.
     Audio,
@@ -144,7 +150,7 @@ impl Kind {
 pub fn parse_key(key: &str) -> Option<(Kind, Uuid)> {
     let (folder, name) = key.split_once('/')?;
     let (kind, id) = match folder {
-        REMUX_DIR => (Kind::Remux, name),
+        REMUX_DIR | REMUX_AAC_DIR => (Kind::Remux, name),
         AUDIO_DIR => (Kind::Audio, name),
         SUBTITLE_DIR => (Kind::Subtitle, name.strip_suffix(".vtt")?),
         _ => return None,
@@ -188,7 +194,7 @@ pub struct Found {
 /// deleted on the way: a run cut short leaves one behind.
 pub fn scan(root: &Path) -> Vec<Found> {
     let mut found = Vec::new();
-    for folder in [REMUX_DIR, AUDIO_DIR, SUBTITLE_DIR] {
+    for folder in [REMUX_DIR, REMUX_AAC_DIR, AUDIO_DIR, SUBTITLE_DIR] {
         let Ok(entries) = std::fs::read_dir(root.join(folder)) else {
             continue;
         };
@@ -1066,6 +1072,11 @@ mod tests {
     fn keys_are_the_three_kinds_as_the_server_names_them() {
         let id = Uuid::new_v4();
         assert_eq!(parse_key(&format!("remux/{id}")), Some((Kind::Remux, id)));
+        // T22: a remux whose sound is AAC is a remux too.
+        assert_eq!(
+            parse_key(&format!("remux-aac/{id}")),
+            Some((Kind::Remux, id))
+        );
         assert_eq!(
             parse_key(&format!("audio-aac/{id}")),
             Some((Kind::Audio, id))
@@ -1080,6 +1091,7 @@ mod tests {
             format!("remux/{}", id.simple()),
             format!("remux/{{{id}}}"),
             format!("remux/{id}/seg-00001.m4s"),
+            format!("remux-aac/{upper}"),
             format!("subtitles/{id}"),
             format!("subtitles/{id}.vtt.0123.part"),
             format!("live/{id}"),
@@ -1321,6 +1333,15 @@ mod tests {
             base,
         );
         write(&root.join("subtitles").join(format!("{sub}.vtt")), 42, base);
+        // T22: the same file's remux with its sound as AAC, apart.
+        write(
+            &root
+                .join("remux-aac")
+                .join(remux.to_string())
+                .join("seg-00000.m4s"),
+            900,
+            base,
+        );
         // Not the manager's: left alone.
         write(&root.join("remux").join("stray.txt"), 7, base);
         write(
@@ -1343,10 +1364,12 @@ mod tests {
         // The folders' own times are now, as they were just written to,
         // so a folder's newest time is at least its newest file's.
         let by_key: HashMap<&str, &Found> = found.iter().map(|f| (f.key.as_str(), f)).collect();
-        assert_eq!(found.len(), 3, "{found:?}");
+        assert_eq!(found.len(), 4, "{found:?}");
         let r = by_key[format!("remux/{remux}").as_str()];
         assert_eq!((r.kind, r.owner, r.bytes), (Kind::Remux, remux, 1_110));
         assert!(r.modified >= DateTime::<Utc>::from(base + Duration::from_secs(60)));
+        let r = by_key[format!("remux-aac/{remux}").as_str()];
+        assert_eq!((r.kind, r.owner, r.bytes), (Kind::Remux, remux, 900));
         let a = by_key[format!("audio-aac/{audio}").as_str()];
         assert_eq!((a.kind, a.owner, a.bytes), (Kind::Audio, audio, 500));
         let s = by_key[format!("subtitles/{sub}.vtt").as_str()];

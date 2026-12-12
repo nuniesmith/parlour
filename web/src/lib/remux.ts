@@ -58,16 +58,34 @@ export function preparingLabel(
   return 'Preparing the stream for this browser…';
 }
 
+/** The server's words as a sentence: a capital first, a stop last. The
+ *  server writes most messages as lower-case phrases. */
+export function asSentence(message: string): string {
+  const text = message.trim();
+  if (!text) return text;
+  return `${text[0].toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? '' : '.'}`;
+}
+
 /** The message for a playlist answer that is neither 200 nor 503: the
  *  server's own words where it sent some (a remux that failed, a
  *  revoked or expired token), else the status. */
 export function playlistErrorMessage(status: number, body: unknown): string {
   const message = (body as { error?: { message?: unknown } } | null)?.error?.message;
-  if (typeof message === 'string' && message.trim()) {
-    const text = message.trim();
-    return `${text[0].toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? '' : '.'}`;
-  }
+  if (typeof message === 'string' && message.trim()) return asSentence(message);
   return `The stream didn't start (the server answered ${status}).`;
+}
+
+/** The line under the title saying how the video reaches this browser,
+ *  from playback-info's `action` and `reason`. T22 converts a sound
+ *  the browser can't decode; a video it can't decode never gets here
+ *  (playback-info refuses it, with the reason). */
+export function planLine(action: string, reason: string): string {
+  if (action === 'DirectPlay') return 'Direct play';
+  if (action === 'Remux') return "Remuxed for your browser, which can't open this file's container";
+  if (action === 'Transcode' && reason === 'AudioCodecUnsupported') {
+    return "Sound converted for your browser, which can't decode this file's sound";
+  }
+  return `${action} · ${reason}`;
 }
 
 /** The message for a `<video>` error, by `MediaError.code`; null for an

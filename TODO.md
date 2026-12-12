@@ -65,7 +65,7 @@ open questions (DECISIONS.md D36(b), D46–D60), among them:
 
 **Next, in order (D49):**
 1. Phase 2's Stages 0 and A (T18–T24, under "Build order" below).
-   Stage 0 (T18, T19), T20 and T21 are done (2026-12-12); T22 is next.
+   Stage 0 (T18, T19) and T20–T22 are done (2026-12-12); T23 is next.
 2. Stage B (software transcoding).
 3. Stages C and D (NVENC, the other GPUs, the full ladder).
 4. Recommendations (REC1–REC7) and the mobile app (KMP0, then
@@ -694,7 +694,7 @@ before any public listener, with T19 (done) and N10's PIN limit.
       retrying a 507, no room never reported, the floor sparing
       pinned copies, starting again not retrying, and copies in use
       left unprotected.
-- [ ] T22 (M) **Stage A: audio-only transcode for video.** S-2.
+- [x] T22 (M) **Stage A: audio-only transcode for video.** S-2.
   - When the video is playable but the audio isn't, serve
     `-c:v copy -c:a aac`. That covers DTS, TrueHD, and AC-3 or
     E-AC-3 where the device's report says so (T23).
@@ -705,6 +705,74 @@ before any public listener, with T19 (done) and N10's PIN limit.
 
   `decide()` gains the plan, with table tests for every row. This
   is the first transcode a video gets.
+
+  *Done 2026-12-12, with T21 in one PR (the judgment calls are
+  D63):*
+  - **The plan.** `decide()` (`crates/playback/src/lib.rs`) checks
+    the first video and first audio stream, and the container,
+    against the client's set:
+    - all three play: direct play;
+    - only the container doesn't: Remux, `ContainerUnsupported`
+      (T20's copy);
+    - the sound doesn't: Transcode, `AudioCodecUnsupported`;
+    - the video doesn't: Transcode, `VideoCodecUnsupported`.
+    - A codec the probe didn't name counts as playable.
+      `CodecUnsupported` stays, for audio-only media (AB10).
+  - **The sound converted.** `AudioCodecUnsupported` is served as a
+    second remux: the video copied, the sound as AAC-LC stereo,
+    48 kHz, 192 kb/s (`-c:v copy -c:a aac -ac 2 -ar 48000 -b:a
+    192k`).
+    - It has its own folder (`remux-aac/<file id>`), address
+      (`/api/v1/stream/{file}/hls-aac/…`) and recipe
+      (`remux-aac-1`), so one file can have both copies.
+    - The rest is T20's and T21's: the growing event playlist, the
+      three slots, the stamp, sticky failures, room made first, and
+      the cache manager's `remux` kind.
+    - The session's plan says the video is copied and the sound
+      transcoded.
+  - **The video refused.** `VideoCodecUnsupported` answers 422
+    `unplayable` with a plain message, and nothing is started.
+    Stage B replaces the refusal with a transcode.
+  - **What changes for users.**
+    - A film with DTS or TrueHD sound plays in the browser with its
+      sound converted. Before, the copied sound couldn't be decoded:
+      in headless Chromium the copy didn't play at all.
+    - A film whose video the browser can't decode (MPEG-2, VC-1,
+      MPEG-4 Part 2) says so at once, instead of a remux that never
+      plays.
+    - The player says "Sound converted for your browser, which
+      can't decode this file's sound". Now Playing says "HLS (remux,
+      sound converted)", and that the sound is converted to AAC
+      stereo.
+    - Video playback-info no longer carries a codec warning: the
+      sound is converted and the video refused (D63).
+  - **Not changed:** `WEB_CAPS` still lists AC-3, E-AC-3 and HEVC.
+    T23 replaces the table with each browser's report.
+  - **Tests.**
+    - Unit tests: the Stage A table (21 rows, the browser and an
+      app); the refusal's wording; both remuxes' arguments, folders,
+      addresses and stamps; both folders' cache keys and the scan;
+      the web's plan line and error sentences.
+    - `audio_transcode_flow` runs the real server and FFmpeg on DTS
+      5.1, TrueHD 5.1, MPEG-2 and plain H.264/AAC films in MKV. It
+      checks:
+      - the plan, the address and FFmpeg's arguments;
+      - ffprobe on the served segments: H.264 copied, AAC, two
+        channels, 48 kHz;
+      - the session's per-stream modes;
+      - direct play for an app that decodes DTS or MPEG-2;
+      - the refusal, with no job started;
+      - the plain copy, its sound untouched;
+      - one file's two copies kept apart and both indexed;
+      - access to the new address.
+    - Eleven mutations each failed the flow: the sound copied, not
+      converted; no downmix; the converted remux for a video the
+      browser can't decode; a job started before the refusal; both
+      remuxes in one folder; the converted remux announced at the
+      plain address; the session saying the sound was copied; the new
+      address skipping the access check; the plan ignoring the sound;
+      every client given the browser's table; and the cache manager
+      not knowing the new folder.
 - [ ] T23 (M) **Stage A: devices report what they can play.** D60;
   review M3; S-3, §5 item 13.
   - The web probes `MediaSource.isTypeSupported` and
@@ -717,6 +785,11 @@ before any public listener, with T19 (done) and N10's PIN limit.
   - `decide()` starts reading `hdr_format`.
   - The PR documents the report's shape for the apps, which report
     from the OS.
+  - *Note from T22:* a remux carries the sound in fMP4, whatever the
+    source's container, so the report should test sound codecs in MP4
+    (`audio/mp4; codecs=…`). FFmpeg 6.1 copies Vorbis, Opus and FLAC
+    from MKV into fMP4 without complaint, so the remux won't catch a
+    browser that can't decode them there.
 
   Pure-function tests use fixture reports for the main browsers.
 - [ ] T24 (M) **Stage A: hls.js recovery and QoE.** §5 items

@@ -806,8 +806,8 @@ struct PlaybackInfo {
     segments: Vec<SegmentDto>,
     /// The active profile's choice for those segments (SEG5, D22):
     /// `button`, `auto` or `off` (Preferences → Playback). Read here,
-    /// like the subtitle pick and the bitrate cap, so a change made on
-    /// another device applies to the next playback.
+    /// like the subtitle pick, so a change made on another device
+    /// applies to the next playback.
     segment_skip: String,
     /// The episode after this one in series order (SEG6, D23), for the
     /// player's countdown card: season, then episode, on into later
@@ -1029,35 +1029,61 @@ async fn playback_info(
     // T19: the network is the server's call, from the client's address
     // (`ClientIp`), never what the client says.
     let network = crate::client_addr::network_of(ip);
-    let plan = decide(
-        &FileFacts {
-            container: file.container.clone(),
-            video_codec,
-            audio_codec,
-            bitrate_kbps,
-        },
-        client,
-    );
+    let facts = FileFacts {
+        container: file.container.clone(),
+        video_codec,
+        audio_codec,
+        bitrate_kbps,
+    };
+    let plan = decide(&facts, client);
+    // T22: the remux, if any, and what it does with the sound.
+    let remux = match (plan.action, plan.reason) {
+        (parlour_core::PlaybackAction::DirectPlay, _) => None,
+        (parlour_core::PlaybackAction::Remux, _) => Some(RemuxSound::Copy),
+        (
+            parlour_core::PlaybackAction::Transcode,
+            parlour_core::PlaybackReason::AudioCodecUnsupported,
+        ) => Some(RemuxSound::Aac),
+        // Any other transcode needs the video converted. A copy can't
+        // help, so until Stage B builds a video transcoder the viewer is
+        // told why, and nothing is started.
+        (parlour_core::PlaybackAction::Transcode, _) => {
+            return Err(AppError::Unplayable(parlour_playback::video_refusal(
+                facts.video_codec.as_deref(),
+                client,
+            )));
+        }
+    };
 
     let token = make_token(&app.playback, file.id, profile_id, user.device_id());
-    let (stream_kind, stream_url) = match plan.action {
-        parlour_core::PlaybackAction::Remux => {
+    let (stream_kind, stream_url) = match remux {
+        Some(sound) => {
             // T21: a viewer starting the video again tries a remux that
             // found no room again (its playlist's polls don't).
-            forget_no_room(&app, &remux_dir(&app, file.id));
-            ensure_job(&app, remux_job(&app, &file));
+            forget_no_room(&app, &remux_dir(&app, file.id, sound));
+            ensure_job(&app, remux_job(&app, &file, sound));
             (
                 "hls",
-                format!("/api/v1/stream/{}/hls/playlist.m3u8?token={token}", file.id),
+                format!(
+                    "/api/v1/stream/{}/{}/playlist.m3u8?token={token}",
+                    file.id,
+                    sound.route()
+                ),
             )
         }
-        _ => ("file", format!("/api/v1/stream/{}?token={token}", file.id)),
+        None => ("file", format!("/api/v1/stream/{}?token={token}", file.id)),
     };
 
     // UI3: remember the plan this profile was just handed for this
     // file, so the start report can attach it to the session.
     {
-        let mode = stream_mode(plan.action);
+        // Each stream's own mode: T22's remux copies the video and
+        // converts the sound.
+        let (video_mode, audio_mode) = match remux {
+            None => ("direct_play", "direct_play"),
+            Some(RemuxSound::Copy) => ("copy", "copy"),
+            Some(RemuxSound::Aac) => ("copy", "transcode"),
+        };
         let now = Utc::now();
         let mut plans = app.playback.plans.lock().unwrap();
         plans.retain(|_, p| (now - p.decided_at).num_seconds() <= TOKEN_TTL_SECS);
@@ -1076,28 +1102,23 @@ async fn playback_info(
                     width,
                     height,
                     hdr_format,
-                    mode,
+                    mode: video_mode,
                 }),
                 audio: audio_facts.map(|(codec, language, channels, is_default)| AudioPlan {
                     codec,
                     language,
                     channels,
                     is_default,
-                    mode,
+                    mode: audio_mode,
                 }),
                 decided_at: now,
             },
         );
     }
 
-    let mut warnings = Vec::new();
-    if plan.reason == parlour_core::PlaybackReason::CodecUnsupported {
-        warnings.push(
-            "This file uses a codec the web player may not decode; full transcoding arrives \
-             in Phase 2."
-                .to_string(),
-        );
-    }
+    // T22: no codec warning any more. A sound the client can't decode
+    // is converted, and a video it can't decode was refused above.
+    let warnings = Vec::new();
 
     // Subtitles for this file + auto-pick.
     let track_rows = sqlx::query_as::<_, SubTrackRow>(
@@ -1473,10 +1494,52 @@ fn forget_no_room(app: &AppState, dir: &std::path::Path) {
     }
 }
 
-fn remux_dir(app: &AppState, file_id: Uuid) -> PathBuf {
+/// T22: what a video remux does with the sound. Each has its own folder,
+/// address and recipe, so one file can have both (once devices report
+/// what they play, T23, one browser may play a file's sound and another
+/// not) without one copy replacing the other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemuxSound {
+    /// Copied with the video (P3, T20): `remux/<file id>`, served at
+    /// `…/hls/`.
+    Copy,
+    /// Converted to stereo AAC while the video is copied (T22, S-2):
+    /// `remux-aac/<file id>`, served at `…/hls-aac/`.
+    Aac,
+}
+
+impl RemuxSound {
+    /// The copy's folder under the cache folder (the cache manager's
+    /// `remux` kind, T21).
+    pub(crate) fn folder(self) -> &'static str {
+        match self {
+            RemuxSound::Copy => "remux",
+            RemuxSound::Aac => "remux-aac",
+        }
+    }
+
+    /// Its part of the stream address: `/api/v1/stream/<file id>/<this>/`.
+    fn route(self) -> &'static str {
+        match self {
+            RemuxSound::Copy => "hls",
+            RemuxSound::Aac => "hls-aac",
+        }
+    }
+
+    /// The recipe's version, in every stamp: changing a recipe's
+    /// arguments makes its kept copies again.
+    fn recipe(self) -> &'static str {
+        match self {
+            RemuxSound::Copy => REMUX_RECIPE,
+            RemuxSound::Aac => REMUX_AAC_RECIPE,
+        }
+    }
+}
+
+fn remux_dir(app: &AppState, file_id: Uuid, sound: RemuxSound) -> PathBuf {
     app.playback
         .cache_dir
-        .join("remux")
+        .join(sound.folder())
         .join(file_id.to_string())
 }
 
@@ -1491,11 +1554,25 @@ pub const MAX_REMUXES: usize = 3;
 /// (an event playlist, served while it grows; HEVC tagged `hvc1`).
 const REMUX_RECIPE: &str = "remux-2";
 
+/// The recipe of a remux whose sound is converted (T22): T20's, with
+/// the sound as stereo AAC ([`AAC_SOUND`]).
+const REMUX_AAC_RECIPE: &str = "remux-aac-1";
+
+/// T22: how a remux converts the sound: AAC-LC, stereo ("stereo first";
+/// a 5.1 rendition is STREAMING.md §5 item 9's later option), 48 kHz,
+/// 192 kb/s. Every browser decodes it. A 5.1 or 7.1 source is mixed
+/// down by ffmpeg's default matrix, and a 96 kHz one resampled.
+const AAC_SOUND: [&str; 8] = ["-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a", "192k"];
+
 /// What a remux was made from (T20): the recipe and the source's size
 /// and mtime, so a file changed in place is remuxed again and a failed
 /// remux is tried again once its file changes.
-pub fn remux_stamp(size_bytes: i64, mtime: DateTime<Utc>) -> String {
-    format!("{REMUX_RECIPE}:{size_bytes}:{}", mtime.timestamp_micros())
+pub fn remux_stamp(sound: RemuxSound, size_bytes: i64, mtime: DateTime<Utc>) -> String {
+    format!(
+        "{}:{size_bytes}:{}",
+        sound.recipe(),
+        mtime.timestamp_micros()
+    )
 }
 
 /// The ffmpeg arguments for a file's remux: its first video and first
@@ -1510,10 +1587,19 @@ pub fn remux_stamp(size_bytes: i64, mtime: DateTime<Utc>) -> String {
 ///   read half-written.
 /// - **HEVC is tagged `hvc1`** (review M4). Otherwise ffmpeg writes
 ///   `hev1` for HEVC copied out of MKV, which Apple's players refuse.
-pub fn remux_args(src: &str, video_codec: Option<&str>) -> Vec<String> {
+/// - **The sound is copied, or converted to AAC** (T22, [`AAC_SOUND`])
+///   when the client can't decode it. The video is always copied.
+pub fn remux_args(src: &str, video_codec: Option<&str>, sound: RemuxSound) -> Vec<String> {
     let mut args: Vec<&str> = vec![
-        "-y", "-v", "error", "-i", src, "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
+        "-y", "-v", "error", "-i", src, "-map", "0:v:0", "-map", "0:a:0?",
     ];
+    match sound {
+        RemuxSound::Copy => args.extend(["-c", "copy"]),
+        RemuxSound::Aac => {
+            args.extend(["-c:v", "copy"]);
+            args.extend(AAC_SOUND);
+        }
+    }
     if video_codec.is_some_and(|c| c.eq_ignore_ascii_case("hevc")) {
         args.extend(["-tag:v", "hvc1"]);
     }
@@ -1540,15 +1626,16 @@ pub fn remux_args(src: &str, video_codec: Option<&str>) -> Vec<String> {
 /// The remux's playlist, as ffmpeg writes it and the player asks for it.
 const REMUX_PLAYLIST: &str = "playlist.m3u8";
 
-fn remux_job(app: &AppState, file: &FileRow) -> CacheJob {
+fn remux_job(app: &AppState, file: &FileRow, sound: RemuxSound) -> CacheJob {
     CacheJob {
-        dir: remux_dir(app, file.id),
-        stamp: remux_stamp(file.size_bytes, file.mtime),
-        args: remux_args(&file.path, file.video_codec.as_deref()),
+        dir: remux_dir(app, file.id, sound),
+        stamp: remux_stamp(sound, file.size_bytes, file.mtime),
+        args: remux_args(&file.path, file.video_codec.as_deref(), sound),
         publish: None,
         slots: Some(app.playback.remux_slots.clone()),
         fresh: true,
-        // A stream copy is about the size of its file.
+        // A stream copy is about the size of its file, and smaller with
+        // its sound as AAC.
         reserve: u64::try_from(file.size_bytes).unwrap_or(0),
     }
 }
@@ -1613,11 +1700,34 @@ async fn stream_hls(
     Path((file_id, asset)): Path<(Uuid, String)>,
     Query(q): Query<TokenQuery>,
 ) -> Result<Response, AppError> {
+    serve_remux(app, user, file_id, asset, q, RemuxSound::Copy).await
+}
+
+/// `GET /api/v1/stream/{file_id}/hls-aac/{asset}` — T22: the same, for
+/// the remux whose sound is converted to AAC, made and kept apart from
+/// the plain one.
+async fn stream_hls_aac(
+    State(app): State<AppState>,
+    user: MaybeUser,
+    Path((file_id, asset)): Path<(Uuid, String)>,
+    Query(q): Query<TokenQuery>,
+) -> Result<Response, AppError> {
+    serve_remux(app, user, file_id, asset, q, RemuxSound::Aac).await
+}
+
+async fn serve_remux(
+    app: AppState,
+    user: MaybeUser,
+    file_id: Uuid,
+    asset: String,
+    q: TokenQuery,
+    sound: RemuxSound,
+) -> Result<Response, AppError> {
     authorise_media(&app, file_id, q.token.as_deref(), user.0.as_ref()).await?;
     if asset.contains('/') || asset.contains('\\') || asset.starts_with('.') {
         return Err(AppError::NotFound("not found".into()));
     }
-    let dir = remux_dir(&app, file_id);
+    let dir = remux_dir(&app, file_id, sound);
     if asset != REMUX_PLAYLIST {
         let bytes = tokio::fs::read(dir.join(&asset))
             .await
@@ -1634,7 +1744,7 @@ async fn stream_hls(
     }
 
     let file = load_file(&app, file_id).await?;
-    let job = remux_job(&app, &file);
+    let job = remux_job(&app, &file, sound);
     let stamp = job.stamp.clone();
     ensure_job(&app, job);
     let text = match job_status(&app, &dir, &stamp) {
@@ -3099,6 +3209,10 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/items/{id}/playback-info", get(playback_info))
         .route("/api/v1/stream/{file_id}", get(stream_file))
         .route("/api/v1/stream/{file_id}/hls/{asset}", get(stream_hls))
+        .route(
+            "/api/v1/stream/{file_id}/hls-aac/{asset}",
+            get(stream_hls_aac),
+        )
         .route("/api/v1/stream/{file_id}/aac.m4a", get(stream_aac))
         .route("/api/v1/playback/start", post(report_start))
         .route("/api/v1/playback/progress", post(report_progress))
@@ -3361,25 +3475,80 @@ mod tests {
 
     #[test]
     fn a_remux_writes_an_event_playlist_and_tags_only_hevc_as_hvc1() {
-        let h264 = remux_args("/media/a.mkv", Some("h264"));
-        assert_eq!(after(&h264, "-i"), Some("/media/a.mkv"));
-        assert_eq!(after(&h264, "-c"), Some("copy"));
-        assert_eq!(after(&h264, "-hls_playlist_type"), Some("event"));
-        assert_eq!(after(&h264, "-hls_flags"), Some("temp_file"));
-        assert_eq!(h264.last().map(String::as_str), Some(REMUX_PLAYLIST));
-        assert_eq!(after(&h264, "-tag:v"), None);
-        assert_eq!(after(&remux_args("/media/a.mkv", None), "-tag:v"), None);
+        for sound in [RemuxSound::Copy, RemuxSound::Aac] {
+            let h264 = remux_args("/media/a.mkv", Some("h264"), sound);
+            assert_eq!(after(&h264, "-i"), Some("/media/a.mkv"));
+            assert_eq!(after(&h264, "-hls_playlist_type"), Some("event"));
+            assert_eq!(after(&h264, "-hls_flags"), Some("temp_file"));
+            assert_eq!(h264.last().map(String::as_str), Some(REMUX_PLAYLIST));
+            assert_eq!(after(&h264, "-tag:v"), None);
+            assert_eq!(
+                after(&remux_args("/media/a.mkv", None, sound), "-tag:v"),
+                None
+            );
 
-        for codec in ["hevc", "HEVC"] {
-            let hevc = remux_args("/media/b.mkv", Some(codec));
-            assert_eq!(after(&hevc, "-tag:v"), Some("hvc1"), "{codec}");
-            // An output option: after the input, before the muxer's.
-            let at = |flag: &str| hevc.iter().position(|a| a == flag).unwrap();
-            assert!(
-                at("-i") < at("-tag:v") && at("-tag:v") < at("-f"),
-                "{hevc:?}"
+            for codec in ["hevc", "HEVC"] {
+                let hevc = remux_args("/media/b.mkv", Some(codec), sound);
+                assert_eq!(after(&hevc, "-tag:v"), Some("hvc1"), "{codec}");
+                // An output option: after the input, before the muxer's.
+                let at = |flag: &str| hevc.iter().position(|a| a == flag).unwrap();
+                assert!(
+                    at("-i") < at("-tag:v") && at("-tag:v") < at("-f"),
+                    "{hevc:?}"
+                );
+            }
+        }
+    }
+
+    /// T22: the plain remux copies both streams; the other copies the
+    /// video and converts the sound to stereo AAC at 48 kHz.
+    #[test]
+    fn a_remux_copies_the_sound_or_converts_it_to_stereo_aac() {
+        let copy = remux_args("/media/a.mkv", Some("h264"), RemuxSound::Copy);
+        assert_eq!(after(&copy, "-c"), Some("copy"));
+        assert_eq!(after(&copy, "-c:a"), None);
+
+        let aac = remux_args("/media/a.mkv", Some("h264"), RemuxSound::Aac);
+        assert_eq!(after(&aac, "-c"), None, "{aac:?}");
+        assert_eq!(after(&aac, "-c:v"), Some("copy"));
+        assert_eq!(after(&aac, "-c:a"), Some("aac"));
+        assert_eq!(after(&aac, "-ac"), Some("2"));
+        assert_eq!(after(&aac, "-ar"), Some("48000"));
+        assert_eq!(after(&aac, "-b:a"), Some("192k"));
+        // The same streams as the plain remux: the first video, and the
+        // first sound if there is one.
+        for args in [&copy, &aac] {
+            let maps: Vec<&str> = args
+                .iter()
+                .enumerate()
+                .filter(|(_, a)| *a == "-map")
+                .map(|(i, _)| args[i + 1].as_str())
+                .collect();
+            assert_eq!(maps, ["0:v:0", "0:a:0?"], "{args:?}");
+        }
+    }
+
+    #[test]
+    fn each_remux_has_its_own_folder_address_and_stamp() {
+        assert_eq!(RemuxSound::Copy.folder(), "remux");
+        assert_eq!(RemuxSound::Aac.folder(), "remux-aac");
+        assert_eq!(RemuxSound::Copy.route(), "hls");
+        assert_eq!(RemuxSound::Aac.route(), "hls-aac");
+        // The cache manager (T21) owns both folders, as video remuxes.
+        let id = Uuid::new_v4();
+        for sound in [RemuxSound::Copy, RemuxSound::Aac] {
+            assert_eq!(
+                crate::cache::parse_key(&format!("{}/{id}", sound.folder())),
+                Some((crate::cache::Kind::Remux, id)),
+                "{sound:?}"
             );
         }
+        let t = Utc::now();
+        assert_ne!(
+            remux_stamp(RemuxSound::Copy, 1_000, t),
+            remux_stamp(RemuxSound::Aac, 1_000, t)
+        );
+        assert!(remux_stamp(RemuxSound::Aac, 1_000, t).starts_with(REMUX_AAC_RECIPE));
     }
 
     #[test]
@@ -3387,13 +3556,19 @@ mod tests {
         let t = DateTime::parse_from_rfc3339("2026-12-12T08:00:00.123456Z")
             .unwrap()
             .with_timezone(&Utc);
-        let stamp = remux_stamp(1_000, t);
+        let stamp = remux_stamp(RemuxSound::Copy, 1_000, t);
         assert!(stamp.starts_with(REMUX_RECIPE), "{stamp}");
-        assert_eq!(stamp, remux_stamp(1_000, t));
-        assert_ne!(stamp, remux_stamp(1_001, t), "a new size");
+        // T22 changes nothing for the plain remux: T20's copies are kept.
+        assert_eq!(stamp, "remux-2:1000:1797062400123456");
+        assert_eq!(stamp, remux_stamp(RemuxSound::Copy, 1_000, t));
+        assert_ne!(stamp, remux_stamp(RemuxSound::Copy, 1_001, t), "a new size");
         assert_ne!(
             stamp,
-            remux_stamp(1_000, t + chrono::Duration::microseconds(1)),
+            remux_stamp(
+                RemuxSound::Copy,
+                1_000,
+                t + chrono::Duration::microseconds(1)
+            ),
             "a new mtime"
         );
         // P3's remuxes were stamped with nothing, so they are made again.
