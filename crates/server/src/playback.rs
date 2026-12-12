@@ -939,6 +939,11 @@ struct PlaybackInfo {
     /// measure of the stream's length grows with it, so the player
     /// takes this one until the playlist has ended.
     duration_ms: Option<i64>,
+    /// T24 (S-7, D65): the bandwidth, in kbps, that this device (its
+    /// web sign-in or device token) last measured on this kind of
+    /// network, or null. The player starts its estimate there, so its
+    /// first rung fits the link.
+    last_bandwidth_kbps: Option<i32>,
     resume_position_ms: i64,
     played: bool,
     subtitles: Vec<SubtitleDto>,
@@ -1368,6 +1373,9 @@ async fn plan_playback(
     };
     let segments = load_segments(&app, item_id).await?;
     let next_episode = crate::discover::next_episode(&app.pool, profile_id, item_id).await?;
+    let last_bandwidth_kbps = crate::qoe::last_bandwidth(&app.pool, &user, network_name(network))
+        .await
+        .map_err(AppError::from)?;
 
     Ok(Json(PlaybackInfo {
         item_id,
@@ -1378,6 +1386,7 @@ async fn plan_playback(
         stream_url,
         decided_from,
         duration_ms: file.duration_ms,
+        last_bandwidth_kbps,
         resume_position_ms,
         played,
         subtitles,
@@ -2284,6 +2293,10 @@ struct ReportBody {
     /// AB8, audiobooks only: listening time since the previous
     /// report, as the player measured it (pauses excluded).
     listened_ms: Option<i64>,
+    /// T24 (D65), a video's stopped report only: what the playback
+    /// measured (`crate::qoe::Qoe`). Read field by field and never a
+    /// reason to refuse the report, so any JSON is taken here.
+    qoe: Option<serde_json::Value>,
 }
 
 /// Find the session a report belongs to: by id when the client
@@ -2589,6 +2602,17 @@ async fn report_progress(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
+/// T24: the registry's entry for the session a report names, when it
+/// is this profile's, on this item.
+fn named_session(app: &AppState, profile_id: Uuid, body: &ReportBody) -> Option<SessionInfo> {
+    let id = body.session_id?;
+    let sessions = app.playback.sessions.lock().unwrap();
+    sessions
+        .get(&id)
+        .filter(|s| s.profile_id == profile_id && s.item_id == body.item_id)
+        .cloned()
+}
+
 /// Remove the profile's registry sessions a stopped report ends: the
 /// one it names, or without a name every one on the item. Returns
 /// whether any of them was still playing.
@@ -2620,6 +2644,7 @@ fn end_registry_sessions(app: &AppState, profile_id: Uuid, body: &ReportBody) ->
 async fn report_stopped(
     State(app): State<AppState>,
     user: AuthUser,
+    ClientIp(ip): ClientIp,
     Json(mut body): Json<ReportBody>,
 ) -> Result<StatusCode, AppError> {
     let profile_id = active_profile(&user)?;
@@ -2632,10 +2657,33 @@ async fn report_stopped(
         ReportTarget::Video => {}
     }
     upsert_position(&app, profile_id, &body, false).await?;
+    // T24: the registry's entry for the session the report names, read
+    // before the report ends it.
+    let named = named_session(&app, profile_id, &body);
     // Whether a session that was still playing ended here. Players
     // can report `stopped` twice (ended, then page teardown), and a
     // session an admin stopped already has its own activity line.
     let ended_live = end_registry_sessions(&app, profile_id, &body);
+    // T24 (D65): what the playback measured, for the session it names.
+    // Never a reason to fail the report: its position is saved above.
+    let qoe = body.qoe.as_ref().and_then(crate::qoe::Qoe::read);
+    if let (Some(session_id), Some(qoe)) = (body.session_id, qoe) {
+        let network = network_name(crate::client_addr::network_of(ip));
+        if let Err(e) = crate::qoe::record(
+            &app.pool,
+            session_id,
+            profile_id,
+            body.item_id,
+            named.as_ref(),
+            &user,
+            network,
+            &qoe,
+        )
+        .await
+        {
+            tracing::warn!(error = %e, "could not record playback quality");
+        }
+    }
     if ended_live {
         let title = crate::activity::item_label(&app.pool, body.item_id).await;
         crate::activity::record(

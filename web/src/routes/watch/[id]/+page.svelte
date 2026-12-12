@@ -7,6 +7,8 @@
   import { Autoplay } from '$lib/autoplay';
   import { deviceCaps } from '$lib/caps';
   import NextEpisodeCard from '$lib/NextEpisodeCard.svelte';
+  import { QoeMeter, startEstimateBps, type QoeReport } from '$lib/qoe';
+  import { Ladder, hlsFault, videoFault, vodHlsConfig, type Fault } from '$lib/recovery';
   import {
     STUCK_MS,
     asSentence,
@@ -62,6 +64,18 @@
   let progressTimer: ReturnType<typeof setInterval> | null = null;
   // The start report for the episode playing now has gone out.
   let reported = false;
+  // T24 (D65): the recovery ladder and the quality meter for the episode
+  // playing now; a roll starts both afresh. While a reload is under way,
+  // `reloadingAt` is where it goes on from: reports send it, since the
+  // player's own playhead is back at 0 meanwhile. `recovering` says what
+  // the player is trying, until the video plays again.
+  let ladder = new Ladder();
+  let meter = new QoeMeter();
+  let reloadingAt: number | null = null;
+  let recovering = $state<string | null>(null);
+  // The page's own seek to where playback starts (a resume, a preview, a
+  // reload) is no viewer's seek: a stall it lands in goes on counting.
+  let ownSeek = false;
 
   // The item this page opened on. A roll (SEG6) swaps later episodes
   // into this same page, so after the first load everything reads
@@ -153,7 +167,7 @@
     const body: Record<string, unknown> = {
       item_id: info.item_id,
       file_id: info.file_id,
-      position_ms: positionMs ?? Math.round((video.currentTime || 0) * 1000),
+      position_ms: positionMs ?? playheadMs(),
       duration_ms: lengthMs ? Math.round(lengthMs) : undefined,
     };
     if (kind === 'start') {
@@ -162,6 +176,8 @@
       body.device_name = deviceLabel(navigator.userAgent);
     } else if (sessionId) {
       body.session_id = sessionId;
+      // T24: what this playback measured goes with its stopped report.
+      if (kind === 'stopped') body.qoe = qoeReport();
     }
     return api<{ session_id: string }>(`/api/v1/playback/${kind}`, {
       method: 'POST',
@@ -187,6 +203,36 @@
     if (previewMs !== null || rolling || !positioned || !video || video.paused) return;
     if (!reported) void report('start');
     if (!progressTimer) progressTimer = setInterval(() => void report('progress'), 10_000);
+  }
+
+  /** Where playback is, in ms; during a reload, where it goes on from. */
+  function playheadMs(): number {
+    return reloadingAt ?? Math.round((video?.currentTime || 0) * 1000);
+  }
+
+  /** T24: the browser's frame counts, read into the meter. */
+  function readFrames() {
+    const quality = video?.getVideoPlaybackQuality?.();
+    if (quality) meter.frames(quality.droppedVideoFrames, quality.totalVideoFrames);
+  }
+
+  /** T24: the numbers so far, as the stopped report carries them. */
+  function qoeReport(): QoeReport {
+    readFrames();
+    return meter.report(performance.now(), hls ? hls.bandwidthEstimate : null);
+  }
+
+  /** T24: the tab closing or reloading ends the session as leaving the
+   *  page does, so its stopped report and the numbers still go out
+   *  (`pagehide`: the page isn't destroyed then). A page the browser
+   *  keeps and shows again starts a new session when it plays. */
+  function onPageHide() {
+    if (!reported) return;
+    void report('stopped');
+    reported = false;
+    sessionId = null;
+    ladder = new Ladder();
+    meter = new QoeMeter();
   }
 
   function onStoppedByAdmin() {
@@ -348,6 +394,8 @@
     }
     reported = false;
     sessionId = null;
+    ladder = new Ladder();
+    meter = new QoeMeter();
     if (destroyed) return;
 
     // The next episode, fresh from the server: its stream, its segments,
@@ -383,6 +431,7 @@
     carryView(mountPath, path);
     void goto(path, { replaceState: true, noScroll: true, keepFocus: true });
     await tick(); // the next episode's subtitle <track>s
+    meter.asked(performance.now());
     try {
       await attach(p.resume_position_ms > 0 ? p.resume_position_ms : null);
     } catch (e) {
@@ -507,10 +556,15 @@
   }
 
   /** T20: playback can't go on. Say why (the first reason given stands),
-   *  and take the waiting line, the Skip button and the card down. */
-  function failPlayback(message: string) {
+   *  and take the waiting line, the Skip button and the card down. T24:
+   *  `reason`, or else the message, is the error the stopped report
+   *  sends with the playback's numbers. */
+  function failPlayback(message: string, reason?: string) {
     if (destroyed) return;
+    meter.failed(reason ?? message);
     preparing = null;
+    recovering = null;
+    reloadingAt = null;
     playError ??= message;
     offer = null;
     setCard(null);
@@ -521,11 +575,109 @@
   }
 
   /** The `<video>`'s own error. One with no source left is the page's
-   *  doing (a roll empties the player), and so is an abort. */
+   *  doing (a roll empties the player), and so is an abort. T24: while
+   *  hls.js plays the stream it handles the element's errors itself (it
+   *  resets the media source, and reports a fatal error only once that
+   *  fails), so only a direct-play file or the browser's own HLS gets
+   *  here. A network or decode error, once something has played, may
+   *  reload; anything else stops playback with its message. */
   function onVideoError() {
-    if (!video || destroyed || rolling || !video.currentSrc) return;
-    const message = mediaErrorMessage(video.error?.code);
-    if (message) failPlayback(message);
+    if (!video || destroyed || rolling || !video.currentSrc || hls) return;
+    const code = video.error?.code;
+    const message = mediaErrorMessage(code);
+    if (!message) return;
+    const fault = videoFault(code);
+    if (fault && positioned) recover(fault, `MediaError ${code}`, message);
+    else failPlayback(message, `MediaError ${code}`);
+  }
+
+  /** T24 (D65): a fatal error takes the next step of the recovery ladder
+   *  (`$lib/recovery`); `reason` is what the stopped report would send,
+   *  and `message` what the viewer reads if the ladder gives up. */
+  function recover(fault: Fault, reason: string, message: string) {
+    if (!video || destroyed || rolling || playError) return;
+    const step = ladder.next(fault, Date.now(), hls !== null);
+    if (step === 'give-up') {
+      failPlayback(message, reason);
+      return;
+    }
+    meter.recovered();
+    // A media reset pauses the video without saying so (it loads the
+    // element again), so playback goes on once it can if it was going.
+    const wasPlaying = !video.paused;
+    switch (step) {
+      case 'start-load':
+        recovering = 'The connection dropped. Trying again…';
+        hls?.startLoad();
+        return;
+      case 'recover-media':
+      case 'swap-audio':
+        recovering = 'The video hit a problem. Trying again…';
+        readFrames();
+        if (step === 'swap-audio') hls?.swapAudioCodec();
+        hls?.recoverMediaError();
+        if (wasPlaying) resumeWhenReady();
+        return;
+      case 'reload':
+        recovering = 'Reloading the stream…';
+        void reload(wasPlaying);
+        return;
+    }
+  }
+
+  /** Play again once the reset media can, unless something stopped
+   *  playback first. */
+  function resumeWhenReady() {
+    const media = video;
+    const seq = attachSeq;
+    media?.addEventListener(
+      'canplay',
+      () => {
+        if (!destroyed && seq === attachSeq && media.paused && !playError) {
+          media.play().catch(() => {});
+        }
+      },
+      { once: true },
+    );
+  }
+
+  /** T24: the ladder's reload. Ask for the stream again (a fresh token,
+   *  and a remux started again if its copy has gone) and go on from the
+   *  same position, playing if it was. The bandwidth hls.js measured so
+   *  far is where the new estimate starts. */
+  async function reload(wasPlaying: boolean) {
+    if (!video || !info) return;
+    const at = playheadMs();
+    reloadingAt = at;
+    readFrames();
+    const measuredBps = hls && meter.measured() ? hls.bandwidthEstimate : null;
+    hls?.destroy();
+    hls = null;
+    positioned = false;
+    offer = null;
+    setCard(null);
+    meter.jumped();
+    const sentFor = info.item_id;
+    const p = await playbackInfo(sentFor).catch((e: unknown) => ({
+      data: null,
+      error: errorText(e),
+    }));
+    if (destroyed || rolling || info?.item_id !== sentFor) return;
+    if (!p.data) {
+      failPlayback(
+        p.error ? asSentence(p.error) : 'The stream could not be loaded again.',
+        `reload: ${p.error ?? 'no playback-info'}`,
+      );
+      return;
+    }
+    info = p.data;
+    try {
+      await attach(at > 0 ? at : null, measuredBps);
+    } catch (e) {
+      failPlayback(errorText(e), `reload: ${errorText(e)}`);
+      return;
+    }
+    if (wasPlaying && !destroyed) video?.play().catch(() => {});
   }
 
   /** Load `info`'s stream into the player. Once its metadata is in, seek
@@ -533,7 +685,7 @@
    *  beginning), pick the subtitle, and let skips, the card and the
    *  start report go. Throws when the stream can't start; the caller
    *  says why. */
-  async function attach(startMs: number | null) {
+  async function attach(startMs: number | null, startBps: number | null = null) {
     if (!video || !info) return;
     const seq = ++attachSeq;
     growing = false;
@@ -556,13 +708,29 @@
       if (Hls.isSupported()) {
         // From the beginning, as the playlist itself says: hls.js would
         // start a growing playlist near its end, like a live stream. The
-        // seek to `startMs` below goes on from there.
-        hls = new Hls({ startPosition: 0 });
-        hls.on(Hls.Events.ERROR, (_event, data) => {
-          if (data.fatal) failPlayback(hlsErrorMessage(data.type, data.details));
+        // seek to `startMs` below goes on from there. T24: the rest of
+        // the config (`vodHlsConfig`), and the bandwidth estimate starts
+        // where this device last measured on this kind of network.
+        const startEstimate =
+          startBps ?? startEstimateBps(info.last_bandwidth_kbps, connectionDownlink());
+        const instance = new Hls(vodHlsConfig(startEstimate));
+        hls = instance;
+        instance.on(Hls.Events.ERROR, (_event, data) => {
+          if (!data.fatal || hls !== instance) return;
+          recover(
+            hlsFault(data.type, data.details),
+            `${data.type}: ${data.details}`,
+            hlsErrorMessage(data.type, data.details),
+          );
         });
-        hls.loadSource(url);
-        hls.attachMedia(video);
+        instance.on(Hls.Events.FRAG_LOADED, (_event, data) => {
+          if (data.frag.type === 'main' && data.frag.sn !== 'initSegment') {
+            meter.segment(data.frag.stats.loaded, data.frag.duration);
+          }
+        });
+        instance.on(Hls.Events.LEVEL_SWITCHED, (_event, data) => meter.levelSwitched(data.level));
+        instance.loadSource(url);
+        instance.attachMedia(video);
       } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
         video.src = url;
       } else {
@@ -575,7 +743,13 @@
     video.addEventListener(
       'loadedmetadata',
       () => {
-        if (startMs !== null && startMs > 0 && video) video.currentTime = startMs / 1000;
+        if (startMs !== null && startMs > 0 && video) {
+          ownSeek = true;
+          video.currentTime = startMs / 1000;
+        }
+        // The playhead is where a reload goes on from; reports read it again.
+        reloadingAt = null;
+        meter.jumped();
         applySubtitleDefault();
         positioned = true;
         checkPlayhead();
@@ -598,6 +772,7 @@
 
   function begin(choice: 'resume' | 'restart') {
     started = true;
+    meter.asked(performance.now());
     const startMs = choice === 'resume' && info ? info.resume_position_ms : null;
     attach(startMs)
       .then(() => video?.play().catch(() => {}))
@@ -607,6 +782,7 @@
   function onPlay() {
     paused = false;
     endReported = false;
+    meter.asked(performance.now());
     wake();
     // Playback starting inside a segment counts as reaching it (D22).
     checkPlayhead();
@@ -614,9 +790,43 @@
   }
   function onPause() {
     paused = true;
+    meter.interrupted(performance.now());
     // The countdown waits while the video is paused (D23).
     checkPlayhead();
     if (!rolling) void report('progress');
+  }
+  /** T24: the first frame (startup ends) or the end of a stall. */
+  function onPlaying() {
+    meter.playing(performance.now());
+    recovering = null;
+  }
+  /** T24: waiting for data: a stall, unless it is a seek's own wait. */
+  function onWaiting() {
+    if (video) meter.waiting(performance.now(), video.seeking);
+  }
+  /** T24: a seek ends a stall, and its jump isn't playback. The page's
+   *  own seek to the starting position leaves a stall going. */
+  function onSeeking() {
+    if (!ownSeek) meter.interrupted(performance.now());
+    meter.jumped();
+  }
+  function onSeeked() {
+    ownSeek = false;
+    checkPlayhead();
+  }
+  /** T24: the media can play again: whatever recovery was under way has
+   *  done its part. */
+  function onCanPlay() {
+    recovering = null;
+  }
+  /** T24: playback moving on counts towards the meter's played time, and
+   *  enough of it ends a spell of trouble for the ladder. Then the
+   *  playhead's own checks (skips, the card). */
+  function onTimeUpdate() {
+    if (video && reloadingAt === null) {
+      ladder.played(meter.playhead(video.currentTime * 1000, video.seeking));
+    }
+    checkPlayhead();
   }
   function onEnded() {
     if (rolling) return;
@@ -668,6 +878,14 @@
     }
   }
 
+  /** The browser's own guess at its link, in Mbit/s (the Network
+   *  Information API: Chromium only). */
+  function connectionDownlink(): number | null {
+    const connection = (navigator as Navigator & { connection?: { downlink?: number } })
+      .connection;
+    return typeof connection?.downlink === 'number' ? connection.downlink : null;
+  }
+
   /** Playback-info for an item, planned from this browser's own report
    *  of what it plays (T23, D60). Without a report, a GET: the server
    *  plans from its table for browsers. */
@@ -697,6 +915,7 @@
         if (previewMs !== null) {
           // Straight to the preview time: no resume prompt.
           started = true;
+          meter.asked(performance.now());
           await tick();
           await attach(previewMs);
           video?.play().catch(() => {});
@@ -728,6 +947,7 @@
 </script>
 
 <svelte:window
+  onpagehide={onPageHide}
   onkeydown={onKey}
   onpointermove={onActivity}
   onpointerdown={onActivity}
@@ -781,8 +1001,12 @@
       onpause={onPause}
       onended={onEnded}
       onerror={onVideoError}
-      ontimeupdate={checkPlayhead}
-      onseeked={checkPlayhead}
+      onplaying={onPlaying}
+      onwaiting={onWaiting}
+      onseeking={onSeeking}
+      ontimeupdate={onTimeUpdate}
+      onseeked={onSeeked}
+      oncanplay={onCanPlay}
     >
       {#each info.subtitles.filter((s) => s.text && s.url) as sub (sub.id)}
         <track kind="subtitles" src={sub.url} srclang={sub.language ?? 'und'} label={`${sub.language ?? 'sub'}${sub.is_forced ? ' (forced)' : ''}${sub.is_sdh ? ' SDH' : ''}`} />
@@ -818,6 +1042,9 @@
       </div>
     {/if}
     <div class="skip-layer">
+      {#if recovering && !playError}
+        <p class="skipped shown" role="status">{recovering}</p>
+      {/if}
       <p class="skipped" class:shown={skippedNotice !== null} role="status">
         {skippedNotice ?? ''}
       </p>

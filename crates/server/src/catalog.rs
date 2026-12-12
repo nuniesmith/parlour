@@ -730,14 +730,25 @@ pub async fn run_detect_job_claimed(pool: &parlour_db::PgPool, job: parlour_jobs
     }
 }
 
-/// UI4 retention: drop activity older than 90 days. The count
-/// lands in the job's result so the Jobs page shows what it did.
+/// UI4 retention: drop activity older than 90 days, and (T24) the
+/// playback quality measurements with it. The counts land in the job's
+/// result so the Jobs page shows what it did.
 async fn run_purge_activity_job(pool: &parlour_db::PgPool, job: parlour_jobs::Job) {
-    match crate::activity::purge_older_than(pool, crate::activity::RETENTION_DAYS).await {
-        Ok(deleted) => {
-            let _ =
-                parlour_jobs::set_result(pool, job.id, serde_json::json!({ "deleted": deleted }))
-                    .await;
+    let purged = async {
+        let deleted =
+            crate::activity::purge_older_than(pool, crate::activity::RETENTION_DAYS).await?;
+        let quality_deleted =
+            crate::qoe::purge_older_than(pool, crate::qoe::RETENTION_DAYS).await?;
+        Ok::<_, sqlx::Error>((deleted, quality_deleted))
+    };
+    match purged.await {
+        Ok((deleted, quality_deleted)) => {
+            let _ = parlour_jobs::set_result(
+                pool,
+                job.id,
+                serde_json::json!({ "deleted": deleted, "quality_deleted": quality_deleted }),
+            )
+            .await;
             let _ = parlour_jobs::complete(pool, job.id).await;
         }
         Err(e) => {
