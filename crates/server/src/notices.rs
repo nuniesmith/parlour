@@ -114,10 +114,17 @@ pub struct DiskReading {
 }
 
 /// Space available to this process on the volume holding `path`.
+pub fn free_space(path: &FsPath) -> Option<u64> {
+    disk_space(path).map(|(free, _)| free)
+}
+
+/// The space available to this process on the volume holding `path`,
+/// and the volume's size, in bytes. T21's free-space floor is a share
+/// of the size (D58).
 #[cfg(unix)]
 // The statvfs field widths differ between platforms.
 #[allow(clippy::unnecessary_cast)]
-pub fn free_space(path: &FsPath) -> Option<u64> {
+pub fn disk_space(path: &FsPath) -> Option<(u64, u64)> {
     use std::os::unix::ffi::OsStrExt;
     let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
     let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
@@ -130,11 +137,15 @@ pub fn free_space(path: &FsPath) -> Option<u64> {
     }
     // SAFETY: statvfs returned 0, so `stat` is initialised.
     let stat = unsafe { stat.assume_init() };
-    Some((stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64))
+    let block = stat.f_frsize as u64;
+    Some((
+        (stat.f_bavail as u64).saturating_mul(block),
+        (stat.f_blocks as u64).saturating_mul(block),
+    ))
 }
 
 #[cfg(not(unix))]
-pub fn free_space(_path: &FsPath) -> Option<u64> {
+pub fn disk_space(_path: &FsPath) -> Option<(u64, u64)> {
     None
 }
 
@@ -149,7 +160,7 @@ pub fn disk_severity(free_bytes: u64) -> Option<Severity> {
     }
 }
 
-fn human_size(bytes: u64) -> String {
+pub(crate) fn human_size(bytes: u64) -> String {
     if bytes >= GIB {
         format!("{:.1} GB", bytes as f64 / GIB as f64)
     } else {
@@ -802,6 +813,12 @@ mod tests {
         assert!(free_space(&std::env::temp_dir()).is_some());
         assert_eq!(
             free_space(FsPath::new("/definitely/not/a/real/parlour/path")),
+            None
+        );
+        let (free, total) = disk_space(&std::env::temp_dir()).expect("measured");
+        assert!(total > 0 && free <= total, "{free} of {total}");
+        assert_eq!(
+            disk_space(FsPath::new("/definitely/not/a/real/parlour/path")),
             None
         );
     }

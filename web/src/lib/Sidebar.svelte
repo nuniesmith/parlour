@@ -160,6 +160,7 @@
           adminItem('/admin/library', 'Library'),
           adminItem('/admin/podcasts', 'Podcasts'),
           adminItem('/admin/livetv', 'Live TV'),
+          adminItem('/admin/streaming', 'Streaming'),
           adminItem('/admin/metadata', 'Metadata'),
           adminItem('/admin/sessions', 'Sessions'),
           adminItem('/admin/jobs', 'Jobs'),

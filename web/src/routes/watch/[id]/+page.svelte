@@ -8,9 +8,11 @@
   import NextEpisodeCard from '$lib/NextEpisodeCard.svelte';
   import {
     STUCK_MS,
+    asSentence,
     hlsErrorMessage,
     mediaErrorMessage,
     mediaLengthMs,
+    planLine,
     playlistEnded,
     playlistErrorMessage,
     playlistSeconds,
@@ -696,7 +698,8 @@
         failPlayback(errorText(e));
       }
     } else {
-      error = p.error ?? 'Playback is not available for this item.';
+      // T22: a video this browser can't decode is refused with the reason.
+      error = p.error ? asSentence(p.error) : 'Playback is not available for this item.';
     }
   });
 
@@ -734,8 +737,7 @@
     </p>
   {/if}
   <p class="dim plan">
-    {info.action === 'DirectPlay' ? 'Direct play' : 'Remuxed for your browser'}
-    · {info.reason}
+    {planLine(info.action, info.reason)}
     {#each info.warnings as w (w)}<br /><span class="warn">{w}</span>{/each}
   </p>
 

@@ -153,8 +153,61 @@ session's uplink share, D46).
   playback-info carries the file's length as `duration_ms`, and the
   player reports that length while a playlist grows. So a part-made
   playlist doesn't count as the whole title.
-- **Not yet.** Nothing limits the cache's size or deletes a copy:
-  that is T21 (D58).
+- **Its cache.** Since T21 a remux is one of the copies the cache
+  manager keeps within its budget (below).
+
+*The plan, as T22 built it (2026-12-12; D63):*
+- **The table.** `decide()` (`parlour_playback`) checks the file's
+  first video and first audio stream, and its container, against the
+  client's set:
+  - all three play: direct play;
+  - only the container doesn't: the remux above
+    (`ContainerUnsupported`);
+  - the sound doesn't: Transcode, `AudioCodecUnsupported`, served as
+    a remux that copies the video and converts the sound;
+  - the video doesn't: Transcode, `VideoCodecUnsupported`. There is
+    no video transcoder until Stage B, so playback-info answers 422
+    `unplayable` with a plain message
+    (`parlour_playback::video_refusal`), and nothing is started.
+  - A codec the probe didn't name counts as playable.
+- **The sound converted.** AAC-LC, stereo, 48 kHz, 192 kb/s
+  (`AAC_SOUND`). FFmpeg's default matrix mixes 5.1 and 7.1 down.
+  - This remux has its own folder (`remux-aac/<file id>`), address
+    (`/api/v1/stream/{file}/hls-aac/…`) and recipe (`remux-aac-1`),
+    so one file can have both copies.
+  - The rest is the remux's: the event playlist, the slots, the
+    stamp, the failures, room made before it starts, and the cache
+    manager's `remux` kind.
+- **The session.** Its plan names each stream's mode: the video
+  `copy`, the sound `transcode`.
+
+*The streaming cache, as T21 built it (2026-12-12; D58, D62):*
+- **What it holds.** Every copy playback writes, under
+  `PARLOUR_CACHE_DIR`: remuxes (`remux/<file id>`), AAC copies of
+  book tracks and podcast episodes (`audio-aac/<id>`), and extracted
+  subtitles (`subtitles/<track id>.vtt`). T13's segments join later.
+  Live runs, export and import bundles, and anything else in the
+  folder are left alone (`parlour_server::cache`).
+- **The index.** D9's Postgres index, `cache_entries`: one row per
+  copy, with its size and when it was last used. Serving a copy
+  writes its use, at most once a minute. Each sweep measures the
+  folders first and brings the rows in line, so the disk stays the
+  truth.
+- **A sweep.** Copies whose row is gone go first. Then, least
+  recently used first, unpinned copies go while the cache is over its
+  size (Server → Streaming, 50 GB by default) or its disk has under
+  10% free. The copy of a title any profile is partway through is
+  pinned (the rules of the Continue watching and Continue listening
+  rows). It is kept unless the disk is still under 10% free once
+  everything else is gone (D62). A copy being made, or
+  served in the last 15 minutes, is never deleted. While the floor
+  can't be met, a `cache_floor` notice stays up.
+- **When.** 30 s after start, every 10 minutes, 5 s after a cache job
+  finishes, and when an admin saves the size or asks for one. Before
+  a remux starts, a sweep makes room for its file's size. If the copy
+  can't fit on the disk even then, the remux isn't started: the
+  playlist answers 507 `cache_full`, and starting the video again
+  tries again.
 
 Audio-only media (book tracks; downloaded podcast episodes since
 POD5) has its own profiles under the same rule (AB10, CL5's profiles:

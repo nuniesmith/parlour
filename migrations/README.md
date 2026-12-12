@@ -10,5 +10,5 @@ even when that one is dated in the future. sqlx applies every
 unapplied migration in version order and doesn't refuse an older
 version, so a file dated earlier than the newest would run before it
 on a fresh database but after it on one that already has it. As of
-2026-12-11 the newest is `20261214000000_reviewfix_max_rating.sql`, so
-the next one is `20261215000000_…` or later, not today's timestamp.
+2026-12-12 the newest is `20261215000000_t21_cache.sql`, so the next
+one is `20261216000000_…` or later, not today's timestamp.

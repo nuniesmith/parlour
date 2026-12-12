@@ -108,8 +108,11 @@
     Direct: 'The client can play this file as it is.',
     ContainerUnsupported:
       'The client cannot open this container, so the streams are repackaged without re-encoding.',
-    CodecUnsupported:
-      'A codec in this file is outside what the client supports. It is repackaged only, and may not play until transcoding exists.',
+    CodecUnsupported: 'A codec in this file is outside what the client supports.',
+    AudioCodecUnsupported:
+      "The client can't decode this file's sound, so the video is copied as it is and the sound is converted to stereo AAC.",
+    VideoCodecUnsupported:
+      "The client can't decode this file's video, which Parlour can't convert until video transcoding exists.",
     HdrToneMap: 'HDR source on an SDR client: tone mapping is needed.',
     SubtitleBurnIn: 'The chosen subtitle has to be drawn into the picture for this client.',
     Live: "A live channel: its streams are copied as they are into Parlour's live HLS, shared by everyone watching it.",
@@ -134,15 +137,25 @@
     if (p.delivery === 'live') return { from, to: 'Live HLS (copied)' };
     const to =
       p.delivery === 'hls'
-        ? p.action === 'Transcode'
-          ? 'HLS (transcode)'
-          : 'HLS (remux)'
+        ? p.reason === 'AudioCodecUnsupported'
+          ? 'HLS (remux, sound converted)'
+          : p.action === 'Transcode'
+            ? 'HLS (transcode)'
+            : 'HLS (remux)'
         : p.delivery === 'aac'
           ? p.action === 'Transcode'
             ? 'AAC file (transcode)'
             : 'AAC file (repackaged)'
           : 'Original file';
     return { from, to };
+  }
+
+  /** What the server does with the sound. T22 names its target. */
+  function audioTarget(p: StreamPlan): string {
+    const mode = p.audio?.mode ?? '';
+    if (mode === 'transcode' && p.reason === 'AudioCodecUnsupported')
+      return 'Converted to AAC stereo';
+    return MODE[mode] ?? mode;
   }
 
   function videoSource(p: StreamPlan): string {
@@ -282,7 +295,7 @@
                 <dt>Audio</dt>
                 <dd>
                   {audioSource(s.plan)} <span class="arrow" aria-label="to">→</span>
-                  {MODE[s.plan.audio.mode] ?? s.plan.audio.mode}
+                  {audioTarget(s.plan)}
                 </dd>
               </div>
             {/if}

@@ -127,6 +127,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::export::routes())
         .merge(crate::import::routes())
         .merge(crate::backup::routes())
+        .merge(crate::cache::routes())
         .merge(crate::sidecars::routes())
         .merge(crate::podcast_admin::routes())
         .merge(crate::podcast_api::routes())
@@ -289,6 +290,7 @@ mod tests {
             "/api/v1/admin/server",
             "/api/v1/admin/activity",
             "/api/v1/admin/notices",
+            "/api/v1/admin/cache",
             "/api/v1/audiobooks",
             "/api/v1/audiobooks/progress",
             "/api/v1/audiobooks/00000000-0000-0000-0000-000000000000",
@@ -310,16 +312,13 @@ mod tests {
             let (status, _) = get(test_router(), path).await;
             assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
         }
-        let app = test_router();
-        let res = app
-            .oneshot(
-                Request::post("/api/v1/admin/invites")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        for path in ["/api/v1/admin/invites", "/api/v1/admin/cache/sweep"] {
+            let res = test_router()
+                .oneshot(Request::post(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{path}");
+        }
     }
 
     async fn send(app: Router, method: &str, path: &str, bearer: Option<&str>) -> StatusCode {

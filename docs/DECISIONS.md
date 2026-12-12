@@ -1634,3 +1634,140 @@ them. The owner can change any of them with a word.
       playlist that is still growing.
     - Desktop Safari and iOS 17.1+ move from native HLS to hls.js
       for remuxes. M4's Safari test covers that path.
+
+## 2026-12-12 — The streaming cache (T21)
+
+These were set by the assistant while building T21, inside D58 (the
+owner's: a size budget, 50 GB by default, least recently used first,
+partially watched titles kept, eviction below 10% free) and D9 (a
+Postgres cache index with pinning). The first bullet is the proposal
+T21 asked for. The owner can change any of them with a word.
+
+- **D62 The cache manager's rules:**
+  - **When the floor can't be met any other way, pinned copies go
+    too** (T21's proposal). Free space wins over pinning.
+    - The floor protects a disk the server, its database and its logs
+      may share. A pinned copy only saves a wait: when the viewer
+      resumes, the copy is made again (a remux is a stream copy).
+    - They go least recently used first, and only while the disk is
+      still under 10% free once every unpinned copy not in use is
+      gone. They never go for the size alone: when only pinned
+      copies are left, the cache stays over its size until those
+      titles are finished.
+    - Activity records each time (`playback.cache_cleared`). A notice
+      (`cache_floor`, a warning) stays up while the floor still can't
+      be met: something other than the cache is filling the disk, or
+      the copies in use are that big.
+    - Other answers the owner could give: never delete a pinned copy
+      (the disk may then fill), or delete pinned copies only below a
+      lower, hard floor such as 5%.
+  - **Pinned means partway through, by the rules the Continue
+    watching and Continue listening rows use.** That is a video with
+    a position that isn't played, or a book or podcast episode with a
+    position that isn't finished and wasn't removed from the row
+    (AB11's `hidden`). Any profile's position counts, and so does a
+    title past the end of what its row shows.
+    - Pinning has no expiry, as D58 and D9 say. A title left partway
+      through for months keeps its copy, and a household with many
+      such titles can hold the cache over its size for good. If that
+      happens, an expiry (pinned for 30 days after the last play, say)
+      is the fix to ask for.
+  - **In use is a copy being made, or one served in the last 15
+    minutes.** No sweep deletes it: not for the size, the floor or a
+    missing row. A playing remux is asked for a segment every few
+    seconds, so 15 minutes covers a pause. After a longer pause, an
+    unpinned copy may go. The player then shows an error, and "Try
+    again" makes the copy again.
+  - **The index is D9's, built now:** `cache_entries` in Postgres, one
+    row per copy, with its size and its last use. T13's segments join
+    it. Serving a copy writes its use at most once a minute. Each sweep
+    measures the folders first and brings the rows in line, so the
+    disk stays the truth: a copy deleted by hand, or a wiped cache
+    volume, needs nothing done. A size is the files' length, as the
+    web UI counts it.
+  - **A copy whose row is gone goes at the next sweep** unless it is in
+    use. That covers a deleted file, track or episode, and an episode
+    whose download was deleted. A file that is only unavailable (a
+    drive unplugged) keeps its copy, under the same size and floor as
+    any other.
+  - **The size is set in the web UI** (Server → Streaming), in whole
+    decimal GB from 1 to 100,000, as the web UI shows sizes. It applies
+    at once, since a sweep follows the save. It isn't an environment
+    variable, because it can change while the server runs. It isn't in
+    the export bundle (IMPORT-EXPORT.md §8).
+  - **Room is made before a remux.** Before a video remux starts, a
+    sweep makes room for the file's size, counting it against both
+    the size and the floor.
+    - If the copy can't fit on the disk even then, with 1 GB to spare
+      (D16's error threshold), the remux isn't started. The playlist
+      answers 507 `cache_full` with a message the player shows.
+      Starting the video again (playback-info) tries again. The
+      playlist's polls don't, so the player hears why and the cache
+      isn't swept on every poll.
+    - A copy bigger than the size is still made. The size is a target
+      for eviction, not a limit on what can play.
+  - **When sweeps run:** 30 s after the server starts, every 10
+    minutes, 5 s after a cache job finishes, when an admin saves the
+    size, and on "Clean up now".
+  - **What isn't managed:** live runs (`live/`, which LTV6 cleans up
+    itself), export and import bundles (XFER's own lifecycle) and
+    backups (their own folder and retention). None of them is a
+    playback copy.
+
+## 2026-12-12 — The audio-only transcode (T22)
+
+These were set by the assistant while building T22. The owner can
+change any of them with a word.
+
+- **D63 The sound's conversion and the video's refusal:**
+  - **A sound the client can't decode becomes AAC-LC, stereo,
+    48 kHz, 192 kb/s,** while the video is copied. T22 said "stereo
+    first".
+    - Every browser decodes stereo AAC-LC at 48 kHz. 192 kb/s is
+      ample for stereo AAC, and small next to the copied video.
+    - A 5.1 or 7.1 source is mixed down by FFmpeg's default matrix,
+      and a 96 kHz one resampled. A 5.1 AAC rendition, for a client
+      that plays it, is STREAMING.md §5 item 9's later option.
+  - **The converted copy is a remux of its own,** with its own folder
+    (`remux-aac/<file id>`), address (`…/hls-aac/`) and recipe
+    (`remux-aac-1`). It doesn't replace the plain copy in its folder.
+    - Once devices report what they play (T23, D60), one browser may
+      decode a file's sound and another not. Separate folders let
+      both copies exist, each with its own stamp.
+    - Everything else is the remux's: the three slots (D61), the
+      stamp, the failure rule, room made first, and the cache
+      manager's `remux` kind (D62). Encoding one stereo AAC track is
+      light on any CPU. Stage C's admission control (T11) takes over
+      if it ever isn't.
+  - **A video the client can't decode is refused** with 422
+    `unplayable` and a plain message, such as "This file's video is
+    MPEG-2, which the web player can't decode. Parlour can't convert
+    video until transcoding arrives." Nothing is started.
+    - That's the status and code Live TV gives a channel the client
+      can't play (LTV6). The player shows the message.
+    - The plan already names what is needed
+      (`VideoCodecUnsupported`). Stage B replaces the refusal with a
+      transcode.
+  - **The web table stays as it is until T23.** AC-3, E-AC-3 and HEVC
+    stay in `WEB_CAPS`, although not every browser plays them (S-3).
+    T22 puts converting AC-3 and E-AC-3 behind the device reports.
+    Taking them out of the table now would convert the sound for the
+    browsers that do play it.
+  - **A codec the probe didn't name counts as playable,** as before.
+    If it doesn't play, the player shows its error (T20). Refusing it
+    would block files that may well play.
+  - **The playlist addresses don't check the plan.** Playback-info
+    decides, and each address makes the copy it names when asked, as
+    T20's did. A client that asks for the other copy by its address
+    gets it. That only makes a copy of a file the user may already
+    watch.
+  - **Copies made before T22 are left to the cache.** The web no
+    longer asks for a plain copy of a file whose sound it can't
+    decode. That copy goes when it is the least recently used (D62).
+    While the title is partway through, both of its copies are
+    pinned, so the old one stays until the title is finished or the
+    floor needs the space.
+  - **Video playback-info's `warnings` stays, now always empty.**
+    Its one warning, a codec the client can't decode, is gone: the
+    sound is converted and the video refused. The field stays so the
+    API doesn't change shape.

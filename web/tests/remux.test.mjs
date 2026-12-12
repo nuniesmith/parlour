@@ -4,9 +4,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   START_MARGIN_SECS,
+  asSentence,
   hlsErrorMessage,
   mediaErrorMessage,
   mediaLengthMs,
+  planLine,
   playlistEnded,
   playlistErrorMessage,
   playlistSeconds,
@@ -78,6 +80,13 @@ test('a failed playlist says what the server said', () => {
     playlistErrorMessage(401, { error: { code: 'unauthorized', message: 'stream token expired.' } }),
     'Stream token expired.',
   );
+  // T21: no room on the cache's disk for the copy.
+  assert.equal(
+    playlistErrorMessage(507, {
+      error: { code: 'cache_full', message: "there isn't enough free space on the server to prepare this video" },
+    }),
+    "There isn't enough free space on the server to prepare this video.",
+  );
   assert.equal(playlistErrorMessage(502, null), "The stream didn't start (the server answered 502).");
   assert.equal(playlistErrorMessage(500, { error: { message: '  ' } }), "The stream didn't start (the server answered 500).");
 });
@@ -104,4 +113,22 @@ test("while the playlist grows the file's own length stands in for the stream's"
   assert.equal(mediaLengthMs(5_399.5, false, 5_400_000), 5_399_500);
   assert.equal(mediaLengthMs(Number.NaN, false, 5_400_000), null);
   assert.equal(mediaLengthMs(Number.POSITIVE_INFINITY, false, null), null);
+});
+
+test('server messages read as sentences', () => {
+  assert.equal(asSentence('this item has no playable file yet'), 'This item has no playable file yet.');
+  assert.equal(asSentence('  Already one.  '), 'Already one.');
+  assert.equal(asSentence('is it?'), 'Is it?');
+  assert.equal(asSentence('   '), '');
+});
+
+test("T22: the plan line says how the video reaches the browser", () => {
+  assert.equal(planLine('DirectPlay', 'Direct'), 'Direct play');
+  assert.match(planLine('Remux', 'ContainerUnsupported'), /^Remuxed for your browser, .*container$/);
+  assert.equal(
+    planLine('Transcode', 'AudioCodecUnsupported'),
+    "Sound converted for your browser, which can't decode this file's sound",
+  );
+  // Anything newer still says something.
+  assert.equal(planLine('Transcode', 'HdrToneMap'), 'Transcode · HdrToneMap');
 });
