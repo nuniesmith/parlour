@@ -1126,8 +1126,423 @@ on 2026-11-20, which is still open and isn't touched here.)
     Activity rows a bundle carries (the review recommends stripping on
     export, comparing without `detail.ip` on import). Activity is
     exported verbatim until it is answered.
+    *(Recorded 2026-12-12 as decided by the owner on 2026-12-07:
+    strip on export, keep locally. See D36(b) below.)*
 
   *Why:* a host move kept every video's watch state and lost every
   audiobook position, finished flag and episode's progress, the loss
   a listener notices first. Books and episodes already have stable
   names, so the rows can travel without database ids.
+
+## 2026-12-12 — Open questions answered: streaming, recommendations, Podcasting 2.0, mobile
+
+The owner answered eighteen open questions in five rounds of
+multiple-choice questions in an agent session, 2026-12-12, about
+01:07–01:10 UTC. They came from `docs/STREAMING.md` §7 (Q-S1–Q-S4),
+`docs/RECOMMENDATIONS.md` §10 (Q-R1–Q-R3) and
+`docs/REVIEW-2026-12-11.md` §9 (DN-1–DN-12). Each entry quotes the
+question and the chosen option's text as they were put. The owner
+took the option marked recommended every time. Q-S3, a question of
+fact, had none.
+
+- **D36(b) — DECIDED 2026-12-07 (owner), recorded 2026-12-12:
+  sign-in IPs stay on the server and are stripped from what a bundle
+  carries.** Export bundles and nightly backups drop `detail.ip`
+  from `auth.login` Activity rows. The event, the actor and the time
+  still travel. The local Activity row keeps its IP; how long it is
+  kept is a separate question, not settled here. Import compares
+  Activity rows without `detail.ip`, so a stripped bundle imported
+  over a server that still holds the unstripped row adds no second
+  copy (`docs/REVIEW-2026-12-03.md`, D36 (b)). Until the strip is
+  built (REVIEW-2026-12-11 M8), exports still carry the IPs.
+
+  *Recorded from:* the owner's feature rundown of 2026-12-11, which
+  gives it as decided by the owner on 2026-12-07.
+  *Question as put (DN-1):* "Your feature rundown records D36(b) as
+  decided on 2026-12-07: sign-in IP addresses are kept on the server
+  but stripped from export bundles and nightly backups. DECISIONS.md
+  still shows it open, and exports currently include the IPs. Record
+  it in DECISIONS.md as decided?" Options: record it; it's still
+  open; keep IPs in exports. *Answer:* "Yes, record it" ("Adds the
+  D36(b) entry (strip IPs on export, keep them locally) so the strip
+  can be built.").
+
+- **D46 — DECIDED 2026-12-12 (owner): no quality controls
+  anywhere; the per-profile remote bitrate cap goes (amends D8).**
+  Quality is always chosen on the fly. The player's adaptive bitrate
+  logic picks each segment's rung from measured throughput, the
+  buffer and the device, and no client offers a quality or bitrate
+  option. This removes the one user control D8 kept ("the only user
+  control is the per-profile remote cap that already exists", in
+  TODO.md's D8 line):
+  - the box in Settings → Playback;
+  - the cap as an input to the plan (T2, T6);
+  - the over-cap warning (`crates/server/src/playback.rs:1039-1045`).
+
+  In its place the server shares its upload bandwidth across remote
+  streams by itself: an **uplink budget** (STREAMING.md §5 item 3).
+  Its total comes from one admin setting for total upload, or is
+  measured; the build proposes which. The stored column
+  (`profiles.remote_bitrate_cap_kbps`) and its bundle field
+  (`preferences.remote_bitrate_cap_kbps`, IMPORT-EXPORT.md §5.3)
+  retire in the same PR, which says how older bundles are read. The
+  rest of D8 stands.
+
+  *Owner's words (the same agent session, 2026-12-12):* "I don't
+  want to have any options to select quality. The quality will be
+  always be selected on the fly. Based on the network speed and
+  parameters like that."
+  *Question as put (Q-S1):* "Streaming quality: decision D8 kept one
+  manual control, a per-profile "remote bitrate cap" (a kbps box in
+  Settings → Playback, which has no effect on the web today). You
+  want quality always chosen automatically. What should happen to
+  that cap?" Options: remove it; an admin-only per-user limit; keep
+  as is. *Answer:* "Remove it" ("No quality controls anywhere. The
+  server instead shares its upload bandwidth automatically across
+  remote streams (one admin setting for total upload, or measured).
+  Amends D8.").
+
+- **D47 — DECIDED 2026-12-12 (owner): the image ships Debian 13's
+  FFmpeg and the GPU drivers.** The runtime image moves from
+  `debian:bookworm-slim` (FFmpeg 5.1) to Debian 13 (FFmpeg 7.1).
+  The Intel and AMD VA-API drivers and Intel's oneVPL runtime are
+  installed in it. NVIDIA comes through the NVIDIA Container Toolkit
+  on the host, which supplies the driver at run time. Debian ships
+  the security fixes. Not a static build, and not Jellyfin's FFmpeg
+  fork (AGENTS.md's clean-room rule). As STREAMING.md S-5 plans, a
+  GPU is opt-in per install in compose, and an install without one
+  keeps working on software.
+  *Question as put (Q-S2):* "Which FFmpeg should the Parlour Docker
+  image ship for transcoding? Today it's Debian 12's FFmpeg 5.1 with
+  no GPU drivers installed: it can't use newer Intel Quick Sync, and
+  has no Intel/AMD VA-API drivers." Options: Debian 13 plus drivers;
+  a static GPL build; Jellyfin's FFmpeg fork. *Answer:* "Debian 13 +
+  drivers" ("Distro-maintained FFmpeg 7.1 plus Intel/AMD VA-API
+  drivers and Intel's oneVPL runtime; NVIDIA through the container
+  toolkit. Debian ships the security fixes.").
+
+- **D48 — DECIDED 2026-12-12 (owner): NVENC is the first hardware
+  encoder built; every vendor is supported in the end.** Sullivan
+  has a consumer NVIDIA GeForce card. Stage C (STREAMING.md §6)
+  builds NVENC first, then VA-API (Intel and AMD on Linux), then
+  Intel Quick Sync through oneVPL. Software encoding comes before
+  all of them (Stage B) and stays the last resort. This sets the
+  build order only. When several backends pass the startup probe,
+  the runtime preference stays as ARCHITECTURE.md gives it (NVENC →
+  QSV → VAAPI → software). Admission control (T11) counts against
+  the GeForce session cap: 12 per system on current drivers, fewer
+  on older ones, probed rather than assumed. R6 still owes the exact
+  card and a concurrent-encode benchmark.
+  *Question as put (Q-S3):* "What graphics hardware does sullivan
+  (the production server) have? Every vendor will be supported in
+  the end; this only sets which hardware encoder gets built first."
+  Options: NVIDIA GeForce; an NVIDIA workstation card; Intel
+  graphics only; AMD graphics. *Answer:* "NVIDIA GeForce".
+
+- **D49 — DECIDED 2026-12-12 (owner): what gets built next.**
+  Streaming comes first, in STREAMING.md §6's stages:
+  1. Stage 0 and Stage A, neither of which needs a GPU.
+     - Stage 0: clean shutdown and the job reset; the
+       trusted-proxy list (D59).
+     - Stage A: the remux fixes; the audio-only transcode;
+       device-reported capabilities (D60); hls.js recovery and QoE
+       logging.
+  2. Stage B: software transcoding on the segment model. It covers
+     the ladder table, the full VOD playlist, the segment cache and
+     D47's new image.
+  3. Stages C and D: NVENC and the other GPUs (D48), admission
+     control and the full adaptive ladder.
+  4. Then recommendations (RECOMMENDATIONS.md, D50) and the mobile
+     app (D56).
+
+  This answers DN-9: the mobile audio app does not start now. Stage
+  E (pre-transcode, tone mapping, burn-in, the HEVC ladder,
+  trickplay) is not placed by this answer. Nor is Podcasting 2.0's
+  place among the streaming stages. D51 sets its own order, and the
+  owner declined to park it.
+  *Question as put (Q-S4, with DN-9):* "What should be built next?
+  Streaming stages 0 and A need no GPU: fix the shutdown/job bugs,
+  fix the repackaging path, convert unsupported audio (DTS, TrueHD)
+  to AAC, and have each browser report what it can really play."
+  Options: streaming 0+A first; recommendations first; the mobile
+  audio app first; alternate them. *Answer:* "Streaming 0+A first"
+  ("Fixes most of what web viewers hit today; then software
+  transcoding, then GPU + full adaptive streaming. Recommendations
+  and the mobile app follow.").
+
+- **D50 — DECIDED 2026-12-12 (owner): recommendations take explicit
+  feedback, keep profiles strictly separate, and keep D10 for v1.**
+  - **(a) Feedback.** Thumbs up and thumbs down on item pages and
+    tiles, plus "Not interested". "Not interested" hides a title
+    from that profile's recommendations for good. All three feed
+    REC2's interest scores beside viewing. RECOMMENDATIONS.md §3.1
+    proposes the weights (+3, −5, and −5 with the title excluded),
+    and the build tunes them.
+  - **(b) Profiles strictly separate.** Each profile's rows come
+    only from its own activity, as REC2 says. There is no household
+    row, opt-in or not, because it would show one profile's viewing
+    to the others.
+  - **(c) D10 stands for v1.** Content-based plus TMDB's
+    recommendation and similar edges, scored in SQL per profile, and
+    learning from each profile's own history with decay. No
+    collaborative filtering and no ML. RECOMMENDATIONS.md §9's ideas
+    stay parked.
+
+  *Questions as put:*
+  - (Q-R1) "For the personalised "Netflix-style" recommendation
+    rows: should viewers be able to give explicit feedback on
+    titles? Today only viewing history exists; the plan already
+    scores a "dismissed" signal, but no button produces one."
+    Options: thumbs plus "Not interested"; "Not interested" only; no
+    buttons. *Answer:* "Thumbs + Not interested" ("Thumbs up / down
+    on item pages and tiles, plus "Not interested" to hide a title
+    from recommendations for good.").
+  - (Q-R2) "Should recommendations ever use what OTHER profiles on
+    the server watch (e.g. a "Popular in this household" row)? That
+    would show one profile's viewing to the others, e.g. partners
+    seeing each other's titles, or kids seeing adults'
+    (rating-filtered)." Options: strictly separate; an opt-in
+    household row. *Answer:* "Strictly separate" ("Each profile's
+    rows come only from its own activity, as the REC2 plan says.").
+  - (Q-R3) "Your decision D10 (2026-11-11) says recommendations are
+    content-based with no machine learning, because collaborative
+    filtering can't learn from 2–10 users. "Netflix-style" would
+    then mean Netflix's rows, explanations and thumbs, driven by
+    each profile's own taste, which adapts as it watches. Keep D10
+    for v1?" Options: keep D10; also design an ML v2 now. *Answer:*
+    "Keep D10" ("Content-based + TMDB's recommendation edges, per
+    profile, learning from each profile's own history with decay. ML
+    ideas parked for later.").
+
+- **D51 — DECIDED 2026-12-12 (owner): Podcasting 2.0 is built, in
+  this order.**
+  1. **Parse and store** (P2.0-0, P2.0-1):
+     - match `podcast:*` elements by namespace URI, keeping the
+       bare-prefix fallback;
+     - keep the elements not yet parsed (`ns_extra`), so later tags
+       can be filled in from stored data;
+     - add the private-address guard (REVIEW-2026-12-11 L3) before
+       the server fetches more publisher URLs;
+     - store transcript, chapters, value, funding and guid, and
+       serve them in the API.
+  2. **Transcripts and search** (P2.0-2). The server fetches and
+     normalises transcripts, and the web player shows them.
+     Transcript search finds the episode that mentioned something.
+  3. **Funding** (P2.0-3): "Support this show" links, under D52. The
+     rundown's P2.0-3 also lists chapters in the players and person
+     credits. The question didn't name them, so they keep the
+     rundown's place as a plan.
+  4. **Payments** (P2.0-4): boosts and streaming sats, with the
+     mobile app (D53, D54).
+
+  The rundown's P2.0-5, the long tail (liveItem, alternateEnclosure,
+  socialInteract, location), is not ordered here.
+  *Question as put (DN-2):* "Podcasting 2.0 (the podcast:
+  namespace: transcripts, chapters, funding links, value-for-value
+  payments) is a proposal in your rundown. Suggested order: first
+  parse the namespace properly and store its data, then
+  transcripts + transcript search as the first visible feature,
+  then funding links, then payments. Accept that order?" Options:
+  that order; payments sooner; park it for now. *Answer:* "Yes, that
+  order" ("Namespace parsing and storage first, then transcripts and
+  search, then funding, then payments (with the mobile app).").
+
+- **D52 — DECIDED 2026-12-12 (owner): API answers may carry two
+  kinds of publisher address (amends POD5's rule).** Podcasting 2.0
+  funding links (https only) and Lightning recipients may appear in
+  API answers. The recipients are a value block's `node` and
+  `lnaddress` entries. Both exist to be shown to listeners. Every
+  other publisher address stays out of answers under POD5, and the
+  server keeps fetching those itself: feed, enclosure, chapter,
+  transcript and artwork URLs.
+  *Question as put (DN-5):* "A podcast rule (POD5) keeps
+  publisher-controlled addresses out of API answers; the server
+  fetches things itself instead. But Podcasting 2.0's funding links
+  ("Support this show") and Lightning payment addresses exist to be
+  shown to listeners. Allow those two kinds in API answers?"
+  Options: allow both; funding links only; neither. *Answer:*
+  "Allow both" ("https funding links and Lightning recipients may
+  appear in answers; every other publisher address stays hidden
+  under POD5.").
+
+- **D53 — DECIDED 2026-12-12 (owner): payments use Nostr Wallet
+  Connect in the mobile app only; no web wallet in the first cut;
+  no server wallet.** Each listener connects their own wallet over
+  NWC (NIP-47), so Parlour never holds funds or keys.
+  - The connection string lives in the phone's secure storage
+    (Keychain or Keystore). It is never synced or exported.
+  - A `node` recipient is paid by keysend where the wallet supports
+    it. An `lnaddress` recipient is paid by LNURL-pay and NWC's
+    `pay_invoice`.
+  - The web gets no wallet in the first cut: a connection string in
+    browser storage is one script injection away from being spent.
+  - A server-side wallet is rejected on the record: custody of
+    household money, security, and regulatory exposure.
+
+  The plan's further details are not part of this answer:
+  per-recipient failure reports, boosts first, and streaming sats off by
+  default, batched and under a monthly cap (rundown P2.0-4,
+  REVIEW-2026-12-11 §6.5).
+  *Question as put (DN-3):* "For Podcasting 2.0 payments (boosts and
+  streaming sats over Lightning), which wallet model? Nostr Wallet
+  Connect (NIP-47) lets each listener connect their own wallet, so
+  Parlour never holds funds or keys; Lightning-address recipients
+  use LNURL-pay alongside it." Options: NWC in the mobile app only;
+  NWC in mobile and web; a server-side wallet. *Answer:* "NWC in
+  mobile app only" ("The wallet connection lives in the phone's
+  secure storage; no web wallet in the first cut (a connection
+  string in a browser is one script-injection away from being
+  spent).").
+
+- **D54 — DECIDED 2026-12-12 (owner): the server keeps each
+  profile's payment history, and it travels.** Once payments exist,
+  the server records each profile's boosts and streaming sats as
+  the client reports them, amounts and boost messages included
+  (REVIEW-2026-12-11 §6.3 sketches the table). Like listening
+  history, it syncs across the profile's devices and travels in
+  export bundles and nightly backups. Carrying it is a bundle format
+  bump, as D40 and D36(a) made theirs. No keys, invoices, preimages
+  or balances are ever stored.
+  *Question as put (DN-4):* "If Podcasting 2.0 payments are built:
+  should the server keep each profile's boost / streaming-sats
+  history (amounts and boost messages), and should it travel in
+  export bundles and backups?" Options: keep it and export it; keep
+  it but don't export it; don't keep history. *Answer:* "Keep it,
+  and export it" ("Per-profile history, like listening history: it
+  syncs across the profile's devices and moves with the server.").
+
+- **D55 — DECIDED 2026-12-12 (owner): Whisper is piloted after
+  publisher transcripts ship.** Once P2.0-2 is built, a pilot runs
+  whisper.cpp:
+  - opt-in for one show;
+  - as a job kind that runs one at a time;
+  - measuring the time per audio hour on sullivan's GPU.
+
+  Its transcripts go in the same table, marked as generated
+  (`source = 'whisper'`). Going past the pilot is a new decision,
+  made on those numbers.
+  *Question as put (DN-6):* "Whisper (a local speech-to-text model)
+  could generate transcripts for podcast episodes whose feed has
+  none. It is CPU/GPU-heavy and a big new dependency. When should it
+  be built?" Options: a pilot after transcripts; build it with
+  transcripts; no Whisper. *Answer:* "Pilot after transcripts"
+  ("Once feed transcripts and search ship, pilot it (whisper.cpp)
+  opt-in for one show, one job at a time, and measure speed on
+  sullivan's GPU before going further.").
+
+- **D56 — DECIDED 2026-12-12 (owner): the phone apps are Kotlin
+  Multiplatform with shared screens (option B), behind a two-week
+  spike.** Option B shares the logic and the screens (Compose
+  Multiplatform) across Android and iOS. A two-week spike comes
+  first, with go/no-go checks:
+  - from the question: iOS playback, background audio, lock-screen
+    controls, and the CarPlay / Android Auto path;
+  - from REVIEW-2026-12-11 §7.5: Home and the audiobook player on
+    both phones, scroll performance on the oldest iPhone in the
+    household, and VoiceOver on Home and the player.
+
+  The spike reports on all of them. If it fails, the apps fall back
+  to option A: the same shared Kotlin logic with native screens
+  (SwiftUI on iOS, Compose on Android). §7.5 suggests that a failure
+  on iOS alone means A for iOS only; the spike's report proposes
+  whether that holds. Some seams are native in either option: the
+  video surface, background downloads, secure storage and the rest
+  of §7.5's list.
+
+  As the owner's rundown (§10, 2026-12-11) says, KMP replaces the
+  old plan (Kotlin Android Phase 3, Swift iOS Phase 6 last) and
+  collapses Phases 3 and 6 into one phase. It changes the shape of
+  the mobile phase, not its place in line. D12's web-first order
+  stands, and Fire TV stays an Android flavour (N8). The spike runs
+  when the mobile app's turn comes (D49).
+  *Question as put (DN-7):* "Mobile app approach with Kotlin
+  Multiplatform: option A shares the logic in Kotlin but builds
+  native screens (SwiftUI on iOS, Compose on Android); option B also
+  shares the screens with Compose Multiplatform. Which?" Options: B
+  after a two-week spike; A, native screens; decide later.
+  *Answer:* "B, after a 2-week spike" ("Try shared UI for two weeks
+  with go/no-go checks (iOS playback, background audio, lock-screen
+  controls, CarPlay/Android Auto path). Fall back to A if it
+  fails.").
+
+- **D57 — DECIDED 2026-12-12 (owner): apps switch profiles with a
+  "Who's watching?" picker.** A device has one sign-in per account.
+  The app's profile picker re-pins that sign-in to the chosen
+  profile, and a protected profile needs its PIN. PIN checks are
+  rate-limited. If the limit sits in the PIN check the web and the
+  apps share, it also closes REVIEW-2026-12-11 M10 (PINs can be
+  guessed without limit). The profile list and select routes open to
+  device tokens for this. Device tokens stay hashed, revocable and
+  never admin (Phase 12).
+  *Question as put (DN-8):* "On a shared phone or TV, how should the
+  mobile app handle multiple profiles? Today a device sign-in is
+  pinned to a single profile." Options: a "Who's watching?" switch;
+  one sign-in per profile. *Answer:* ""Who's watching?" switch"
+  ("One device sign-in per account, and a Netflix-style profile
+  picker that re-pins the device to the chosen profile, PIN required
+  for protected profiles (with PIN rate limiting).").
+
+- **D58 — DECIDED 2026-12-12 (owner): the streaming cache has a size
+  budget and a free-space floor.** One budget covers everything
+  playback writes to disk: remux output, transcoded segments, audio
+  copies and extracted subtitles. An admin setting sets its size, 50
+  GB by default. Eviction takes the least recently used first and
+  keeps partially-watched titles (D9's pinning). It also starts
+  whenever free space on the cache's disk drops below 10%, whatever
+  the size. It applies to today's remux cache, which has no bound
+  (REVIEW-2026-12-11 H2), and to D9's segment cache once built. One
+  cache manager serves both (STREAMING.md §5 item 5).
+  *Question as put (DN-10):* "The streaming cache (repackaged and
+  transcoded segments, audio copies, extracted subtitles) needs a
+  disk budget with automatic eviction (least recently used first,
+  keeping partially-watched titles). How should the budget work?"
+  Options: a size plus a free-space floor; a fixed size only; free
+  space only. *Answer:* "Size + free-space floor" ("An admin setting
+  for the cache size (default 50 GB), and eviction also starts
+  whenever the disk's free space drops below 10%.").
+
+- **D59 — DECIDED 2026-12-12 (owner): the client's address comes
+  from `X-Forwarded-For` only through listed proxies.** An admin
+  lists the trusted proxies (addresses or ranges). When a request's
+  peer is on the list, the client's address is the rightmost
+  address in `X-Forwarded-For` that isn't itself a listed proxy, as
+  the 2026-12-03 review's M1 recommends. Forwarded headers from
+  anyone else are ignored, so a client can't fake its address. That
+  address feeds four things:
+  - the login rate limiter;
+  - `sessions.ip`;
+  - the Activity IP;
+  - home-versus-remote detection, which automatic quality and the
+    uplink budget (D46) use.
+
+  With an empty list, nothing changes from today. The build proposes
+  where the list is set: the environment or an admin page.
+  *Question as put (DN-11):* "Behind your reverse proxy, Parlour
+  sees every request as coming from the proxy. So login rate
+  limiting, sign-in logs and home-vs-remote detection (needed for
+  automatic streaming quality and the upload budget) are all wrong.
+  Add a "trusted proxy" setting so Parlour reads the real client
+  address from X-Forwarded-For only when the request comes from a
+  listed proxy?" Options: a trusted proxy list; trust any forwarded
+  header; leave as is. *Answer:* "Trusted proxy list" ("An admin
+  lists the proxy addresses (e.g. the princess reverse proxy);
+  forwarded headers from anyone else are ignored, so clients can't
+  fake their address.").
+
+- **D60 — DECIDED 2026-12-12 (owner): devices report what they can
+  play.** When playback starts, the client sends its own
+  capabilities. A browser tests its real codec, profile and HDR
+  support (MediaSource and MediaCapabilities), and an app reports
+  from the OS. The decision engine plans from that report. The
+  static tables stay only as the fallback for a client that reports
+  nothing: `WEB_CAPS` and `NATIVE_CAPS`
+  (`crates/playback/src/lib.rs:49`, `:59`). This answers
+  REVIEW-2026-12-11 M3 and DN-12. It is part of Stage A (D49).
+  *Question as put (DN-12):* "How should Parlour know what each
+  device can play? Today it uses one fixed codec table for all
+  browsers and one for all apps, which is why some files fail
+  silently in some browsers." Options: the device reports it; better
+  fixed tables. *Answer:* "Device reports it" ("Browsers test their
+  real codec/HDR support (MediaSource / MediaCapabilities) and apps
+  report from the OS when playback starts; fixed tables stay only as
+  a fallback.").

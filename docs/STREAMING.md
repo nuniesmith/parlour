@@ -4,8 +4,20 @@ Phase 2 of `docs/ROADMAP.md`: the "Netflix-style" adaptive streaming
 of D8 and the segment cache of D9, plus the transcoding backends
 under them. Base: `18259e9` on main. Every claim about the code cites
 a file and line at that commit. Anything this document proposes is a
-**proposal** until it is recorded in DECISIONS.md. The open questions
-are in §7.
+**proposal** until it is recorded in DECISIONS.md.
+
+**Decided 2026-12-12:** the owner answered §7's questions. Those
+answers are D46–D49 in DECISIONS.md, with D58–D60 from the same
+round:
+- no quality controls anywhere, and an uplink budget (D46);
+- the Debian 13 image (D47);
+- NVENC first (D48);
+- this document's build order (D49);
+- the cache budget (D58);
+- the trusted-proxy list (D59);
+- device-reported capabilities (D60).
+
+The tasks are in TODO.md, Phase 2, "Build order".
 
 ## 1. Verdict
 
@@ -68,7 +80,7 @@ robustness additions (§5) before it is built. The safe build order
     (`watch/[id]/+page.svelte:332`, `:557`), so the cap never
     applies.
   - When it would apply, the server only adds a warning
-    (`playback.rs:1041-1049`).
+    (`playback.rs:1039-1045`).
 - **The image carries no GPU plumbing.**
   - The runtime image is `debian:bookworm-slim` plus Debian's
     `ffmpeg` package, installed with `--no-install-recommends`
@@ -152,14 +164,14 @@ Severity is for a single-household install like sullivan.
   table is static and optimistic.** It lists AC-3, E-AC-3 and HEVC as
   playable for every browser. The real fix is client-reported
   capabilities (`MediaSource.isTypeSupported`, `MediaCapabilities`),
-  which is DN-12.
+  which DN-12 asked about and D60 decides.
 - **S-4 (Medium, carried: REVIEW-2026-12-11 M5, M9). The server can't
   tell remote from LAN.**
   - The web hard-codes `network=lan`.
   - Behind the reverse proxy every peer address is the proxy's.
   - Any server-side cap in the ABR design depends on remote
     detection (§5 item 3), so it waits on the trusted-proxy setting
-    (DN-11).
+    (DN-11, decided as D59).
 - **S-5 (Medium, new). The image can't do hardware work yet.** §2
   covers the missing drivers, the old FFmpeg and the commented
   passthrough. Two ways to fix it:
@@ -201,9 +213,10 @@ Severity is for a single-household install like sullivan.
   connection type.** Safari and Firefox don't expose the Network
   Information API. Seed the start rung from the last measured
   bandwidth instead, stored per device (§5 item 11).
-- **S-8 (needs an owner answer).** D8 keeps one user control, the
+- **S-8 (answered: D46).** D8 kept one user control, the
   per-profile remote bitrate cap, and the settings page shows it. The
-  owner now wants no quality options at all. See Q-S1.
+  owner wants no quality options at all. D46 removes the cap and puts
+  the uplink budget (§5 item 3) in its place.
 
 ## 5. Making it robust (no quality picker anywhere)
 
@@ -229,7 +242,7 @@ device and the server's own load. Nothing here adds a menu.
      bitrate.
    - It is divided among remote sessions, and each session's master
      playlist drops rungs above its share.
-   - This replaces a per-user cap, and needs S-4 fixed first.
+   - This replaces the per-user cap (D46), and needs S-4 fixed first.
 4. **Pre-warm, within the GPU budget:**
    - the first segments of the Next Up episode when the credits
      marker starts (autoplay, D23);
@@ -238,7 +251,8 @@ device and the server's own load. Nothing here adds a menu.
      short time.
 5. **One cache manager.** T13's index (LRU, pinning, single-flight)
    for ABR segments, the remux output, AB10's audio copies and
-   extracted subtitles, under one size budget (DN-10).
+   extracted subtitles, under one size budget (DN-10, decided as
+   D58: 50 GB by default, plus eviction below 10% free space).
 6. **HTTP behaviour:**
    - immutable `Cache-Control` on segments, whose key includes the
      source stamp;
@@ -274,17 +288,18 @@ device and the server's own load. Nothing here adds a menu.
 
     An admin view shows it. It stays on the server.
 13. **Client-reported capabilities** (codecs, profiles, HDR via
-    `MediaCapabilities`) instead of static tables (DN-12).
+    `MediaCapabilities`) instead of static tables (DN-12, decided as
+    D60).
 14. **Trickplay thumbnails** for scrubbing, made by a background job.
 
-## 6. Build order (proposal)
+## 6. Build order (decided: D49)
 
 Each stage is shippable on its own and leaves production better.
 
 | Stage | Contents | Needs a GPU? | TODO items |
 |---|---|---|---|
-| 0 | Clean shutdown and job reset (H3); trusted-proxy setting (DN-11) | No | review H3, M9 |
-| A | Fix the remux path (H1, H2, M4); audio-only transcode (S-2); client-reported capabilities (DN-12); hls.js recovery and QoE logging | No | part of T2, T15 |
+| 0 | Clean shutdown and job reset (H3); trusted-proxy setting (D59) | No | review H3, M9 |
+| A | Fix the remux path (H1, H2, M4); audio-only transcode (S-2); client-reported capabilities (D60); hls.js recovery and QoE logging | No | part of T2, T15 |
 | B | Backend probing; ladder table; decision engine v2; software transcode with 1–2 rungs; full VOD playlist and seek restarts; ahead window; segment cache index; the new FFmpeg image | No | T1, T2, T3 (subset), T10, T12, T13 |
 | C | NVENC, then VAAPI (Intel and AMD), then QSV; admission control, fallback chain and speed watchdog; uplink budget | Yes | T6, T11, §5 items 1–3 |
 | D | The full 5-rung ladder; the web ABR profile; the truck test; the admin playback dashboard | Yes | T3, T7, T8, T15, T16 |
@@ -293,21 +308,41 @@ Each stage is shippable on its own and leaves production better.
 Stage A alone fixes most of what web viewers hit today. Stage B
 proves the segment model on any machine before GPU work starts.
 
-## 7. Open questions for the owner
+D49 adopts Stages 0, A, B, then C and D, with recommendations and the
+mobile app after them. D48 orders Stage C's backends: NVENC, then
+VAAPI, then QSV. Stage E is not yet placed. T6 in Stage C now means
+the uplink budget and transcode limits, with no per-user cap (D46).
+
+## 7. Questions for the owner (answered 2026-12-12)
 
 - **Q-S1.** D8 keeps one control: the per-profile remote bitrate
   cap. Should it be removed, so quality is fully automatic and the
   server's uplink budget (§5 item 3) does the job?
+  **Answered (D46):** remove it. No quality controls anywhere, and
+  the server shares its upload bandwidth across remote streams.
 - **Q-S2.** Which FFmpeg should the image ship?
   - Debian 13's packaged build, plus drivers (recommended:
     distro-maintained, no clean-room question);
   - a static GPL build;
   - Jellyfin's FFmpeg fork. It's media-server tuned, but it's
     Jellyfin's, which raises AGENTS.md's clean-room rule.
+
+  **Answered (D47):** Debian 13 plus drivers.
 - **Q-S3.** What GPU and CPU does sullivan have? This sets which
   hardware backend Stage C builds first.
+  **Answered (D48):** an NVIDIA GeForce card, so NVENC comes first.
+  The CPU wasn't asked, and R6 still owes the exact card and a
+  benchmark.
 - **Q-S4.** Build order: Stage 0 and A next, before recommendations
   and before the mobile app?
+  **Answered (D49):** yes. Stages 0 and A, then software
+  transcoding (B), then GPU and the full ladder (C, D). Then
+  recommendations and the mobile app.
+
+The same round settled three review questions that this plan uses.
+D58: the cache budget, 50 GB by default with a 10% free-space floor
+(§5 item 5). D59: the trusted-proxy list (Stage 0). D60:
+device-reported capabilities (Stage A, §5 item 13).
 
 ## Sources
 

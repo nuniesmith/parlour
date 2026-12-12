@@ -11,7 +11,16 @@ Base: `18259e9` on main. D10 is decided and frames everything here:
 This document turns REC1–REC5 into a buildable design, checked
 against what the code stores today. Where it changes a REC detail it
 says so. New choices are **proposals** until recorded in
-DECISIONS.md, and §10 lists the open questions.
+DECISIONS.md.
+
+**Decided 2026-12-12 (D50):** the owner answered §10's questions:
+- thumbs up/down and "Not interested" on item pages and tiles;
+- profiles strictly separate, with no household row;
+- D10 kept for v1, with §9's ideas parked.
+
+D49 places this work after the streaming stages. Everything else
+here, the weights included, stays a proposal for the build PRs to
+confirm or tune. The tasks are REC1–REC7 in TODO.md, Phase 4.
 
 ## 1. "Netflix-style" at household scale
 
@@ -79,8 +88,8 @@ These are REC2's weights, derived from `user_data`. Ratios use
 | Rewatch | `play_count` ≥ 2 | +2 |
 | Partial | 0.20 ≤ ratio < 0.85 | +1 |
 | Abandoned | ratio < 0.20 after ≥ 5 min watched, **and untouched for 14 days** | −2 |
-| Thumbs up / down | explicit (§5; Q-R1) | +3 / −5 |
-| Not interested | explicit (§5; Q-R1) | −5, and the item is never shown again |
+| Thumbs up / down | explicit (§5; D50) | +3 / −5 |
+| Not interested | explicit (§5; D50) | −5, and the item is never shown again |
 
 - **Recency decay:** each item's interest is multiplied by
   `0.5^(age_days/180)`, as REC2 has it. Age runs from the item's
@@ -205,7 +214,7 @@ CREATE TABLE tmdb_edges (               -- REC1
 -- Joins to library items on (media_items.tmdb_id, kind). Edges to
 -- titles not in the library feed Discover (REC5) later.
 
-CREATE TABLE profile_feedback (         -- Q-R1
+CREATE TABLE profile_feedback (         -- D50 (a)
     profile_id uuid NOT NULL REFERENCES profiles (id) ON DELETE CASCADE,
     item_id    uuid NOT NULL REFERENCES media_items (id) ON DELETE CASCADE,
     signal     text NOT NULL CHECK (signal IN ('up', 'down', 'not_interested')),
@@ -286,32 +295,36 @@ The proposed defaults:
     4. Played items appear only in "Watch it again".
     5. Unavailable items never appear.
 
-## 8. Build order (proposal)
+## 8. Build order (proposal; its place in line is D49)
 
 | Step | Contents | TODO |
 |---|---|---|
 | R0 | Keywords, `vote_count` and TMDB edges through the existing details call; a backfill job | REC1 |
 | R1 | Interest and affinity; pure functions and fixtures | REC2 |
 | R2 | Scoring in SQL, re-ranking, the home rows API, the new "More like this" | REC3 |
-| R3 | Web rows with explanations; feedback controls; cold start and onboarding | REC4 |
-| R4 | Evaluation job, impressions and the admin view; weight tuning | new |
+| R3 | Web rows with explanations; feedback controls; cold start and onboarding | REC4, REC6 |
+| R4 | Evaluation job, impressions and the admin view; weight tuning | REC7 |
 | R5 | Discover with Request buttons, once requests exist (I2) | REC5 |
 
 ## 9. Later (would need a D10 change)
 
-These ideas would need D10 changed, and none is proposed for v1:
+These ideas would need D10 changed, and none is proposed for v1.
+D50 (c) parks them:
 
 - learning from co-watching across profiles (collaborative signals);
 - plot-text embeddings from a local model;
 - reordering whole rows automatically by engagement.
 
-## 10. Open questions for the owner
+## 10. Questions for the owner (answered 2026-12-12, D50)
 
 - **Q-R1.** Add explicit feedback (thumbs up/down and "Not
   interested") to item pages and tiles? REC2 already scores a
   "dismissed" signal, but nothing in the UI produces one.
+  **Answered:** yes, thumbs up/down plus "Not interested".
 - **Q-R2.** Keep profiles strictly separate (REC2), with no
   household "popular with others" row? Such a row would show one
   profile's viewing to the others.
+  **Answered:** strictly separate.
 - **Q-R3.** Keep D10 as is for v1 (content-based, no ML), with §9's
   ideas parked?
+  **Answered:** keep D10 for v1, with §9's ideas parked.

@@ -9,7 +9,7 @@ for one developer with AI assistance, not promises.
 **Current position:** Phase 0 ✅ and Phase 1 **code** ✅ done
 2026-11-10 (M1.1–M1.7 merged, PRs #1–#7). The only Phase 1 item
 left is E4, the operational cutover week. Phase 2 was expanded
-2026-11-11 with the ABR / segment-cache plan (D8–D9, T10–T18),
+2026-11-11 with the ABR / segment-cache plan (D8–D9, T10–T17),
 Phase 4 with recommendations (D10, REC1–REC5) and a detailed
 *arr request lifecycle (D11), and the client phases re-sequenced
 per D12 (web is the ABR test vehicle; Android phone next; TV
@@ -50,6 +50,28 @@ guide), LTV6 (live playback), LTV7 (the web channels, guide and
 live player) and LTV8 (HDHomeRun tuners and the Dispatcharr preset)
 are built. LTV9 wrote the admin guide and the API contract,
 `docs/LIVE-TV.md`.
+**2026-12-12:** a review against the owner's feature rundown
+(`docs/REVIEW-2026-12-11.md`, PR #81) found Phase 2's Netflix-style
+streaming designed but not built: there is no video transcoding of
+any kind yet. `docs/STREAMING.md` turns Phase 2 into stages, with
+the software, NVIDIA, Intel and AMD paths. `docs/RECOMMENDATIONS.md`
+designs Phase 4's per-profile rows. The owner answered all eighteen
+open questions (DECISIONS.md D36(b), D46–D60), among them:
+- no quality controls anywhere (D46);
+- the Debian 13 image (D47) and NVENC first (D48);
+- feedback and strictly separate profiles for recommendations (D50);
+- Podcasting 2.0's order and payment model (D51–D55);
+- Kotlin Multiplatform for the phones (D56).
+
+**Next, in order (D49):**
+1. Phase 2's Stages 0 and A (T18–T24, under "Build order" below).
+2. Stage B (software transcoding).
+3. Stages C and D (NVENC, the other GPUs, the full ladder).
+4. Recommendations (REC1–REC7) and the mobile app (KMP0, then
+   Phase 3).
+
+Decided and unblocked, but not placed by D49: the D36(b) IP strip
+(Cross-cutting) and Podcasting 2.0 (Phase 11, P2.0-0 onward).
 
 ---
 
@@ -92,6 +114,9 @@ are built. LTV9 wrote the admin guide and the API contract,
   HLS-only for v1 (iOS AVPlayer has no DASH; a DASH manifest
   over the same CMAF segments is a later add-on, not a
   re-encode). Research: 2026-11-11 ABR report §1.
+  *Amended 2026-12-12 by **D46**: the per-profile remote cap goes
+  too, so there are no quality controls at all; the server shares
+  its upload bandwidth across remote streams by itself.*
 - [x] **D9 — No Redis. DECIDED 2026-11-11:** video segments are
   never cached in Redis/Memcached (wrong tool: large immutable
   files; Memcached's default item limit is 1 MB). Segments live
@@ -104,6 +129,8 @@ are built. LTV9 wrote the admin guide and the API contract,
   + catalog content (genres/people/keywords) + TMDB's own
   recommendations/similar edges, scored in SQL, per profile,
   every personalised row labelled with its seed. Research §3.
+  *Kept for v1 by **D50** (2026-12-12), which adds thumbs up/down
+  and "Not interested" and keeps profiles strictly separate.*
 - [x] **D11 — Requests are native, *arr are downstream. DECIDED
   2026-11-11:** the request lifecycle (Seerr-shaped) lives in
   Parlour with Parlour auth/profiles/quotas. Parlour calls
@@ -121,6 +148,9 @@ are built. LTV9 wrote the admin guide and the API contract,
   only if a Vega device is actually owned. iOS after Android.
   Research §5. **R7 confirmed 2026-11-11: the set runs
   Fire OS 8.1.8.5.**
+  *Phone apps: **D56** (2026-12-12) makes them one Kotlin
+  Multiplatform app (Phases 3 and 6 become one phase), behind a
+  two-week spike; web first and the Fire TV flavour stand.*
 - [x] **D13 — Web UI follows Emby's information architecture.
   DECIDED 2026-11-11:** sidebar shell with grouped sections
   (web settings / per-user preferences / server admin tree),
@@ -345,29 +375,204 @@ go back to Emby for X" moments.
 ---
 
 ## Phase 2 — Transcoding (`transcode`, `playback`, `subtitles`)
+
+### Build order (D49, decided 2026-12-12)
+
+`docs/STREAMING.md` has the review and the reasons: §4 for issues
+S-1–S-8, §5 for the robustness items, §6 for the stages. Work top
+down. Each stage ships on its own. **There is no quality picker
+anywhere (D46):** the player chooses each rung, and the server
+shares its uplink.
+
+| Stage | Tasks, in order | GPU? |
+|---|---|---|
+| 0 | T18, T19 | No |
+| A | T20, T21, T22, T23, T24 | No |
+| B | T25; T1 (software); T10; T2; T3 (software, 1–2 rungs); T13; T12 | No |
+| C | T26 (NVENC, then VAAPI, then QSV: D48); T1 (hardware); T11; T6; T27 | Yes |
+| D | T3 (the full ladder); T15; T16; T7; T8 | Yes |
+| E (not yet placed) | T4; T5; T14; T17; T28 | Yes |
+
+T9 (public-listener hardening) isn't a streaming stage. It lands
+before any public listener, with T19 and N10's PIN limit.
+
+- [ ] T18 (S) **Stage 0: clean shutdown and interrupted jobs.**
+  Review H3 (2026-12-03 H1); STREAMING.md §5 item 7.
+  - At boot, before the workers spawn, mark every `running` job
+    `failed` with "interrupted by a server restart".
+  - Add SIGTERM to the shutdown future beside Ctrl-C
+    (`tokio::signal::unix::signal(SignalKind::terminate())`).
+  - Set `init: true` in `docker-compose.yml`, or put tini in the
+    image, so FFmpeg children are reaped.
+
+  Test: a DB flow seeds a `running` row and sees it failed after
+  the recovery runs. Depends on: nothing.
+- [ ] T19 (M) **Stage 0: trusted proxies, and the server decides
+  the network.** D59; review M9, M5; S-4.
+  - An admin-set list of trusted proxy addresses or CIDRs. The
+    build proposes where it's set (environment or an admin page).
+    An empty list keeps today's behaviour.
+  - From a listed peer, the client's address is the rightmost
+    `X-Forwarded-For` entry that isn't a listed proxy. Anyone
+    else's forwarded headers are ignored.
+  - That address feeds the login limiter (`auth.rs` `ClientIp`),
+    `sessions.ip`, the Activity IP and the network kind.
+  - The server classifies LAN, tailnet or remote from the address
+    (private and Tailscale ranges; the build proposes whether
+    they're configurable). It stops trusting `?network=`: the web
+    hard-codes `network=lan` (`watch/[id]/+page.svelte:332`,
+    `:557`).
+
+  Tests: a spoofed header from an unlisted peer is ignored; the
+  rightmost-untrusted rule; a table of addresses and their network
+  kinds.
+- [ ] T20 (M) **Stage A: the remux path.** Review H1, M4; S-1.
+  Separate PRs are fine.
+  - The player catches and shows errors: `<video>` `onerror`, an
+    hls.js error handler, and failures of `attach()`.
+  - The playlist is served once the first segments exist, as an
+    event playlist that ends as `vod`. Start time then stops
+    scaling with file size.
+  - The status is read before ensuring. A failed remux stays failed
+    until its source changes, as AB10 does for audio.
+  - Concurrent remuxes are capped.
+  - HEVC gets `-tag:v hvc1`, then a Safari test.
+- [ ] T21 (M) **Stage A: the cache budget.** D58; review H2;
+  STREAMING.md §5 item 5.
+  - One cache manager for what playback writes: remux output now,
+    AB10's audio copies, extracted subtitles kept on disk, and
+    T13's segments once built.
+  - An admin setting for the size, 50 GB by default.
+  - Least recently used goes first, and partially-watched titles
+    are kept (D9's pinning). Eviction also starts below 10% free
+    space on the cache's disk.
+  - A remux job is stamped with the source's size and mtime. A
+    file's cached output is deleted when its row goes away or
+    changes, so a file replaced in place stops serving the old copy.
+
+  The build proposes what happens when the floor can't be met
+  without evicting pinned titles.
+- [ ] T22 (M) **Stage A: audio-only transcode for video.** S-2.
+  - When the video is playable but the audio isn't, serve
+    `-c:v copy -c:a aac`. That covers DTS, TrueHD, and AC-3 or
+    E-AC-3 where the device's report says so (T23).
+  - Stereo first. A 5.1 AAC rendition is §5 item 9's later option.
+  - When the video itself can't be decoded, refuse with a plain
+    message until Stage B exists. Don't serve a remux that can't
+    help.
+
+  `decide()` gains the plan, with table tests for every row. This
+  is the first transcode a video gets.
+- [ ] T23 (M) **Stage A: devices report what they can play.** D60;
+  review M3; S-3, §5 item 13.
+  - The web probes `MediaSource.isTypeSupported` and
+    `MediaCapabilities.decodingInfo`: containers, video codecs and
+    profiles (HEVC as `hvc1`), audio codecs and HDR. It sends the
+    result with playback-info.
+  - The decision engine plans from the report. `WEB_CAPS` and
+    `NATIVE_CAPS` (`crates/playback/src/lib.rs:49`, `:59`) stay as
+    the fallback for a client that reports nothing.
+  - `decide()` starts reading `hdr_format`.
+  - The PR documents the report's shape for the apps, which report
+    from the OS.
+
+  Pure-function tests use fixture reports for the main browsers.
+- [ ] T24 (M) **Stage A: hls.js recovery and QoE.** §5 items
+  10–12; part of T15, brought forward.
+  - Pin hls.js (R9) and give the VOD player a config.
+  - On a fatal error, recover in this order:
+    1. `NETWORK_ERROR` → `startLoad()`;
+    2. `MEDIA_ERROR` → `recoverMediaError()`;
+    3. `swapAudioCodec()` plus `recoverMediaError()`;
+    4. reload at the position;
+    5. a plain message.
+  - Start from the live player's config and fatal-error handler
+    (`watch/live/[id]/+page.svelte:178-185`). On a fatal error it
+    re-asks for the channel and reattaches, at most once a minute,
+    and otherwise shows a message (`:222-247`). A VOD player
+    resumes at its position instead.
+  - Record QoE per session, kept on the server and posted with the
+    stopped report: startup ms, rebuffer count and time, rung
+    switches, dropped frames and average bitrate.
+  - Seed the start rung from the device's last measured bandwidth
+    (S-7).
+- [ ] T25 (M) **Stage B: the new image.** D47; S-5.
+  - The runtime moves to Debian 13 (FFmpeg 7.1).
+  - Add the Intel and AMD VA-API drivers, Intel's oneVPL runtime
+    and `vainfo`. Check the package names and Debian components:
+    the Intel driver's full build is in non-free.
+  - NVIDIA comes through the Container Toolkit
+    (`NVIDIA_DRIVER_CAPABILITIES` with `video,compute,utility`).
+  - Compose gets opt-in profiles for NVIDIA, Intel and AMD. A
+    CPU-only install still works.
+
+  The PR records `ffmpeg -encoders` and `-hwaccels` from inside the
+  image. Don't try it on the live test instance or production.
+- [ ] T26 (L) **Stage C: hardware backends, one PR each, in D48's
+  order.**
+  1. NVENC: `h264_nvenc`, NVDEC, `scale_cuda`.
+  2. VAAPI for Intel and AMD: `h264_vaapi`, `scale_vaapi`.
+  3. QSV through oneVPL.
+
+  Each implements `HwBackend` (`crates/transcode`) and passes T1's
+  real test encode. Each handles mixed pipelines: hardware decode
+  with software encode, and the reverse. Depends on: T1, T3, T25.
+- [ ] T27 (M) **Stage C: fallback chain and speed watchdog.** §5
+  items 1–2.
+  - Each session falls back NVENC → VAAPI or QSV → software. It
+    fails over on spawn errors, such as the NVENC session cap, and
+    Now Playing shows the reason.
+  - Read FFmpeg's `-progress`. When `speed` stays below about 1.1×,
+    drop the top rung or rungs. When no segment appears within two
+    segment durations, restart from the last complete segment.
+
+  Depends on: T26, T11.
+- [ ] T28 (M) **Stage E: trickplay thumbnails.** §5 item 14. A
+  background job makes scrub thumbnails per file, and the web
+  scrubber shows them. Not placed yet (D49).
+
+### The original Phase 2 list (2026-11-11)
+
 - [ ] T1 (M) Backend probing at startup: real 1 s test encodes for
   NVENC / QSV / VAAPI / software; results cached, shown in admin
   with FFmpeg version + driver
-- [ ] T2 (L) Decision engine v2: full plan matrix (client × codec ×
-  network × per-user remote cap × subtitle choice) — pure
-  function, table-driven tests for every row
+- [ ] T2 (L) Decision engine v2: full plan matrix (client-reported
+  capabilities (D60) × codec × network (decided by the server,
+  T19) × the session's uplink share (D46) × subtitle choice) —
+  pure function, table-driven tests for every row
 - [ ] T3 (L) Transcode sessions: **one FFmpeg process per
   session with multiple outputs** (decode once, `split` to the
   ladder rungs, `-var_stream_map` + master playlist), never one
   process per rung; keyframe-aligned HLS/fMP4 — **6 s segments,
   2 s GOP** (`-g`/`-keyint_min` = fps×2, `-sc_threshold 0`,
   segment must start on an IDR at identical timestamps on every
-  rung); seek = restart FFmpeg at the keyframe
+  rung); seek = restart FFmpeg at the keyframe.
+  *S-6 (2026-12-12):*
+  - the full VOD playlist is made from the duration;
+  - keyframes are forced at fixed boundaries
+    (`-force_key_frames "expr:gte(t,n_forced*2)"`);
+  - a restart at segment N keeps its start number and timestamps;
+  - the software backend gets fewer rungs, which T11 measures.
 - [ ] T4 (M) HDR→SDR tone mapping order: libplacebo → vendor
   filters → CPU last resort; logged per session
 - [ ] T5 (M) Subtitle burn-in path for picture subs on clients that
   can't render them (web first) — and the UI says that's *why*
   it's transcoding
-- [ ] T6 (M) Caps: max concurrent transcodes (GPU-bound), per-user
-  remote bitrate cap enforced in the plan; queue/wait behaviour
+- [ ] T6 (M) Caps: max concurrent transcodes (GPU-bound) and the
+  **uplink budget** (D46; STREAMING.md §5 item 3); queue/wait
+  behaviour.
+  - The budget is one total, from an admin setting or measured.
+    The build proposes which.
+  - It is divided among remote sessions. Each session's master
+    playlist drops rungs above its share.
+  - No per-user cap: D46 retires the Settings → Playback box, the
+    plan input, the warning (`playback.rs:1039-1045`) and the
+    `profiles` column. Older bundles are still read.
 - [ ] T7 (S) Truck test: **web client** from the truck on the
   public route (the D12 test vehicle), bandwidth-limited stream
-  starts < 5 s, ramps up without a manual quality choice
+  starts < 5 s, ramps up without a manual quality choice.
+  Targets: about 1 s warm (from the cache or a pre-warm), under
+  5 s cold (S-6).
 - [ ] T8 (S) Admin playback dashboard: live sessions, backend in
   use, FFmpeg command per session (Jellyfin's good habit)
 - [ ] T9 (M) Public-listener hardening (with D2/D3): HTTPS only,
@@ -390,8 +595,9 @@ go back to Emby for X" moments.
   Remux, or DirectPlay) and say so in the UI — never spawn
   FFmpeg until it errors. Depends on: T1, T10.
 - [ ] T12 (M) JIT ahead-window: transcode only **~120 s ahead**
-  of the playhead (20 × 6 s segments), pause/kill-and-resume at
-  a segment offset when the window is full, reap idle sessions.
+  of the playhead (20 × 6 s segments), kill-and-resume at a
+  segment offset when the window is full (a SIGSTOP-paused FFmpeg
+  keeps its NVENC sessions, S-6), reap idle sessions.
   The server window is deliberately separate from the client's
   buffer target. Depends on: T3, T13.
 - [ ] T13 (L) Filesystem segment cache (**the** cache — D9, no
@@ -400,11 +606,14 @@ go back to Emby for X" moments.
   rendition-params hash incl. encoder-settings version);
   atomic writes (temp → rename, never serve partial output);
   Postgres cache index (size, last-accessed) with an LRU
-  sweeper under a configurable size cap, TTL for never-finished
-  JIT cache, **pinning for partially-watched items**;
-  single-flight lock per (file, rendition) so two viewers never
-  spawn duplicate ladders; cache-aware start — resume encoding
-  at the first missing segment, not from 0. Depends on: T3.
+  sweeper under D58's budget (T21's cache manager: admin-set
+  size, 50 GB by default, eviction below 10% free), TTL for
+  never-finished JIT cache, **pinning for partially-watched
+  items**; single-flight lock per (file, ladder spec, start
+  segment), matching T3's one process per ladder (S-6), so two
+  viewers never spawn duplicate ladders; cache-aware start —
+  resume encoding at the first missing segment, not from 0.
+  Depends on: T3.
   Blocks T12, T14.
 - [ ] T14 (M) Pre-transcode jobs: Postgres-queued background
   full-ladder encodes for popular / recently-added /
@@ -423,6 +632,10 @@ go back to Emby for X" moments.
   rebuffers, rung switches, buffer health) posted with the P4
   stopped report. Pin the hls.js version and re-check defaults
   against *its* docs (R9). Depends on: T10 (ladder to play).
+  *2026-12-12:* the recovery ladder and QoE logging move to T24
+  (Stage A). The start estimate seeds from the device's last
+  measured bandwidth, since Safari and Firefox don't report the
+  connection type (S-7).
 - [ ] T16 (M) Web on the TV browser: spatial/D-pad navigation +
   visible focus in the SvelteKit UI, 10-foot layout/large type,
   small `backBufferLength` + byte caps for TV-class memory;
@@ -442,6 +655,43 @@ go back to Emby for X" moments.
   with zero GPU use.
 
 ## Phase 3 — Android phone, then TV flavour (`clients/android`, D12)
+
+*2026-12-12, D56:* the phone apps are one Kotlin Multiplatform app
+with shared Compose Multiplatform screens if KMP0's spike passes.
+If it fails, they share the logic and have native screens. Phases 3
+and 6 become one phase. The N tasks below stay as its Android side,
+and N8 stays the Fire TV flavour. D49 puts this after Phase 2's
+streaming stages. D57 sets profile switching (N10).
+
+- [ ] KMP0 (L, two weeks) **Kotlin Multiplatform spike (D56).**
+  Option B on both phones: shared logic and Compose Multiplatform
+  screens. Go/no-go checks:
+  - iOS playback;
+  - background audio and lock-screen controls on both phones;
+  - the CarPlay / Android Auto path;
+  - Home and the audiobook player on both phones;
+  - scroll performance on the oldest iPhone in the household;
+  - VoiceOver on Home and the player.
+
+  The report gives pass or fail per check. It proposes B, A (shared
+  logic, native screens), or A for iOS only. Generate the Kotlin
+  models from a server API spec rather than by hand
+  (REVIEW-2026-12-11 §7.5); writing the spec is a server task.
+  Depends on: N10, N11.
+- [ ] N10 (M) **"Who's watching?" on devices (D57).**
+  - Bearer routes list the account's profiles and select one,
+    re-pinning the device token to it. A protected profile needs
+    its PIN.
+  - PIN attempts are rate-limited in the check the web shares. That
+    closes review M10, and it can ship first on its own.
+  - Device tokens stay hashed, revocable and never admin.
+
+  Flow test: switching works, wrong PINs hit the limit, and the
+  token's profile changes.
+- [ ] N11 (S) **Server identity for failover** (REVIEW-2026-12-11
+  §7.1). A public, stable `server_id` in the identity route, and a
+  bearer route for the server's addresses, so N1's LAN → Tailscale
+  → public entries know they're one server.
 - [ ] N1 (M) Kotlin/Media3 skeleton: server list with multi-address
   entries tried in order LAN → Tailscale → public, failover at
   playback start / on fatal network error (restart at position
@@ -487,23 +737,40 @@ go back to Emby for X" moments.
 ## Phase 4 — Recommendations + requests + integrations (`integrations`, `discord`)
 
 ### Recommendations (D10, research §3)
+
+*2026-12-12:* the design is `docs/RECOMMENDATIONS.md`. D50 settled
+three things:
+- explicit feedback (REC6);
+- strictly separate profiles;
+- D10 for v1.
+
+D49 puts this after Phase 2's streaming stages. The weights below
+are the plan's, and REC7 tunes them.
+
 - [ ] REC1 (M) TMDB edges cache: per catalog item, fetch +
   persist `/recommendations` and `/similar` (movie + TV
   endpoints; recommendations weighted above similar), plus
   trending (day/week) snapshots; weekly refresh job. Never call
   TMDB per page render. Depends on: MD1.
+  *R0 (2026-12-12):* keywords and `vote_count` come through the
+  same details call (`append_to_response` gains
+  `keywords,recommendations,similar`), with a backfill job.
 - [ ] REC2 (M) Affinity profiles: per `profile_id`, aggregate
   genre/person/keyword affinity from watch events — completed
   (≥85%) **+3**, favourite **+3**, rewatch **+2**, partial
   (20–85%) **+1**, abandoned (<20% after ≥5 min) **−2**,
   dismissed/not-interested **−5** — with recency decay
   `0.5^(age_days/180)`; recomputed nightly + on watch events.
-  Profiles strictly separate. Depends on: P4 reporting being
+  Profiles strictly separate (D50). REC6's explicit signals add
+  thumbs up +3, thumbs down −5, and "Not interested" −5 with the
+  title excluded. Depends on: P4 reporting being
   accurate (completion % is an input, not just UX).
 - [ ] REC3 (L) Scoring v1 in SQL: candidate score = 3.0·genre
   affinity + 2.0·people affinity + 1.0·keyword affinity +
   2.5·TMDB-edge signal (capped) + 0.5·quality prior
-  (vote average × log vote count) + 0.5·in-library boost;
+  (vote average × log vote count; RECOMMENDATIONS.md §3.3
+  proposes a Bayesian average instead, using REC1's `vote_count`),
+  plus 0.5·in-library boost;
   exclude watched/dismissed; materialised per-profile scores
   refreshed by job; row APIs: Because-you-watched,
   More-like-this, Top-picks, Trending. Depends on: REC1, REC2.
@@ -517,6 +784,21 @@ go back to Emby for X" moments.
 - [ ] REC5 (S) Discover page: TMDB trending/popular + rec-driven
   not-in-library titles, clearly global (not personalised),
   each with a Request button into I2. Depends on: REC1, I2.
+- [ ] REC6 (M) **Feedback controls (D50 (a)).**
+  - Thumbs up, thumbs down and "Not interested" on item pages and
+    tiles, per profile: the `profile_feedback` table, and
+    `PUT`/`DELETE /api/v1/items/{id}/feedback`.
+  - "Not interested" hides the title from that profile's
+    recommendations for good.
+  - The PR makes the coverage call on whether feedback travels in
+    bundles. RECOMMENDATIONS.md §4 proposes carrying it, which is a
+    format bump.
+
+  Feeds REC2. Depends on: nothing else.
+- [ ] REC7 (M) **Evaluation and tuning** (the plan's R4).
+  Impressions, the offline checks and safety tests of
+  RECOMMENDATIONS.md §7, an admin view, and weight tuning. Depends
+  on: REC3, REC4.
 
 ### Requests + *arr (D11, research §4)
 - [ ] I1 (M) *arr clients: Sonarr + Radarr (`/api/v3`,
@@ -579,6 +861,11 @@ go back to Emby for X" moments.
   compat that nobody uses gets deleted, not maintained
 
 ## Phase 6 — iOS (`clients/ios`, D12 — after Android)
+
+*2026-12-12, D56:* folded into Phase 3's Kotlin Multiplatform app.
+iOS shares that codebase, and AVPlayer stays the iOS player behind
+the shared screens. The S tasks below stay as the iOS checklist.
+
 - [ ] S1 (M) Swift/AVPlayer app: same server entries + login,
   browse, play with reporting; subtitles via HLS/WebVTT.
   HLS-only platform — the T10 ladder serves it unchanged.
@@ -1560,6 +1847,65 @@ retention), POD4 (managing feeds), POD5 (the listener API), POD6
   its own, and an episode started on one client resumes on
   another.
 
+### Podcasting 2.0 (D51–D55, decided 2026-12-12)
+
+The plan is REVIEW-2026-12-11 §6, with D51's order. D52 lets API
+answers carry https funding links and Lightning recipients. Every
+other publisher address stays hidden under POD5. D49 doesn't place
+this track among the streaming stages.
+
+- [ ] P2.0-0 (M) **Namespace-aware parsing.**
+  - Match `podcast:*` elements by namespace URI (quick-xml's
+    `NsReader`), keeping the bare-prefix fallback.
+  - Keep every transcript, with its `language` and `rel`.
+  - Capture unparsed `podcast:*` elements (`ns_extra`).
+  - Add the private-address guard (review L3) for every
+    publisher-chosen URL the server fetches.
+
+  Fixture tests in `podcast_feed.rs`.
+- [ ] P2.0-1 (M) **Storage and API.**
+  - Store `podcast:guid`, `medium`, funding, the value block
+    (validated JSONB) and the transcript list, per REVIEW §6.3.
+  - Show and episode answers and sync rows gain these fields
+    (§6.4, within D52).
+  - `coverage.rs` classifies the new columns.
+
+  Depends on: P2.0-0.
+- [ ] P2.0-2 (L) **Transcripts and search.**
+  - A `fetch_transcripts` job runs after each feed check, with the
+    feed client's limits and the L3 guard.
+  - Pure parsers: Podcast Index JSON first, then VTT, SRT, then HTML
+    or plain text.
+  - Transcripts are kept when retention deletes the audio.
+  - `GET /api/v1/podcast-transcripts/{id}?format=json|vtt`.
+  - A transcript search route over a GIN index.
+  - The web transcript view and search.
+
+  Depends on: P2.0-1.
+- [ ] P2.0-3 (M) **Funding.** "Support this show" links (https
+  only, D52) on the web show and episode pages. The rundown's
+  P2.0-3 also lists chapters in the players and person credits.
+  D51 doesn't decide those, so they stay planned here. Depends on:
+  P2.0-1.
+- [ ] P2.0-4 (L) **Payments, with the mobile app** (D53, D54).
+  - NWC in the app only, kept in the phone's secure storage. No web
+    wallet in the first cut, and no server wallet.
+  - `node` recipients by keysend, `lnaddress` recipients by
+    LNURL-pay and `pay_invoice`.
+  - The server keeps each profile's history, amounts and boost
+    messages included (`value_payments`), synced and carried in
+    bundles: a format bump. No keys, invoices, preimages or
+    balances.
+
+  Depends on: P2.0-1 and the KMP app (Phase 3).
+- [ ] P2.0-W (M) **Whisper pilot (D55), after P2.0-2.**
+  whisper.cpp, opt-in for one show, one job at a time, writing
+  transcripts with `source = 'whisper'`. Measure the time per audio
+  hour on sullivan's GPU. Going further is a new decision.
+- [ ] P2.0-5 (—) The long tail (liveItem, alternateEnclosure,
+  socialInteract, location), as feeds the owner follows use them.
+  Not ordered by D51.
+
 ## Phase 12 — Audio clients: the sync contract (`server`; API design, D33–D35 decided 2026-11-24)
 
 **2026-11-24:** clients are Parlour's own web UI and mobile apps
@@ -1849,7 +2195,7 @@ at d1c33c9:
     cache dir. The playlist answers 503 + `Retry-After` until FFmpeg
     has finished the **whole file**, so it can't carry an endless
     stream.
-  - *Transcode* is not built (Phase 2, T1–T18 open). A transcode plan
+  - *Transcode* is not built (Phase 2, T1–T17 open). A transcode plan
     falls back to the file URL.
   - The web player plays HLS (native, else hls.js ^1.7.4) or a plain
     file. It has no player for MPEG-TS over HTTP.
@@ -3941,6 +4287,18 @@ route for running the flow tests, and the LTV9/LTV10 discrepancies.
   `format_v3_flow.rs`. Spec IMPORT-EXPORT.md §3, §5.6, §9.1, §12;
   DECISIONS D36(a). `listening_sessions` stays *Proposed* (§9.2);
   D36(b) (sign-in IPs in Activity) is still open.
+  *(D36(b) is recorded as decided since: see the next item.)*
+- [ ] D36(b) (decided 2026-12-07, recorded 2026-12-12): **strip
+  sign-in IPs from bundles.** Review M8.
+  - Export bundles and nightly backups drop `detail.ip` from
+    `auth.login` Activity rows (written at `auth.rs:650`; export
+    copies `detail` verbatim, `export/mod.rs:893-903`).
+  - Local rows keep the IP.
+  - Import compares Activity rows without `detail.ip`, so a
+    re-import into the source server adds no second copy.
+
+  The spec goes in IMPORT-EXPORT.md. A flow checks that a bundle
+  carries no IP and that a re-import adds no row.
 - [ ] Tests: decision-engine tables (T2), matcher fixtures from
   the *real* library's folder names, API tests per milestone;
   CI keeps fmt + clippy `-D warnings` + tests mandatory
@@ -3969,7 +4327,9 @@ route for running the flow tests, and the LTV9/LTV10 discrepancies.
 - [ ] R6 (1 h, before T11) **Sullivan GPU inventory**: which GPU
   is actually in sullivan (the NVENC session math assumes
   GeForce; an Intel-only box makes QSV *throughput* the limit)
-  + a real concurrent-encode benchmark on that hardware
+  + a real concurrent-encode benchmark on that hardware.
+  *2026-12-12: the owner says a GeForce card (D48). The exact
+  model and the benchmark are still owed.*
 - [x] R7 (5 min, owner, gates N8) **TV OS check — DONE
   2026-11-11: Fire OS 8.1.8.5** (owner read it off the set).
   Not Vega OS: the TV runs Android apps and sideloads APKs.
