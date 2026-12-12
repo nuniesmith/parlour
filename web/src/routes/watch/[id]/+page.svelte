@@ -5,6 +5,7 @@
   import Hls from 'hls.js';
   import { api } from '$lib/api';
   import { Autoplay } from '$lib/autoplay';
+  import { deviceCaps } from '$lib/caps';
   import NextEpisodeCard from '$lib/NextEpisodeCard.svelte';
   import {
     STUCK_MS,
@@ -355,7 +356,7 @@
     // episode stays, paused, and the overlay says why.
     const loaded = await Promise.all([
       api<ItemDetail>(`/api/v1/items/${next.id}`),
-      api<PlaybackInfo>(`/api/v1/items/${next.id}/playback-info?client=web`),
+      playbackInfo(next.id),
     ]).then(
       ([d, p]) =>
         d.data && p.data
@@ -667,10 +668,21 @@
     }
   }
 
+  /** Playback-info for an item, planned from this browser's own report
+   *  of what it plays (T23, D60). Without a report, a GET: the server
+   *  plans from its table for browsers. */
+  async function playbackInfo(id: string) {
+    const path = `/api/v1/items/${id}/playback-info?client=web`;
+    const caps = await deviceCaps();
+    return caps
+      ? api<PlaybackInfo>(path, { method: 'POST', body: JSON.stringify({ caps }) })
+      : api<PlaybackInfo>(path);
+  }
+
   onMount(async () => {
     const [d, p] = await Promise.all([
       api<ItemDetail>(`/api/v1/items/${itemId}`),
-      api<PlaybackInfo>(`/api/v1/items/${itemId}/playback-info?client=web`),
+      playbackInfo(itemId),
     ]);
     detail = d.data;
     if (p.data) {

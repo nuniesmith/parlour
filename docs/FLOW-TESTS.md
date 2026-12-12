@@ -58,6 +58,11 @@ How the script works:
   `audio_transcode_flow` also makes DTS and TrueHD files with ffmpeg's
   own encoders (`dca`, `truehd`), which default builds include. Both
   are marked experimental, so the flow passes `-strict -2`.
+  `device_report_flow` makes VP8, VP9 and 10-bit HDR10 HEVC video and
+  AC-3, E-AC-3, MP3, Opus and Vorbis sound. It needs the `libvpx`,
+  `libvpx-vp9`, `libx265`, `ac3`, `eac3`, `libmp3lame`, `libopus` and
+  `libvorbis` encoders. Ubuntu's FFmpeg 6.1 has them all; a minimal
+  build may not.
 
 What it deliberately doesn't do:
 - start, stop or remove a container;

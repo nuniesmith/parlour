@@ -211,6 +211,10 @@ export interface PlaybackInfo {
   reason: string;
   stream_kind: string;
   stream_url: string;
+  /** T23 (D60): `report` when the plan came from this browser's own
+   *  report of what it plays, `table` when from the server's table for
+   *  browsers (no report was sent). */
+  decided_from: 'report' | 'table';
   /** The file's length as the scan measured it, or null. While a
    *  remux's playlist still grows (T20), the player takes this one, not
    *  the browser's measure of what is listed so far. */
@@ -299,6 +303,10 @@ export interface StreamPlan {
   delivery: 'file' | 'hls' | 'aac' | 'live';
   client: string;
   network: string;
+  /** T23 (D60): what a video's plan was made from: the client's own
+   *  report, or the server's table for its kind. Null for a book or a
+   *  live channel. */
+  decided_from: 'report' | 'table' | null;
   container: string | null;
   bitrate_kbps: number | null;
   video: {
@@ -306,6 +314,9 @@ export interface StreamPlan {
     width: number | null;
     height: number | null;
     hdr_format: string | null;
+    /** T23: whether the client shows that HDR as HDR, as its report
+     *  says; null for SDR video or without a report. */
+    hdr_shown: boolean | null;
     mode: string;
   } | null;
   audio: {

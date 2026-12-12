@@ -193,7 +193,10 @@ should show the same anatomy with *its* reasons
   *Shipped (UI3):* `GET /api/v1/admin/sessions` now carries,
   per session, the plan playback-info actually handed out
   (action + reason, delivery, and source → mode for the
-  video and audio stream), the client's self-description +
+  video and audio stream; *since T23 (D64)* also what the
+  plan was made from, the client's report or its kind's
+  table, and whether HDR video is shown as HDR), the
+  client's self-description +
   User-Agent, the socket peer IP / protocol (plus the
   proxy's unverified `X-Forwarded-For` first hop, shown
   separately; *since T19 (D59)* the IP is the client's own

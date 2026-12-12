@@ -181,6 +181,83 @@ session's uplink share, D46).
 - **The session.** Its plan names each stream's mode: the video
   `copy`, the sound `transcode`.
 
+*What a device reports, as T23 built it (2026-12-12; D60, D64):*
+- **How a client sends it.**
+  `POST /api/v1/items/{id}/playback-info?client=…`, with the body
+  `{"caps": {…}}`. The answer is the `GET`'s, planned from the
+  report.
+  - The `GET`, or a `POST` with no `caps`, plans from the client
+    kind's table (`WEB_CAPS` or `NATIVE_CAPS`).
+  - The answer's `decided_from` says which: `report` or `table`. So
+    does the session's plan.
+  - Nothing is kept: a client sends its report with each play.
+- **A report.** This is headless Chromium's on Linux, as measured:
+
+  ```json
+  {"caps": {
+    "direct": [
+      {"container": "mp4", "video": ["h264", "vp9", "av1"],
+       "audio": ["aac", "mp3", "opus", "flac"]},
+      {"container": "webm", "video": ["vp8", "vp9", "av1"],
+       "audio": ["opus", "vorbis"]}
+    ],
+    "hls": {"video": ["h264", "vp9", "av1"],
+            "audio": ["aac", "opus", "flac"]},
+    "ten_bit": ["h264", "vp9", "av1"],
+    "hdr": []
+  }}
+  ```
+
+  - `direct`: each container the device plays as a file, with the
+    video and sound codecs that play in it.
+  - `hls`: the codecs it decodes in Parlour's HLS. The segments are
+    fMP4, so the sound is in MP4 there, whatever the file's
+    container.
+  - `ten_bit`: the video codecs it decodes at 10 bits.
+  - `hdr`: the HDR formats it shows as HDR: `hdr10`, `hlg`,
+    `dolby_vision`.
+  - A part left out is empty.
+- **Names.** ffprobe's, matched without case:
+  - video: `h264`, `hevc`, `vp8`, `vp9`, `av1`, `mpeg2video`,
+    `mpeg4`, `vc1`;
+  - sound: `aac`, `mp3`, `opus`, `vorbis`, `flac`, `alac`, `ac3`,
+    `eac3`, `dts`, `truehd`, `pcm_s16le`;
+  - containers: `mp4` (the catalog stores MP4, M4V and MOV as `mov`,
+    which `mp4` opens), `webm` (a `.webm` file: ffprobe names WebM
+    and Matroska alike), `matroska`, `avi` and `mpegts` (TS and
+    M2TS).
+- **The plan.** `decide()` checks the file's first video and first
+  sound stream against the report, in order:
+  1. a `direct` format opens the file's container with both its
+     codecs: direct play;
+  2. the video isn't in `hls.video`: `VideoCodecUnsupported`, refused
+     until Stage B (T22);
+  3. the sound isn't in `hls.audio`: the sound converted (T22);
+  4. otherwise: the remux.
+  - HDR10 and Dolby Vision video also needs its codec in `ten_bit`,
+    both to play as a file and in HLS. HLG doesn't: some of it is
+    8-bit.
+  - `hdr` only sets the session's `hdr_shown`, whether the HDR is
+    shown as HDR. Until T4 maps HDR to SDR, it changes no plan.
+- **Limits.**
+  - A name is 1 to 32 of `a`–`z`, `0`–`9`, `_`, `.` and `-`.
+  - A list has at most 64 names, and `direct` at most 16 formats.
+  - The body is at most 16 KiB, else 413.
+  - A report that breaks one of these is a 400 that says what is
+    wrong (`capability report: …`). JSON that doesn't parse is a
+    400, and JSON of the wrong shape a 422.
+  - A report that names no video codec is set aside for the table.
+- **The web.** `web/src/lib/caps.ts` tests the browser once per page
+  load, within 2 s:
+  - Media Source Extensions for HLS, as hls.js uses them;
+  - MediaCapabilities for files;
+  - `canPlayType`'s "probably" where an API is missing;
+  - HDR only on an HDR screen.
+  - Past 2 s it sends nothing, and the table plans. Now Playing says
+    which.
+- **An app** reports from its OS what its player plays, as a file
+  and in HLS. Until it does, it gets the apps' table.
+
 *The streaming cache, as T21 built it (2026-12-12; D58, D62):*
 - **What it holds.** Every copy playback writes, under
   `PARLOUR_CACHE_DIR`: remuxes (`remux/<file id>`), AAC copies of

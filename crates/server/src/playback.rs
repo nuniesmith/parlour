@@ -51,7 +51,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use axum::body::Body;
-use axum::extract::{Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode, Version};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -67,7 +67,10 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use uuid::Uuid;
 
 use parlour_core::{ClientKind, NetworkKind};
-use parlour_playback::{decide, pick_subtitle, FileFacts, SubtitleChoice};
+use parlour_playback::{
+    container_for_plan, decide, pick_subtitle, shows_hdr, CapsSource, DeviceCaps, FileFacts,
+    FileFormat, SubtitleChoice,
+};
 
 use crate::auth::{AdminUser, AuthUser, ClientIp};
 
@@ -143,6 +146,9 @@ pub struct VideoPlan {
     pub width: Option<i32>,
     pub height: Option<i32>,
     pub hdr_format: Option<String>,
+    /// T23: whether the client shows that HDR as HDR, as its report says:
+    /// null for SDR video, and when the client sent no report.
+    pub hdr_shown: Option<bool>,
     /// "direct_play" | "copy" | "transcode"
     pub mode: &'static str,
 }
@@ -170,6 +176,10 @@ pub struct StreamPlan {
     /// Client kind and network the plan was decided for.
     pub client: &'static str,
     pub network: &'static str,
+    /// T23 (D60): `report` when a video's plan was made from the client's
+    /// own report of what it plays, `table` when from its kind's static
+    /// table (it sent none). Null for a book's or a live channel's plan.
+    pub decided_from: Option<&'static str>,
     pub container: Option<String>,
     pub bitrate_kbps: Option<i64>,
     pub video: Option<VideoPlan>,
@@ -199,6 +209,7 @@ impl StreamPlan {
             delivery,
             client: client_name(client),
             network: network_name(network),
+            decided_from: None,
             container,
             bitrate_kbps,
             video: None,
@@ -228,6 +239,7 @@ impl StreamPlan {
             delivery: "live",
             client: client_name(client),
             network: network_name(network),
+            decided_from: None,
             container: input.container.clone(),
             bitrate_kbps: None,
             video: input.video.as_ref().map(|codec| VideoPlan {
@@ -235,6 +247,7 @@ impl StreamPlan {
                 width: input.width,
                 height: input.height,
                 hdr_format: None,
+                hdr_shown: None,
                 mode: "copy",
             }),
             audio: input.audio.as_ref().map(|codec| AudioPlan {
@@ -720,6 +733,130 @@ struct PlaybackInfoQuery {
     // (T19); a `network=` the client sends is ignored.
 }
 
+// T23 (D60): what a device reports it plays. The shape is documented for
+// the apps in ARCHITECTURE §4, "What a device reports".
+
+/// The most a request with a report may weigh. A real report is a few
+/// hundred bytes.
+const CAPS_REPORT_BYTES: usize = 16 * 1024;
+/// The most file formats one report may list under `direct`.
+const MAX_REPORT_FORMATS: usize = 16;
+/// The most names in any one list of a report.
+const MAX_REPORT_NAMES: usize = 64;
+/// The longest name a report may use.
+const MAX_REPORT_NAME: usize = 32;
+
+/// The body of `POST /api/v1/items/{id}/playback-info`. Fields left out
+/// count as empty, and unknown fields are ignored, so a newer client's
+/// report still reads.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct PlaybackInfoBody {
+    /// What the client plays, tested on the device. Without it, the plan
+    /// is the table's, as for `GET`.
+    pub caps: Option<CapsReport>,
+}
+
+/// A client's report of what it plays. Names are ffprobe's, in lower
+/// case: containers as its first format name (`matroska`, `avi`,
+/// `mpegts`), with `mp4` for the catalog's `mov` and `webm` for a `.webm`
+/// file; codecs as its `codec_name` (`h264`, `hevc`, `aac`, `eac3`).
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct CapsReport {
+    /// The containers it plays as files, each with the codecs that play
+    /// in it.
+    pub direct: Vec<FormatReport>,
+    /// What it decodes in Parlour's HLS: fMP4 segments, the sound in MP4.
+    pub hls: CodecsReport,
+    /// The video codecs it decodes at 10 bits.
+    pub ten_bit: Vec<String>,
+    /// The HDR formats it shows as HDR: `hdr10`, `hlg`, `dolby_vision`.
+    pub hdr: Vec<String>,
+}
+
+/// One container under `direct`, with its codecs.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct FormatReport {
+    pub container: String,
+    pub video: Vec<String>,
+    pub audio: Vec<String>,
+}
+
+/// The codecs a client decodes in one delivery.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct CodecsReport {
+    pub video: Vec<String>,
+    pub audio: Vec<String>,
+}
+
+/// One name from a report: trimmed and in lower case, 1 to 32 letters,
+/// digits, `_`, `.` or `-`.
+fn report_name(raw: &str, what: &str) -> Result<String, String> {
+    let name = raw.trim().to_ascii_lowercase();
+    let ok = !name.is_empty()
+        && name.len() <= MAX_REPORT_NAME
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'));
+    if ok {
+        Ok(name)
+    } else {
+        Err(format!(
+            "{what} has a name that isn't a codec or format name"
+        ))
+    }
+}
+
+/// One list from a report: each name read as [`report_name`] does, and
+/// each once.
+fn report_names(list: Vec<String>, what: &str) -> Result<Vec<String>, String> {
+    if list.len() > MAX_REPORT_NAMES {
+        return Err(format!("{what} lists more than {MAX_REPORT_NAMES} names"));
+    }
+    let mut names: Vec<String> = Vec::with_capacity(list.len());
+    for raw in &list {
+        let name = report_name(raw, what)?;
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    Ok(names)
+}
+
+/// A report read into what the engine plans from (T23). `Err` says what
+/// is wrong with it, for a 400. `Ok(None)` for a report that names no
+/// video codec at all: no real player decodes nothing, so a client whose
+/// test went wrong is planned from its kind's table, as if it had sent
+/// nothing, rather than refused everything.
+pub(crate) fn caps_from_report(report: CapsReport) -> Result<Option<DeviceCaps>, String> {
+    if report.direct.len() > MAX_REPORT_FORMATS {
+        return Err(format!(
+            "direct lists more than {MAX_REPORT_FORMATS} formats"
+        ));
+    }
+    let mut direct = Vec::with_capacity(report.direct.len());
+    for format in report.direct {
+        direct.push(FileFormat {
+            container: report_name(&format.container, "direct")?,
+            video: report_names(format.video, "direct")?,
+            audio: report_names(format.audio, "direct")?,
+        });
+    }
+    let caps = DeviceCaps {
+        direct,
+        hls_video: report_names(report.hls.video, "hls")?,
+        hls_audio: report_names(report.hls.audio, "hls")?,
+        ten_bit: report_names(report.ten_bit, "ten_bit")?,
+        hdr: report_names(report.hdr, "hdr")?,
+        source: CapsSource::Report,
+    };
+    let names_video = !caps.hls_video.is_empty() || caps.direct.iter().any(|f| !f.video.is_empty());
+    Ok(names_video.then_some(caps))
+}
+
 #[derive(Serialize, FromRow)]
 struct SubTrackRow {
     id: Uuid,
@@ -793,6 +930,10 @@ struct PlaybackInfo {
     reason: String,
     stream_kind: String,
     stream_url: String,
+    /// T23 (D60): `report` when the plan was made from the client's own
+    /// report (`POST`), `table` when from its kind's static table (`GET`,
+    /// or a report that named no video codec).
+    decided_from: &'static str,
     /// The file's length as the scan measured it, or null. A remux's
     /// playlist grows while it is made (T20), and the player's own
     /// measure of the stream's length grows with it, so the player
@@ -930,12 +1071,49 @@ pub(crate) fn network_name(network: NetworkKind) -> &'static str {
     }
 }
 
+/// P1: how a video plays for this client, planned from its kind's static
+/// table. A client that tests what it plays sends the result with a
+/// `POST` instead ([`playback_info_reported`], T23).
 async fn playback_info(
     State(app): State<AppState>,
     user: AuthUser,
     ClientIp(ip): ClientIp,
     Path(item_id): Path<Uuid>,
     Query(q): Query<PlaybackInfoQuery>,
+) -> Result<Json<PlaybackInfo>, AppError> {
+    plan_playback(app, user, ip, item_id, q, None).await
+}
+
+/// T23 (D60): playback-info with the client's own report of what it
+/// plays, which the plan is made from: the same answer as `GET`, with
+/// `decided_from: "report"`. A bad name, or too many, is a 400 (JSON
+/// of the wrong shape is axum's 422). A report that names no video codec
+/// is set aside for the table ([`caps_from_report`]).
+async fn playback_info_reported(
+    State(app): State<AppState>,
+    user: AuthUser,
+    ClientIp(ip): ClientIp,
+    Path(item_id): Path<Uuid>,
+    Query(q): Query<PlaybackInfoQuery>,
+    Json(body): Json<PlaybackInfoBody>,
+) -> Result<Json<PlaybackInfo>, AppError> {
+    let caps = match body.caps {
+        Some(report) => caps_from_report(report)
+            .map_err(|why| AppError::BadRequest(format!("capability report: {why}")))?,
+        None => None,
+    };
+    plan_playback(app, user, ip, item_id, q, caps).await
+}
+
+/// Playback-info for either route: `caps` is the client's report, if it
+/// sent one that reads.
+async fn plan_playback(
+    app: AppState,
+    user: AuthUser,
+    ip: Option<std::net::IpAddr>,
+    item_id: Uuid,
+    q: PlaybackInfoQuery,
+    caps: Option<DeviceCaps>,
 ) -> Result<Json<PlaybackInfo>, AppError> {
     let Some(profile_id) = user.active_profile_id else {
         return Err(AppError::BadRequest("select a profile first".into()));
@@ -1026,16 +1204,26 @@ async fn playback_info(
 
     // Video reads a missing or unknown profile name as the browser's.
     let client = parse_client(q.client.as_deref()).unwrap_or(ClientKind::Web);
+    // T23 (D60): the plan is made from the client's own report, or from
+    // its kind's table when it sent none.
+    let caps = caps.unwrap_or_else(|| DeviceCaps::table(client));
+    let decided_from = match caps.source {
+        CapsSource::Report => "report",
+        CapsSource::Table => "table",
+    };
     // T19: the network is the server's call, from the client's address
     // (`ClientIp`), never what the client says.
     let network = crate::client_addr::network_of(ip);
     let facts = FileFacts {
-        container: file.container.clone(),
+        // T23: a WebM file is planned as `webm`, not as the catalog's
+        // `matroska`.
+        container: container_for_plan(file.container.as_deref(), &file.path),
         video_codec,
         audio_codec,
         bitrate_kbps,
+        hdr_format: video_facts.as_ref().and_then(|(_, _, _, hdr)| hdr.clone()),
     };
-    let plan = decide(&facts, client);
+    let plan = decide(&facts, &caps);
     // T22: the remux, if any, and what it does with the sound.
     let remux = match (plan.action, plan.reason) {
         (parlour_core::PlaybackAction::DirectPlay, _) => None,
@@ -1050,6 +1238,7 @@ async fn playback_info(
         (parlour_core::PlaybackAction::Transcode, _) => {
             return Err(AppError::Unplayable(parlour_playback::video_refusal(
                 facts.video_codec.as_deref(),
+                facts.hdr_format.as_deref(),
                 client,
             )));
         }
@@ -1095,9 +1284,11 @@ async fn playback_info(
                 delivery: stream_kind,
                 client: client_name(client),
                 network: network_name(network),
-                container: file.container.clone(),
+                decided_from: Some(decided_from),
+                container: facts.container.clone(),
                 bitrate_kbps,
                 video: video_facts.map(|(codec, width, height, hdr_format)| VideoPlan {
+                    hdr_shown: shows_hdr(&caps, hdr_format.as_deref()),
                     codec,
                     width,
                     height,
@@ -1185,6 +1376,7 @@ async fn playback_info(
         reason: format!("{:?}", plan.reason),
         stream_kind: stream_kind.to_string(),
         stream_url,
+        decided_from,
         duration_ms: file.duration_ms,
         resume_position_ms,
         played,
@@ -3206,7 +3398,12 @@ async fn subtitle_vtt(
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/v1/items/{id}/playback-info", get(playback_info))
+        .route(
+            "/api/v1/items/{id}/playback-info",
+            get(playback_info)
+                .post(playback_info_reported)
+                .layer(DefaultBodyLimit::max(CAPS_REPORT_BYTES)),
+        )
         .route("/api/v1/stream/{file_id}", get(stream_file))
         .route("/api/v1/stream/{file_id}/hls/{asset}", get(stream_hls))
         .route(
@@ -3226,6 +3423,82 @@ pub fn routes() -> Router<AppState> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn read_report(value: serde_json::Value) -> Result<Option<DeviceCaps>, String> {
+        let report: CapsReport = serde_json::from_value(value).expect("the report's shape");
+        caps_from_report(report)
+    }
+
+    /// T23: a report is read into the engine's caps, its names trimmed,
+    /// in lower case and each once. Unknown fields are ignored.
+    #[test]
+    fn a_device_report_is_read() {
+        let caps = read_report(serde_json::json!({
+            "direct": [{"container": " MP4 ", "video": ["H264", "h264", "hevc"], "audio": ["aac"]}],
+            "hls": {"video": ["h264"], "audio": ["aac", "opus"]},
+            "ten_bit": ["hevc"],
+            "hdr": ["hdr10", "dolby_vision"],
+            "screen": "from a newer client"
+        }))
+        .unwrap()
+        .expect("a report");
+        assert_eq!(caps.source, CapsSource::Report);
+        assert_eq!(
+            caps.direct,
+            vec![FileFormat {
+                container: "mp4".into(),
+                video: vec!["h264".into(), "hevc".into()],
+                audio: vec!["aac".into()],
+            }]
+        );
+        assert_eq!(caps.hls_video, ["h264"]);
+        assert_eq!(caps.hls_audio, ["aac", "opus"]);
+        assert_eq!(caps.ten_bit, ["hevc"]);
+        assert_eq!(caps.hdr, ["hdr10", "dolby_vision"]);
+        // Video named only under `direct` is enough.
+        let direct_only = serde_json::json!({"direct": [{"container": "mp4", "video": ["h264"]}]});
+        assert!(read_report(direct_only).unwrap().is_some());
+    }
+
+    /// T23: a report that names no video codec can't be a real player's,
+    /// so the table stands in for it rather than everything being refused.
+    #[test]
+    fn a_report_with_no_video_codec_is_set_aside() {
+        assert_eq!(read_report(serde_json::json!({})), Ok(None));
+        assert_eq!(
+            read_report(serde_json::json!({"hls": {"audio": ["aac"]}, "ten_bit": ["hevc"]})),
+            Ok(None)
+        );
+        assert_eq!(
+            read_report(serde_json::json!({"direct": [{"container": "mp4", "audio": ["aac"]}]})),
+            Ok(None)
+        );
+    }
+
+    /// T23: what isn't a codec or format name is refused, and so is a
+    /// report longer than any real one.
+    #[test]
+    fn a_report_that_does_not_read_is_refused() {
+        let many: Vec<String> = (0..=MAX_REPORT_NAMES).map(|i| format!("c{i}")).collect();
+        let formats: Vec<serde_json::Value> = (0..=MAX_REPORT_FORMATS)
+            .map(|_| serde_json::json!({"container": "mp4", "video": ["h264"]}))
+            .collect();
+        for bad in [
+            serde_json::json!({"hls": {"video": ["h264\"; codecs"]}}),
+            serde_json::json!({"hls": {"video": ["h264 "], "audio": [" "]}}),
+            serde_json::json!({"hls": {"video": ["x".repeat(MAX_REPORT_NAME + 1)]}}),
+            serde_json::json!({"direct": [{"container": "", "video": ["h264"]}]}),
+            serde_json::json!({"hdr": ["hdr10+"]}),
+            serde_json::json!({"ten_bit": many}),
+            serde_json::json!({"direct": formats}),
+        ] {
+            let why = read_report(bad.clone()).expect_err(&bad.to_string());
+            assert!(!why.is_empty(), "{bad}");
+        }
+        // The longest name that reads.
+        let longest = "x".repeat(MAX_REPORT_NAME);
+        assert!(read_report(serde_json::json!({"hls": {"video": [longest]}})).is_ok());
+    }
 
     fn after<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
         args.iter()
