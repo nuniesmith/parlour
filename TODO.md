@@ -65,7 +65,7 @@ open questions (DECISIONS.md D36(b), D46–D60), among them:
 
 **Next, in order (D49):**
 1. Phase 2's Stages 0 and A (T18–T24, under "Build order" below).
-   Stage 0 (T18, T19) and T20 are done (2026-12-12); T21 is next.
+   Stage 0 (T18, T19), T20 and T21 are done (2026-12-12); T22 is next.
 2. Stage B (software transcoding).
 3. Stages C and D (NVENC, the other GPUs, the full ladder).
 4. Recommendations (REC1–REC7) and the mobile app (KMP0, then
@@ -567,7 +567,8 @@ before any public listener, with T19 (done) and N10's PIN limit.
     far, and grows; seeking further waits for Stage B's seek
     restarts.
   - **Not fixed by this:**
-    - the cache still grows, and nothing deletes a copy (T21);
+    - the cache still grows, and nothing deletes a copy (T21, since
+      done);
     - the audio track is still the first one (review M1);
     - a remux nobody watches any more still runs to its end, and
       now holds a slot while it does. Nothing stops abandoned work
@@ -605,7 +606,7 @@ before any public listener, with T19 (done) and N10's PIN limit.
       503, but the job makes it a moment later. It failed 3 runs in
       6 on the code before T20. It now waits up to 5 s for the
       folder.
-- [ ] T21 (M) **Stage A: the cache budget.** D58; review H2;
+- [x] T21 (M) **Stage A: the cache budget.** D58; review H2;
   STREAMING.md §5 item 5.
   - One cache manager for what playback writes: remux output now,
     AB10's audio copies, extracted subtitles kept on disk, and
@@ -623,6 +624,76 @@ before any public listener, with T19 (done) and N10's PIN limit.
 
   The build proposes what happens when the floor can't be met
   without evicting pinned titles.
+
+  *Done 2026-12-12, in one PR (the judgment calls are D62):*
+  - **One cache manager** (`crates/server/src/cache.rs`) for the
+    remuxes (`remux/<file id>`), the AAC copies of book tracks and
+    podcast episodes (`audio-aac/<id>`) and extracted subtitles
+    (`subtitles/<track id>.vtt`). Live runs, export and import
+    bundles, and any other name in the folder are left alone.
+  - **The index is D9's** (`cache_entries`, migration
+    `20261215000000_t21_cache.sql`). It holds one row per copy, with
+    its size and last use. Serving a playlist, a segment, an AAC copy
+    or a subtitle writes the use, at most once a minute per copy. Each
+    sweep measures the folders first and brings the rows in line.
+  - **A sweep, in order:**
+    - copies whose file, track or episode is gone (or whose episode's
+      download is) go;
+    - then, least recently used first, unpinned copies go while the
+      cache is over its size or the disk has under 10% free;
+    - then pinned copies go, only while the disk is still under 10%
+      free (the proposal, D62). Activity records it, and a
+      `cache_floor` notice stays up while the floor can't be met.
+    - Pinned is partway through for any profile, by the rules of the
+      Continue watching and Continue listening rows.
+    - A copy being made, or served in the last 15 minutes, never goes.
+  - **Room before a remux.** A sweep makes room for the file's size
+    before FFmpeg starts. If the copy can't fit on the disk even
+    then, with 1 GB to spare, the playlist answers 507 `cache_full`
+    and the player shows the message. Starting the video again tries
+    again; polls don't.
+  - **When sweeps run:** 30 s after start, every 10 minutes, 5 s
+    after a cache job finishes, and when an admin saves the size or
+    clicks "Clean up now".
+  - **The setting:** Server → Streaming (`/admin/streaming`), whole
+    GB, 50 by default, in `cache_settings`. It applies at once. The
+    page shows what the cache holds by kind, the disk's free space
+    and floor, and the last sweep. `GET`/`PUT /api/v1/admin/cache`
+    and `POST /api/v1/admin/cache/sweep`. A save is audited as
+    `playback.cache_settings`. Neither new table travels in a bundle
+    (IMPORT-EXPORT.md §8).
+  - **What changes for users.**
+    - The cache no longer fills the disk.
+    - A remux nobody has played for a while may be gone, and is made
+      again at its next play.
+    - The copy of a title someone is partway through is kept unless
+      the disk runs low.
+  - **Not fixed by this:**
+    - a remux nobody watches any more still runs to its end (T12);
+    - pinning has no expiry (D62 says when to ask for one).
+  - **Tests.**
+    - Unit tests: the planner (orphans, oldest first, ties, pinned,
+      in use, the floor, the reserve, an unmeasured disk); key
+      parsing; the scan, on a real folder; the once-a-minute use
+      record and its bound; the disk measurement.
+    - `cache_flow` runs the real server, with copies made by hand
+      as sparse files and the disk the floor sees set by the test. It
+      checks:
+      - the setting's validation, audit and immediate sweep;
+      - the order of eviction, leaving alone what isn't a copy, and
+        the index following the disk;
+      - serving marking a copy used, and in-use and pinned copies
+        kept over the size;
+      - the floor taking a pinned copy, with the notice and its
+        clearing;
+      - no room (a 507, not retried by polls, retried by starting
+        again);
+      - room made before a remux.
+    - Eight mutations each failed the flow: pinned copies treated
+      as unpinned, serving not marking use, orphans kept, polls
+      retrying a 507, no room never reported, the floor sparing
+      pinned copies, starting again not retrying, and copies in use
+      left unprotected.
 - [ ] T22 (M) **Stage A: audio-only transcode for video.** S-2.
   - When the video is playable but the audio isn't, serve
     `-c:v copy -c:a aac`. That covers DTS, TrueHD, and AC-3 or
@@ -780,7 +851,8 @@ before any public listener, with T19 (done) and N10's PIN limit.
   atomic writes (temp → rename, never serve partial output);
   Postgres cache index (size, last-accessed) with an LRU
   sweeper under D58's budget (T21's cache manager: admin-set
-  size, 50 GB by default, eviction below 10% free), TTL for
+  size, 50 GB by default, eviction below 10% free; T21 built the
+  index, `cache_entries`, and the sweeper, so segments join them), TTL for
   never-finished JIT cache, **pinning for partially-watched
   items**; single-flight lock per (file, ladder spec, start
   segment), matching T3's one process per ladder (S-6), so two

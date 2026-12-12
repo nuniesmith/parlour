@@ -7,6 +7,8 @@
 // segments exist the playlist answers 503 (with `remux_queued` while
 // another remux holds the last slot); a remux that failed answers
 // `conversion_failed`, and keeps answering it until the file changes.
+// One the cache's disk has no room for answers 507 `cache_full` (T21)
+// until the video is started again.
 
 /** How far past the opening position the playlist must reach before
  *  the player starts: two segments of six seconds, so playback doesn't

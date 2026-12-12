@@ -148,6 +148,9 @@ async fn main() {
     std::sync::Arc::get_mut(&mut state.playback)
         .expect("fresh playback state")
         .configure(config.cache_dir.clone(), config.stream_secret.clone());
+    // T21 (D58): keep the streaming cache within its size and the disk's
+    // free-space floor.
+    parlour_server::cache::spawn(state.clone());
     let app = parlour_server::http::router(state);
     let addr = config.bind_addr;
     tracing::info!(%addr, version = env!("CARGO_PKG_VERSION"), "parlour listening");

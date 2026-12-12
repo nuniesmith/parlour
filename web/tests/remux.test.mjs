@@ -78,6 +78,13 @@ test('a failed playlist says what the server said', () => {
     playlistErrorMessage(401, { error: { code: 'unauthorized', message: 'stream token expired.' } }),
     'Stream token expired.',
   );
+  // T21: no room on the cache's disk for the copy.
+  assert.equal(
+    playlistErrorMessage(507, {
+      error: { code: 'cache_full', message: "there isn't enough free space on the server to prepare this video" },
+    }),
+    "There isn't enough free space on the server to prepare this video.",
+  );
   assert.equal(playlistErrorMessage(502, null), "The stream didn't start (the server answered 502).");
   assert.equal(playlistErrorMessage(500, { error: { message: '  ' } }), "The stream didn't start (the server answered 500).");
 });

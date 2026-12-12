@@ -251,6 +251,10 @@ should show the same anatomy with *its* reasons
   detail and "run now" for the two kinds that can be started
   by hand (per-library scan and metadata match). Import /
   Export is an honest placeholder until Phase 8.
+  *Streaming (T21):* `/admin/streaming`, after Live TV. It shows the
+  streaming cache: its size (whole GB, 50 by default), what it holds
+  by kind, the cache disk's free space and its 10% floor, the last
+  sweep, and "Clean up now". It has no quality setting (D46).
 - **Preferences IA (UI7)**: Settings splits into Display,
   Home Screen (rail toggles/order), Playback (autoplay-next
   + skip behaviour — Phase 9 SEG5/SEG6 read these), 

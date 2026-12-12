@@ -548,6 +548,8 @@ the Activity feed. The rest of the schema stays on the old host:
 | `livetv_streams` | what each Live TV source lists (LTV1), with a tuner's `drm` / `favorite` tags (LTV8). The new host's first refresh rebuilds them, and their URLs may carry credentials (§17) |
 | `livetv_channels`, `livetv_channel_streams` | a Live TV library's channels (numbers, names, groups, hidden flags, guide links and whether a link was set by hand, LTV5) and each channel's streams in failover order: an admin's work. **Proposed** (§17), like D40's match; not in format v1 to v3 — these wait on their own decision |
 | `livetv_guide_sources`, `livetv_guide_channels`, `livetv_programmes` | a Live TV library's XMLTV guides, the channels they list and the programmes in the kept window (LTV1, LTV5). Guide addresses may carry credentials; the rest is re-fetched from the guide on the new host (§17) |
+| `cache_settings` | this host's streaming cache size (T21, D58): a server setting sized to its own disk. The new host keeps its own, 50 GB until an admin saves one |
+| `cache_entries` | the index of this host's streaming cache (T21, D9): the remuxes, audio copies and subtitles it made from its own files, kept on its own disk. The new host makes its own copies as titles are played |
 
 ## 9. The audio tables: `book_progress` carried (D36(a)); listening sessions still proposed
 

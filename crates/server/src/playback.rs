@@ -349,6 +349,12 @@ enum RemuxStatus {
     Running,
     Ready,
     Failed(String),
+    /// T21: not started, because the copy wouldn't fit on the cache's
+    /// disk even with everything the cache may delete gone. Unlike a
+    /// failure, it is tried again when a viewer starts the video again
+    /// (`forget_no_room`), as room may have been made since. Its
+    /// playlist's polls don't try again.
+    NoRoom,
 }
 
 pub struct PlaybackState {
@@ -370,6 +376,9 @@ pub struct PlaybackState {
     /// LTV6 (D44): the live runs, one per watched channel, apart from
     /// the remux cache above.
     pub live: crate::live_runner::LiveRuns,
+    /// T21 (D58): the cache manager that keeps the copies above within
+    /// their budget.
+    pub cache: crate::cache::CacheState,
 }
 
 impl PlaybackState {
@@ -386,6 +395,7 @@ impl PlaybackState {
             remux: std::sync::Arc::new(Mutex::new(HashMap::new())),
             remux_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_REMUXES)),
             live: crate::live_runner::LiveRuns::new(std::path::Path::new("cache")),
+            cache: crate::cache::CacheState::new(),
         }
     }
 
@@ -397,6 +407,23 @@ impl PlaybackState {
                 self.secret = s.into_bytes();
             }
         }
+    }
+
+    /// T21: the folders of the cache jobs queued, starting or running.
+    /// They are in use, so no sweep deletes them.
+    pub(crate) fn busy_dirs(&self) -> std::collections::HashSet<PathBuf> {
+        self.remux
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, (_, status))| {
+                matches!(
+                    status,
+                    RemuxStatus::Queued | RemuxStatus::Starting | RemuxStatus::Running
+                )
+            })
+            .map(|(dir, _)| dir.clone())
+            .collect()
     }
 }
 
@@ -1015,6 +1042,9 @@ async fn playback_info(
     let token = make_token(&app.playback, file.id, profile_id, user.device_id());
     let (stream_kind, stream_url) = match plan.action {
         parlour_core::PlaybackAction::Remux => {
+            // T21: a viewer starting the video again tries a remux that
+            // found no room again (its playlist's polls don't).
+            forget_no_room(&app, &remux_dir(&app, file.id));
             ensure_job(&app, remux_job(&app, &file));
             (
                 "hls",
@@ -1288,6 +1318,10 @@ struct CacheJob {
     /// served while it is written, so nothing of an older run may be
     /// left there to be served in its place.
     fresh: bool,
+    /// T21: the bytes the output will take, room for which the cache
+    /// manager makes before ffmpeg starts (the video remux: its file's
+    /// size). 0 makes no room: an audio copy is small.
+    reserve: u64,
 }
 
 /// Where a job stands. Ready only when `.ready` holds the job's stamp;
@@ -1326,6 +1360,9 @@ fn ensure_job(app: &AppState, job: CacheJob) {
                 // next request (still answered 503) starts the new one.
                 RemuxStatus::Queued | RemuxStatus::Starting | RemuxStatus::Running => return,
                 RemuxStatus::Ready | RemuxStatus::Failed(_) if same => return,
+                // T21: kept until a viewer starts the video again
+                // (`forget_no_room`), so the player hears why.
+                RemuxStatus::NoRoom if same => return,
                 _ => {}
             }
         }
@@ -1343,6 +1380,7 @@ fn ensure_job(app: &AppState, job: CacheJob) {
     };
     let map = app.playback.remux.clone();
     let ffmpeg = std::env::var("PARLOUR_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
+    let app = app.clone();
     tokio::spawn(async move {
         let CacheJob {
             dir,
@@ -1351,6 +1389,7 @@ fn ensure_job(app: &AppState, job: CacheJob) {
             publish,
             slots,
             fresh,
+            reserve,
         } = job;
         // Held until ffmpeg is done, so the next queued job starts then.
         let _slot = match (permit, slots) {
@@ -1358,6 +1397,22 @@ fn ensure_job(app: &AppState, job: CacheJob) {
             (None, Some(slots)) => slots.acquire_owned().await.ok(),
             (None, None) => None,
         };
+        map.lock()
+            .unwrap()
+            .insert(dir.clone(), (stamp.clone(), RemuxStatus::Starting));
+        // T21: room for the output first. A copy that can't fit on the
+        // disk isn't started: filling the disk would harm more than this.
+        if reserve > 0 && !crate::cache::make_room(&app, &dir, reserve).await {
+            tracing::warn!(
+                dir = %dir.display(),
+                bytes = reserve,
+                "no room on the cache's disk for this copy"
+            );
+            map.lock()
+                .unwrap()
+                .insert(dir, (stamp, RemuxStatus::NoRoom));
+            return;
+        }
         if fresh {
             let _ = tokio::fs::remove_dir_all(&dir).await;
         }
@@ -1395,10 +1450,27 @@ fn ensure_job(app: &AppState, job: CacheJob) {
                 tracing::warn!(dir = %dir.display(), %msg, "cached ffmpeg job failed");
                 let _ = tokio::fs::write(dir.join(".failed"), msg).await;
             }
-            RemuxStatus::Queued | RemuxStatus::Starting | RemuxStatus::Running => {}
+            RemuxStatus::Queued
+            | RemuxStatus::Starting
+            | RemuxStatus::Running
+            | RemuxStatus::NoRoom => {}
         }
         map.lock().unwrap().insert(dir, (stamp, status));
+        // T21: the cache has grown; the sweeper checks it soon.
+        crate::cache::wake(&app);
     });
+}
+
+/// T21: forget that the job in `dir` found no room, so the next
+/// `ensure_job` starts it again. Only playback-info calls this, when a
+/// viewer starts the video. If a playlist poll started it again, the
+/// player would never hear why it can't play, and every poll would
+/// sweep the cache.
+fn forget_no_room(app: &AppState, dir: &std::path::Path) {
+    let mut map = app.playback.remux.lock().unwrap();
+    if matches!(map.get(dir), Some((_, RemuxStatus::NoRoom))) {
+        map.remove(dir);
+    }
 }
 
 fn remux_dir(app: &AppState, file_id: Uuid) -> PathBuf {
@@ -1476,6 +1548,8 @@ fn remux_job(app: &AppState, file: &FileRow) -> CacheJob {
         publish: None,
         slots: Some(app.playback.remux_slots.clone()),
         fresh: true,
+        // A stream copy is about the size of its file.
+        reserve: u64::try_from(file.size_bytes).unwrap_or(0),
     }
 }
 
@@ -1548,6 +1622,9 @@ async fn stream_hls(
         let bytes = tokio::fs::read(dir.join(&asset))
             .await
             .map_err(|_| AppError::NotFound("file".into()))?;
+        // T21: a remux being watched is in use, segment by segment (the
+        // player stops asking for a finished playlist).
+        crate::cache::touch(&app, &dir);
         let content_type = if asset.ends_with(".m4s") {
             "video/iso.segment"
         } else {
@@ -1565,6 +1642,11 @@ async fn stream_hls(
         RemuxStatus::Failed(_) => {
             return Err(AppError::ConversionFailed(
                 "this video could not be prepared for the browser".into(),
+            ))
+        }
+        RemuxStatus::NoRoom => {
+            return Err(AppError::NoRoom(
+                "there isn't enough free space on the server to prepare this video".into(),
             ))
         }
         RemuxStatus::Queued => return Ok(remux_not_yet(true)),
@@ -1587,6 +1669,7 @@ async fn stream_hls(
         }
     };
     let text = text.ok_or_else(|| AppError::NotFound("file".into()))?;
+    crate::cache::touch(&app, &dir);
     Ok((
         [
             (header::CONTENT_TYPE, "application/vnd.apple.mpegurl"),
@@ -1729,6 +1812,7 @@ fn audio_fallback_job(app: &AppState, src: &AudioSource) -> CacheJob {
         publish: Some((AUDIO_FALLBACK_PART, AUDIO_FALLBACK_FILE)),
         slots: None,
         fresh: false,
+        reserve: 0,
     }
 }
 
@@ -1787,6 +1871,9 @@ pub(crate) enum AudioCopy {
 pub(crate) fn audio_copy(app: &AppState, src: &AudioSource) -> AudioCopy {
     let job = audio_fallback_job(app, src);
     if std::fs::read_to_string(job.dir.join(".ready")).is_ok_and(|s| s == job.stamp) {
+        // T21: a manifest that offers the copy is about to have it
+        // downloaded.
+        crate::cache::touch(app, &job.dir);
         return AudioCopy::Ready(job.dir.join(AUDIO_FALLBACK_FILE));
     }
     match app.playback.remux.lock().unwrap().get(&job.dir) {
@@ -1794,6 +1881,9 @@ pub(crate) fn audio_copy(app: &AppState, src: &AudioSource) -> AudioCopy {
             AudioCopy::Running
         }
         Some((stamp, RemuxStatus::Failed(_))) if *stamp == job.stamp => AudioCopy::Failed,
+        // T21: an audio copy makes no room first, so this doesn't happen;
+        // if it did, it would stay put like a failure.
+        Some((stamp, RemuxStatus::NoRoom)) if *stamp == job.stamp => AudioCopy::Failed,
         // As `ensure_job` reads it: anything else (nothing in this run,
         // or a record for an older source) means a new copy is due.
         _ => AudioCopy::NotStarted,
@@ -1835,6 +1925,13 @@ pub(crate) async fn serve_audio_fallback(
                 "this file could not be converted to AAC".into(),
             ));
         }
+        // T21: an audio copy makes no room first, so this doesn't happen
+        // today; answered as the remux would be.
+        RemuxStatus::NoRoom => {
+            return Err(AppError::NoRoom(
+                "there isn't enough free space on the server to convert this file".into(),
+            ));
+        }
         RemuxStatus::Queued | RemuxStatus::Starting | RemuxStatus::Running => {
             return Ok((
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -1849,6 +1946,7 @@ pub(crate) async fn serve_audio_fallback(
         .await
         .map_err(|_| AppError::NotFound("file".into()))?
         .len();
+    crate::cache::touch(app, &dir);
     serve_range(
         out.to_str().unwrap_or_default(),
         size as i64,
@@ -2990,6 +3088,7 @@ async fn subtitle_vtt(
     let bytes = tokio::fs::read(&cache_file)
         .await
         .map_err(|_| AppError::NotFound("file".into()))?;
+    crate::cache::touch(&app, &cache_file);
     Ok(([(header::CONTENT_TYPE, "text/vtt; charset=utf-8")], bytes).into_response())
 }
 

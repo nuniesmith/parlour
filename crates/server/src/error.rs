@@ -54,6 +54,12 @@ pub enum AppError {
     /// remux that failed answers the same.
     #[error("conversion failed: {0}")]
     ConversionFailed(String),
+    /// T21: a copy the server won't start, because it wouldn't fit on
+    /// the cache's disk even after the cache deletes all it may. 507,
+    /// code `cache_full`, with a message a player can show. Starting the
+    /// video again (playback-info) tries again.
+    #[error("no room: {0}")]
+    NoRoom(String),
     #[error("database error")]
     Db(#[from] parlour_db::DbError),
     #[error("internal error: {0}")]
@@ -89,6 +95,7 @@ impl AppError {
                 "conversion_failed",
                 why.clone(),
             ),
+            AppError::NoRoom(why) => (StatusCode::INSUFFICIENT_STORAGE, "cache_full", why.clone()),
             AppError::Db(_) => (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "database_error",

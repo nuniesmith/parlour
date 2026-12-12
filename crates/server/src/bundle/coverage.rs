@@ -685,6 +685,16 @@ pub const SCHEMA: &[Table] = &[
                    travel",
     },
     Table::LeftOut {
+        name: "cache_settings",
+        why: "this host's streaming cache size (T21, D58); a server setting sized to its \
+              own disk, so the new host keeps its own (50 GB until an admin saves one)",
+    },
+    Table::LeftOut {
+        name: "cache_entries",
+        why: "the index of this host's streaming cache (T21, D9): copies made from its \
+              files, kept on its disk; the new host makes its own copies as they are played",
+    },
+    Table::LeftOut {
         name: "_sqlx_migrations",
         why: "the new host keeps its own migration ledger",
     },

@@ -1634,3 +1634,82 @@ them. The owner can change any of them with a word.
       playlist that is still growing.
     - Desktop Safari and iOS 17.1+ move from native HLS to hls.js
       for remuxes. M4's Safari test covers that path.
+
+## 2026-12-12 — The streaming cache (T21)
+
+These were set by the assistant while building T21, inside D58 (the
+owner's: a size budget, 50 GB by default, least recently used first,
+partially watched titles kept, eviction below 10% free) and D9 (a
+Postgres cache index with pinning). The first bullet is the proposal
+T21 asked for. The owner can change any of them with a word.
+
+- **D62 The cache manager's rules:**
+  - **When the floor can't be met any other way, pinned copies go
+    too** (T21's proposal). Free space wins over pinning.
+    - The floor protects a disk the server, its database and its logs
+      may share. A pinned copy only saves a wait: when the viewer
+      resumes, the copy is made again (a remux is a stream copy).
+    - They go least recently used first, and only while the disk is
+      still under 10% free once every unpinned copy not in use is
+      gone. They never go for the size alone: when only pinned
+      copies are left, the cache stays over its size until those
+      titles are finished.
+    - Activity records each time (`playback.cache_cleared`). A notice
+      (`cache_floor`, a warning) stays up while the floor still can't
+      be met: something other than the cache is filling the disk, or
+      the copies in use are that big.
+    - Other answers the owner could give: never delete a pinned copy
+      (the disk may then fill), or delete pinned copies only below a
+      lower, hard floor such as 5%.
+  - **Pinned means partway through, by the rules the Continue
+    watching and Continue listening rows use.** That is a video with
+    a position that isn't played, or a book or podcast episode with a
+    position that isn't finished and wasn't removed from the row
+    (AB11's `hidden`). Any profile's position counts, and so does a
+    title past the end of what its row shows.
+    - Pinning has no expiry, as D58 and D9 say. A title left partway
+      through for months keeps its copy, and a household with many
+      such titles can hold the cache over its size for good. If that
+      happens, an expiry (pinned for 30 days after the last play, say)
+      is the fix to ask for.
+  - **In use is a copy being made, or one served in the last 15
+    minutes.** No sweep deletes it: not for the size, the floor or a
+    missing row. A playing remux is asked for a segment every few
+    seconds, so 15 minutes covers a pause. After a longer pause, an
+    unpinned copy may go. The player then shows an error, and "Try
+    again" makes the copy again.
+  - **The index is D9's, built now:** `cache_entries` in Postgres, one
+    row per copy, with its size and its last use. T13's segments join
+    it. Serving a copy writes its use at most once a minute. Each sweep
+    measures the folders first and brings the rows in line, so the
+    disk stays the truth: a copy deleted by hand, or a wiped cache
+    volume, needs nothing done. A size is the files' length, as the
+    web UI counts it.
+  - **A copy whose row is gone goes at the next sweep** unless it is in
+    use. That covers a deleted file, track or episode, and an episode
+    whose download was deleted. A file that is only unavailable (a
+    drive unplugged) keeps its copy, under the same size and floor as
+    any other.
+  - **The size is set in the web UI** (Server → Streaming), in whole
+    decimal GB from 1 to 100,000, as the web UI shows sizes. It applies
+    at once, since a sweep follows the save. It isn't an environment
+    variable, because it can change while the server runs. It isn't in
+    the export bundle (IMPORT-EXPORT.md §8).
+  - **Room is made before a remux.** Before a video remux starts, a
+    sweep makes room for the file's size, counting it against both
+    the size and the floor.
+    - If the copy can't fit on the disk even then, with 1 GB to spare
+      (D16's error threshold), the remux isn't started. The playlist
+      answers 507 `cache_full` with a message the player shows.
+      Starting the video again (playback-info) tries again. The
+      playlist's polls don't, so the player hears why and the cache
+      isn't swept on every poll.
+    - A copy bigger than the size is still made. The size is a target
+      for eviction, not a limit on what can play.
+  - **When sweeps run:** 30 s after the server starts, every 10
+    minutes, 5 s after a cache job finishes, when an admin saves the
+    size, and on "Clean up now".
+  - **What isn't managed:** live runs (`live/`, which LTV6 cleans up
+    itself), export and import bundles (XFER's own lifecycle) and
+    backups (their own folder and retention). None of them is a
+    playback copy.

@@ -481,6 +481,55 @@ export interface BackupSettingsView {
   environment: { folder: string | null; keep: number };
 }
 
+/** T21: one kind's share of the streaming cache. */
+export interface CacheKindUsage {
+  kind: 'remux' | 'audio' | 'subtitle';
+  entries: number;
+  bytes: number;
+}
+
+/** T21: what a sweep of the streaming cache found and did. */
+export interface CacheSweep {
+  at: string;
+  /** What started it: start, timer, job, settings, admin or remux. */
+  reason: string;
+  /** The copies kept, their bytes, and each kind's share. */
+  entries: number;
+  bytes: number;
+  kinds: CacheKindUsage[];
+  /** Of those, copies of titles someone is partway through. */
+  pinned_entries: number;
+  pinned_bytes: number;
+  in_use_entries: number;
+  /** What it deleted: in all, for a row gone, and pinned ones. */
+  evicted_entries: number;
+  evicted_bytes: number;
+  evicted_orphans: number;
+  evicted_pinned: number;
+  max_bytes: number;
+  /** The copies kept fit the size. */
+  size_met: boolean;
+  /** The disk has its 10% free (true when it can't be measured). */
+  floor_met: boolean;
+}
+
+/** T21 (D58): the streaming cache (`GET /api/v1/admin/cache`). */
+export interface CacheView {
+  /** The size in force, in GB (decimal, as `formatBytes` counts). */
+  max_gb: number;
+  default_gb: number;
+  max_allowed_gb: number;
+  /** `saved` = set on Server → Streaming; `default` = nothing saved. */
+  source: 'saved' | 'default';
+  updated_at: string | null;
+  updated_by: string | null;
+  floor_percent: number;
+  /** The cache's disk now; null when it can't be measured. */
+  disk: { free_bytes: number; total_bytes: number; floor_bytes: number } | null;
+  /** The last sweep; null until one has run. */
+  last_sweep: CacheSweep | null;
+}
+
 /** XFER8: one library's sidecar status (`GET /api/v1/admin/sidecars`),
  *  from the ledgers XFER4–XFER6 already keep. */
 export interface LibrarySidecars {
