@@ -15,7 +15,9 @@ Range/HLS; per-profile watch state; Emby watched-state importer.
 Playback decision engine (with reasons in the UI); hardware
 backends NVENC/QSV/VAAPI/software with startup probing; HDR->SDR
 tone mapping; subtitle extraction/WebVTT and burn-in path;
-per-user remote bitrate caps; concurrent-transcode limits.
+an uplink budget shared across remote streams, with no quality
+controls (D46, which retires the per-user remote cap);
+concurrent-transcode limits.
 Plus (2026-11-11): Netflix-style ABR — a 5-rung H.264 HLS
 ladder, one multi-output FFmpeg per session, a ~120 s
 transcode-ahead window, and a filesystem segment cache
@@ -29,6 +31,11 @@ the owner's Ember TV as Fire OS 8, not Vega). Multi-address
 server entries (LAN -> Tailscale -> public); native picture
 subtitle rendering. Sideload first, Amazon Appstore after.
 A Vega/Kepler TV app is a separate parked track.
+(2026-12-12, D56: the phone apps become one Kotlin Multiplatform
+app with shared Compose Multiplatform screens, behind a two-week
+spike, so Phases 3 and 6 are one phase. The TV build stays an
+Android flavour. D49 puts the mobile app after Phase 2's streaming
+stages.)
 
 ## Phase 4 — Recommendations, requests and integrations
 Content-based recommendations + TMDB discovery (no
@@ -49,6 +56,8 @@ surface only.)
 ## Phase 6 — iOS
 Swift/AVPlayer app (HLS-only, which the Phase 2 ladder
 already serves). Deliberately last.
+(2026-12-12, D56: folded into Phase 3's Kotlin Multiplatform app;
+AVPlayer stays the iOS player behind the shared screens.)
 
 ## Phase 7 — Web UI parity (Emby-style)
 Sidebar shell and grouped IA; server Dashboard with info
@@ -100,6 +109,10 @@ never fetch feeds themselves. Ownership, download and retention
 policy are open (D31, D32). (2026-11-24: decided — mirror
 Audiobookshelf: podcasts are an admin-managed library, the server
 downloads episodes, per-show retention.)
+(2026-12-12: Podcasting 2.0 is decided in this order: namespace
+parsing and storage, transcripts and search, funding links, then
+payments with the mobile app (D51–D55). The tasks are in TODO.md,
+Phase 11, "Podcasting 2.0".)
 
 ## Phase 12 — Audio clients: sync contract
 API design for the native audio clients: the iOS audiobook
@@ -147,6 +160,21 @@ profile's own favourites, and "now playing" from the stream's ICY
 title (`docs/LIVE-TV.md` Part 3). What remains is the review/fix loop
 and the oryx test deploy. Steps: TODO.md,
 Phase 13.
+
+## Next, in order (decided 2026-12-12, D49)
+
+1. Phase 2's streaming Stages 0 and A, which need no GPU (H3, the
+   trusted proxy, the remux fixes, audio-only transcode,
+   device-reported capabilities, hls.js recovery).
+2. Stage B: software transcoding on the segment model.
+3. Stages C and D: NVENC first, then the other GPUs, admission
+   control and the full ladder.
+4. Phase 4's recommendations (D50), and the mobile app (Phase 3 as
+   D56 reshapes it).
+
+Podcasting 2.0 has its own order (D51) and no place yet among the
+streaming stages. See `docs/STREAMING.md` §6 and TODO.md, Phase 2,
+"Build order".
 
 ## Growth after that
 New library types (ebooks, music) as catalog + metadata

@@ -34,7 +34,9 @@ their own. So accounts are core, not polish:
   optional PINs, their own watch state, library access, rating limits.
 - `watch_state` is per profile + item: position, played, favourites.
 - Per-user defaults: audio language, subtitle language/mode, remote
-  bitrate cap.
+  bitrate cap. The cap is still stored, but D46 (2026-12-12) retires
+  it: there are no quality controls, and the server's uplink budget
+  takes its place.
 - Roles: `admin` (owner) vs normal. Admin surfaces (settings, *arr
   keys, users, jobs) are never exposed to normal users, and never on
   the public listener's unauthenticated surface.
@@ -66,8 +68,10 @@ For each (file, client, network, subtitle choice):
 1. **Direct play** — serve the file with HTTP Range. The default.
 2. **Remux** — codecs fine, container not: `ffmpeg -c copy` to
    HLS/fMP4 or MP4.
-3. **Transcode** — codec unsupported, remote bitrate cap, HDR→SDR,
-   or subtitle burn-in required.
+3. **Transcode** — codec unsupported, remote bandwidth (the source is
+   above what the session can get: the client's measured throughput
+   or its share of the uplink budget, D46), HDR→SDR, or subtitle
+   burn-in required.
 
 The decision is a pure function in `core` (no DB, no FFmpeg), fully
 unit-testable, and it returns a *reason* that the UI shows:
@@ -76,8 +80,10 @@ unit-testable, and it returns a *reason* that the UI shows:
 
 Inputs: ffprobe data cached at scan time; an explicit per-client
 capability profile (web, android-phone, android-tv/fire-tv, ios —
-not User-Agent guessing); session context (LAN / tailnet / public,
-per-user remote cap).
+not User-Agent guessing), reported by the client itself, with the
+static per-kind tables as the fallback (D60); session context (LAN /
+tailnet / public, read through the trusted-proxy list of D59; the
+session's uplink share, D46).
 
 Audio-only media (book tracks; downloaded podcast episodes since
 POD5) has its own profiles under the same rule (AB10, CL5's profiles:
@@ -119,9 +125,13 @@ trait HwBackend {
 ```
 
 - Default preference: NVENC → QSV → VAAPI → software. Owner's main
-  GPU is NVIDIA; the design must still work on Intel/AMD/CPU-only
-  hosts. A present driver does not count as working — probe results
-  are cached and re-probed when FFmpeg/driver changes.
+  GPU is NVIDIA (a GeForce, D48: NVENC is built first, then VAAPI,
+  then QSV, after software); the design must still work on
+  Intel/AMD/CPU-only hosts. The image is Debian 13's FFmpeg plus the
+  VA-API drivers and oneVPL runtime, with NVIDIA through the
+  container toolkit (D47). A present driver does not count as
+  working — probe results are cached and re-probed when
+  FFmpeg/driver changes.
 - Output: HLS with fMP4 segments, keyframe-aligned to segment length
   (6 s), seek by restarting FFmpeg at the keyframe before the target.
 - Throttle: transcode a buffer ahead, not the whole film. Cap
