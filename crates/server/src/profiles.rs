@@ -146,6 +146,8 @@ pub struct ProfileDto {
     pub audio_lang: Option<String>,
     pub subtitle_lang: Option<String>,
     pub subtitle_mode: String,
+    /// Retired by D46: still stored, set and carried in bundles, but
+    /// nothing reads it. T6 removes it with its column.
     pub remote_bitrate_cap_kbps: Option<i32>,
     /// Home Screen rails in display order, each with visibility.
     pub home_rails: Vec<HomeRail>,

@@ -293,9 +293,13 @@ pub struct ClientInfo {
     pub user_agent: Option<String>,
 }
 
-/// Where the start report came from. `ip` is the socket peer —
-/// behind a reverse proxy that is the proxy, so the proxy's
-/// `X-Forwarded-For` claim is carried separately, unverified.
+/// Where the start report came from. `ip` is the client's address
+/// (`ClientIp`): the socket peer, or the address a trusted proxy
+/// forwards for (T19). With no trusted proxies set, behind a reverse
+/// proxy `ip` is the proxy, so the first hop of its `X-Forwarded-For`
+/// is carried separately, unverified. Once proxies are listed the
+/// server either believes that header or ignores it, so no unverified
+/// claim is shown.
 #[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
 pub struct RemoteInfo {
     pub ip: Option<String>,
@@ -334,6 +338,14 @@ const SESSION_FORGET_SECS: i64 = crate::listening::STALE_AFTER_SECS;
 
 #[derive(Clone, PartialEq)]
 enum RemuxStatus {
+    /// T20: waiting for a free remux slot (`MAX_REMUXES`); ffmpeg hasn't
+    /// started and nothing is written yet.
+    Queued,
+    /// T20: about to start ffmpeg. The folder may still hold an older
+    /// run's files until the job has emptied it, so nothing is served.
+    Starting,
+    /// ffmpeg is at work, in a folder that holds only this run's files
+    /// (the video remux serves its playlist while it grows).
     Running,
     Ready,
     Failed(String),
@@ -352,6 +364,9 @@ pub struct PlaybackState {
     /// Cached ffmpeg jobs (P3's remux, AB10's audio fallback) by output
     /// folder: the stamp each was started for, and where it stands.
     remux: std::sync::Arc<Mutex<HashMap<PathBuf, (String, RemuxStatus)>>>,
+    /// T20: the video remuxes that may run at once (`MAX_REMUXES`). A
+    /// remux started while all are taken waits for one, `Queued`.
+    remux_slots: std::sync::Arc<tokio::sync::Semaphore>,
     /// LTV6 (D44): the live runs, one per watched channel, apart from
     /// the remux cache above.
     pub live: crate::live_runner::LiveRuns,
@@ -369,6 +384,7 @@ impl PlaybackState {
             plans: Mutex::new(HashMap::new()),
             revoked: Mutex::new(HashMap::new()),
             remux: std::sync::Arc::new(Mutex::new(HashMap::new())),
+            remux_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_REMUXES)),
             live: crate::live_runner::LiveRuns::new(std::path::Path::new("cache")),
         }
     }
@@ -617,14 +633,24 @@ struct FileRow {
     item_id: Uuid,
     path: String,
     size_bytes: i64,
+    /// With `size_bytes`, the remux's stamp (T20): a file changed in
+    /// place is remuxed again.
+    mtime: DateTime<Utc>,
     container: Option<String>,
     duration_ms: Option<i64>,
+    /// The first video stream's codec, which the remux copies (T20:
+    /// HEVC is tagged `hvc1`).
+    video_codec: Option<String>,
 }
 
 async fn load_file(app: &AppState, file_id: Uuid) -> Result<FileRow, AppError> {
     sqlx::query_as::<_, FileRow>(
-        "SELECT id, library_id, item_id, path, size_bytes, container, duration_ms
-         FROM media_files WHERE id = $1 AND available",
+        "SELECT f.id, f.library_id, f.item_id, f.path, f.size_bytes, f.mtime, f.container,
+                f.duration_ms,
+                (SELECT s.codec FROM media_streams s
+                 WHERE s.file_id = f.id AND s.kind = 'video'
+                 ORDER BY s.stream_index LIMIT 1) AS video_codec
+         FROM media_files f WHERE f.id = $1 AND f.available",
     )
     .bind(file_id)
     .fetch_optional(&app.pool)
@@ -663,7 +689,8 @@ pub(crate) fn content_type_for(container: Option<&str>, path: &str) -> &'static 
 #[derive(Deserialize)]
 struct PlaybackInfoQuery {
     client: Option<String>,
-    network: Option<String>,
+    // No `network`: the server decides it from the client's address
+    // (T19); a `network=` the client sends is ignored.
 }
 
 #[derive(Serialize, FromRow)]
@@ -739,6 +766,11 @@ struct PlaybackInfo {
     reason: String,
     stream_kind: String,
     stream_url: String,
+    /// The file's length as the scan measured it, or null. A remux's
+    /// playlist grows while it is made (T20), and the player's own
+    /// measure of the stream's length grows with it, so the player
+    /// takes this one until the playlist has ended.
+    duration_ms: Option<i64>,
     resume_position_ms: i64,
     played: bool,
     subtitles: Vec<SubtitleDto>,
@@ -770,7 +802,6 @@ struct ProfilePrefs {
     audio_lang: Option<String>,
     subtitle_lang: Option<String>,
     subtitle_mode: String,
-    remote_bitrate_cap_kbps: Option<i32>,
     segment_skip: String,
     autoplay_next: bool,
 }
@@ -864,16 +895,6 @@ pub(crate) fn client_name(client: ClientKind) -> &'static str {
     }
 }
 
-/// The network a client says it is on (`?network=`); LAN unless it
-/// says otherwise.
-pub(crate) fn parse_network(name: Option<&str>) -> NetworkKind {
-    match name {
-        Some("tailnet") => NetworkKind::Tailnet,
-        Some("public") => NetworkKind::Public,
-        _ => NetworkKind::Lan,
-    }
-}
-
 pub(crate) fn network_name(network: NetworkKind) -> &'static str {
     match network {
         NetworkKind::Lan => "lan",
@@ -885,6 +906,7 @@ pub(crate) fn network_name(network: NetworkKind) -> &'static str {
 async fn playback_info(
     State(app): State<AppState>,
     user: AuthUser,
+    ClientIp(ip): ClientIp,
     Path(item_id): Path<Uuid>,
     Query(q): Query<PlaybackInfoQuery>,
 ) -> Result<Json<PlaybackInfo>, AppError> {
@@ -911,9 +933,13 @@ async fn playback_info(
     // the file segment detection (SEG2/SEG3) and the editor (SEG4)
     // take the item's segment times from.
     let file = sqlx::query_as::<_, FileRow>(
-        "SELECT id, library_id, item_id, path, size_bytes, container, duration_ms
-         FROM media_files WHERE item_id = $1 AND available
-         ORDER BY relative_path, path LIMIT 1",
+        "SELECT f.id, f.library_id, f.item_id, f.path, f.size_bytes, f.mtime, f.container,
+                f.duration_ms,
+                (SELECT s.codec FROM media_streams s
+                 WHERE s.file_id = f.id AND s.kind = 'video'
+                 ORDER BY s.stream_index LIMIT 1) AS video_codec
+         FROM media_files f WHERE f.item_id = $1 AND f.available
+         ORDER BY f.relative_path, f.path LIMIT 1",
     )
     .bind(item_id)
     .fetch_optional(&app.pool)
@@ -963,8 +989,7 @@ async fn playback_info(
     };
 
     let profile = sqlx::query_as::<_, ProfilePrefs>(
-        "SELECT audio_lang, subtitle_lang, subtitle_mode, remote_bitrate_cap_kbps, segment_skip,
-                autoplay_next
+        "SELECT audio_lang, subtitle_lang, subtitle_mode, segment_skip, autoplay_next
          FROM profiles WHERE id = $1",
     )
     .bind(profile_id)
@@ -974,7 +999,9 @@ async fn playback_info(
 
     // Video reads a missing or unknown profile name as the browser's.
     let client = parse_client(q.client.as_deref()).unwrap_or(ClientKind::Web);
-    let network = parse_network(q.network.as_deref());
+    // T19: the network is the server's call, from the client's address
+    // (`ClientIp`), never what the client says.
+    let network = crate::client_addr::network_of(ip);
     let plan = decide(
         &FileFacts {
             container: file.container.clone(),
@@ -983,14 +1010,12 @@ async fn playback_info(
             bitrate_kbps,
         },
         client,
-        network,
-        profile.remote_bitrate_cap_kbps,
     );
 
     let token = make_token(&app.playback, file.id, profile_id, user.device_id());
     let (stream_kind, stream_url) = match plan.action {
         parlour_core::PlaybackAction::Remux => {
-            ensure_remux(&app, &file);
+            ensure_job(&app, remux_job(&app, &file));
             (
                 "hls",
                 format!("/api/v1/stream/{}/hls/playlist.m3u8?token={token}", file.id),
@@ -1036,13 +1061,6 @@ async fn playback_info(
     }
 
     let mut warnings = Vec::new();
-    if plan.reason == parlour_core::PlaybackReason::RemoteBandwidth {
-        warnings.push(
-            "This file is over the profile's remote bitrate cap; Phase 1 plays the original \
-             (adaptive transcoding arrives in Phase 2)."
-                .to_string(),
-        );
-    }
     if plan.reason == parlour_core::PlaybackReason::CodecUnsupported {
         warnings.push(
             "This file uses a codec the web player may not decode; full transcoding arrives \
@@ -1116,6 +1134,7 @@ async fn playback_info(
         reason: format!("{:?}", plan.reason),
         stream_kind: stream_kind.to_string(),
         stream_url,
+        duration_ms: file.duration_ms,
         resume_position_ms,
         played,
         subtitles,
@@ -1256,13 +1275,19 @@ struct CacheJob {
     dir: PathBuf,
     /// What the output was made from. `.ready` holds it, and a folder
     /// whose `.ready` holds anything else is out of date and made
-    /// again. The video remux's stamp is empty (its `.ready` always
-    /// was).
+    /// again.
     stamp: String,
     args: Vec<String>,
     /// Renamed `(from, to)` inside `dir` once ffmpeg succeeds, so a
     /// half-written output is never under the served name.
     publish: Option<(&'static str, &'static str)>,
+    /// T20: jobs that share a limit wait here for a slot before ffmpeg
+    /// starts (the video remux: `MAX_REMUXES`).
+    slots: Option<std::sync::Arc<tokio::sync::Semaphore>>,
+    /// T20: empty the folder before ffmpeg starts. The video remux is
+    /// served while it is written, so nothing of an older run may be
+    /// left there to be served in its place.
+    fresh: bool,
 }
 
 /// Where a job stands. Ready only when `.ready` holds the job's stamp;
@@ -1282,16 +1307,16 @@ fn job_status(app: &AppState, dir: &std::path::Path, stamp: &str) -> RemuxStatus
     RemuxStatus::Running
 }
 
-/// Start the job unless its output is ready or it is already running.
-/// A job that failed runs again when `retry_failed` (the video remux,
-/// as P3 always did); otherwise it stays failed until its source
-/// changes or the server restarts (AB10: a file ffmpeg can't read
-/// isn't re-read on every request).
-fn ensure_job(app: &AppState, job: CacheJob, retry_failed: bool) {
+/// Start the job unless its output is ready or it is already queued or
+/// running. A job that failed stays failed until its source changes
+/// (a new stamp) or the server restarts: a file ffmpeg can't read isn't
+/// read again on every request (AB10; the video remux too since T20,
+/// which until then started ffmpeg again on every poll).
+fn ensure_job(app: &AppState, job: CacheJob) {
     if std::fs::read_to_string(job.dir.join(".ready")).is_ok_and(|s| s == job.stamp) {
         return; // finished in a previous run; cache is on disk
     }
-    {
+    let permit = {
         let mut map = app.playback.remux.lock().unwrap();
         if let Some((stamp, status)) = map.get(&job.dir) {
             let same = *stamp == job.stamp;
@@ -1299,14 +1324,23 @@ fn ensure_job(app: &AppState, job: CacheJob, retry_failed: bool) {
                 // One ffmpeg per folder, whatever it was started for: a
                 // copy of a since-changed source finishes first, and the
                 // next request (still answered 503) starts the new one.
-                RemuxStatus::Running => return,
-                RemuxStatus::Ready if same => return,
-                RemuxStatus::Failed(_) if same && !retry_failed => return,
+                RemuxStatus::Queued | RemuxStatus::Starting | RemuxStatus::Running => return,
+                RemuxStatus::Ready | RemuxStatus::Failed(_) if same => return,
                 _ => {}
             }
         }
-        map.insert(job.dir.clone(), (job.stamp.clone(), RemuxStatus::Running));
-    }
+        // A slot now, or the job waits for one (T20).
+        let permit = job
+            .slots
+            .as_ref()
+            .map(|s| s.clone().try_acquire_owned().ok());
+        let status = match permit {
+            Some(None) => RemuxStatus::Queued,
+            _ => RemuxStatus::Starting,
+        };
+        map.insert(job.dir.clone(), (job.stamp.clone(), status));
+        permit.flatten()
+    };
     let map = app.playback.remux.clone();
     let ffmpeg = std::env::var("PARLOUR_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
     tokio::spawn(async move {
@@ -1315,10 +1349,26 @@ fn ensure_job(app: &AppState, job: CacheJob, retry_failed: bool) {
             stamp,
             args,
             publish,
+            slots,
+            fresh,
         } = job;
+        // Held until ffmpeg is done, so the next queued job starts then.
+        let _slot = match (permit, slots) {
+            (Some(permit), _) => Some(permit),
+            (None, Some(slots)) => slots.acquire_owned().await.ok(),
+            (None, None) => None,
+        };
+        if fresh {
+            let _ = tokio::fs::remove_dir_all(&dir).await;
+        }
         let _ = tokio::fs::create_dir_all(&dir).await;
         let _ = tokio::fs::remove_file(dir.join(".failed")).await;
         let _ = tokio::fs::remove_file(dir.join(".ready")).await;
+        // Only now is everything in the folder this run's: a playlist read
+        // from it while it grows is this source's, not an older copy's.
+        map.lock()
+            .unwrap()
+            .insert(dir.clone(), (stamp.clone(), RemuxStatus::Running));
         // Bare filenames + current_dir: the HLS muxer fails to
         // open the fMP4 init segment when given an absolute path
         // for -hls_fmp4_init_filename.
@@ -1345,7 +1395,7 @@ fn ensure_job(app: &AppState, job: CacheJob, retry_failed: bool) {
                 tracing::warn!(dir = %dir.display(), %msg, "cached ffmpeg job failed");
                 let _ = tokio::fs::write(dir.join(".failed"), msg).await;
             }
-            RemuxStatus::Running => {}
+            RemuxStatus::Queued | RemuxStatus::Starting | RemuxStatus::Running => {}
         }
         map.lock().unwrap().insert(dir, (stamp, status));
     });
@@ -1358,22 +1408,44 @@ fn remux_dir(app: &AppState, file_id: Uuid) -> PathBuf {
         .join(file_id.to_string())
 }
 
-fn ensure_remux(app: &AppState, file: &FileRow) {
-    let args = [
-        "-y",
-        "-v",
-        "error",
-        "-i",
-        &file.path,
-        // Video + first audio only: subtitles travel as
-        // separate WebVTT tracks, and the HLS muxer
-        // rejects copied subtitle streams outright.
-        "-map",
-        "0:v:0",
-        "-map",
-        "0:a:0?",
-        "-c",
-        "copy",
+/// T20: how many video remuxes may run at once. Each is a stream copy
+/// of the whole file, so the limit is the disks' (the source's and the
+/// cache's), not the CPU's. A household watches a handful of streams
+/// at a time; a fourth remux started at once waits for a slot.
+pub const MAX_REMUXES: usize = 3;
+
+/// The remux recipe's version, part of every remux stamp: changing the
+/// arguments below makes every kept remux again. `remux-2` is T20's
+/// (an event playlist, served while it grows; HEVC tagged `hvc1`).
+const REMUX_RECIPE: &str = "remux-2";
+
+/// What a remux was made from (T20): the recipe and the source's size
+/// and mtime, so a file changed in place is remuxed again and a failed
+/// remux is tried again once its file changes.
+pub fn remux_stamp(size_bytes: i64, mtime: DateTime<Utc>) -> String {
+    format!("{REMUX_RECIPE}:{size_bytes}:{}", mtime.timestamp_micros())
+}
+
+/// The ffmpeg arguments for a file's remux: its first video and first
+/// audio stream copied into fMP4 HLS (subtitles travel as separate
+/// WebVTT tracks, and the HLS muxer rejects copied subtitle streams).
+///
+/// - **An event playlist** (T20). ffmpeg rewrites it after every
+///   segment and adds `#EXT-X-ENDLIST` at the end, so a player can start
+///   once the first segments exist rather than after the whole copy.
+///   `temp_file` writes each segment and each version of the playlist
+///   under a temporary name and renames it when complete, so nothing is
+///   read half-written.
+/// - **HEVC is tagged `hvc1`** (review M4). Otherwise ffmpeg writes
+///   `hev1` for HEVC copied out of MKV, which Apple's players refuse.
+pub fn remux_args(src: &str, video_codec: Option<&str>) -> Vec<String> {
+    let mut args: Vec<&str> = vec![
+        "-y", "-v", "error", "-i", src, "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
+    ];
+    if video_codec.is_some_and(|c| c.eq_ignore_ascii_case("hevc")) {
+        args.extend(["-tag:v", "hvc1"]);
+    }
+    args.extend([
         "-f",
         "hls",
         "-hls_time",
@@ -1385,21 +1457,82 @@ fn ensure_remux(app: &AppState, file: &FileRow) {
         "-hls_segment_filename",
         "seg-%05d.m4s",
         "-hls_playlist_type",
-        "vod",
-        "playlist.m3u8",
-    ];
-    ensure_job(
-        app,
-        CacheJob {
-            dir: remux_dir(app, file.id),
-            stamp: String::new(),
-            args: args.iter().map(|a| a.to_string()).collect(),
-            publish: None,
-        },
-        true,
-    );
+        "event",
+        "-hls_flags",
+        "temp_file",
+        REMUX_PLAYLIST,
+    ]);
+    args.into_iter().map(str::to_string).collect()
 }
 
+/// The remux's playlist, as ffmpeg writes it and the player asks for it.
+const REMUX_PLAYLIST: &str = "playlist.m3u8";
+
+fn remux_job(app: &AppState, file: &FileRow) -> CacheJob {
+    CacheJob {
+        dir: remux_dir(app, file.id),
+        stamp: remux_stamp(file.size_bytes, file.mtime),
+        args: remux_args(&file.path, file.video_codec.as_deref()),
+        publish: None,
+        slots: Some(app.playback.remux_slots.clone()),
+        fresh: true,
+    }
+}
+
+/// A remux playlist as served: with `#EXT-X-START:TIME-OFFSET=0` after
+/// the header, so a player starts at the beginning. A playlist that is
+/// still growing has no `#EXT-X-ENDLIST`, and players start one of those
+/// near its end, as they would a live stream.
+pub fn playlist_from_start(playlist: &str) -> String {
+    if playlist.contains("#EXT-X-START:") {
+        return playlist.to_string();
+    }
+    match playlist.split_once('\n') {
+        Some((first, rest)) if first.trim_end() == "#EXTM3U" => {
+            format!("{first}\n#EXT-X-START:TIME-OFFSET=0\n{rest}")
+        }
+        _ => playlist.to_string(),
+    }
+}
+
+/// The playlist ffmpeg has written so far, once it lists a segment.
+async fn remux_playlist(dir: &std::path::Path) -> Option<String> {
+    let text = tokio::fs::read_to_string(dir.join(REMUX_PLAYLIST))
+        .await
+        .ok()?;
+    (text.starts_with("#EXTM3U") && text.contains("#EXTINF")).then_some(text)
+}
+
+/// 503 with `Retry-After` while a remux has nothing to serve yet. The
+/// JSON says whether it is waiting for a slot (`remux_queued`) or
+/// writing its first segments (`remux_running`), so a player can say.
+fn remux_not_yet(queued: bool) -> Response {
+    let (code, message) = if queued {
+        (
+            "remux_queued",
+            "waiting for another video to finish preparing",
+        )
+    } else {
+        ("remux_running", "preparing the stream")
+    };
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        [(header::RETRY_AFTER, "2")],
+        Json(serde_json::json!({ "error": { "code": code, "message": message } })),
+    )
+        .into_response()
+}
+
+/// `GET /api/v1/stream/{file_id}/hls/{asset}` — a remux (P3): its
+/// playlist, its init segment and its media segments.
+///
+/// T20: the playlist request is the one that starts the remux (if
+/// playback-info hasn't), and it is served as soon as ffmpeg has listed
+/// a segment, growing until it ends with `#EXT-X-ENDLIST`. Until then
+/// the answer is 503 with `Retry-After`. A remux that failed answers
+/// `conversion_failed` until its file changes, and is not started again
+/// on every poll. Segments are only ever read: the playlist that listed
+/// them came first.
 async fn stream_hls(
     State(app): State<AppState>,
     user: MaybeUser,
@@ -1410,35 +1543,59 @@ async fn stream_hls(
     if asset.contains('/') || asset.contains('\\') || asset.starts_with('.') {
         return Err(AppError::NotFound("not found".into()));
     }
-    let file = load_file(&app, file_id).await?;
     let dir = remux_dir(&app, file_id);
-    ensure_remux(&app, &file);
-    if asset == "playlist.m3u8" {
-        match job_status(&app, &dir, "") {
-            RemuxStatus::Ready => {}
-            RemuxStatus::Failed(msg) => return Err(AppError::Internal(msg)),
-            RemuxStatus::Running => {
-                return Ok((
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    [(header::RETRY_AFTER, "2")],
-                    "remux in progress",
-                )
-                    .into_response());
+    if asset != REMUX_PLAYLIST {
+        let bytes = tokio::fs::read(dir.join(&asset))
+            .await
+            .map_err(|_| AppError::NotFound("file".into()))?;
+        let content_type = if asset.ends_with(".m4s") {
+            "video/iso.segment"
+        } else {
+            "video/mp4"
+        };
+        return Ok(([(header::CONTENT_TYPE, content_type)], bytes).into_response());
+    }
+
+    let file = load_file(&app, file_id).await?;
+    let job = remux_job(&app, &file);
+    let stamp = job.stamp.clone();
+    ensure_job(&app, job);
+    let text = match job_status(&app, &dir, &stamp) {
+        RemuxStatus::Ready => remux_playlist(&dir).await,
+        RemuxStatus::Failed(_) => {
+            return Err(AppError::ConversionFailed(
+                "this video could not be prepared for the browser".into(),
+            ))
+        }
+        RemuxStatus::Queued => return Ok(remux_not_yet(true)),
+        // The folder may still hold an older copy's playlist.
+        RemuxStatus::Starting => return Ok(remux_not_yet(false)),
+        RemuxStatus::Running => {
+            // Only a run for this source: an older one, still copying a
+            // file since changed, writes a playlist that isn't this one.
+            let current = matches!(
+                app.playback.remux.lock().unwrap().get(&dir),
+                Some((s, RemuxStatus::Running)) if *s == stamp
+            );
+            if !current {
+                return Ok(remux_not_yet(false));
+            }
+            match remux_playlist(&dir).await {
+                Some(text) => Some(text),
+                None => return Ok(remux_not_yet(false)),
             }
         }
-    }
-    let path = dir.join(&asset);
-    let bytes = tokio::fs::read(&path)
-        .await
-        .map_err(|_| AppError::NotFound("file".into()))?;
-    let content_type = if asset.ends_with(".m3u8") {
-        "application/vnd.apple.mpegurl"
-    } else if asset.ends_with(".m4s") {
-        "video/iso.segment"
-    } else {
-        "video/mp4"
     };
-    Ok(([(header::CONTENT_TYPE, content_type)], bytes).into_response())
+    let text = text.ok_or_else(|| AppError::NotFound("file".into()))?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/vnd.apple.mpegurl"),
+            // A growing playlist must be asked for again, not reused.
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        playlist_from_start(&text),
+    )
+        .into_response())
 }
 
 // ---------------------------------------------------------------------
@@ -1570,6 +1727,8 @@ fn audio_fallback_job(app: &AppState, src: &AudioSource) -> CacheJob {
         stamp: audio_fallback_stamp(src.size_bytes, src.mtime),
         args: audio_fallback_args(&src.path, copy, src.channels),
         publish: Some((AUDIO_FALLBACK_PART, AUDIO_FALLBACK_FILE)),
+        slots: None,
+        fresh: false,
     }
 }
 
@@ -1607,7 +1766,7 @@ pub(crate) async fn prepare_audio_fallback(app: &AppState, file_id: Uuid) {
 /// episodes use this).
 pub(crate) fn prepare_audio_fallback_for(app: &AppState, src: &AudioSource) {
     let job = audio_fallback_job(app, src);
-    ensure_job(app, job, false);
+    ensure_job(app, job);
 }
 
 /// CL5: where a source's AAC copy stands, asked without starting it
@@ -1631,7 +1790,9 @@ pub(crate) fn audio_copy(app: &AppState, src: &AudioSource) -> AudioCopy {
         return AudioCopy::Ready(job.dir.join(AUDIO_FALLBACK_FILE));
     }
     match app.playback.remux.lock().unwrap().get(&job.dir) {
-        Some((_, RemuxStatus::Running)) => AudioCopy::Running,
+        Some((_, RemuxStatus::Queued | RemuxStatus::Starting | RemuxStatus::Running)) => {
+            AudioCopy::Running
+        }
         Some((stamp, RemuxStatus::Failed(_))) if *stamp == job.stamp => AudioCopy::Failed,
         // As `ensure_job` reads it: anything else (nothing in this run,
         // or a record for an older source) means a new copy is due.
@@ -1665,7 +1826,7 @@ pub(crate) async fn serve_audio_fallback(
 ) -> Result<Response, AppError> {
     let job = audio_fallback_job(app, src);
     let (dir, stamp) = (job.dir.clone(), job.stamp.clone());
-    ensure_job(app, job, false);
+    ensure_job(app, job);
     match job_status(app, &dir, &stamp) {
         RemuxStatus::Ready => {}
         RemuxStatus::Failed(_) => {
@@ -1674,7 +1835,7 @@ pub(crate) async fn serve_audio_fallback(
                 "this file could not be converted to AAC".into(),
             ));
         }
-        RemuxStatus::Running => {
+        RemuxStatus::Queued | RemuxStatus::Starting | RemuxStatus::Running => {
             return Ok((
                 StatusCode::SERVICE_UNAVAILABLE,
                 [(header::RETRY_AFTER, "2")],
@@ -1887,6 +2048,7 @@ fn active_profile(user: &AuthUser) -> Result<Uuid, AppError> {
 /// The display-only facts about a reporting client (UI3): what it
 /// said about itself, its User-Agent, and where the request came from.
 fn client_and_remote(
+    app: &AppState,
     body: &ReportBody,
     ip: Option<std::net::IpAddr>,
     version: Version,
@@ -1904,7 +2066,11 @@ fn client_and_remote(
     let remote = RemoteInfo {
         ip: ip.map(|a| a.to_string()),
         // First hop only: the address the proxy says it saw.
-        forwarded_for: header_text(header::HeaderName::from_static("x-forwarded-for"), 200)
+        forwarded_for: app
+            .trusted_proxies
+            .is_empty()
+            .then(|| header_text(header::HeaderName::from_static("x-forwarded-for"), 200))
+            .flatten()
             .and_then(|v| clean_label(v.split(',').next(), 64)),
         protocol: protocol_name(version),
     };
@@ -1921,7 +2087,7 @@ async fn report_start(
 ) -> Result<Json<serde_json::Value>, AppError> {
     let profile_id = active_profile(&user)?;
     let kind = report_kind(&app, &user, profile_id, &mut body).await?;
-    let (client, remote) = client_and_remote(&body, ip, version, &headers);
+    let (client, remote) = client_and_remote(&app, &body, ip, version, &headers);
     match report_target(&kind, body.item_id) {
         ReportTarget::Listen(target) => {
             return listen_start(&app, profile_id, target, body, client, remote).await
@@ -1994,7 +2160,7 @@ async fn report_progress(
     let kind = report_kind(&app, &user, profile_id, &mut body).await?;
     match report_target(&kind, body.item_id) {
         ReportTarget::Listen(target) => {
-            let (client, remote) = client_and_remote(&body, ip, version, &headers);
+            let (client, remote) = client_and_remote(&app, &body, ip, version, &headers);
             return listen_progress(&app, profile_id, target, body, client, remote).await;
         }
         // LTV6: a live session keeps its place in Now Playing; nothing
@@ -3092,5 +3258,61 @@ mod tests {
         ] {
             assert_eq!(parse_client(Some(client_name(c))), Some(c));
         }
+    }
+
+    #[test]
+    fn a_remux_writes_an_event_playlist_and_tags_only_hevc_as_hvc1() {
+        let h264 = remux_args("/media/a.mkv", Some("h264"));
+        assert_eq!(after(&h264, "-i"), Some("/media/a.mkv"));
+        assert_eq!(after(&h264, "-c"), Some("copy"));
+        assert_eq!(after(&h264, "-hls_playlist_type"), Some("event"));
+        assert_eq!(after(&h264, "-hls_flags"), Some("temp_file"));
+        assert_eq!(h264.last().map(String::as_str), Some(REMUX_PLAYLIST));
+        assert_eq!(after(&h264, "-tag:v"), None);
+        assert_eq!(after(&remux_args("/media/a.mkv", None), "-tag:v"), None);
+
+        for codec in ["hevc", "HEVC"] {
+            let hevc = remux_args("/media/b.mkv", Some(codec));
+            assert_eq!(after(&hevc, "-tag:v"), Some("hvc1"), "{codec}");
+            // An output option: after the input, before the muxer's.
+            let at = |flag: &str| hevc.iter().position(|a| a == flag).unwrap();
+            assert!(
+                at("-i") < at("-tag:v") && at("-tag:v") < at("-f"),
+                "{hevc:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_remux_stamp_changes_with_the_file() {
+        let t = DateTime::parse_from_rfc3339("2026-12-12T08:00:00.123456Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let stamp = remux_stamp(1_000, t);
+        assert!(stamp.starts_with(REMUX_RECIPE), "{stamp}");
+        assert_eq!(stamp, remux_stamp(1_000, t));
+        assert_ne!(stamp, remux_stamp(1_001, t), "a new size");
+        assert_ne!(
+            stamp,
+            remux_stamp(1_000, t + chrono::Duration::microseconds(1)),
+            "a new mtime"
+        );
+        // P3's remuxes were stamped with nothing, so they are made again.
+        assert_ne!(stamp, "");
+    }
+
+    #[test]
+    fn a_served_remux_playlist_starts_at_the_beginning() {
+        let growing = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-PLAYLIST-TYPE:EVENT\n\
+                       #EXTINF:6.000000,\nseg-00000.m4s\n";
+        let served = playlist_from_start(growing);
+        assert_eq!(
+            served.lines().take(3).collect::<Vec<_>>(),
+            ["#EXTM3U", "#EXT-X-START:TIME-OFFSET=0", "#EXT-X-VERSION:7"]
+        );
+        assert!(served.ends_with("seg-00000.m4s\n"), "{served}");
+        // Once is enough, and anything that isn't a playlist is left be.
+        assert_eq!(playlist_from_start(&served), served);
+        assert_eq!(playlist_from_start("not a playlist"), "not a playlist");
     }
 }

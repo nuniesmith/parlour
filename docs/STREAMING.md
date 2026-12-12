@@ -50,14 +50,17 @@ robustness additions (§5) before it is built. The safe build order
   - The video plus the first audio track only (`playback.rs:1372-1375`).
   - The playlist is written by FFmpeg as `vod`, so it exists only
     once the whole copy has finished (`:1387-1388`). That's
-    REVIEW-2026-12-11 H1.
+    REVIEW-2026-12-11 H1. *Since T20 it's an event playlist, served
+    as it grows.*
 - **There's no ABR anywhere in the video path.**
   - No master playlist, no variants and no ladder. The only
     `EXT-X-STREAM-INF` matches in the code are the Live TV M3U
     parser and a radio test
     (`crates/catalog/src/livetv_m3u.rs:262`, `crates/catalog/src/radio.rs:878`).
   - The VOD player builds `new Hls()` with defaults and no error
-    handler (`web/src/routes/watch/[id]/+page.svelte:450-452`). The
+    handler (`web/src/routes/watch/[id]/+page.svelte:450-452`).
+    *Since T20 the player shows its errors, and uses hls.js wherever
+    the browser has MSE (D61); hls.js recovery is T24's.* The
     live player does configure hls.js and handle fatal errors
     (`web/src/routes/watch/live/[id]/+page.svelte:178-185`).
 - **The transcode crate is a placeholder.**
@@ -72,7 +75,9 @@ robustness additions (§5) before it is built. The safe build order
   audiobook tracks and podcast episodes, and "a video file's sound is
   never converted this way" (`crates/server/tests/transcode_fallback_flow.rs`,
   header).
-- **A quality control exists, but it does nothing.**
+- **A quality control exists, but it does nothing.** *Removed
+  2026-12-12 (D46): the box, the plan input and the warning went in
+  PR #84, with T19 and T20. The stored column waits for T6.*
   - Settings → Playback has a free-text "Remote bitrate cap, kbps"
     field (`web/src/routes/settings/playback/+page.svelte:61-62`),
     stored as `profiles.remote_bitrate_cap_kbps`.
@@ -139,12 +144,18 @@ Notes:
 Severity is for a single-household install like sullivan.
 
 - **S-1 (High, carried: REVIEW-2026-12-11 H1, H2, M4). The remux path
-  everything builds on is fragile.**
+  everything builds on is fragile.** *Mostly fixed 2026-12-12 by
+  T20* (ARCHITECTURE §4). The first play starts from the first
+  segments, and a broken file runs FFmpeg once per change and says
+  so. A changed file is remuxed again, at most three remuxes run at
+  once, and HEVC is tagged `hvc1`. Still open: the cache has no size
+  budget and nothing deletes a copy (T21), and `hvc1` is untested on
+  Safari.
   - A large file's first play can fail silently.
   - A broken file restarts FFmpeg on every poll.
   - The remux cache is unbounded and never invalidated.
   - HEVC isn't tagged `hvc1`.
-  - All four are still open on main.
+  - All four were still open on main when this review was written.
 - **S-2 (High, new). "Codec unsupported" is answered with a stream
   copy, which can't fix it.**
   - The web table has no DTS or TrueHD audio and no MPEG-2 or VC-1
@@ -166,7 +177,10 @@ Severity is for a single-household install like sullivan.
   capabilities (`MediaSource.isTypeSupported`, `MediaCapabilities`),
   which DN-12 asked about and D60 decides.
 - **S-4 (Medium, carried: REVIEW-2026-12-11 M5, M9). The server can't
-  tell remote from LAN.**
+  tell remote from LAN.** *Fixed 2026-12-12 by T19 (D59),* once
+  `PARLOUR_TRUSTED_PROXIES` names the reverse proxy: the server works
+  out the network from the client's address and ignores `network=`
+  (ARCHITECTURE §3).
   - The web hard-codes `network=lan`.
   - Behind the reverse proxy every peer address is the proxy's.
   - Any server-side cap in the ABR design depends on remote
@@ -216,7 +230,9 @@ Severity is for a single-household install like sullivan.
 - **S-8 (answered: D46).** D8 kept one user control, the
   per-profile remote bitrate cap, and the settings page shows it. The
   owner wants no quality options at all. D46 removes the cap and puts
-  the uplink budget (§5 item 3) in its place.
+  the uplink budget (§5 item 3) in its place. *The box, the plan input
+  and the warning went 2026-12-12 (PR #84). The column and the
+  budget are T6.*
 
 ## 5. Making it robust (no quality picker anywhere)
 
@@ -242,7 +258,13 @@ device and the server's own load. Nothing here adds a menu.
      bitrate.
    - It is divided among remote sessions, and each session's master
      playlist drops rungs above its share.
-   - This replaces the per-user cap (D46), and needs S-4 fixed first.
+   - This replaces the per-user cap (D46), and needs S-4 fixed first
+     (done: T19).
+   - A caveat for whoever builds it: a device at home that reaches
+     Parlour over Tailscale also has a tailnet address. So counting
+     every tailnet session as remote would charge that device to the
+     budget too, and the address alone can't tell the two apart
+     (ARCHITECTURE §3).
 4. **Pre-warm, within the GPU budget:**
    - the first segments of the Next Up episode when the credits
      marker starts (autoplay, D23);
@@ -256,7 +278,7 @@ device and the server's own load. Nothing here adds a menu.
 6. **HTTP behaviour:**
    - immutable `Cache-Control` on segments, whose key includes the
      source stamp;
-   - `no-cache` on playlists;
+   - `no-cache` on playlists (the remux's has it since T20);
    - `Range` on segments.
 7. **Clean shutdown** (REVIEW-2026-12-11 H3), so a deploy doesn't
    orphan FFmpeg. Reap sessions whose client heartbeat stops.
@@ -302,8 +324,8 @@ Each stage is shippable on its own and leaves production better.
 
 | Stage | Contents | Needs a GPU? | TODO items |
 |---|---|---|---|
-| 0 | Clean shutdown and job reset (H3, done: T18); trusted-proxy setting (D59) | No | review H3, M9 |
-| A | Fix the remux path (H1, H2, M4); audio-only transcode (S-2); client-reported capabilities (D60); hls.js recovery and QoE logging | No | part of T2, T15 |
+| 0 | Clean shutdown and job reset (H3, done: T18); trusted-proxy setting (D59, done: T19) | No | review H3, M9 |
+| A | Fix the remux path (H1, M4 and H2's stamp, done: T20; H2's budget: T21); audio-only transcode (S-2); client-reported capabilities (D60); hls.js recovery and QoE logging | No | part of T2, T15 |
 | B | Backend probing; ladder table; decision engine v2; software transcode with 1–2 rungs; full VOD playlist and seek restarts; ahead window; segment cache index; the new FFmpeg image | No | T1, T2, T3 (subset), T10, T12, T13 |
 | C | NVENC, then VAAPI (Intel and AMD), then QSV; admission control, fallback chain and speed watchdog; uplink budget | Yes | T6, T11, §5 items 1–3 |
 | D | The full 5-rung ladder; the web ABR profile; the truck test; the admin playback dashboard | Yes | T3, T7, T8, T15, T16 |

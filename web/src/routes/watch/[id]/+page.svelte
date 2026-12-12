@@ -6,6 +6,17 @@
   import { api } from '$lib/api';
   import { Autoplay } from '$lib/autoplay';
   import NextEpisodeCard from '$lib/NextEpisodeCard.svelte';
+  import {
+    STUCK_MS,
+    hlsErrorMessage,
+    mediaErrorMessage,
+    mediaLengthMs,
+    playlistEnded,
+    playlistErrorMessage,
+    playlistSeconds,
+    preparingLabel,
+    readyToStart,
+  } from '$lib/remux';
   import { formatSegmentTime, previewParam } from '$lib/segments';
   import {
     SKIPPED_NOTICE_MS,
@@ -35,6 +46,16 @@
   let video = $state<HTMLVideoElement | null>(null);
   let hls: Hls | null = null;
   let started = $state(false);
+  // T20: what the player says while a remux is being prepared, and why
+  // playback stopped, if it did.
+  let preparing = $state<string | null>(null);
+  let playError = $state<string | null>(null);
+  // T20: the remux's playlist is still growing (no #EXT-X-ENDLIST yet).
+  // Until it ends the browser measures only the part listed so far, so
+  // the file's length from playback-info stands in (`mediaDurationMs`).
+  let growing = false;
+  // Bumped by every attach, so a watcher of an earlier stream stops.
+  let attachSeq = 0;
   let progressTimer: ReturnType<typeof setInterval> | null = null;
   // The start report for the episode playing now has gone out.
   let reported = false;
@@ -125,11 +146,12 @@
     if (!info || !video || stoppedByAdmin) return Promise.resolve();
     if (kind === 'progress' && !reported) return Promise.resolve();
     const sentFor = info.item_id;
+    const lengthMs = mediaDurationMs();
     const body: Record<string, unknown> = {
       item_id: info.item_id,
       file_id: info.file_id,
       position_ms: positionMs ?? Math.round((video.currentTime || 0) * 1000),
-      duration_ms: video.duration ? Math.round(video.duration * 1000) : undefined,
+      duration_ms: lengthMs ? Math.round(lengthMs) : undefined,
     };
     if (kind === 'start') {
       reported = true;
@@ -176,9 +198,11 @@
   }
 
   /** The media's length as the browser measures it, or null while
-   *  unknown. */
+   *  unknown. While a remux's playlist still grows, the file's own
+   *  length from playback-info instead (T20, `mediaLengthMs`). */
   function mediaDurationMs(): number | null {
-    return video && Number.isFinite(video.duration) ? video.duration * 1000 : null;
+    if (!video) return null;
+    return mediaLengthMs(video.duration, growing, info?.duration_ms ?? null);
   }
 
   /** The media is at its end: ended, or the playhead is there — Chrome
@@ -329,7 +353,7 @@
     // episode stays, paused, and the overlay says why.
     const loaded = await Promise.all([
       api<ItemDetail>(`/api/v1/items/${next.id}`),
-      api<PlaybackInfo>(`/api/v1/items/${next.id}/playback-info?client=web&network=lan`),
+      api<PlaybackInfo>(`/api/v1/items/${next.id}/playback-info?client=web`),
     ]).then(
       ([d, p]) =>
         d.data && p.data
@@ -423,33 +447,121 @@
     idleTimer = setTimeout(() => (idle = true), 3000);
   }
 
-  async function waitForPlaylist(url: string) {
-    // Remux answers 503 + Retry-After until the playlist exists.
-    for (let i = 0; i < 45 && !destroyed; i++) {
-      const res = await fetch(url, { credentials: 'same-origin' });
-      if (res.ok) return;
-      await new Promise((r) => setTimeout(r, 2000));
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  /** T20: a remux answers 503 + Retry-After until ffmpeg has written its
+   *  first segments, then a playlist that grows until it ends. Resolves
+   *  once the playlist reaches `fromSecs` with room to spare, or has
+   *  ended, saying meanwhile what is happening; true while it is still
+   *  growing. Throws the server's message when the remux failed, and
+   *  gives up when nothing has moved for a minute (a wait for a free
+   *  slot excepted: that one is shown, and ends). */
+  async function waitForPlaylist(url: string, fromSecs: number): Promise<boolean> {
+    let movedAt = Date.now();
+    let listed = -1;
+    while (!destroyed) {
+      const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
+      if (res.ok) {
+        const text = await res.text();
+        if (readyToStart(text, fromSecs)) return !playlistEnded(text);
+        const secs = playlistSeconds(text);
+        if (secs > listed) {
+          listed = secs;
+          movedAt = Date.now();
+        }
+        preparing = preparingLabel('growing', secs, fromSecs);
+      } else if (res.status === 503) {
+        const body = await res.json().catch(() => null);
+        if (body?.error?.code === 'remux_queued') {
+          movedAt = Date.now();
+          preparing = preparingLabel('queued');
+        } else {
+          preparing = preparingLabel('starting');
+        }
+      } else {
+        throw new Error(playlistErrorMessage(res.status, await res.json().catch(() => null)));
+      }
+      if (Date.now() - movedAt > STUCK_MS) {
+        throw new Error('The stream is taking too long to start. Try again in a bit.');
+      }
+      await sleep(2000);
     }
+    return false;
+  }
+
+  /** T20: while a remux's playlist grows, look again every 10 s, so the
+   *  player knows when it has ended and the browser's own measure of
+   *  the media's length is whole. Stops with a newer attach. */
+  async function watchGrowth(url: string, seq: number) {
+    while (growing && !destroyed && seq === attachSeq) {
+      await sleep(10_000);
+      if (destroyed || seq !== attachSeq) return;
+      const text = await fetch(url, { credentials: 'same-origin', cache: 'no-store' })
+        .then((res) => (res.ok ? res.text() : ''))
+        .catch(() => '');
+      if (playlistEnded(text)) growing = false;
+    }
+  }
+
+  /** T20: playback can't go on. Say why (the first reason given stands),
+   *  and take the waiting line, the Skip button and the card down. */
+  function failPlayback(message: string) {
     if (destroyed) return;
-    throw new Error('The remux is taking too long — try again in a bit.');
+    preparing = null;
+    playError ??= message;
+    offer = null;
+    setCard(null);
+  }
+
+  function errorText(e: unknown): string {
+    return e instanceof Error ? e.message : String(e);
+  }
+
+  /** The `<video>`'s own error. One with no source left is the page's
+   *  doing (a roll empties the player), and so is an abort. */
+  function onVideoError() {
+    if (!video || destroyed || rolling || !video.currentSrc) return;
+    const message = mediaErrorMessage(video.error?.code);
+    if (message) failPlayback(message);
   }
 
   /** Load `info`'s stream into the player. Once its metadata is in, seek
    *  to `startMs` (a resume point or preview time; null for the
    *  beginning), pick the subtitle, and let skips, the card and the
-   *  start report go. */
+   *  start report go. Throws when the stream can't start; the caller
+   *  says why. */
   async function attach(startMs: number | null) {
     if (!video || !info) return;
+    const seq = ++attachSeq;
+    growing = false;
+    playError = null;
     const url = info.stream_url;
     if (info.stream_kind === 'hls') {
-      await waitForPlaylist(url);
-      if (destroyed || !video) return;
-      if (video.canPlayType('application/vnd.apple.mpegurl')) {
-        video.src = url;
-      } else if (Hls.isSupported()) {
-        hls = new Hls();
+      try {
+        growing = await waitForPlaylist(url, (startMs ?? 0) / 1000);
+      } finally {
+        preparing = null;
+      }
+      if (destroyed || !video || seq !== attachSeq) return;
+      if (growing) void watchGrowth(url, seq);
+      // hls.js wherever the browser has Media Source Extensions, as the
+      // live and radio players do; the browser's own HLS only without
+      // them (iPhones before iOS 17.1). Chromium claims native HLS now
+      // too (`canPlayType` says "maybe"), but its player can't play a
+      // playlist that is still growing (T20: DEMUXER_ERROR_COULD_NOT_PARSE
+      // in Chromium 158), so native can't come first.
+      if (Hls.isSupported()) {
+        // From the beginning, as the playlist itself says: hls.js would
+        // start a growing playlist near its end, like a live stream. The
+        // seek to `startMs` below goes on from there.
+        hls = new Hls({ startPosition: 0 });
+        hls.on(Hls.Events.ERROR, (_event, data) => {
+          if (data.fatal) failPlayback(hlsErrorMessage(data.type, data.details));
+        });
         hls.loadSource(url);
         hls.attachMedia(video);
+      } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+        video.src = url;
       } else {
         error = 'This browser cannot play HLS streams.';
         return;
@@ -484,7 +596,9 @@
   function begin(choice: 'resume' | 'restart') {
     started = true;
     const startMs = choice === 'resume' && info ? info.resume_position_ms : null;
-    void attach(startMs).then(() => video?.play().catch(() => {}));
+    attach(startMs)
+      .then(() => video?.play().catch(() => {}))
+      .catch((e: unknown) => failPlayback(errorText(e)));
   }
 
   function onPlay() {
@@ -554,7 +668,7 @@
   onMount(async () => {
     const [d, p] = await Promise.all([
       api<ItemDetail>(`/api/v1/items/${itemId}`),
-      api<PlaybackInfo>(`/api/v1/items/${itemId}/playback-info?client=web&network=lan`),
+      api<PlaybackInfo>(`/api/v1/items/${itemId}/playback-info?client=web`),
     ]);
     detail = d.data;
     if (p.data) {
@@ -565,17 +679,21 @@
         p.data.segments,
         previewMs === null && p.data.autoplay_next && p.data.next_episode !== null,
       );
-      if (previewMs !== null) {
-        // Straight to the preview time: no resume prompt.
-        started = true;
-        await tick();
-        await attach(previewMs);
-        video?.play().catch(() => {});
-      } else if (p.data.resume_position_ms <= 0) {
-        started = true;
-        // The <video> only exists once `info` has rendered.
-        await tick();
-        await attach(null);
+      try {
+        if (previewMs !== null) {
+          // Straight to the preview time: no resume prompt.
+          started = true;
+          await tick();
+          await attach(previewMs);
+          video?.play().catch(() => {});
+        } else if (p.data.resume_position_ms <= 0) {
+          started = true;
+          // The <video> only exists once `info` has rendered.
+          await tick();
+          await attach(null);
+        }
+      } catch (e) {
+        failPlayback(errorText(e));
       }
     } else {
       error = p.error ?? 'Playback is not available for this item.';
@@ -626,6 +744,11 @@
       Playback was stopped by an administrator.
       <button class="btn small" onclick={() => location.reload()}>Play again</button>
     </p>
+  {:else if playError}
+    <p class="error" role="alert">
+      {playError}
+      <button class="btn small" onclick={() => location.reload()}>Try again</button>
+    </p>
   {/if}
 
   <div
@@ -643,6 +766,7 @@
       onplay={onPlay}
       onpause={onPause}
       onended={onEnded}
+      onerror={onVideoError}
       ontimeupdate={checkPlayhead}
       onseeked={checkPlayhead}
     >
@@ -659,6 +783,11 @@
           <button class="btn primary" onclick={() => begin('resume')}>Resume</button>
           <button class="btn" onclick={() => begin('restart')}>Start over</button>
         </div>
+      </div>
+    {/if}
+    {#if preparing && !rolling}
+      <div class="rolling" role="status">
+        <p>{preparing}</p>
       </div>
     {/if}
     {#if rolling && rollingTo}

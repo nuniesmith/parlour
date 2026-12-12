@@ -15,6 +15,7 @@ export interface Profile {
   audio_lang: string | null;
   subtitle_lang: string | null;
   subtitle_mode: string;
+  /** Retired by D46: nothing reads it, and T6 removes it with its column. */
   remote_bitrate_cap_kbps: number | null;
   /** Home Screen rails in display order (UI7). */
   home_rails: HomeRail[];
@@ -210,6 +211,10 @@ export interface PlaybackInfo {
   reason: string;
   stream_kind: string;
   stream_url: string;
+  /** The file's length as the scan measured it, or null. While a
+   *  remux's playlist still grows (T20), the player takes this one, not
+   *  the browser's measure of what is listed so far. */
+  duration_ms: number | null;
   resume_position_ms: number;
   played: boolean;
   subtitles: SubtitleTrackInfo[];

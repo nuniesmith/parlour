@@ -49,10 +49,11 @@ their own. So accounts are core, not polish:
 - `profiles` — household members under a user (e.g. kids), with
   optional PINs, their own watch state, library access, rating limits.
 - `watch_state` is per profile + item: position, played, favourites.
-- Per-user defaults: audio language, subtitle language/mode, remote
-  bitrate cap. The cap is still stored, but D46 (2026-12-12) retires
-  it: there are no quality controls, and the server's uplink budget
-  takes its place.
+- Per-user defaults: audio language, subtitle language/mode. There
+  are no quality controls (D46). The remote bitrate cap's box, plan
+  input and warning went on 2026-12-12, and the server's uplink
+  budget (T6) will take its place. The cap's column is still
+  stored, and nothing reads it, until T6 drops it.
 - Roles: `admin` (owner) vs normal. Admin surfaces (settings, *arr
   keys, users, jobs) are never exposed to normal users, and never on
   the public listener's unauthenticated surface.
@@ -77,6 +78,26 @@ proxy), rate-limited auth, short-lived stream tokens, admin routes
 not reachable without auth. Tailnet/LAN traffic is already encrypted
 (WireGuard) / local.
 
+**Which route a request came by (T19, D59).** The server decides
+this from the client's address. Clients don't say which route they
+used; a `network` parameter is ignored.
+- **The address.** It is the connection's peer, unless that peer is
+  on `PARLOUR_TRUSTED_PROXIES` (addresses or CIDR ranges; `/0`
+  refused). From a listed peer, the client is the rightmost
+  `X-Forwarded-For` address that isn't itself a listed proxy.
+  Anyone else's `X-Forwarded-For` is ignored, so a client can't fake
+  its address (`crates/server/src/client_addr.rs`).
+- **What reads it.** The address feeds the login rate limiter,
+  `sessions.ip`, the Activity entry for a sign-in, Now Playing's IP,
+  and the network kind.
+- **The network kind.** Tailscale's ranges (`100.64.0.0/10`,
+  `fd7a:115c:a1e0::/48`) are the tailnet. Private, loopback and
+  link-local addresses, plus IPv6 unique-local, are the LAN.
+  Everything else is public. The ranges are built in, not settings.
+- **Caveat.** A device at home that reaches Parlour over Tailscale
+  has a tailnet address, so it counts as tailnet. The address can't
+  tell "at home over Tailscale" from "away over Tailscale".
+
 ## 4. Playback — direct play first
 
 For each (file, client, network, subtitle choice):
@@ -100,6 +121,40 @@ not User-Agent guessing), reported by the client itself, with the
 static per-kind tables as the fallback (D60); session context (LAN /
 tailnet / public, read through the trusted-proxy list of D59; the
 session's uplink share, D46).
+
+*The video remux, as T20 built it (2026-12-12):*
+- **What it makes.** A stream copy of the file's first video stream
+  and first audio stream into single-rendition fMP4 HLS (6 s
+  segments), under `<cache>/remux/<file id>`
+  (`parlour_server::playback::remux_args`).
+- **When it plays.** FFmpeg writes an *event* playlist, so the
+  player starts once the first segments exist, not after the whole
+  copy. The playlist grows until it ends with `#EXT-X-ENDLIST`.
+- **How the playlist is served.** The server adds
+  `#EXT-X-START:TIME-OFFSET=0`; otherwise a player starts a growing
+  playlist near its end, as it would live TV. It sends
+  `Cache-Control: no-cache`. Before the first segment, the playlist
+  answers 503 with `Retry-After` and a JSON code: `remux_queued`
+  (waiting for a slot) or `remux_running`.
+- **What starts it.** Playback-info and the playlist request start a
+  remux; segment requests only read.
+- **The stamp.** A remux is stamped with its recipe and the file's
+  size and mtime. A file changed in place is remuxed again, and
+  nothing in its folder is served until the old copy is cleared.
+- **Failures.** A failed remux answers `conversion_failed` until its
+  file changes or the server restarts, the rule AB10 set for audio
+  copies.
+- **Limits.** At most three remuxes run at once (`MAX_REMUXES`,
+  D61), and the next one waits. HEVC is tagged `hvc1`.
+- **The web player.** It waits for the playlist to reach the start
+  point plus 12 s. It uses hls.js wherever the browser has Media
+  Source Extensions, and native HLS only without them (D61): in
+  Chromium, native HLS can't play a growing playlist. Video
+  playback-info carries the file's length as `duration_ms`, and the
+  player reports that length while a playlist grows. So a part-made
+  playlist doesn't count as the whole title.
+- **Not yet.** Nothing limits the cache's size or deletes a copy:
+  that is T21 (D58).
 
 Audio-only media (book tracks; downloaded podcast episodes since
 POD5) has its own profiles under the same rule (AB10, CL5's profiles:

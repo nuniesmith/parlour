@@ -196,7 +196,10 @@ should show the same anatomy with *its* reasons
   video and audio stream), the client's self-description +
   User-Agent, the socket peer IP / protocol (plus the
   proxy's unverified `X-Forwarded-For` first hop, shown
-  separately), position/duration, and series/season/episode
+  separately; *since T19 (D59)* the IP is the client's own
+  address read through the trusted proxies, and the
+  unverified hop is left out once that list is set),
+  position/duration, and series/season/episode
   for the S:E line. `POST /api/v1/admin/sessions/{id}/stop`
   revokes the stream tokens issued to that profile for that
   file and marks the session stopped; the player's next
@@ -277,8 +280,9 @@ should show the same anatomy with *its* reasons
   "Skip Intro with no manual work" needs the button on by
   default) and `autoplay_next` (default on, D15). Home
   renders its rails in the profile's order and skips hidden
-  ones. Playback holds audio language, the remote bitrate
-  cap, and the two Phase 9 choices. Since SEG5 the player
+  ones. Playback holds audio language and the two Phase 9
+  choices; its remote bitrate cap box went 2026-12-12 (D46:
+  no quality controls). Since SEG5 the player
   acts on the skip choice (playback-info carries it as
   `segment_skip`; the fieldset now says intros, recaps and
   credits, per D22), and since SEG6 on autoplay-next too

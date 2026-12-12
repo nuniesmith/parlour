@@ -208,7 +208,7 @@
   /** The playback-info answer, as a stream or a reason. */
   async function ask(id: string): Promise<LivePlaybackInfo | string> {
     const { status, data, error } = await api<LivePlaybackInfo>(
-      `/api/v1/livetv/channels/${id}/playback-info?client=web&network=lan`,
+      `/api/v1/livetv/channels/${id}/playback-info?client=web`,
     );
     if (data) return data;
     if (status === 422) return `This channel can't play in your browser. ${error ?? ''}`.trim();

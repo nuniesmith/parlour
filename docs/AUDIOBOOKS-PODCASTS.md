@@ -1083,9 +1083,11 @@ every track for that profile. Each track gains a `plan` (`action`,
 the fallback as its `stream_url` (`content_type` `audio/mp4`); `codec`
 and `container` stay the source's. Without `client` the answer is
 AB3's — every `stream_url` the original file, `plan` null — so existing
-callers see no change. An unknown profile name is a 400. `network` is
-accepted as for video's playback-info and only recorded with the plan
-(audio has no bit-rate cap).
+callers see no change. An unknown profile name is a 400. The plan also
+records which network the request came by (`lan`, `tailnet` or
+`public`), which the server works out from the client's address (T19,
+D59); a `network` parameter is ignored. Audio has no bit-rate cap, so
+the network changes nothing here yet.
 
 **The fallback stream.** `GET /api/v1/stream/{file_id}/aac.m4a` serves
 a book track as AAC-LC in MP4, made **once per track** by ffmpeg and

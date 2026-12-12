@@ -1202,6 +1202,30 @@ fact, had none.
   remote streams (one admin setting for total upload, or measured).
   Amends D8.").
 
+  *Partly built 2026-12-12, in PR #84 with T19 and T20, at the
+  owner's word.* T19 made the warning reachable: the network became
+  the server's call, so a profile with a cap set would have seen it
+  from a tailnet or public address. So the user-facing part came
+  forward from T6:
+  - The Settings → Playback box is gone.
+  - `decide()` no longer takes the cap, or the network it applied
+    to. `RemoteBandwidth` is no longer a plan reason.
+  - The warning went from both places it showed: playback-info's
+    `warnings`, and Now Playing's reason line.
+
+  The stored column, the profile API's field and the bundle field
+  stay for T6, which still lists them. Retiring them drops a column
+  and changes the bundle format, which is more than the question
+  asked. Until then a cap already set is kept, travels in bundles as
+  before, and nothing acts on it.
+  *Question as put:* "Should I move D46's removal of the remote
+  bitrate cap box in Settings, and its "over the profile's remote
+  bitrate cap" warning, into a small PR of its own once #84 merges?
+  Since T19, that warning can appear for profiles that still have a
+  cap set, when they play from Tailscale or public addresses.
+  Otherwise both stay until T6 in Stage C." *Answer:* "We can add
+  these to PR 84".
+
 - **D47 — DECIDED 2026-12-12 (owner): the image ships Debian 13's
   FFmpeg and the GPU drivers.** The runtime image moves from
   `debian:bookworm-slim` (FFmpeg 5.1) to Debian 13 (FFmpeg 7.1).
@@ -1517,6 +1541,31 @@ fact, had none.
 
   With an empty list, nothing changes from today. The build proposes
   where the list is set: the environment or an admin page.
+  *Built 2026-12-12 (T19):*
+  - **The list is set in the environment:** `PARLOUR_TRUSTED_PROXIES`,
+    not an admin page. It holds addresses or CIDR ranges, separated by
+    commas or spaces. A bad entry stops startup and names itself. A
+    `/0` range is refused, since it would believe every client's own
+    `X-Forwarded-For`. It's an environment setting because it describes
+    the deployment (where the proxy sits) rather than a preference.
+    Getting it wrong is also easier to undo there: with an admin page,
+    a bad list could lock the admin out of the page that fixes it.
+  - **Which route a request came by is decided on the server.** It
+    looks only at the client's address. Tailscale's ranges
+    (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) are the tailnet. Private,
+    loopback and link-local addresses, plus IPv6 unique-local, are the
+    LAN, and everything else is public. The ranges are built in, not
+    settings. The four playback-info routes (video, live TV,
+    audiobooks, podcasts) ignore a `network` parameter, and the web no
+    longer sends one.
+  - **Caveat:** a device on the home Wi-Fi that talks to Parlour over
+    Tailscale has a tailnet address, so it counts as tailnet, not LAN.
+    The address can't tell those apart. Use the server's LAN name at
+    home to be counted as LAN.
+  - **Now Playing hides the unverified forwarded address once the list
+    is set.** The card's IP is then the client's real address, so the
+    proxy's unverified first hop (UI3) would only repeat it or be a
+    spoof. With an empty list it is still shown, as before.
   *Question as put (DN-11):* "Behind your reverse proxy, Parlour
   sees every request as coming from the proxy. So login rate
   limiting, sign-in logs and home-vs-remote detection (needed for
@@ -1546,3 +1595,42 @@ fact, had none.
   real codec/HDR support (MediaSource / MediaCapabilities) and apps
   report from the OS when playback starts; fixed tables stay only as
   a fallback.").
+
+## 2026-12-12 — The remux path (T20)
+
+These were set by the assistant while building T20. They are
+recorded here so that the remux's tests and later stages can rely on
+them. The owner can change any of them with a word.
+
+- **D61 Remux limits, failures, the finished playlist and the player's HLS:**
+  - **At most three video remuxes run at once.** This is
+    `playback::MAX_REMUXES`, a fixed number, not a setting.
+    - A remux is a stream copy, so it costs disk reads and writes,
+      not CPU.
+    - Three covers a household's evening. A fourth waits for a slot
+      and says so (`remux_queued`) rather than being refused.
+    - It isn't a quality control (D46). If remuxes ever share a
+      budget with transcodes, Stage C's admission control (T11)
+      takes its place.
+  - **A failed remux stays failed until its file changes** (a new
+    size or mtime) **or the server restarts.** This is the rule AB10
+    set for audio copies. The player says "This video could not be
+    prepared for the browser." and offers "Try again".
+  - **A finished remux keeps FFmpeg's playlist type.** T20 asked for
+    an event playlist that "ends as `vod`". The finished playlist
+    stays `EVENT`, ending with `#EXT-X-ENDLIST`, rather than being
+    rewritten as `VOD`. In RFC 8216, `#EXT-X-ENDLIST` means no
+    segment will be added, so the playlist is complete either way.
+    The rewrite would be a second writer of a file a player may be
+    reading. hls.js treats the playlist as not live once it ends,
+    whatever its type: its parser sets `live = false` at
+    `#EXT-X-ENDLIST` (1.7.4, `src/loader/m3u8-parser.ts`). Safari's
+    handling is untested here, like M4's `hvc1`.
+  - **The VOD player uses hls.js wherever the browser has Media
+    Source Extensions,** as the live TV and radio players already
+    did. The browser's own HLS is used only without MSE (iPhones
+    before iOS 17.1).
+    - Chromium claims native HLS now, and its player can't play a
+      playlist that is still growing.
+    - Desktop Safari and iOS 17.1+ move from native HLS to hls.js
+      for remuxes. M4's Safari test covers that path.

@@ -124,6 +124,16 @@ async fn main() {
     );
 
     let mut state = AppState::new(pool, config.web_dir.clone(), config.cookie_secure);
+    // T19 (D59): whose X-Forwarded-For to believe.
+    if config.trusted_proxies.is_empty() {
+        tracing::info!("no trusted proxies: each request's peer is its client");
+    } else {
+        tracing::info!(
+            ranges = config.trusted_proxies.len(),
+            "client addresses come from X-Forwarded-For through trusted proxies"
+        );
+    }
+    state.trusted_proxies = std::sync::Arc::new(config.trusted_proxies.clone());
     state.metadata = metadata;
     state.emby = emby;
     state.server = parlour_server::dashboard::ServerSettings::from_config(&config);
