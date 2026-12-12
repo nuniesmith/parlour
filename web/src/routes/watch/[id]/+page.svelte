@@ -76,6 +76,9 @@
   // The page's own seek to where playback starts (a resume, a preview, a
   // reload) is no viewer's seek: a stall it lands in goes on counting.
   let ownSeek = false;
+  // Pause events seen. A media reset or reload pauses the video without
+  // one, so one during a recovery is the viewer's own, and stands.
+  let pauseEvents = 0;
 
   // The item this page opened on. A roll (SEG6) swaps later episodes
   // into this same page, so after the first load everything reads
@@ -210,7 +213,10 @@
     return reloadingAt ?? Math.round((video?.currentTime || 0) * 1000);
   }
 
-  /** T24: the browser's frame counts, read into the meter. */
+  /** T24: the browser's frame counts, read into the meter. They start
+   *  again at 0 when the media loads again (a reset, a reload), which the
+   *  meter sees as a smaller count; reading them at every timeupdate
+   *  makes sure it sees that before they grow past the last reading. */
   function readFrames() {
     const quality = video?.getVideoPlaybackQuality?.();
     if (quality) meter.frames(quality.droppedVideoFrames, quality.totalVideoFrames);
@@ -561,7 +567,7 @@
    *  sends with the playback's numbers. */
   function failPlayback(message: string, reason?: string) {
     if (destroyed) return;
-    meter.failed(reason ?? message);
+    meter.failed(reason ?? message, performance.now());
     preparing = null;
     recovering = null;
     reloadingAt = null;
@@ -595,7 +601,7 @@
    *  (`$lib/recovery`); `reason` is what the stopped report would send,
    *  and `message` what the viewer reads if the ladder gives up. */
   function recover(fault: Fault, reason: string, message: string) {
-    if (!video || destroyed || rolling || playError) return;
+    if (!video || destroyed || rolling || playError || stoppedByAdmin) return;
     const step = ladder.next(fault, Date.now(), hls !== null);
     if (step === 'give-up') {
       failPlayback(message, reason);
@@ -626,14 +632,17 @@
   }
 
   /** Play again once the reset media can, unless something stopped
-   *  playback first. */
+   *  playback first or the viewer paused meanwhile. hls.js 1.7.4 does
+   *  this too (its interstitials controller plays again when the media
+   *  comes back, if it was playing); this is the page's own guarantee. */
   function resumeWhenReady() {
     const media = video;
     const seq = attachSeq;
+    const pauses = pauseEvents;
     media?.addEventListener(
       'canplay',
       () => {
-        if (!destroyed && seq === attachSeq && media.paused && !playError) {
+        if (!destroyed && seq === attachSeq && pauses === pauseEvents && media.paused && !playError) {
           media.play().catch(() => {});
         }
       },
@@ -643,10 +652,12 @@
 
   /** T24: the ladder's reload. Ask for the stream again (a fresh token,
    *  and a remux started again if its copy has gone) and go on from the
-   *  same position, playing if it was. The bandwidth hls.js measured so
-   *  far is where the new estimate starts. */
+   *  same position, playing if it was (unless the viewer paused
+   *  meanwhile). The bandwidth hls.js measured so far is where the new
+   *  estimate starts. */
   async function reload(wasPlaying: boolean) {
     if (!video || !info) return;
+    const pauses = pauseEvents;
     const at = playheadMs();
     reloadingAt = at;
     readFrames();
@@ -662,7 +673,9 @@
       data: null,
       error: errorText(e),
     }));
-    if (destroyed || rolling || info?.item_id !== sentFor) return;
+    // An administrator may have stopped the session meanwhile: its
+    // stream stays stopped.
+    if (destroyed || rolling || stoppedByAdmin || info?.item_id !== sentFor) return;
     if (!p.data) {
       failPlayback(
         p.error ? asSentence(p.error) : 'The stream could not be loaded again.',
@@ -677,7 +690,7 @@
       failPlayback(errorText(e), `reload: ${errorText(e)}`);
       return;
     }
-    if (wasPlaying && !destroyed) video?.play().catch(() => {});
+    if (wasPlaying && pauses === pauseEvents && !destroyed) video?.play().catch(() => {});
   }
 
   /** Load `info`'s stream into the player. Once its metadata is in, seek
@@ -717,9 +730,10 @@
         hls = instance;
         instance.on(Hls.Events.ERROR, (_event, data) => {
           if (!data.fatal || hls !== instance) return;
+          const status = data.response?.code;
           recover(
-            hlsFault(data.type, data.details),
-            `${data.type}: ${data.details}`,
+            hlsFault(data.type, data.details, status),
+            `${data.type}: ${data.details}${status ? ` (HTTP ${status})` : ''}`,
             hlsErrorMessage(data.type, data.details),
           );
         });
@@ -790,6 +804,7 @@
   }
   function onPause() {
     paused = true;
+    pauseEvents += 1;
     meter.interrupted(performance.now());
     // The countdown waits while the video is paused (D23).
     checkPlayhead();
@@ -820,12 +835,13 @@
     recovering = null;
   }
   /** T24: playback moving on counts towards the meter's played time, and
-   *  enough of it ends a spell of trouble for the ladder. Then the
-   *  playhead's own checks (skips, the card). */
+   *  enough of it ends a spell of trouble for the ladder; the frame counts
+   *  are read. Then the playhead's own checks (skips, the card). */
   function onTimeUpdate() {
     if (video && reloadingAt === null) {
       ladder.played(meter.playhead(video.currentTime * 1000, video.seeking));
     }
+    readFrames();
     checkPlayhead();
   }
   function onEnded() {

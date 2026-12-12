@@ -169,9 +169,11 @@ export class QoeMeter {
     this.steps += 1;
   }
 
-  /** Playback ended on an error; the first reason stands. */
-  failed(reason: string): void {
+  /** Playback ended on an error at `now`; the first reason stands. A
+   *  stall ends there: what follows is the message, not a wait. */
+  failed(reason: string, now: number): void {
     this.error ??= reason;
+    this.endStall(now);
   }
 
   /** The numbers at `now`. A stall still going counts up to now, and
@@ -203,9 +205,12 @@ export class QoeMeter {
 // ---------------------------------------------------------------------
 // Server → Sessions: the numbers as an admin reads them.
 
-/** A time in ms as seconds: "1.2 s", or "—" when there is none. */
+/** A time in ms as seconds: "1.2 s", "< 0.1 s", or "—" when there is
+ *  none. A start that takes no time at all is a stream that was ready
+ *  before the viewer pressed play. */
 export function secondsLabel(ms: number | null): string {
   if (ms === null || !Number.isFinite(ms) || ms < 0) return '—';
+  if (ms < 100) return '< 0.1 s';
   return ms < 10_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms / 1000)} s`;
 }
 
@@ -223,9 +228,10 @@ export function droppedLabel(dropped: number | null, total: number | null): stri
   return share < 0.1 ? '< 0.1 %' : `${share.toFixed(1)} %`;
 }
 
-/** A rate in kbps: "4.2 Mbps", "850 kbps", or "—". */
+/** A rate in kbps: "4.2 Mbps", "850 kbps", "620 Mbps", or "—". */
 export function rateLabel(kbps: number | null): string {
   if (kbps === null || !(kbps > 0)) return '—';
+  if (kbps >= 100_000) return `${Math.round(kbps / 1000)} Mbps`;
   return kbps >= 1000 ? `${(kbps / 1000).toFixed(1)} Mbps` : `${kbps} kbps`;
 }
 

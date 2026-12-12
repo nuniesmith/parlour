@@ -258,6 +258,56 @@ session's uplink share, D46).
 - **An app** reports from its OS what its player plays, as a file
   and in HLS. Until it does, it gets the apps' table.
 
+*Recovery and playback quality, as T24 built it (2026-12-12; D65):*
+- **The stopped report's `qoe`.** A video's
+  `POST /api/v1/playback/stopped` may carry what the playback
+  measured, with the `session_id` its start report returned:
+
+  ```json
+  {"item_id": "…", "session_id": "…", "position_ms": 754000,
+   "qoe": {"startup_ms": 820, "played_ms": 742000,
+           "rebuffer_count": 2, "rebuffer_ms": 3400,
+           "switch_count": 0, "dropped_frames": 12,
+           "total_frames": 17800, "avg_bitrate_kbps": 4200,
+           "bandwidth_kbps": 38000, "recoveries": 1,
+           "error": null}}
+  ```
+
+  - All counts and times are whole numbers, none negative. The
+    server rounds a fraction, and leaves out a negative number.
+  - `startup_ms` is null if the video never played.
+  - The frames come as a pair, or both null.
+  - `avg_bitrate_kbps` is null without segments (direct play).
+  - `bandwidth_kbps` is null until the player has measured something.
+  - `error` names what stopped playback, if it gave up.
+  - Each field is read on its own. A bad or missing one is left
+    out, and the report is never refused for it.
+  - The server keeps one row per session (`playback_qoe`). A second
+    report for the session replaces the numbers.
+  - The context comes from the session the server holds: the file,
+    client, device, plan, and the kind of network (T19).
+- **Where the next estimate starts.** Video playback-info gives
+  `last_bandwidth_kbps`, or null: the newest `bandwidth_kbps` from the
+  same device (the sign-in, or the device token) on the same kind of
+  network. A player starts its bandwidth estimate there.
+- **The admin's view.**
+  `GET /api/v1/admin/playback/quality?before=…&limit=…`, admins
+  only. It answers `{"sessions": […], "next_before": …}`, newest
+  first: 50 by default, at most 200. Pass `next_before` back as
+  `before` for older rows. Server → Sessions shows it under
+  "Playback quality".
+- **Kept 90 days.** The Activity clean-up job removes older rows,
+  and its result says how many (`quality_deleted`). The table isn't
+  in the bundle.
+- **The web player's recovery ladder** (D65,
+  `web/src/lib/recovery.ts`): `startLoad`, then `recoverMediaError`,
+  then the same with `swapAudioCodec`, then a reload from the same
+  position, then a plain message.
+  - Each step is taken once per spell of trouble.
+  - A reload comes at most once a minute.
+  - A refused request (a 4xx other than 408 and 429) goes straight
+    to the reload.
+
 *The streaming cache, as T21 built it (2026-12-12; D58, D62):*
 - **What it holds.** Every copy playback writes, under
   `PARLOUR_CACHE_DIR`: remuxes (`remux/<file id>`), AAC copies of

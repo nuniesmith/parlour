@@ -212,6 +212,16 @@ should show the same anatomy with *its* reasons
   (UI6 gives Sessions its own page). Session state is
   in-memory, as in P8: a server restart forgets live
   sessions and revocations.
+  *Since T24 (D65)* the Sessions page also shows "Playback
+  quality" below Now Playing (`web/src/lib/PlaybackQuality.svelte`,
+  `GET /api/v1/admin/playback/quality`). It lists what each
+  finished video playback measured, newest first, 25 at a time:
+  - who watched, on what, and when;
+  - the stream and the kind of network;
+  - startup and stalls;
+  - dropped frames;
+  - the bitrate and the link speed the player measured;
+  - whether it recovered, or the error that stopped it.
 - **Activity (UI4)**: an `activity` table written at login,
   playback start/stop, scan/import completion, invite/user
   admin actions; Dashboard feed + a full page under Server →
@@ -232,6 +242,8 @@ should show the same anatomy with *its* reasons
   latest few; the full page is Server → Activity
   (`/admin?tab=activity`). Retention is a nightly
   `purge_activity` job, visible in Jobs with a deleted count.
+  *Since T24 (D65)* the same job removes playback-quality rows
+  older than 90 days, and counts them as `quality_deleted`.
 - **Admin IA (UI6)**: tabs become sidebar pages: Dashboard,
   General (server settings), Users (users + invites +
   profile access), Library (libraries, paths, access,

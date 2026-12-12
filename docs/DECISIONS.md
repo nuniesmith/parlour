@@ -1868,3 +1868,149 @@ change any of them with a word.
   - **Playback-info says what its plan came from:** `decided_from`,
     `report` or `table`, in the answer and in the session's plan.
     Now Playing shows it.
+
+## 2026-12-12 — Recovery and playback quality (T24)
+
+These were set by the assistant while building T24. The owner can
+change any of them with a word.
+
+- **D65 Recovery and playback quality:**
+  - **hls.js is pinned to exactly 1.7.4** (`web/package.json`; the
+    web half of R9). T15's values were checked against 1.7.4:
+    - EWMA fast 3 / slow 9 and a segment's 6 retries are already its
+      defaults, so T15 sets nothing there.
+    - Its buffer defaults are 30 s ahead (`maxBufferLength`), 60 MB
+      (`maxBufferSize`) and everything behind (`backBufferLength`
+      Infinity). T15's profile (90 s, 250 MB, 30 s behind) waits for
+      T10's ladder, as T15 says.
+    - R9's Media3 half stays with N7.
+  - **The VOD config, for now:** `startPosition: 0` (T20),
+    `capLevelToPlayerSize` and `capLevelOnFPSDrop` (STREAMING §5 item
+    10). With one rung they change nothing yet. They matter once T10
+    makes more.
+  - **What hls.js does by itself** (seen in the T24 browser smoke):
+    - On a stream with one rung, it loads a failed segment again up
+      to 6 times, 31 s in all (after 1, 2, 4, 8, 8 and 8 s). That
+      holds whatever the failure was: cut off, 5xx, even 4xx. Its rule
+      against retrying a 4xx or a cut-off request only decides whether
+      to switch rungs, and with one rung there's nothing to switch to.
+    - It calls the error fatal, and stops loading, only after that.
+    - A failed append (a decode-like fault) is fatal at once.
+    - So a blip shorter than about half a minute plays on from the
+      buffer, and the ladder isn't needed.
+  - **The ladder** (`web/src/lib/recovery.ts`). Each fatal error takes
+    the next step:
+    1. a network error: `startLoad()` from the playhead;
+    2. a media error: `recoverMediaError()`, then the same with
+       `swapAudioCodec()`;
+    3. any error: reload. The page asks playback-info again, which
+       brings a fresh token and starts the remux again if its copy has
+       gone, and goes on from the same position, playing if it was;
+    4. give up: T20's plain message and Try again.
+
+    The rules around it:
+    - **Each step once per spell of trouble.** A spell ends once 10 s
+      of media have played since its last step.
+    - **A reload at most once a minute,** even across spells. A file
+      that breaks at the same place each time ends with the message,
+      not in a loop.
+    - **A refused request skips `startLoad`.** That is a 4xx other than
+      408 and 429: an expired token, or a remux copy that has gone.
+      Asking the same address again won't help; a fresh stream may.
+    - **An error about the playlist itself goes straight to a reload**
+      (`manifestLoadError` and the like). `startLoad` doesn't load the
+      playlist again.
+    - **Without hls.js** (a direct-play file, or the browser's own
+      HLS), only a reload helps. It is tried for a network or decode
+      error (`MediaError` 2 or 3) once something has played. Code 4, a
+      source the browser can't play, still stops at once.
+    - **While hls.js plays, the `<video>`'s own errors are its to
+      handle:** it resets the media source itself. Before T24 the page
+      stopped playback on such an error while hls.js was still
+      recovering.
+    - **The viewer sees what is happening** until the video plays
+      again: "The connection dropped. Trying again…", "The video hit a
+      problem. Trying again…" or "Reloading the stream…".
+    - **A pause the viewer makes during a recovery stands.** The page
+      plays again only if no pause came meanwhile. hls.js 1.7.4 also
+      plays again after a media reset, through its interstitials
+      controller.
+    - **An administrator's stop stands.** A recovery under way when it
+      arrives doesn't start the stream again.
+    - **How long it takes:**
+      - measured in the smoke: a segment that is never there gave up
+        72 s after playback started (hls.js's tries, a reload, its
+        tries again);
+      - worked out from the same timings, not run: a connection that
+        drops every segment load gives up about 95 s after the first
+        failure (hls.js's tries, `startLoad`, then a reload, each
+        about 31 s). If the server can't be reached at all, the
+        reload's own request fails, so it gives up after about 62 s.
+  - **What a playback measures** (`web/src/lib/qoe.ts`). The stopped
+    report carries it as `qoe`:
+    - **Startup:** from the viewer's ask (Start, Resume, the play
+      button, a roll) to the first frame.
+      - A fresh title's stream is prepared when the page opens, before
+        the ask. So a title the viewer starts after that measures
+        almost nothing, and the table shows "< 0.1 s".
+    - **Stalls:** how many, and how long, after the first frame.
+      - A seek's own wait isn't a stall. Nor is the page's own seek to
+        a resume point, or after a reload.
+      - A seek, a pause or a give-up ends a stall.
+    - **Played:** the media time that played, in small steps of the
+      playhead. Seeks and jumps don't count.
+    - **Rung switches:** changes after the first rung (none until T10).
+    - **Dropped and total frames,** as a pair, from
+      `getVideoPlaybackQuality()`, read at every timeupdate.
+      - The browser starts them again at 0 when the media loads again
+        (a reset, a reload). A smaller count is taken as that, so
+        nothing is lost.
+    - **Average bitrate:** the bits of the segments loaded, over the
+      seconds they hold. None for direct play.
+    - **Bandwidth:** hls.js's estimate at the end, once at least 2
+      segments were measured. None otherwise.
+    - **Recoveries:** the steps of the ladder taken.
+    - **Error:** what stopped playback, if it gave up. For example,
+      `networkError: fragLoadError (HTTP 404)`.
+  - **Closing or reloading the tab ends the session too**
+    (`pagehide`), so its stopped report and numbers still go out.
+    Before T24 they were lost.
+  - **How the server keeps it** (`playback_qoe`,
+    `crates/server/src/qoe.rs`):
+    - one row per playback session, for video only, and only when the
+      stopped report names its session;
+    - **read field by field.** A bad or missing field costs only
+      itself, and the report is never refused for it. The numbers are
+      capped, and an error is cut to 120 characters;
+    - a second stopped report for the session updates its row, and
+      only that profile's;
+    - the context (file, client, device, delivery, action, start)
+      comes from the session the server holds. After a server restart
+      mid-play that is gone, so no row is kept.
+  - **Where the next estimate starts** (§5 item 11, S-7). Playback-info
+    gives `last_bandwidth_kbps`: the newest bandwidth measured by the
+    same device on the same kind of network.
+    - **The device is the credential:** a web sign-in, or an app's
+      device token. Profiles on one sign-in share it, because the link
+      is the device's, whoever watches.
+    - **The kind of network is the server's call** (T19): home,
+      tailnet or internet. A laptop measured at home doesn't start a
+      trip from that.
+    - **Without one,** the browser's own guess
+      (`navigator.connection.downlink`, Chromium only). Without that,
+      hls.js's own rule: the first rung's bitrate, up to 5 Mbit/s.
+      Setting any estimate turns that rule off.
+    - With one rung, nothing changes on screen until T10 makes a ladder.
+  - **The admin sees it** in Server → Sessions, under "Playback
+    quality": newest first, 25 at a time.
+  - **Kept 90 days.** The Activity clean-up job removes old rows with
+    the activity log, and its result says how many (`quality_deleted`).
+    The table isn't in the bundle: it measures this host's network and
+    players.
+  - **Known gaps:**
+    - a start that fails before the start report records nothing,
+      because there is no session to name;
+    - live TV and audio aren't measured;
+    - an app's estimate (by device token) is in place, but apps can't
+      ask for video playback-info yet (Phase 3);
+    - a server restart mid-play loses the row (above).

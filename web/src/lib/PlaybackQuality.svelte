@@ -62,20 +62,31 @@
     void load();
   });
 
+  /** Who watched, and on what: the user (and profile, when it isn't
+   *  theirs by name), then the client and device. */
+  function who(s: PlaybackQuality): string {
+    const person = s.profile_name === s.username ? s.username : `${s.username} (${s.profile_name})`;
+    return [person, s.client_name, s.device_name].filter(Boolean).join(' · ');
+  }
+
   /** How it ended: the error that stopped it, the recoveries it needed,
    *  or fine. */
   function outcome(s: PlaybackQuality): string {
-    const recovered = s.recoveries > 0 ? `Recovered ${s.recoveries}×` : '';
-    if (s.error) return recovered ? `Stopped (${s.error}) after: ${recovered}` : `Stopped: ${s.error}`;
-    return recovered || 'Fine';
+    const n = s.recoveries;
+    if (s.error) {
+      const after = n === 0 ? '' : n === 1 ? ', after a recovery' : `, after ${n} recoveries`;
+      return `Stopped: ${s.error}${after}`;
+    }
+    if (n === 0) return 'Fine';
+    return n === 1 ? 'Recovered once' : `Recovered ${n} times`;
   }
 </script>
 
 <h2 class="head">Playback quality</h2>
 <p class="dim intro">
-  What each finished video playback measured: how long it took to start, how often it stalled,
-  how many rung changes and dropped frames, its bitrate, and the bandwidth the player measured.
-  Kept for 90 days.
+  What each finished video playback measured: how long it took to start, how often and how long
+  it stalled, the frames it dropped, its bitrate and the link speed the player measured, and
+  whether it had to recover. Kept for 90 days.
 </p>
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 {#if sessions === null}
@@ -87,45 +98,42 @@
     <table>
       <thead>
         <tr>
-          <th scope="col">Ended</th>
-          <th scope="col">Who</th>
           <th scope="col">Title</th>
-          <th scope="col">Client</th>
+          <th scope="col">Ended</th>
           <th scope="col">Stream</th>
-          <th scope="col">Watched</th>
           <th scope="col">Startup</th>
           <th scope="col">Stalls</th>
-          <th scope="col">Switches</th>
           <th scope="col">Dropped</th>
           <th scope="col">Bitrate</th>
-          <th scope="col">Bandwidth</th>
           <th scope="col">Outcome</th>
         </tr>
       </thead>
       <tbody>
         {#each sessions as s (s.session_id)}
           <tr>
-            <td>{formatDateTime(s.ended_at)}</td>
+            <td class="wide">
+              <a href={`/item/${s.item_id}`}>{s.title}</a>
+              <span class="sub">{who(s)}</span>
+            </td>
             <td>
-              {s.username}{#if s.profile_name !== s.username}<span class="dim">
-                  · {s.profile_name}</span
-                >{/if}
+              {formatDateTime(s.ended_at)}
+              <span class="sub">watched {formatListened(s.played_ms)}</span>
             </td>
-            <td><a href={`/item/${s.item_id}`}>{s.title}</a></td>
-            <td class="dim">
-              {[s.client_name, s.device_name, NETWORK[s.network] ?? s.network]
-                .filter(Boolean)
-                .join(' · ')}
+            <td>
+              {deliveryLabel(s.delivery, s.action)}
+              <span class="sub">{NETWORK[s.network] ?? s.network}</span>
             </td>
-            <td>{deliveryLabel(s.delivery, s.action)}</td>
-            <td>{formatListened(s.played_ms)}</td>
             <td>{secondsLabel(s.startup_ms)}</td>
             <td class:bad={s.rebuffer_count > 0}>{stallsLabel(s.rebuffer_count, s.rebuffer_ms)}</td>
-            <td>{s.switch_count}</td>
             <td>{droppedLabel(s.dropped_frames, s.total_frames)}</td>
-            <td>{rateLabel(s.avg_bitrate_kbps)}</td>
-            <td>{rateLabel(s.bandwidth_kbps)}</td>
-            <td class:bad={s.error !== null}>{outcome(s)}</td>
+            <td>
+              {rateLabel(s.avg_bitrate_kbps)}
+              {#if s.bandwidth_kbps !== null}<span class="sub">link {rateLabel(s.bandwidth_kbps)}</span>{/if}
+              {#if s.switch_count > 0}<span class="sub"
+                  >{s.switch_count === 1 ? '1 rung change' : `${s.switch_count} rung changes`}</span
+                >{/if}
+            </td>
+            <td class="wide" class:bad={s.error !== null}>{outcome(s)}</td>
           </tr>
         {/each}
       </tbody>
@@ -159,9 +167,21 @@
   th,
   td {
     text-align: left;
-    padding: 0.4rem 0.6rem;
+    vertical-align: top;
+    padding: 0.45rem 0.55rem;
     border-bottom: 1px solid var(--line);
     white-space: nowrap;
+  }
+  /* The title and the outcome wrap, so the numbers stay in view. */
+  td.wide {
+    white-space: normal;
+    min-width: 10rem;
+    max-width: 18rem;
+  }
+  .sub {
+    display: block;
+    color: var(--text-dim);
+    font-size: 0.8rem;
   }
   th {
     color: var(--text-dim);

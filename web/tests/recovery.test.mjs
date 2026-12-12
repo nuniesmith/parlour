@@ -21,6 +21,24 @@ test('hls.js error types map to faults', () => {
   assert.equal(hlsFault('otherError', 'internalException'), 'other');
 });
 
+test('a request the server refused goes straight to a reload', () => {
+  // A token that has expired, a remux copy that has gone: hls.js has
+  // asked six times already, so a seventh won't help, but a fresh
+  // stream may.
+  for (const status of [401, 403, 404, 410]) {
+    assert.equal(hlsFault('networkError', 'fragLoadError', status), 'other', `${status}`);
+  }
+  // Cut off, the server failing, too many requests, too slow: those may
+  // pass, so they load again first.
+  for (const status of [0, 408, 429, 500, 503, null, undefined]) {
+    assert.equal(hlsFault('networkError', 'fragLoadError', status), 'network', `${status}`);
+  }
+  assert.equal(hlsFault('mediaError', 'bufferAppendError', 404), 'media', 'a status says nothing of a media error');
+  const ladder = new Ladder();
+  assert.equal(ladder.next(hlsFault('networkError', 'fragLoadError', 403), 0, true), 'reload');
+  assert.equal(ladder.next(hlsFault('networkError', 'fragLoadError', 403), 1_000, true), 'give-up');
+});
+
 test('an error about the playlist itself goes straight to a reload', () => {
   // startLoad doesn't load the playlist again, so it would wait forever.
   for (const details of [
@@ -123,6 +141,16 @@ test('a reload comes at most once a minute, even across spells of trouble', () =
   assert.equal(later.next('other', 0, true), 'reload');
   later.played(HEALTHY_MS);
   assert.equal(later.next('other', RELOAD_GAP_MS, true), 'reload', 'a minute on, it may');
+});
+
+test('one reload a spell, however long the trouble takes', () => {
+  // A server that hangs: each try can take longer than the minute
+  // between reloads, so only the spell stops a loop of reloads.
+  const ladder = new Ladder();
+  assert.equal(ladder.next('network', 0, true), 'start-load');
+  assert.equal(ladder.next('network', 40_000, true), 'reload');
+  ladder.played(HEALTHY_MS - 1);
+  assert.equal(ladder.next('network', 40_000 + RELOAD_GAP_MS * 2, true), 'give-up');
 });
 
 test('the config caps the rung at the player and drops it on dropped frames', () => {

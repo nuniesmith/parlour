@@ -253,7 +253,12 @@ Severity is for a single-household install like sullivan.
 - **S-7 (Low, design). T15's cellular start estimate needs a
   connection type.** Safari and Firefox don't expose the Network
   Information API. Seed the start rung from the last measured
-  bandwidth instead, stored per device (§5 item 11).
+  bandwidth instead, stored per device (§5 item 11). *Done
+  2026-12-12 (T24, D65):* the newest bandwidth the same device
+  measured on the same kind of network.
+  - Playback-info gives it as `last_bandwidth_kbps`.
+  - The device is the sign-in or device token, and the kind of
+    network is the server's call (T19).
 - **S-8 (answered: D46).** D8 kept one user control, the
   per-profile remote bitrate cap, and the settings page shows it. The
   owner wants no quality options at all. D46 removes the cap and puts
@@ -332,9 +337,17 @@ device and the server's own load. Nothing here adds a menu.
     - a recovery ladder: `startLoad` → `recoverMediaError` →
       `swapAudioCodec` → reload the session from the current
       position → a plain message.
+
+    *Done 2026-12-12 (T24, D65)*, all but T15's buffer profile, which
+    waits for T10. hls.js is pinned to 1.7.4. On a one-rung stream it
+    loads a failed segment again for 31 s by itself, so the ladder
+    starts only after that. A refused request (a 4xx) goes straight
+    to the reload.
 11. **Seed the start rung** from the last session's measured
     bandwidth (stored per device), and from `navigator.connection`
-    where it exists.
+    where it exists. *Done 2026-12-12 (T24, D65):* per device and
+    kind of network (S-7). With one rung, nothing changes on screen
+    until T10.
 12. **QoE report** with the stopped report:
     - startup time;
     - rebuffer count and duration;
@@ -343,6 +356,12 @@ device and the server's own load. Nothing here adds a menu.
     - average bitrate.
 
     An admin view shows it. It stays on the server.
+
+    *Done 2026-12-12 (T24, D65)*, with the played time, the
+    bandwidth, the recoveries and the error, in `playback_qoe`.
+    - Server → Sessions shows it under "Playback quality", and keeps
+      it for 90 days.
+    - The stopped report now also goes out when the tab closes.
 13. **Client-reported capabilities** (codecs, profiles, HDR via
     `MediaCapabilities`) instead of static tables (DN-12, decided as
     D60). *Done 2026-12-12: T23 (D64).* The scan doesn't record bit
@@ -356,7 +375,7 @@ Each stage is shippable on its own and leaves production better.
 | Stage | Contents | Needs a GPU? | TODO items |
 |---|---|---|---|
 | 0 | Clean shutdown and job reset (H3, done: T18); trusted-proxy setting (D59, done: T19) | No | review H3, M9 |
-| A | Fix the remux path (H1, M4 and H2, done: T20 and T21); audio-only transcode (S-2, done: T22); client-reported capabilities (D60, done: T23); hls.js recovery and QoE logging | No | part of T2, T15 |
+| A | Fix the remux path (H1, M4 and H2, done: T20 and T21); audio-only transcode (S-2, done: T22); client-reported capabilities (D60, done: T23); hls.js recovery and QoE logging (done: T24) | No | part of T2, T15 |
 | B | Backend probing; ladder table; decision engine v2; software transcode with 1–2 rungs; full VOD playlist and seek restarts; ahead window; segment cache index; the new FFmpeg image | No | T1, T2, T3 (subset), T10, T12, T13 |
 | C | NVENC, then VAAPI (Intel and AMD), then QSV; admission control, fallback chain and speed watchdog; uplink budget | Yes | T6, T11, §5 items 1–3 |
 | D | The full 5-rung ladder; the web ABR profile; the truck test; the admin playback dashboard | Yes | T3, T7, T8, T15, T16 |

@@ -2,12 +2,16 @@
 // hls.js config it plays with (STREAMING §5 item 10). No imports, so
 // `npm test` runs it under plain Node.
 //
-// hls.js 1.7.4 retries a failed load by itself (a segment 6 times) and
-// resets the media source by itself after a decode error. It calls an
+// hls.js 1.7.4 retries a failed load by itself and resets the media
+// source by itself after a decode error. On a stream with one rung (all
+// of them until T10) it loads a failed segment again up to 6 times, 31 s
+// in all, whatever the failure was: cut off, 5xx, even 4xx. It calls an
 // error fatal only once that has failed, and stops loading. Each fatal
 // error then takes the next step of this ladder:
 //
-// 1. a network error: load again from the playhead (`startLoad`);
+// 1. a network error: load again from the playhead (`startLoad`), unless
+//    the server refused the request (a 4xx: a token that has expired, a
+//    remux copy that has gone), which asking again won't change;
 // 2. a media error: `recoverMediaError`, then that again with the audio
 //    codec swapped (`swapAudioCodec`);
 // 3. any error: reload. Ask for the stream again (a fresh token, and a
@@ -44,12 +48,19 @@ const PLAYLIST_ERRORS = new Set([
   'levelEmptyError',
 ]);
 
-/** An hls.js error, by its type and details, as a fault. */
-export function hlsFault(type: string, details: string): Fault {
+/** An hls.js error, by its type and details and the HTTP status of the
+ *  load that failed (when there was one), as a fault. The server
+ *  refusing a request (a 4xx, but for a timeout or too many requests) is
+ *  no network fault: only a reload asks it differently. */
+export function hlsFault(type: string, details: string, status?: number | null): Fault {
   if (PLAYLIST_ERRORS.has(details)) return 'other';
-  if (type === 'networkError') return 'network';
+  if (type === 'networkError') return refused(status) ? 'other' : 'network';
   if (type === 'mediaError') return 'media';
   return 'other';
+}
+
+function refused(status: number | null | undefined): boolean {
+  return typeof status === 'number' && status >= 400 && status < 500 && status !== 408 && status !== 429;
 }
 
 /** A `<video>` error (`MediaError.code`) as a fault, for a direct-play

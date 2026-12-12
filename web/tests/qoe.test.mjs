@@ -152,11 +152,24 @@ test('recoveries count, and the first error stands', () => {
   const m = new QoeMeter();
   m.recovered();
   m.recovered();
-  m.failed('networkError: fragLoadError');
-  m.failed('mediaError: bufferAppendError');
+  m.failed('networkError: fragLoadError', 0);
+  m.failed('mediaError: bufferAppendError', 0);
   const r = m.report(0, null);
   assert.equal(r.recoveries, 2);
   assert.equal(r.error, 'networkError: fragLoadError');
+});
+
+test('a stall ends where playback gives up', () => {
+  const m = new QoeMeter();
+  m.asked(0);
+  m.playing(500);
+  m.waiting(10_000, false);
+  m.failed('networkError: fragLoadError', 70_000);
+  // The message stays up for minutes before the page is left: that is
+  // no wait.
+  const r = m.report(400_000, null);
+  assert.equal(r.rebuffer_count, 1);
+  assert.equal(r.rebuffer_ms, 60_000);
 });
 
 test('the admin’s labels read plainly', async () => {
@@ -166,6 +179,8 @@ test('the admin’s labels read plainly', async () => {
   assert.equal(secondsLabel(1234), '1.2 s');
   assert.equal(secondsLabel(45_600), '46 s');
   assert.equal(secondsLabel(null), '—');
+  assert.equal(secondsLabel(3), '< 0.1 s', 'a stream ready before the viewer pressed play');
+  assert.equal(secondsLabel(100), '0.1 s');
   assert.equal(stallsLabel(0, 0), 'None');
   assert.equal(stallsLabel(2, 3_400), '2 · 3.4 s');
   assert.equal(droppedLabel(null, null), '—');
@@ -175,6 +190,7 @@ test('the admin’s labels read plainly', async () => {
   assert.equal(droppedLabel(30, 1_000), '3.0 %');
   assert.equal(rateLabel(4_200), '4.2 Mbps');
   assert.equal(rateLabel(850), '850 kbps');
+  assert.equal(rateLabel(812_345), '812 Mbps', 'a fast link needs no decimal');
   assert.equal(rateLabel(null), '—');
   assert.equal(deliveryLabel('file', 'DirectPlay'), 'Direct play');
   assert.equal(deliveryLabel('hls', 'Remux'), 'Remux');
