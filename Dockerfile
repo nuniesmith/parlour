@@ -3,15 +3,26 @@
 # over crates/server/assets (which the binary embeds) and compiles
 # the server; the runtime image carries ffmpeg/ffprobe, which the
 # transcode and catalog crates drive as subprocesses.
+#
+# Every stage is Debian 13 ("trixie") since T25 (D47, D66). The runtime
+# has Debian's FFmpeg 7.1 and what it needs to use a GPU:
+# - Intel: the current VA-API driver in its full build (Debian's
+#   non-free component), the older chips' i965 driver, and the oneVPL
+#   runtime that Quick Sync uses;
+# - AMD: Mesa's VA-API driver;
+# - NVIDIA: nothing in the image. The NVIDIA Container Toolkit on the
+#   host mounts the driver in at run time (docker-compose.nvidia.yml);
+# - vainfo, to see what a VA-API device offers.
+# Without a GPU none of it is used, and FFmpeg works on the CPU.
 
-FROM node:22-bookworm-slim AS web
+FROM node:22-trixie-slim AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
 RUN npm run build
 
-FROM rust:1-bookworm AS build
+FROM rust:1-trixie AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock rustfmt.toml ./
 COPY crates ./crates
@@ -19,11 +30,25 @@ COPY migrations ./migrations
 COPY --from=web /src/web/build ./crates/server/assets
 RUN cargo build --release -p parlour-server
 
-FROM debian:bookworm-slim
-RUN apt-get update \
- && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
+FROM debian:trixie-slim
+RUN sed -i 's/^Components: main$/Components: main non-free/' \
+      /etc/apt/sources.list.d/debian.sources \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates \
+      ffmpeg \
+      i965-va-driver \
+      intel-media-va-driver-non-free \
+      libmfx-gen1.2 \
+      libvpl2 \
+      mesa-va-drivers \
+      vainfo \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/target/release/parlour /usr/local/bin/parlour
+# What the NVIDIA Container Toolkit hands over when a GPU is given to
+# the container: video (NVENC and NVDEC), compute (CUDA filters) and
+# utility (nvidia-smi). Without a GPU it does nothing.
+ENV NVIDIA_DRIVER_CAPABILITIES=video,compute,utility
 ENV PARLOUR_PORT=8585
 EXPOSE 8585
 ENTRYPOINT ["parlour"]

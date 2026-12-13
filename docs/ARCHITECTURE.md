@@ -380,9 +380,10 @@ trait HwBackend {
   then QSV, after software); the design must still work on
   Intel/AMD/CPU-only hosts. The image is Debian 13's FFmpeg plus the
   VA-API drivers and oneVPL runtime, with NVIDIA through the
-  container toolkit (D47). A present driver does not count as
-  working — probe results are cached and re-probed when
-  FFmpeg/driver changes.
+  container toolkit (D47; built in T25, D66). An install gives the
+  container its GPU with one compose file per vendor. A present
+  driver does not count as working — probe results are cached and
+  re-probed when FFmpeg/driver changes.
 - Output: HLS with fMP4 segments, keyframe-aligned to segment length
   (6 s), seek by restarting FFmpeg at the keyframe before the target.
 - Throttle: transcode a buffer ahead, not the whole film. Cap
@@ -915,8 +916,11 @@ parlour/
   clients/
     android/                  # added in Phase 3, not scaffolded before
     ios/                      # added in Phase 5
-  docker/
-    docker-compose.yml        # parlour + postgres; /dev/dri and NVIDIA runtime optional
+  Dockerfile                  # Debian 13: FFmpeg 7.1, VA-API drivers, oneVPL (D66)
+  docker-compose.yml          # parlour + postgres, CPU only
+  docker-compose.nvidia.yml   # a GPU, opt-in: one file per vendor,
+  docker-compose.intel.yml    #   named in .env's COMPOSE_FILE
+  docker-compose.amd.yml
   docs/
 ```
 

@@ -76,7 +76,28 @@ What it deliberately doesn't do:
 `crates/metadata/tests/live.rs` is not part of the batch. It wants a
 real TMDB key, and it must never be run with the live one.
 
-## 3. Remove the container
+## 3. Against the image's FFmpeg (optional)
+
+The flows use the host's `ffmpeg` and `ffprobe`. The image ships
+Debian 13's FFmpeg 7.1 (D66), which can behave differently: T25 found
+a fixture that 7.1 makes differently (`device_report_flow`'s HDR10 file).
+To run a flow with the image's FFmpeg, build the image, make the flow
+a new database, and run its test binary (built by step 2) inside the
+image:
+
+```sh
+docker build -t parlour:local .
+docker exec parlour-flows-pg psql -U parlour -d postgres -c 'CREATE DATABASE flow_image_qoe'
+bin=$(ls -t target/debug/deps/qoe_flow-* | grep -v '\.d$' | head -1)
+docker run --rm --network host -v "$PWD:$PWD" -w "$PWD/crates/server" \
+  -e PARLOUR_TEST_DATABASE_URL=postgres://parlour@127.0.0.1:55432/flow_image_qoe \
+  --entrypoint "$PWD/$bin" parlour:local --ignored
+```
+
+The binary is the host's, so the host's glibc must be no newer than
+Debian 13's (2.41). Ubuntu 24.04's 2.39 is fine.
+
+## 4. Remove the container
 
 ```sh
 docker rm -f parlour-flows-pg

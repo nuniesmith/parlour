@@ -90,7 +90,10 @@ robustness additions (§5) before it is built. The safe build order
     applies.
   - When it would apply, the server only adds a warning
     (`playback.rs:1039-1045`).
-- **The image carries no GPU plumbing.**
+- **The image carries no GPU plumbing.** *Fixed 2026-12-13 by T25*
+  (D66): the image is Debian 13, with FFmpeg 7.1, Intel's and Mesa's
+  VA-API drivers, Intel's oneVPL runtime and `vainfo`. A GPU is
+  opt-in per vendor in compose. What follows is the state before.
   - The runtime image is `debian:bookworm-slim` plus Debian's
     `ffmpeg` package, installed with `--no-install-recommends`
     (`Dockerfile`). Debian 12 ships FFmpeg 5.1.
@@ -133,7 +136,10 @@ Notes:
 - **Intel.** QSV through oneVPL (needed for Arc and recent iGPUs)
   arrived in FFmpeg 6.0. Debian 12's FFmpeg 5.1 has only the older
   Media SDK path. VAAPI through the iHD driver covers most
-  generations and is the sturdier first Intel path.
+  generations and is the sturdier first Intel path. Since T25 the
+  image's FFmpeg 7.1 has oneVPL, but Debian 13 has no Media SDK, so
+  QSV there needs Tiger Lake or newer. Older chips get VAAPI only
+  (D66).
 - **AMD on Linux.** VAAPI (Mesa) is the practical path. AMF on Linux
   needs AMD's proprietary runtime, so AMF is only worth building if
   a Windows host appears.
@@ -213,8 +219,12 @@ Severity is for a single-household install like sullivan.
   - Any server-side cap in the ABR design depends on remote
     detection (§5 item 3), so it waits on the trusted-proxy setting
     (DN-11, decided as D59).
-- **S-5 (Medium, new). The image can't do hardware work yet.** §2
-  covers the missing drivers, the old FFmpeg and the commented
+- **S-5 (Medium, new). The image can't do hardware work yet.**
+  *Fixed 2026-12-13 by T25* (D66), the first way, which D47 chose.
+  Compose has an override file per vendor rather than a profile: a
+  profile can't add a device to a service.
+
+  §2 covers the missing drivers, the old FFmpeg and the commented
   passthrough. Two ways to fix it:
   - **Base the runtime on a release whose FFmpeg has oneVPL and
     current filters,** for example Debian 13's FFmpeg 7.1. Add the
@@ -376,7 +386,7 @@ Each stage is shippable on its own and leaves production better.
 |---|---|---|---|
 | 0 | Clean shutdown and job reset (H3, done: T18); trusted-proxy setting (D59, done: T19) | No | review H3, M9 |
 | A | Fix the remux path (H1, M4 and H2, done: T20 and T21); audio-only transcode (S-2, done: T22); client-reported capabilities (D60, done: T23); hls.js recovery and QoE logging (done: T24) | No | part of T2, T15 |
-| B | Backend probing; ladder table; decision engine v2; software transcode with 1–2 rungs; full VOD playlist and seek restarts; ahead window; segment cache index; the new FFmpeg image | No | T1, T2, T3 (subset), T10, T12, T13 |
+| B | Backend probing; ladder table; decision engine v2; software transcode with 1–2 rungs; full VOD playlist and seek restarts; ahead window; segment cache index; the new FFmpeg image (done: T25) | No | T1, T2, T3 (subset), T10, T12, T13 |
 | C | NVENC, then VAAPI (Intel and AMD), then QSV; admission control, fallback chain and speed watchdog; uplink budget | Yes | T6, T11, §5 items 1–3 |
 | D | The full 5-rung ladder; the web ABR profile; the truck test; the admin playback dashboard | Yes | T3, T7, T8, T15, T16 |
 | E | Pre-transcode and pre-warm; tone mapping; burn-in; the HEVC ladder; trickplay | Yes | T4, T5, T14, T17 |
