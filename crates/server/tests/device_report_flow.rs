@@ -47,7 +47,11 @@ const X264: [&str; 8] = [
 ];
 
 /// HEVC Main 10 marked as HDR10 (PQ, BT.2020), as ffprobe reads it.
-const X265_HDR10: [&str; 14] = [
+/// `setparams` marks the frames themselves. FFmpeg 7.1 (the image's
+/// since T25) takes the encoder's colour from the frames and ignores
+/// `-color_trc` and `-color_primaries` given as output options, so the
+/// file came out without them and wasn't HDR10 at all.
+const X265_HDR10: [&str; 10] = [
     "-c:v",
     "libx265",
     "-preset",
@@ -56,12 +60,8 @@ const X265_HDR10: [&str; 14] = [
     "yuv420p10le",
     "-x265-params",
     "log-level=error:keyint=25",
-    "-color_primaries",
-    "bt2020",
-    "-color_trc",
-    "smpte2084",
-    "-colorspace",
-    "bt2020nc",
+    "-vf",
+    "setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc",
 ];
 
 /// A 320×240 film of `secs` seconds, its container chosen by `name`'s

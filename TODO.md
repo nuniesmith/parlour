@@ -65,8 +65,9 @@ open questions (DECISIONS.md D36(b), D46–D60), among them:
 
 **Next, in order (D49):**
 1. Phase 2's Stages 0 and A (T18–T24, under "Build order" below).
-   Both are done (2026-12-12). Stage B is next, from T25.
-2. Stage B (software transcoding).
+   Both are done (2026-12-12).
+2. Stage B (software transcoding). Its first task, T25 (the new
+   image), is done (2026-12-13). T1 (software) is next.
 3. Stages C and D (NVENC, the other GPUs, the full ladder).
 4. Recommendations (REC1–REC7) and the mobile app (KMP0, then
    Phase 3).
@@ -976,7 +977,7 @@ before any public listener, with T19 (done) and N10's PIN limit.
     - The frame counts start again on a reload, which a reading
       taken only at the end missed. They are now read at every
       timeupdate.
-- [ ] T25 (M) **Stage B: the new image.** D47; S-5.
+- [x] T25 (M) **Stage B: the new image.** D47; S-5.
   - The runtime moves to Debian 13 (FFmpeg 7.1).
   - Add the Intel and AMD VA-API drivers, Intel's oneVPL runtime
     and `vainfo`. Check the package names and Debian components:
@@ -988,6 +989,44 @@ before any public listener, with T19 (done) and N10's PIN limit.
 
   The PR records `ffmpeg -encoders` and `-hwaccels` from inside the
   image. Don't try it on the live test instance or production.
+
+  *Done 2026-12-13 (the judgment calls are D66):*
+  - **The image.** Every stage is Debian 13. The runtime adds FFmpeg
+    7.1, Intel's VA-API driver in its full build (from non-free) and
+    the older i965 one, Intel's oneVPL runtime, Mesa's VA-API drivers
+    and `vainfo`. It sets
+    `NVIDIA_DRIVER_CAPABILITIES=video,compute,utility`. It is about
+    644 MB unpacked, and a pull downloads about 231 MB.
+  - **Compose.** `docker-compose.nvidia.yml`, `.intel.yml` and
+    `.amd.yml` each give `parlour` one vendor's GPU. An install picks
+    one with `COMPOSE_FILE` in `.env`, as `.env.example` shows. They
+    are override files, not profiles: a profile can't add a device to
+    a service. Without one, nothing changes.
+  - **What FFmpeg 7.1 offers in the image:** NVENC, QSV, VAAPI and
+    Vulkan encoders, but no AMF, and the hwaccels `vdpau cuda vaapi
+    qsv drm opencl vulkan`. The PR has the full lists. QSV needs
+    Tiger Lake or newer, since Debian 13 has no Media SDK.
+  - **Checked** (there's no GPU here, so nothing ran on one):
+    - the image built from the committed `Dockerfile`, on local
+      stand-ins for the base images (each the real image plus this
+      session's proxy certificate);
+    - the image's own server, on a fresh database: it migrated,
+      scanned two films with ffprobe 7.1, converted an AC-3 film's
+      sound with FFmpeg 7.1, and played an MP4 as the file;
+    - every flow, run inside the image with its FFmpeg 7.1, each on a
+      fresh database: 64 of 66 passed, and the other two pass since
+      their fixtures were fixed (below);
+    - compose's config, with no GPU file and with each one.
+  - **Found:**
+    - FFmpeg 7.1's command line ignores `-color_trc` and
+      `-color_primaries` given as output options, and takes colour
+      from the frames. Nothing in Parlour sets them, but
+      `device_report_flow`'s HDR10 file came out unmarked; its frames
+      are now marked with `setparams`. T3 and T4 should mark colour
+      on the frames too.
+    - `listening_flow` expected an exact 30000 ms from a 30 s MP3,
+      which FFmpeg 6.1 and 7.1 both read as 30041 ms. It now allows
+      100 ms over.
 - [ ] T26 (L) **Stage C: hardware backends, one PR each, in D48's
   order.**
   1. NVENC: `h264_nvenc`, NVDEC, `scale_cuda`.

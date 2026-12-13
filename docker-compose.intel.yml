@@ -1,0 +1,26 @@
+# An Intel GPU for Parlour (T25, D47, D66): VA-API, and Quick Sync
+# through oneVPL.
+#
+# Opt in by adding this line to .env (or pass both files with -f):
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.intel.yml
+#
+# The image carries the drivers: Intel's current VA-API driver (iHD,
+# Broadwell and newer), the older i965 one, and the oneVPL runtime
+# (Tiger Lake and newer). This hands the host's GPU devices to the
+# container. Nothing else is needed on the host but its kernel driver.
+#
+# To check, ask VA-API through the GPU's render node (renderD129 and on
+# for a second GPU), without an X server:
+#   docker compose exec parlour vainfo --display drm --device /dev/dri/renderD128
+# It names the driver and lists what the GPU decodes and encodes.
+
+services:
+  parlour:
+    devices:
+      - /dev/dri:/dev/dri
+    # The image runs as root, which may open the devices. A container
+    # run as another user also needs the host's render group:
+    # group_add: ["<the gid of the host's render group>"]
+    # environment:
+    #   # libva picks the driver itself; to force one: iHD or i965.
+    #   LIBVA_DRIVER_NAME: iHD

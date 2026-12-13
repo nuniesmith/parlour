@@ -619,7 +619,11 @@ async fn listening_flow() {
     );
     let cl = &shelves["continue_listening"][0];
     assert_eq!(cl["progress"]["position_ms"], 5000);
-    assert_eq!(cl["duration_ms"], 30000);
+    // The book's scanned length. FFmpeg 6.1 and 7.1 (the image's since
+    // T25) read this 30 s MP3 as 30.041 s: whole MP3 frames, with the
+    // encoder's padding. So up to 100 ms over is the same 30 s.
+    let scanned = cl["duration_ms"].as_i64().unwrap();
+    assert!((30_000..=30_100).contains(&scanned), "{scanned} ms");
     assert_eq!(titles(&shelves["listen_again"]), ["Saga One"]);
     let cs = shelves["continue_series"].as_array().unwrap();
     assert_eq!(cs.len(), 1, "{cs:?}");

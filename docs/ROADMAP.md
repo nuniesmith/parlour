@@ -171,7 +171,9 @@ Phase 13.
    - Stage A was the remux fixes (T20), the cache budget (T21), the
      audio-only transcode (T22), device-reported capabilities (T23),
      and hls.js recovery and QoE (T24).
-2. Stage B: software transcoding on the segment model.
+2. Stage B: software transcoding on the segment model. Its first
+   task, the new image (T25: Debian 13, FFmpeg 7.1 and the GPU
+   drivers, D66), is done (2026-12-13).
 3. Stages C and D: NVENC first, then the other GPUs, admission
    control and the full ladder.
 4. Phase 4's recommendations (D50), and the mobile app (Phase 3 as

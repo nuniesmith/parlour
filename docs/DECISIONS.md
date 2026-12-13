@@ -2014,3 +2014,95 @@ change any of them with a word.
     - an app's estimate (by device token) is in place, but apps can't
       ask for video playback-info yet (Phase 3);
     - a server restart mid-play loses the row (above).
+
+## 2026-12-13 — The new image (T25)
+
+These were set by the assistant while building T25. The owner can
+change any of them with a word.
+
+- **D66 The image and its GPUs** (`Dockerfile`,
+  `docker-compose.nvidia.yml`, `docker-compose.intel.yml`,
+  `docker-compose.amd.yml`):
+  - **Every stage is Debian 13** ("trixie"): `node:22-trixie-slim`,
+    `rust:1-trixie` and `debian:trixie-slim`. The server is built on
+    the Debian it runs on.
+  - **What the runtime installs** (with `--no-install-recommends`, so
+    nothing else):
+    - `ffmpeg`, which is 7.1 (`7:7.1.6-0+deb13u1` when T25 built it).
+    - `intel-media-va-driver-non-free`: Intel's current VA-API driver
+      (iHD, Broadwell and newer) in its full build. Debian keeps that
+      build in non-free, so the image's apt sources add `non-free` to
+      `main`. Debian's own description of the build in main says it
+      has "only a limited set of encoders": H.264 from Broxton, HEVC
+      and VP9 from Ice Lake.
+    - `i965-va-driver`: the older Intel driver, for chips before
+      Broadwell.
+    - `libvpl2` (the oneVPL dispatcher) and `libmfx-gen1.2` (Intel's
+      oneVPL GPU runtime): Quick Sync through FFmpeg's `*_qsv`, on
+      Tiger Lake and newer. Older chips' Quick Sync used the Media SDK
+      runtime (`libmfx1`). Debian 13 doesn't ship it, and its FFmpeg
+      is built with `--enable-libvpl --disable-libmfx`. On those
+      chips Intel means VA-API.
+    - `mesa-va-drivers`: Mesa's VA-API drivers, `radeonsi` for AMD.
+      Debian's FFmpeg already brings Mesa, so it adds almost nothing.
+    - `vainfo`, to see what a VA-API device offers.
+    - Size: FFmpeg and its libraries take 470 MB installed (with
+      `ca-certificates`); the drivers, oneVPL and `vainfo` add 53 MB.
+      The image is about 644 MB unpacked, and a pull downloads about
+      231 MB. The old image wasn't built alongside, so there is no
+      before and after.
+  - **What FFmpeg 7.1 offers in the image** (T25's PR has the lists):
+    - encoders: NVENC (`h264_nvenc`, `hevc_nvenc`, `av1_nvenc`), QSV
+      (H.264, HEVC, AV1, VP9, MPEG-2, MJPEG), VAAPI (H.264, HEVC, AV1,
+      VP8, VP9, MPEG-2, MJPEG) and Vulkan (H.264, HEVC). No AMF.
+    - hwaccels: `vdpau cuda vaapi qsv drm opencl vulkan`.
+    - the filters STREAMING §3 names: `scale_cuda`, `overlay_cuda`,
+      `scale_vaapi`, `tonemap_vaapi`, `vpp_qsv`, `tonemap_opencl`,
+      `libplacebo`, `zscale` and `tonemap`. No `scale_npp`: NVIDIA's
+      NPP isn't free, so Debian's build leaves it out.
+    - None of it ran on a GPU here. T1's probe and T26 do that.
+  - **NVIDIA: nothing in the image.** On the host, the NVIDIA
+    Container Toolkit mounts the driver's libraries into a container
+    given a GPU, and FFmpeg loads them when it opens NVENC or NVDEC.
+    The image sets `NVIDIA_DRIVER_CAPABILITIES=video,compute,utility`:
+    NVENC and NVDEC, CUDA's filters, and `nvidia-smi`. `graphics`
+    (Vulkan, for `libplacebo`'s tone mapping on NVIDIA) waits for T4.
+  - **No AMF.** Debian's FFmpeg is built without it, and on Linux it
+    needs AMD's proprietary driver. AMD means VA-API through Mesa.
+  - **A GPU is an override file per vendor, not a Compose profile.**
+    A profile turns whole services on or off; it can't add a device
+    to the one `parlour` service. So the task's opt-in profiles are
+    three files, each adding its GPU to `parlour`. An install names
+    one in `.env`, as `COMPOSE_FILE=docker-compose.yml:docker-compose.nvidia.yml`
+    (or the `intel` or `amd` file), or passes both files with `-f`.
+    Without it nothing changes, and FFmpeg works on the CPU.
+    - NVIDIA: a device reservation (`driver: nvidia`, `count: all`,
+      `capabilities: [gpu]`).
+    - Intel and AMD: `/dev/dri`, passed whole. On a host with two
+      GPUs, which render node a backend opens is for T1 and T26.
+    - The container runs as root, which may open `/dev/dri`. The
+      files show `group_add` with the host's `render` group, for an
+      install that runs it as another user.
+    - Each file says what the host needs, and how to check:
+      `nvidia-smi`, or
+      `vainfo --display drm --device /dev/dri/renderD128`.
+  - **The flows, made and run with FFmpeg 7.1.** Every flow ran
+    inside the image, and 64 of 66 passed. The other two failed on
+    how a fixture was made or measured, and pass since:
+    - `device_report_flow` marked its HDR10 file with `-color_trc`
+      and `-color_primaries` as output options. FFmpeg 7.1 ignores
+      those and takes the colour from the frames, so the file wasn't
+      HDR10 at all. The fixture now marks the frames (`setparams`),
+      which 6.1 and 7.1 both honour. ffprobe 7.1 reads a marked file
+      as 6.1 does, so the scan is unchanged.
+    - `listening_flow` expected its 30 s MP3 to scan as exactly
+      30000 ms. FFmpeg 6.1 and 7.1 both read 30041 ms: whole MP3
+      frames, with the encoder's padding. It failed the same way on
+      6.1 before T25. The check now allows 100 ms over.
+  - **What a merge changes.** CI publishes
+    `ghcr.io/nuniesmith/parlour:main` from main. An install that
+    pulls it gets Debian 13 and FFmpeg 7.1 at its next pull. One
+    that builds from its tree (compose's `build: .`) gets them at its
+    next build. No setting, migration or stored data changes. A pull
+    request's CI doesn't build the image (only main's does); adding
+    that is left for later.

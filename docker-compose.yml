@@ -74,10 +74,11 @@ services:
       - parlour-podcasts:/podcasts
       # Nightly backups (XFER7), with PARLOUR_BACKUP_DIR=/backups:
       # - /srv/backups/parlour:/backups
-    # GPU transcoding (Phase 2) — enable ONE block for your host:
-    # NVIDIA: also add the nvidia runtime / device reservation.
-    # devices:
-    #   - /dev/dri:/dev/dri   # Intel Quick Sync / AMD VAAPI
+    # A GPU is opt-in (T25, D66). One line in .env adds the file for
+    # the host's vendor, which hands the GPU to this service:
+    #   COMPOSE_FILE=docker-compose.yml:docker-compose.nvidia.yml
+    # (or docker-compose.intel.yml, or docker-compose.amd.yml). Without
+    # one, Parlour works on the CPU alone.
 
 volumes:
   parlour-db:

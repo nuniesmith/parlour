@@ -1,0 +1,24 @@
+# An NVIDIA GPU for Parlour (T25, D47, D66): NVENC and NVDEC.
+#
+# Opt in by adding this line to .env (or pass both files with -f):
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.nvidia.yml
+#
+# The host needs NVIDIA's driver and the NVIDIA Container Toolkit, with
+# Docker set up to use it (`sudo nvidia-ctk runtime configure
+# --runtime=docker`, then restart Docker). The toolkit mounts the host's
+# driver into the container; the image asks it for the video, compute
+# and utility parts (NVIDIA_DRIVER_CAPABILITIES in the Dockerfile).
+#
+# To check: `docker compose exec parlour nvidia-smi` lists the GPU.
+
+services:
+  parlour:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              # Every GPU on the host. For one of them, replace count
+              # with its index or UUID: device_ids: ["0"].
+              count: all
+              capabilities: [gpu]

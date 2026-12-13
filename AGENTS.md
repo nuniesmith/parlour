@@ -10,7 +10,7 @@ architecture are fine; their code and branding are not.
 - The shared agent context: `soul.md` and `memory.md` (§3a) in the [agents repo](https://github.com/nuniesmith/agents) — read alongside this file.
 - `TODO.md` — the living checklist; work items top-down by
   phase, check boxes off in the same PR that does the work.
-- `docs/DECISIONS.md` — settled judgment calls (D1–D65).
+- `docs/DECISIONS.md` — settled judgment calls (D1–D66).
   Don't relitigate; if one must change, say so in the PR.
 - `docs/ROADMAP.md`, `docs/ARCHITECTURE.md`,
   `docs/WEBUI-EMBY-NOTES.md` (UI spec for Phase 7),
@@ -70,6 +70,11 @@ architecture are fine; their code and branding are not.
   mount. XFER5 built it: `write_sidecars` per library plus a
   writable bind mount for just that library's folder
   (`docs/IMPORT-EXPORT.md` §13.11).
+- The image's FFmpeg is Debian 13's 7.1 (D66); flows run with
+  the host's, which may be older. 7.1's command line ignores
+  `-color_trc` / `-color_primaries` given as output options:
+  mark colour on the frames (`setparams`). To check a flow
+  against the image's FFmpeg, see `docs/FLOW-TESTS.md` §3.
 
 ## House rules
 - Branch + PR for everything; the owner merges. Author
