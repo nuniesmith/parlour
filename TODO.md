@@ -65,7 +65,7 @@ open questions (DECISIONS.md D36(b), D46–D60), among them:
 
 **Next, in order (D49):**
 1. Phase 2's Stages 0 and A (T18–T24, under "Build order" below).
-   Stage 0 (T18, T19) and T20–T23 are done (2026-12-12); T24 is next.
+   Both are done (2026-12-12). Stage B is next, from T25.
 2. Stage B (software transcoding).
 3. Stages C and D (NVENC, the other GPUs, the full ladder).
 4. Recommendations (REC1–REC7) and the mobile app (KMP0, then
@@ -863,7 +863,7 @@ before any public listener, with T19 (done) and N10's PIN limit.
       on an SDR screen, and a container with no video kept.
   - **Found:** the apps' table lists `ts` and `m2ts`, which never
     match the catalog's `mpegts` (D64). Left as it is.
-- [ ] T24 (M) **Stage A: hls.js recovery and QoE.** §5 items
+- [x] T24 (M) **Stage A: hls.js recovery and QoE.** §5 items
   10–12; part of T15, brought forward.
   - Pin hls.js (R9) and give the VOD player a config.
   - On a fatal error, recover in this order:
@@ -882,6 +882,100 @@ before any public listener, with T19 (done) and N10's PIN limit.
     switches, dropped frames and average bitrate.
   - Seed the start rung from the device's last measured bandwidth
     (S-7).
+
+  *Done 2026-12-12 (the judgment calls are D65):*
+  - **The pin and the config.** hls.js is pinned to exactly 1.7.4
+    (the web half of R9). The VOD player gets `capLevelToPlayerSize`
+    and `capLevelOnFPSDrop`, besides T20's `startPosition: 0`.
+    - T15's EWMA and segment-retry values are already 1.7.4's
+      defaults.
+    - Its buffer profile waits for T10, as T15 says.
+  - **The ladder** (`web/src/lib/recovery.ts`) takes the task's
+    steps in its order. D65 sets the rules:
+    - each step is taken once per spell of trouble, and a spell ends
+      after 10 s of playback;
+    - a reload comes at most once a minute;
+    - a refused request (a 4xx) and an error about the playlist go
+      straight to a reload;
+    - a direct-play file can only reload;
+    - while hls.js plays, the page leaves the `<video>`'s own errors
+      to it;
+    - the player says what it is trying, and a viewer's pause and
+      an admin's stop stand.
+
+    hls.js 1.7.4 already loads a failed segment again, 6 times over
+    31 s, on a one-rung stream. So a blip shorter than that never
+    reaches the ladder.
+  - **QoE** (`web/src/lib/qoe.ts`). Each playback measures:
+    - startup, from the viewer's ask;
+    - stalls, by count and time, not counting seeks;
+    - the time played;
+    - rung switches;
+    - dropped and total frames, across media resets;
+    - the average bitrate, from the segments;
+    - hls.js's bandwidth estimate, once it has measured something;
+    - the recoveries, and the error if playback gave up.
+
+    The stopped report carries them. It now also goes out when the
+    tab closes or reloads (`pagehide`).
+  - **On the server.** `playback_qoe` (migration `20261216000000`)
+    keeps one row per video session, from the stopped report.
+    - The report is never refused for its `qoe`.
+    - A second report updates the row.
+    - `GET /api/v1/admin/playback/quality` pages the rows for the
+      "Playback quality" table in Server → Sessions.
+    - The Activity clean-up removes rows after 90 days
+      (`quality_deleted`). The table isn't in the bundle.
+  - **The start estimate (S-7).** playback-info's
+    `last_bandwidth_kbps` is the newest measurement by the same
+    device (a sign-in or a device token) on the same kind of
+    network. The web starts hls.js's estimate there. Without one it
+    uses `navigator.connection.downlink`, and without that, hls.js's
+    own rule.
+  - **Not done:** a start that fails before the start report records
+    nothing. Live TV and audio aren't measured. The apps can't ask
+    for video playback-info yet (Phase 3).
+  - **Tests.**
+    - Unit tests: the report reader on the server (6), the ladder
+      (16), and the meter and its labels (15).
+    - `qoe_flow` runs a 2 s film through the real server. It checks:
+      - the row and its context, and the second report;
+      - the estimate by device and by network: the newest measured
+        session wins, and an unmeasured one doesn't count;
+      - a bad `qoe` costs nothing, and a report with no session id
+        keeps nothing;
+      - another profile can't overwrite a row;
+      - a device token's row;
+      - the admin page's order, paging and access;
+      - the 90-day clean-up.
+    - A browser smoke ran headless Chromium against the real server,
+      injecting segment faults:
+      - one-off faults that hls.js absorbed;
+      - 7 cut-off requests, then `startLoad`;
+      - 7 refused requests after a resume, then a reload from the
+        same place;
+      - a segment that was never there: a reload, then the message,
+        72 s after playback started;
+      - a failed append: a media reset that played on by itself;
+      - a pause during a reset, which stood;
+      - a direct-play file's numbers, sent as its tab closed;
+      - the admin table.
+    - Mutations:
+      - 12 in the ladder and the meter each failed a unit test, one
+        only after a test was added: a second reload in one spell.
+      - 4 of 5 in the page failed the smoke. The fifth removed the
+        page's own resume after a media reset, which hls.js 1.7.4
+        also does, so the smoke can't see it.
+      - 4 of 5 on the server failed `qoe_flow`. The fifth removed the
+        profile check on the insert's conflict guard. That check
+        can't be reached: the insert runs only for the profile's own
+        session.
+  - **Found:**
+    - On a one-rung stream hls.js retries a 4xx or a cut-off
+      request too, despite its own comment (D65).
+    - The frame counts start again on a reload, which a reading
+      taken only at the end missed. They are now read at every
+      timeupdate.
 - [ ] T25 (M) **Stage B: the new image.** D47; S-5.
   - The runtime moves to Debian 13 (FFmpeg 7.1).
   - Add the Intel and AMD VA-API drivers, Intel's oneVPL runtime
@@ -1038,7 +1132,11 @@ before any public listener, with T19 (done) and N10's PIN limit.
   *2026-12-12:* the recovery ladder and QoE logging move to T24
   (Stage A). The start estimate seeds from the device's last
   measured bandwidth, since Safari and Firefox don't report the
-  connection type (S-7).
+  connection type (S-7). *Done in T24 (D65):* the pin (1.7.4), the
+  ladder, QoE, the seed, and the two caps (`capLevelToPlayerSize`,
+  `capLevelOnFPSDrop`). Against 1.7.4, EWMA 3/9 and the segment's 6
+  retries are already the defaults. What is left for T15 is the
+  buffer profile (90 s, 250 MB, 30 s behind), once T10 has a ladder.
 - [ ] T16 (M) Web on the TV browser: spatial/D-pad navigation +
   visible focus in the SvelteKit UI, 10-foot layout/large type,
   small `backBufferLength` + byte caps for TV-class memory;
@@ -4757,4 +4855,6 @@ route for running the flow tests, and the LTV9/LTV10 discrepancies.
   the Ember TV's browser run MSE + hls.js at usable speed?
 - [ ] R9 (1 h, before T15/N7) Pin hls.js + Media3 versions in
   the lockfiles and re-check every ABR default in T15/N7
-  against the *bundled* versions' docs (defaults drift)
+  against the *bundled* versions' docs (defaults drift).
+  *hls.js done 2026-12-12 (T24, D65):* pinned to exactly 1.7.4,
+  and T15's values re-checked against it. Media3 waits for N7.

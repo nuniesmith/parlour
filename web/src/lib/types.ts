@@ -219,6 +219,10 @@ export interface PlaybackInfo {
    *  remux's playlist still grows (T20), the player takes this one, not
    *  the browser's measure of what is listed so far. */
   duration_ms: number | null;
+  /** T24 (S-7, D65): the bandwidth, in kbps, this device last measured on
+   *  this kind of network, or null. The player starts its estimate
+   *  there. */
+  last_bandwidth_kbps: number | null;
   resume_position_ms: number;
   played: boolean;
   subtitles: SubtitleTrackInfo[];
@@ -1079,6 +1083,43 @@ export interface ListeningSession {
 
 export interface ListeningSessionPage {
   sessions: ListeningSession[];
+  next_before: string | null;
+}
+
+/** T24 (D65): one finished video playback and what it measured, from
+ *  GET /api/v1/admin/playback/quality (Server → Sessions). */
+export interface PlaybackQuality {
+  session_id: string;
+  profile_id: string;
+  username: string;
+  profile_name: string;
+  item_id: string;
+  /** The title, or for an episode "Show S1:E2 · Episode title". */
+  title: string;
+  client_name: string | null;
+  device_name: string | null;
+  /** The server's call from the address (T19). */
+  network: 'lan' | 'tailnet' | 'public';
+  /** `file` or `hls`, and the engine's action; null without a plan. */
+  delivery: string | null;
+  action: string | null;
+  started_at: string;
+  ended_at: string;
+  played_ms: number;
+  startup_ms: number | null;
+  rebuffer_count: number;
+  rebuffer_ms: number;
+  switch_count: number;
+  dropped_frames: number | null;
+  total_frames: number | null;
+  avg_bitrate_kbps: number | null;
+  bandwidth_kbps: number | null;
+  recoveries: number;
+  error: string | null;
+}
+
+export interface PlaybackQualityPage {
+  sessions: PlaybackQuality[];
   next_before: string | null;
 }
 

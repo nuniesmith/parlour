@@ -695,6 +695,12 @@ pub const SCHEMA: &[Table] = &[
               files, kept on its disk; the new host makes its own copies as they are played",
     },
     Table::LeftOut {
+        name: "playback_qoe",
+        why: "what each playback measured on this host (T24, D65): its startup, stalls, \
+              frames and bandwidth, and where a device's next estimate starts; it \
+              measures this host's network and players, so the new host measures its own",
+    },
+    Table::LeftOut {
         name: "_sqlx_migrations",
         why: "the new host keeps its own migration ledger",
     },

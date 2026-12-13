@@ -550,6 +550,7 @@ the Activity feed. The rest of the schema stays on the old host:
 | `livetv_guide_sources`, `livetv_guide_channels`, `livetv_programmes` | a Live TV library's XMLTV guides, the channels they list and the programmes in the kept window (LTV1, LTV5). Guide addresses may carry credentials; the rest is re-fetched from the guide on the new host (§17) |
 | `cache_settings` | this host's streaming cache size (T21, D58): a server setting sized to its own disk. The new host keeps its own, 50 GB until an admin saves one |
 | `cache_entries` | the index of this host's streaming cache (T21, D9): the remuxes, audio copies and subtitles it made from its own files, kept on its own disk. The new host makes its own copies as titles are played |
+| `playback_qoe` | what each video playback on this host measured (T24, D65): its startup, stalls, frames and bandwidth, and where a device's next bandwidth estimate starts. It measures this host's network and players, so the new host measures its own. Kept 90 days in any case |
 
 ## 9. The audio tables: `book_progress` carried (D36(a)); listening sessions still proposed
 

@@ -1,0 +1,146 @@
+// T24 (D65): what the video player does when playback breaks, and the
+// hls.js config it plays with (STREAMING §5 item 10). No imports, so
+// `npm test` runs it under plain Node.
+//
+// hls.js 1.7.4 retries a failed load by itself and resets the media
+// source by itself after a decode error. On a stream with one rung (all
+// of them until T10) it loads a failed segment again up to 6 times, 31 s
+// in all, whatever the failure was: cut off, 5xx, even 4xx. It calls an
+// error fatal only once that has failed, and stops loading. Each fatal
+// error then takes the next step of this ladder:
+//
+// 1. a network error: load again from the playhead (`startLoad`), unless
+//    the server refused the request (a 4xx: a token that has expired, a
+//    remux copy that has gone), which asking again won't change;
+// 2. a media error: `recoverMediaError`, then that again with the audio
+//    codec swapped (`swapAudioCodec`);
+// 3. any error: reload. Ask for the stream again (a fresh token, and a
+//    remux started again if its copy has gone) and go on from where it
+//    was;
+// 4. give up: a plain message and Try again.
+//
+// Each step is taken once per spell of trouble. A spell ends once 10 s
+// have played since its last step. A reload comes at most once a
+// minute, so a file that breaks at the same place each time ends with
+// the message rather than in a loop. Without hls.js (a direct-play file,
+// or the browser's own HLS) only a reload can help.
+
+/** What broke. */
+export type Fault = 'network' | 'media' | 'other';
+
+/** What the player does about it. */
+export type Step = 'start-load' | 'recover-media' | 'swap-audio' | 'reload' | 'give-up';
+
+/** Media time that has to play after a step before the trouble counts
+ *  as over. */
+export const HEALTHY_MS = 10_000;
+
+/** At most one reload in this long. */
+export const RELOAD_GAP_MS = 60_000;
+
+/** hls.js errors about the playlist itself. `startLoad` doesn't load a
+ *  playlist again, so only a reload can help with these. */
+const PLAYLIST_ERRORS = new Set([
+  'manifestLoadError',
+  'manifestLoadTimeOut',
+  'manifestParsingError',
+  'manifestIncompatibleCodecsError',
+  'levelEmptyError',
+]);
+
+/** An hls.js error, by its type and details and the HTTP status of the
+ *  load that failed (when there was one), as a fault. The server
+ *  refusing a request (a 4xx, but for a timeout or too many requests) is
+ *  no network fault: only a reload asks it differently. */
+export function hlsFault(type: string, details: string, status?: number | null): Fault {
+  if (PLAYLIST_ERRORS.has(details)) return 'other';
+  if (type === 'networkError') return refused(status) ? 'other' : 'network';
+  if (type === 'mediaError') return 'media';
+  return 'other';
+}
+
+function refused(status: number | null | undefined): boolean {
+  return typeof status === 'number' && status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
+
+/** A `<video>` error (`MediaError.code`) as a fault, for a direct-play
+ *  file or the browser's own HLS. Null for an error a reload can't fix:
+ *  an abort is the page's own doing, and a source the browser can't play
+ *  (code 4) won't play the second time either. */
+export function videoFault(code: number | null | undefined): Fault | null {
+  if (code === 2) return 'network';
+  if (code === 3) return 'media';
+  return null;
+}
+
+/** The ladder for one playback. */
+export class Ladder {
+  /** The steps taken in this spell of trouble. */
+  private taken: Step[] = [];
+  /** Media time played since the last step. */
+  private sinceStep = 0;
+  private lastReload: number | null = null;
+  /** How many steps were taken in all, for the QoE report. */
+  steps = 0;
+
+  /** `ms` of media time played. Enough of it since the last step ends
+   *  the spell of trouble. */
+  played(ms: number): void {
+    if (this.taken.length === 0 || !(ms > 0)) return;
+    this.sinceStep += ms;
+    if (this.sinceStep >= HEALTHY_MS) {
+      this.taken = [];
+      this.sinceStep = 0;
+    }
+  }
+
+  /** The step for a fatal error at `now` (ms). `hlsjs` says whether
+   *  hls.js plays the stream. */
+  next(fault: Fault, now: number, hlsjs: boolean): Step {
+    const step = this.pick(fault, now, hlsjs);
+    if (step !== 'give-up') {
+      this.taken.push(step);
+      this.sinceStep = 0;
+      this.steps += 1;
+      if (step === 'reload') this.lastReload = now;
+    }
+    return step;
+  }
+
+  private pick(fault: Fault, now: number, hlsjs: boolean): Step {
+    const tried = (step: Step) => this.taken.includes(step);
+    if (hlsjs && fault === 'network' && !tried('start-load')) return 'start-load';
+    if (hlsjs && fault === 'media' && !tried('recover-media')) return 'recover-media';
+    if (hlsjs && fault === 'media' && !tried('swap-audio')) return 'swap-audio';
+    const reloadedLately = this.lastReload !== null && now - this.lastReload < RELOAD_GAP_MS;
+    if (!tried('reload') && !reloadedLately) return 'reload';
+    return 'give-up';
+  }
+}
+
+/** The video player's hls.js config, as far as T24 takes it. */
+export interface VodConfig {
+  startPosition: number;
+  capLevelToPlayerSize: boolean;
+  capLevelOnFPSDrop: boolean;
+  abrEwmaDefaultEstimate?: number;
+}
+
+/** The video player's hls.js config: from the beginning of the playlist,
+ *  as the playlist itself says (T20); no rung taller than the player
+ *  shows; a lower rung when frames drop (§5 item 10). The bandwidth
+ *  estimate starts at `startBps` when there is one. Without one hls.js
+ *  keeps its own rule (start at the first rung's bitrate, up to 5 Mbit/s),
+ *  which setting any estimate would turn off. T15 adds the buffer
+ *  profile once there is a ladder of rungs to play (T10). */
+export function vodHlsConfig(startBps: number | null): VodConfig {
+  const config: VodConfig = {
+    startPosition: 0,
+    capLevelToPlayerSize: true,
+    capLevelOnFPSDrop: true,
+  };
+  if (startBps !== null && Number.isFinite(startBps) && startBps > 0) {
+    config.abrEwmaDefaultEstimate = Math.round(startBps);
+  }
+  return config;
+}

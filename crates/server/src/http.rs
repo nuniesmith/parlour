@@ -119,6 +119,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::series::routes())
         .merge(crate::shelves::routes())
         .merge(crate::listening::routes())
+        .merge(crate::qoe::routes())
         .merge(crate::segments::routes())
         .merge(crate::emby_admin::routes())
         .merge(crate::dashboard::routes())

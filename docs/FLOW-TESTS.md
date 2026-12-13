@@ -62,7 +62,8 @@ How the script works:
   AC-3, E-AC-3, MP3, Opus and Vorbis sound. It needs the `libvpx`,
   `libvpx-vp9`, `libx265`, `ac3`, `eac3`, `libmp3lame`, `libopus` and
   `libvorbis` encoders. Ubuntu's FFmpeg 6.1 has them all; a minimal
-  build may not.
+  build may not. `qoe_flow` makes one short H.264 and AAC film, so it
+  needs only `libx264` and FFmpeg's own `aac`.
 
 What it deliberately doesn't do:
 - start, stop or remove a container;
