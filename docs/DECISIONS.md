@@ -1226,6 +1226,13 @@ fact, had none.
   Otherwise both stay until T6 in Stage C." *Answer:* "We can add
   these to PR 84".
 
+  *Confirmed 2026-12-13 (owner): the rest waits for T6.* The column,
+  the profile API's field and the bundle field retire with T6's
+  uplink budget, as above.
+  *Question as put:* "Should the stored remote-cap column, its API
+  field and its bundle field go now (a migration plus bundle format
+  v4), or with T6? Until you say, they stay for T6." *Answer:* "T6".
+
 - **D47 — DECIDED 2026-12-12 (owner): the image ships Debian 13's
   FFmpeg and the GPU drivers.** The runtime image moves from
   `debian:bookworm-slim` (FFmpeg 5.1) to Debian 13 (FFmpeg 7.1).
