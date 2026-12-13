@@ -1277,6 +1277,7 @@ dependencies = [
  "parlour-jobs",
  "parlour-metadata",
  "parlour-playback",
+ "parlour-transcode",
  "rand 0.8.8",
  "reqwest",
  "rust-embed",
@@ -1304,6 +1305,9 @@ name = "parlour-transcode"
 version = "0.1.0"
 dependencies = [
  "parlour-core",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

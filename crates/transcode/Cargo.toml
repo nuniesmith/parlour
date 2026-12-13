@@ -9,3 +9,8 @@ repository.workspace = true
 
 [dependencies]
 parlour-core = { path = "../core" }
+tokio.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

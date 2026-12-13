@@ -1,18 +1,34 @@
 <script lang="ts">
-  // Server → Streaming (T21, D58): the streaming cache. When a browser
-  // can't play a file as it is, the server makes a copy it can play, and
-  // keeps it for next time, within the size set here. There is no
-  // quality setting on this page or anywhere else (D46): quality is
-  // always automatic.
+  // Server → Streaming. Transcoding (T1, D67): what can encode here, as
+  // the server's test at start found, with a button to test again. The
+  // streaming cache (T21, D58): when a browser can't play a file as it
+  // is, the server makes a copy it can play, and keeps it for next time,
+  // within the size set here. There is no quality setting on this page
+  // or anywhere else (D46): quality is always automatic.
   import { onMount } from 'svelte';
   import { api } from '$lib/api';
-  import { formatBytes, formatDateTime, type CacheView } from '$lib/types';
+  import {
+    formatBytes,
+    formatDateTime,
+    type CacheView,
+    type TranscodingView,
+  } from '$lib/types';
+  import {
+    backendName,
+    hardwareFamilies,
+    reasonText,
+    resultLine,
+    seconds,
+    statusLabel,
+  } from '$lib/transcoding';
 
   let view = $state<CacheView | null>(null);
   let maxGb = $state<number | null>(null);
   let error = $state<string | null>(null);
   let notice = $state<string | null>(null);
   let busy = $state(false);
+  let transcoding = $state<TranscodingView | null>(null);
+  let testing = $state(false);
 
   const KINDS: Record<string, string> = {
     remux: 'Video, repackaged',
@@ -38,11 +54,45 @@
     maxGb = data.max_gb;
   }
 
-  onMount(async () => {
-    const { data, error: err } = await api<CacheView>('/api/v1/admin/cache');
-    if (data) take(data);
-    else error = err ?? 'Could not load the cache.';
+  onMount(() => {
+    let left = false;
+    void (async () => {
+      const { data, error: err } = await api<CacheView>('/api/v1/admin/cache');
+      if (data) take(data);
+      else error = err ?? 'Could not load the cache.';
+    })();
+    // The test at start may still be running: look again every 2 s
+    // until it is done, for a minute at most.
+    void (async () => {
+      for (let tries = 0; tries < 30 && !left; tries++) {
+        const { data, error: err } = await api<TranscodingView>('/api/v1/admin/transcoding');
+        if (left) return;
+        if (!data) {
+          error = err ?? 'Could not load the transcoding test.';
+          return;
+        }
+        transcoding = data;
+        if (!data.probing) return;
+        await new Promise((done) => setTimeout(done, 2000));
+      }
+    })();
+    return () => {
+      left = true;
+    };
   });
+
+  async function testAgain() {
+    error = notice = null;
+    testing = true;
+    const { data, error: err } = await api<TranscodingView>('/api/v1/admin/transcoding/probe', {
+      method: 'POST',
+    });
+    testing = false;
+    if (data) {
+      transcoding = data;
+      if (data.last) notice = `Tested again: ${resultLine(data.last.backends)}`;
+    } else error = err ?? 'Could not run the test.';
+  }
 
   async function save(event: SubmitEvent) {
     event.preventDefault();
@@ -80,6 +130,75 @@
 <h2>Streaming</h2>
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 {#if notice}<p class="notice" role="status">{notice}</p>{/if}
+
+<section aria-labelledby="transcoding-h">
+  <h3 id="transcoding-h">Transcoding</h3>
+  <p class="dim note">
+    Each time the server starts, it encodes one second of 1080p video with each encoder it knows, and
+    throws the result away. Only an encoder that passes this test is used. Parlour doesn't convert
+    video yet; when it does, it will use what passed here. Graphics cards are tested from a later
+    update.
+  </p>
+
+  {#if transcoding}
+    {@const last = transcoding.last}
+    {#if last}
+      {@const families = hardwareFamilies(last.ffmpeg.hw_encoders)}
+      <p>
+        FFmpeg {#if last.ffmpeg.version}<strong>{last.ffmpeg.version}</strong>{:else}(version
+          unknown){/if}, run as <code>{last.ffmpeg.command}</code>.
+      </p>
+      {#if last.ffmpeg.error}
+        <p class="warn danger" role="alert">{last.ffmpeg.error}</p>
+      {/if}
+      <div class="table-wrap">
+        <table class="backends">
+          <thead>
+            <tr><th>Encoder</th><th>Result</th><th>Tested with</th><th>Time</th></tr>
+          </thead>
+          <tbody>
+            {#each last.backends as b (b.kind)}
+              <tr>
+                <td>{backendName(b.kind)}</td>
+                <td class={b.status}>{statusLabel(b.status)}</td>
+                <td>{b.encoders.join(', ')}</td>
+                <td>{b.elapsed_ms === null ? '—' : seconds(b.elapsed_ms)}</td>
+              </tr>
+              <!-- FFmpeg's own error, already shown above, isn't repeated. -->
+              {#if b.error && b.error !== last.ffmpeg.error}
+                <tr><td colspan="4" class="why">{b.error}</td></tr>
+              {/if}
+            {/each}
+          </tbody>
+        </table>
+      </div>
+      {#if families.length > 0}
+        <p class="dim note">
+          This FFmpeg also lists hardware encoders: {families
+            .map((f) => `${f.family} (${f.codecs.join(', ')})`)
+            .join('; ')}. They aren't tested yet.
+        </p>
+      {:else if !last.ffmpeg.error}
+        <p class="dim note">This FFmpeg lists no hardware encoders.</p>
+      {/if}
+      <p class="dim note">Tested {formatDateTime(last.at)}, {reasonText(last.reason)}.</p>
+    {:else if transcoding.probing}
+      <p class="dim">Testing…</p>
+    {:else}
+      <p class="dim note">No test has finished since the server started.</p>
+    {/if}
+    <div class="actions">
+      <button
+        type="button"
+        class="btn small"
+        disabled={testing || transcoding.probing}
+        onclick={testAgain}>{testing ? 'Testing…' : last ? 'Test again' : 'Test now'}</button
+      >
+    </div>
+  {:else if !error}
+    <p class="dim">Loading…</p>
+  {/if}
+</section>
 
 <section aria-labelledby="cache-h">
   <h3 id="cache-h">Cache</h3>
@@ -211,5 +330,21 @@
   }
   table {
     max-width: 30rem;
+  }
+  table.backends {
+    max-width: 44rem;
+  }
+  .works {
+    color: var(--ok);
+  }
+  .failed {
+    color: var(--danger);
+  }
+  .missing {
+    color: var(--accent);
+  }
+  .why {
+    color: var(--text-dim);
+    font-size: 0.85rem;
   }
 </style>

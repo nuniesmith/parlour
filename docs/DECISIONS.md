@@ -2106,3 +2106,71 @@ change any of them with a word.
     next build. No setting, migration or stored data changes. A pull
     request's CI doesn't build the image (only main's does); adding
     that is left for later.
+
+## 2026-12-13 — What can encode here (T1, software)
+
+- **D67 — Each backend must pass a real test encode, run at every
+  start and on request. The result is kept in memory and shown on
+  Server → Streaming.** This is T1's software part. The hardware part
+  comes in Stage C, with T26.
+  - **The crate.** `parlour-transcode` was an unused sketch. It now
+    has:
+    - `ffmpeg.rs`: runs FFmpeg with a time limit and reads what it
+      prints;
+    - `probe.rs`: the test;
+    - one backend, `Software`.
+
+    The `HwBackend` trait is now `kind`, `encoders` and `test_args`.
+    T3 adds the arguments for a real plan. T26 adds the hardware
+    backends, and each passes the same test.
+  - **The test.** FFmpeg (`PARLOUR_FFMPEG`, or `ffmpeg` from the
+    `PATH`, as for remuxing) is asked for `-version`, `-encoders` and
+    `-hwaccels`. Then each backend runs its test encode: one second of
+    a generated 1920×1080 picture at 24 fps and a 440 Hz tone, thrown
+    away (`-f null`). The software test encodes the way T3 will:
+    - H.264 High, 8-bit 4:2:0, with libx264 `veryfast`;
+    - a 2 s GOP with no scene cuts;
+    - the stereo 192k AAC that playback already makes.
+  - **The results:**
+    - **works**: the test encode exited cleanly;
+    - **missing**: the build lacks one of the backend's encoders, so
+      it isn't tried;
+    - **failed**: anything else. The reason is FFmpeg's first three
+      lines on stderr. FFmpeg says the cause first and its
+      consequences after: given a profile libx264 doesn't have, the
+      last three lines would never name the profile.
+
+    If FFmpeg can't be started, every backend fails with that reason.
+    An encoder list that can't be read marks nothing missing; the test
+    encodes still run and decide.
+  - **Time limits.** Each question gets 10 s and each test encode
+    30 s; then FFmpeg is killed. A stuck driver can't hang the test.
+  - **When it runs.** Once at every start, in the background (serving
+    doesn't wait for it), and when an admin presses Test again. One
+    test runs at a time. A request that waited for a test gets that
+    test's result if it started after the request came in; otherwise
+    it runs its own.
+  - **Kept in memory, not in the database.** A new FFmpeg arrives with
+    a new image, and a new driver with a restart, and both mean a new
+    test. That covers ARCHITECTURE §5's "re-probed when FFmpeg/driver
+    changes" without a fingerprint to compare. Nothing needs the
+    result to outlive the process, and a stored one could only be out
+    of date.
+  - **What isn't tested yet.** The hardware encoders FFmpeg lists are
+    reported, not tested. So is each GPU's driver, which the TODO line
+    asks to show: it comes with T26, since only a hardware backend
+    has one.
+  - **Nothing uses the result yet.** No video is converted until T3,
+    which needs the software test passed
+    (`TranscodeState::software_works`). A failed test logs a warning
+    and shows on the page. The server runs on: direct play, remux and
+    the AAC copies don't need libx264.
+  - **Admins only.** `GET /api/v1/admin/transcoding` and
+    `POST /api/v1/admin/transcoding/probe`. Members get 404, as for
+    every admin route (A7). The page asks again every 2 s while a test
+    runs, for a minute at most.
+  - **What it found.** Both FFmpegs pass, in about 0.3 s on a 4-core
+    machine with no GPU: Debian 13's 7.1.6 (the image's) and Ubuntu
+    24.04's 6.1.1. 7.1 lists the hardware encoders D66 recorded. The
+    time is shown, not judged: T3 and T11 decide how much a CPU can
+    carry.

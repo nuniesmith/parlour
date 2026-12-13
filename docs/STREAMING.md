@@ -75,6 +75,9 @@ robustness additions (§5) before it is built. The safe build order
     implementation.
   - The server doesn't depend on the crate
     (`crates/server/Cargo.toml:14-20`).
+  - *Since T1's software part (D67), the crate tests FFmpeg and has
+    a software backend. The server depends on it, and runs the test
+    at start and when an admin asks. Nothing converts video yet.*
 - **The only encode Parlour runs is audio.** AB10's AAC copy covers
   audiobook tracks and podcast episodes, and "a video file's sound is
   never converted this way" (`crates/server/tests/transcode_fallback_flow.rs`,
@@ -386,7 +389,7 @@ Each stage is shippable on its own and leaves production better.
 |---|---|---|---|
 | 0 | Clean shutdown and job reset (H3, done: T18); trusted-proxy setting (D59, done: T19) | No | review H3, M9 |
 | A | Fix the remux path (H1, M4 and H2, done: T20 and T21); audio-only transcode (S-2, done: T22); client-reported capabilities (D60, done: T23); hls.js recovery and QoE logging (done: T24) | No | part of T2, T15 |
-| B | Backend probing; ladder table; decision engine v2; software transcode with 1–2 rungs; full VOD playlist and seek restarts; ahead window; segment cache index; the new FFmpeg image (done: T25) | No | T1, T2, T3 (subset), T10, T12, T13 |
+| B | Backend probing; ladder table; decision engine v2; software transcode with 1–2 rungs; full VOD playlist and seek restarts; ahead window; segment cache index; the new FFmpeg image (done: T25 and T1's software part) | No | T1, T2, T3 (subset), T10, T12, T13 |
 | C | NVENC, then VAAPI (Intel and AMD), then QSV; admission control, fallback chain and speed watchdog; uplink budget | Yes | T6, T11, §5 items 1–3 |
 | D | The full 5-rung ladder; the web ABR profile; the truck test; the admin playback dashboard | Yes | T3, T7, T8, T15, T16 |
 | E | Pre-transcode and pre-warm; tone mapping; burn-in; the HEVC ladder; trickplay | Yes | T4, T5, T14, T17 |

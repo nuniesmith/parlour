@@ -1,0 +1,432 @@
+//! The test of what encodes here (T1).
+//!
+//! FFmpeg is asked what it is (`-version`), which encoders it was
+//! built with (`-encoders`) and which hardware decoding methods it
+//! knows (`-hwaccels`). Then each backend runs its test encode, unless
+//! the build lacks an encoder it needs. Only a test encode that
+//! finishes without an error counts.
+
+use std::process::Output;
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+
+use crate::ffmpeg::{self, Encoder};
+use crate::{BackendKind, HwBackend};
+
+/// How long each step may take before FFmpeg is stopped.
+#[derive(Debug, Clone, Copy)]
+pub struct Timeouts {
+    /// `-version`, `-encoders` and `-hwaccels`, which answer at once.
+    pub info: Duration,
+    /// One backend's test encode. A CPU needs a few seconds at most;
+    /// the limit is for a driver that hangs.
+    pub test: Duration,
+}
+
+impl Default for Timeouts {
+    fn default() -> Self {
+        Timeouts {
+            info: Duration::from_secs(10),
+            test: Duration::from_secs(30),
+        }
+    }
+}
+
+/// What the test found.
+#[derive(Debug, Clone, Serialize)]
+pub struct ProbeReport {
+    pub ffmpeg: FfmpegReport,
+    pub backends: Vec<BackendReport>,
+}
+
+impl ProbeReport {
+    /// Whether `kind`'s test encode passed.
+    pub fn works(&self, kind: BackendKind) -> bool {
+        self.backends
+            .iter()
+            .any(|b| b.kind == kind && b.status == Status::Works)
+    }
+}
+
+/// What FFmpeg says about itself.
+#[derive(Debug, Clone, Serialize)]
+pub struct FfmpegReport {
+    /// The command run: `PARLOUR_FFMPEG`, or `ffmpeg` from the `PATH`.
+    pub command: String,
+    /// From `-version`: `7.1.6-0+deb13u1` in the image.
+    pub version: Option<String>,
+    /// The first thing FFmpeg couldn't answer, if any.
+    pub error: Option<String>,
+    /// The build's hardware video encoders, such as `h264_nvenc`.
+    /// Listed by FFmpeg, not tested: hardware is tested from Stage C.
+    pub hw_encoders: Vec<String>,
+    /// The hardware decoding methods `-hwaccels` lists.
+    pub hwaccels: Vec<String>,
+}
+
+/// One backend's result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    /// Its test encode finished without an error.
+    Works,
+    /// Its test encode failed, or FFmpeg didn't run.
+    Failed,
+    /// This FFmpeg build lacks an encoder it needs, so it wasn't tried.
+    Missing,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BackendReport {
+    pub kind: BackendKind,
+    pub status: Status,
+    /// The encoders it needs, which its test encode used.
+    pub encoders: Vec<String>,
+    /// How long a passing test encode took, start to finish.
+    pub elapsed_ms: Option<u64>,
+    /// Why it failed or is missing.
+    pub error: Option<String>,
+}
+
+/// Ask FFmpeg at `command` what it is and can do, then run each
+/// backend's test encode, one at a time.
+pub async fn probe(
+    command: &str,
+    backends: &[Box<dyn HwBackend>],
+    limits: Timeouts,
+) -> ProbeReport {
+    let mut report = FfmpegReport {
+        command: command.to_string(),
+        version: None,
+        error: None,
+        hw_encoders: Vec::new(),
+        hwaccels: Vec::new(),
+    };
+
+    // An FFmpeg that can't say its version can't encode either: every
+    // backend fails with the same reason, and nothing more is run.
+    let version = info(command, "-version", limits).await;
+    match version {
+        Ok(stdout) => report.version = ffmpeg::parse_version(&stdout),
+        Err(reason) => {
+            let backends = backends
+                .iter()
+                .map(|b| row(b.as_ref(), Status::Failed, None, Some(reason.clone())))
+                .collect();
+            report.error = Some(reason);
+            return ProbeReport {
+                ffmpeg: report,
+                backends,
+            };
+        }
+    }
+
+    // Without a readable list, nothing is called missing: the test
+    // encodes still run, and decide.
+    let listed: Option<Vec<Encoder>> = match info(command, "-encoders", limits).await {
+        Ok(stdout) => {
+            let encoders = ffmpeg::parse_encoders(&stdout);
+            if encoders.is_empty() {
+                report.error = Some(format!("{command} -encoders listed no encoders"));
+                None
+            } else {
+                report.hw_encoders = ffmpeg::hardware_encoders(&encoders);
+                Some(encoders)
+            }
+        }
+        Err(reason) => {
+            report.error = Some(reason);
+            None
+        }
+    };
+
+    match info(command, "-hwaccels", limits).await {
+        Ok(stdout) => report.hwaccels = ffmpeg::parse_hwaccels(&stdout),
+        Err(reason) => {
+            report.error.get_or_insert(reason);
+        }
+    }
+
+    let mut results = Vec::with_capacity(backends.len());
+    for backend in backends {
+        let backend = backend.as_ref();
+        let missing: Vec<&str> = match &listed {
+            Some(listed) => backend
+                .encoders()
+                .iter()
+                .copied()
+                .filter(|needed| !listed.iter().any(|e| e.name == *needed))
+                .collect(),
+            None => Vec::new(),
+        };
+        let result = if missing.is_empty() {
+            test_encode(command, backend, limits.test).await
+        } else {
+            let reason = format!("This FFmpeg build has no {} encoder", missing.join(" or "));
+            row(backend, Status::Missing, None, Some(reason))
+        };
+        results.push(result);
+    }
+    ProbeReport {
+        ffmpeg: report,
+        backends: results,
+    }
+}
+
+/// `command -hide_banner <flag>`'s standard output, or why there was
+/// none, as a sentence that names the command.
+async fn info(command: &str, flag: &str, limits: Timeouts) -> Result<String, String> {
+    let args = vec!["-hide_banner".to_string(), flag.to_string()];
+    match ffmpeg::run(command, &args, limits.info).await {
+        Ok(out) if out.status.success() => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
+        Ok(out) => Err(format!("{command} {flag} failed: {}", failure(&out))),
+        // Not started at all: the command, not the flag, is the problem.
+        Err(e @ ffmpeg::RunError::Spawn(_)) => Err(format!("{command} {e}")),
+        Err(e) => Err(format!("{command} {flag} {e}")),
+    }
+}
+
+async fn test_encode(command: &str, backend: &dyn HwBackend, limit: Duration) -> BackendReport {
+    let started = Instant::now();
+    let (status, elapsed, error) = match ffmpeg::run(command, &backend.test_args(), limit).await {
+        Ok(out) if out.status.success() => {
+            let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+            (Status::Works, Some(ms), None)
+        }
+        Ok(out) => {
+            let reason = format!("The test encode failed: {}", failure(&out));
+            (Status::Failed, None, Some(reason))
+        }
+        Err(e) => (Status::Failed, None, Some(format!("The test encode {e}"))),
+    };
+    row(backend, status, elapsed, error)
+}
+
+fn row(
+    backend: &dyn HwBackend,
+    status: Status,
+    elapsed_ms: Option<u64>,
+    error: Option<String>,
+) -> BackendReport {
+    BackendReport {
+        kind: backend.kind(),
+        status,
+        encoders: backend.encoders().iter().map(|e| e.to_string()).collect(),
+        elapsed_ms,
+        error,
+    }
+}
+
+/// FFmpeg's own words on stderr, from the first, or how it ended when
+/// it said nothing.
+fn failure(out: &Output) -> String {
+    let said = ffmpeg::stderr_head(&out.stderr);
+    if said.is_empty() {
+        format!("it ended with {}", out.status)
+    } else {
+        said
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Software;
+    use std::path::PathBuf;
+    use std::sync::OnceLock;
+
+    /// The fake FFmpegs, written once before any test runs one. A
+    /// script still open for writing in one test while another test
+    /// starts a process can't be run ("Text file busy").
+    fn fakes() -> &'static PathBuf {
+        static DIR: OnceLock<PathBuf> = OnceLock::new();
+        DIR.get_or_init(|| {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = std::env::temp_dir().join(format!("parlour-t1-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            for (name, encoders, encode) in [
+                ("good", FULL_LIST, "exit 0"),
+                ("no-x264", NO_X264_LIST, "echo 'should not have run' >&2; exit 1"),
+                (
+                    "broken",
+                    FULL_LIST,
+                    "echo '[libx264 @ 0x55d0] Error setting profile high.' >&2\n\
+                     echo '[vost#0:0/libx264 @ 0x55d1] Error while opening encoder' >&2\n\
+                     echo 'Conversion failed!' >&2\nexit 1",
+                ),
+                ("silent", FULL_LIST, "exit 3"),
+                ("slow", FULL_LIST, "exec sleep 10"),
+                ("no-list", "echo 'Unrecognized option' >&2; exit 1", "exit 0"),
+                ("empty-list", "echo 'Encoders:'", "exit 0"),
+            ] {
+                let script = format!(
+                    "#!/bin/sh\ncase \"$2\" in\n\
+                     -version) echo 'ffmpeg version 7.1.6-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers' ;;\n\
+                     -encoders) {encoders} ;;\n\
+                     -hwaccels) printf 'Hardware acceleration methods:\\ncuda\\nvaapi\\n\\n' ;;\n\
+                     *) {encode} ;;\nesac\n"
+                );
+                let path = dir.join(name);
+                std::fs::write(&path, script).unwrap();
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            dir
+        })
+    }
+
+    const FULL_LIST: &str = "printf 'Encoders:\\n V..... = Video\\n ------\\n\
+                              V....D libx264  libx264 H.264\\n\
+                              V....D h264_nvenc  NVIDIA NVENC H.264 encoder (codec h264)\\n\
+                              A....D aac  AAC (Advanced Audio Coding)\\n'";
+    const NO_X264_LIST: &str = "printf 'Encoders:\\n ------\\n\
+                                 V....D h264_vaapi  H.264/AVC (VAAPI) (codec h264)\\n\
+                                 A....D aac  AAC (Advanced Audio Coding)\\n'";
+
+    async fn run_fake(name: &str, limits: Timeouts) -> ProbeReport {
+        let command = fakes().join(name);
+        probe(command.to_str().unwrap(), &crate::backends(), limits).await
+    }
+
+    fn quick() -> Timeouts {
+        Timeouts {
+            info: Duration::from_secs(5),
+            test: Duration::from_secs(5),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_build_that_encodes_works() {
+        let report = run_fake("good", quick()).await;
+        assert_eq!(report.ffmpeg.version.as_deref(), Some("7.1.6-0+deb13u1"));
+        assert_eq!(report.ffmpeg.error, None);
+        assert_eq!(report.ffmpeg.hw_encoders, ["h264_nvenc"]);
+        assert_eq!(report.ffmpeg.hwaccels, ["cuda", "vaapi"]);
+        let software = &report.backends[0];
+        assert_eq!(software.kind, BackendKind::Software);
+        assert_eq!(software.status, Status::Works);
+        assert_eq!(software.encoders, ["libx264", "aac"]);
+        assert!(software.elapsed_ms.is_some());
+        assert_eq!(software.error, None);
+        assert!(report.works(BackendKind::Software));
+        assert!(!report.works(BackendKind::Nvenc));
+    }
+
+    #[tokio::test]
+    async fn a_build_without_the_encoder_is_missing_and_not_tried() {
+        let report = run_fake("no-x264", quick()).await;
+        let software = &report.backends[0];
+        assert_eq!(software.status, Status::Missing);
+        assert_eq!(
+            software.error.as_deref(),
+            Some("This FFmpeg build has no libx264 encoder")
+        );
+        assert_eq!(report.ffmpeg.hw_encoders, ["h264_vaapi"]);
+        assert!(!report.works(BackendKind::Software));
+    }
+
+    #[tokio::test]
+    async fn a_failed_encode_keeps_ffmpegs_reason() {
+        let report = run_fake("broken", quick()).await;
+        let software = &report.backends[0];
+        assert_eq!(software.status, Status::Failed);
+        assert_eq!(
+            software.error.as_deref(),
+            Some(
+                "The test encode failed: [libx264 @ 0x55d0] Error setting profile high. / \
+                 [vost#0:0/libx264 @ 0x55d1] Error while opening encoder / Conversion failed!"
+            )
+        );
+        assert_eq!(software.elapsed_ms, None);
+
+        // Nothing on stderr: how it ended is the reason.
+        let report = run_fake("silent", quick()).await;
+        assert_eq!(
+            report.backends[0].error.as_deref(),
+            Some("The test encode failed: it ended with exit status: 3")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_hung_encode_is_stopped() {
+        let started = Instant::now();
+        let report = run_fake(
+            "slow",
+            Timeouts {
+                info: Duration::from_secs(5),
+                test: Duration::from_millis(300),
+            },
+        )
+        .await;
+        assert!(started.elapsed() < Duration::from_secs(5), "not stopped");
+        let software = &report.backends[0];
+        assert_eq!(software.status, Status::Failed);
+        assert_eq!(
+            software.error.as_deref(),
+            Some("The test encode took more than 300 ms and was stopped")
+        );
+    }
+
+    #[tokio::test]
+    async fn no_ffmpeg_fails_every_backend_with_the_reason() {
+        let command = fakes().join("not-there");
+        let command = command.to_str().unwrap();
+        let report = probe(command, &crate::backends(), quick()).await;
+        let reason = report.ffmpeg.error.clone().expect("an error");
+        assert!(
+            reason.starts_with(&format!("{command} could not be started: ")),
+            "{reason}"
+        );
+        assert_eq!(report.ffmpeg.version, None);
+        assert!(report.ffmpeg.hw_encoders.is_empty());
+        assert_eq!(report.backends.len(), 1);
+        assert_eq!(report.backends[0].status, Status::Failed);
+        assert_eq!(report.backends[0].error.as_deref(), Some(reason.as_str()));
+    }
+
+    #[tokio::test]
+    async fn without_a_list_the_test_encode_still_decides() {
+        let report = run_fake("no-list", quick()).await;
+        let error = report.ffmpeg.error.clone().expect("an error");
+        assert!(
+            error.ends_with("no-list -encoders failed: Unrecognized option"),
+            "{error}"
+        );
+        assert_eq!(report.backends[0].status, Status::Works);
+        // The later steps still ran.
+        assert_eq!(report.ffmpeg.hwaccels, ["cuda", "vaapi"]);
+
+        let report = run_fake("empty-list", quick()).await;
+        let error = report.ffmpeg.error.clone().expect("an error");
+        assert!(
+            error.ends_with("empty-list -encoders listed no encoders"),
+            "{error}"
+        );
+        assert_eq!(report.backends[0].status, Status::Works);
+    }
+
+    #[test]
+    fn the_report_is_written_for_the_admin_page() {
+        let report = ProbeReport {
+            ffmpeg: FfmpegReport {
+                command: "ffmpeg".into(),
+                version: Some("7.1.6-0+deb13u1".into()),
+                error: None,
+                hw_encoders: vec!["h264_nvenc".into()],
+                hwaccels: vec!["cuda".into()],
+            },
+            backends: vec![row(
+                &Software,
+                Status::Missing,
+                None,
+                Some("This FFmpeg build has no libx264 encoder".into()),
+            )],
+        };
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["ffmpeg"]["version"], "7.1.6-0+deb13u1");
+        assert_eq!(json["backends"][0]["kind"], "software");
+        assert_eq!(json["backends"][0]["status"], "missing");
+        assert_eq!(json["backends"][0]["encoders"][0], "libx264");
+        assert!(json["backends"][0]["elapsed_ms"].is_null());
+    }
+}
