@@ -2174,3 +2174,84 @@ change any of them with a word.
     24.04's 6.1.1. 7.1 lists the hardware encoders D66 recorded. The
     time is shown, not judged: T3 and T11 decide how much a CPU can
     carry.
+
+## 2026-12-13 — The ladder table (T10)
+
+- **D68 — The ladder is a table in `core`. Each file gets the rungs
+  that suit it: none bigger than the source, none needing more bits
+  than it has, and each a real step up.** This is T10. Nothing plays
+  the ladder until T3.
+  - **The table** (`parlour_core::ladder::H264_V1`), in kb/s:
+
+    | Rung | Box | Least | Cap |
+    |---|---|---|---|
+    | 360p | 640×360 | 400 | 800 |
+    | 480p | 854×480 | 1200 | 1500 |
+    | 540p | 960×540 | 2000 | 2000 |
+    | 720p | 1280×720 | 3000 | 4500 |
+    | 1080p | 1920×1080 | 6000 | 8000 |
+
+    Every rung is H.264 High. One sound track goes with all of them:
+    AAC-LC stereo, 48 kHz, 128 kb/s. A player starts at 540p unless
+    it has something better to go by, such as T24's seed: the
+    bandwidth last measured on that device.
+  - **What a range means.** TODO gave each rung a range (720p 3–4.5
+    M). The research behind the numbers isn't in the repo, so T10
+    reads them this way:
+    - the top is the rung's cap, the encoder's maximum rate. T3
+      encodes with capped quality (STREAMING.md §5 item 8), so easy
+      pictures use less;
+    - the bottom is the least at which that size looks right in
+      H.264. A file with less than that can't fill the rung.
+
+    Each rung's least is above the cap of the one below. So every rung
+    is a step up in bits as well as in size.
+  - **Which rungs a file gets** (`Ladder::plan`). Going up the table,
+    the picture is fitted inside each box, keeping its shape. A
+    portrait picture turns the box. Sides are even: a scaled side is
+    rounded to the nearest even number, as FFmpeg's `scale=W:-2`
+    does. The sizes of 57 scaled rungs, from 16 files of different
+    shapes, match FFmpeg 6.1's own. The plan stops at three limits:
+    - **Never scaled up.** The first box that holds the picture at its
+      own size gives the last rung. That rung is the source's size,
+      named for the box: a 1440×1080 file's top rung is 1440×1080,
+      "1080p".
+    - **A real step.** A rung needs at least 1.2 times the pixels of
+      the one below. A 1288×724 file stops at 720p (1280×720): its own
+      size would look the same, at up to 8 Mb/s instead of 4.5. The
+      table's smallest step, 480p to 540p, is 1.26 times.
+    - **The file's bit rate.** A rung whose least is above it isn't
+      made: a 1080p file at 5 Mb/s tops out at 720p. Each rung's cap
+      is lowered to the file's rate when that is lower, since an
+      encode can't add detail the file doesn't have. The first rung
+      is always made, capped at the file's rate if need be.
+  - **Which bit rate.** The video stream's own when the scan has it,
+    otherwise the whole file's. The scan reads FFprobe's stream
+    `bit_rate`, which Matroska files don't give (checked: `N/A` for
+    an MKV, a figure for the same streams in an MP4). The whole
+    file's rate counts the sound too, so it errs high. With no rate
+    at all, only the size limits the plan.
+  - **The start** is the 540p rung, or the biggest one below it when a
+    file doesn't get 540p.
+  - **No 2160p rung.** A 4K file's top rung is 1080p. 4K plays
+    directly, or later from a pre-transcode (T14).
+  - **The ladder's sound is 128 kb/s; D63's copies stay at 192.** The
+    ladder's track goes with every rung, including the 360p one at
+    400–800 kb/s, where 192 kb/s would be up to a third of the
+    stream. D63's copies go with the original video, where 192 is
+    small.
+  - **Left for T3.** The scan records only the stored size, not the
+    frame rate or a phone's rotation flag:
+    - the H.264 level and the playlists' `CODECS`, which depend on
+      the frame rate;
+    - whether the low rungs halve a 50 or 60 fps source;
+    - a rotated phone video. It gets the same rungs as an unrotated
+      one, with width and height swapped, since the fit goes by the
+      long and short sides.
+
+    A DVD's 720×480 is sized as stored. FFmpeg carries its pixel shape
+    over, so a 540×360 rung still shows at 16:9 or 4:3 (checked).
+  - **Who uses it.** T3 encodes a plan, T11 counts its rungs against
+    the encoder's budget, and T6's uplink share drops the rungs above
+    a session's share. T17's HEVC ladder would be a second table, held
+    to the same rules by `Ladder::check`.

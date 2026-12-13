@@ -61,6 +61,8 @@ robustness additions (§5) before it is built. The safe build order
     `EXT-X-STREAM-INF` matches in the code are the Live TV M3U
     parser and a radio test
     (`crates/catalog/src/livetv_m3u.rs:262`, `crates/catalog/src/radio.rs:878`).
+    *Since T10 (D68) the ladder's table and plan are in
+    `parlour_core::ladder`. Nothing plays them until T3.*
   - The VOD player builds `new Hls()` with defaults and no error
     handler (`web/src/routes/watch/[id]/+page.svelte:450-452`).
     *Since T20 the player shows its errors, and uses hls.js wherever
@@ -341,7 +343,8 @@ device and the server's own load. Nothing here adds a menu.
      cousin of per-title encoding.
    - The cap keeps each variant's `BANDWIDTH` honest.
 9. **Audio:** a shared AAC stereo track (T10), plus an optional 5.1
-   rendition for clients that report support.
+   rendition for clients that report support. *T10 (D68): AAC-LC,
+   48 kHz, 128 kb/s.*
 
 **Client** (the web first; Media3 and AVPlayer do ABR natively):
 
@@ -352,15 +355,15 @@ device and the server's own load. Nothing here adds a menu.
       position → a plain message.
 
     *Done 2026-12-12 (T24, D65)*, all but T15's buffer profile, which
-    waits for T10. hls.js is pinned to 1.7.4. On a one-rung stream it
-    loads a failed segment again for 31 s by itself, so the ladder
-    starts only after that. A refused request (a 4xx) goes straight
-    to the reload.
+    waits for T3 to play T10's ladder. hls.js is pinned to 1.7.4. On
+    a one-rung stream it loads a failed segment again for 31 s by
+    itself, so the ladder starts only after that. A refused request
+    (a 4xx) goes straight to the reload.
 11. **Seed the start rung** from the last session's measured
     bandwidth (stored per device), and from `navigator.connection`
     where it exists. *Done 2026-12-12 (T24, D65):* per device and
     kind of network (S-7). With one rung, nothing changes on screen
-    until T10.
+    until T3 plays T10's ladder.
 12. **QoE report** with the stopped report:
     - startup time;
     - rebuffer count and duration;
@@ -389,7 +392,7 @@ Each stage is shippable on its own and leaves production better.
 |---|---|---|---|
 | 0 | Clean shutdown and job reset (H3, done: T18); trusted-proxy setting (D59, done: T19) | No | review H3, M9 |
 | A | Fix the remux path (H1, M4 and H2, done: T20 and T21); audio-only transcode (S-2, done: T22); client-reported capabilities (D60, done: T23); hls.js recovery and QoE logging (done: T24) | No | part of T2, T15 |
-| B | Backend probing; ladder table; decision engine v2; software transcode with 1–2 rungs; full VOD playlist and seek restarts; ahead window; segment cache index; the new FFmpeg image (done: T25 and T1's software part) | No | T1, T2, T3 (subset), T10, T12, T13 |
+| B | Backend probing; ladder table; decision engine v2; software transcode with 1–2 rungs; full VOD playlist and seek restarts; ahead window; segment cache index; the new FFmpeg image (done: T25, T1's software part and T10) | No | T1, T2, T3 (subset), T10, T12, T13 |
 | C | NVENC, then VAAPI (Intel and AMD), then QSV; admission control, fallback chain and speed watchdog; uplink budget | Yes | T6, T11, §5 items 1–3 |
 | D | The full 5-rung ladder; the web ABR profile; the truck test; the admin playback dashboard | Yes | T3, T7, T8, T15, T16 |
 | E | Pre-transcode and pre-warm; tone mapping; burn-in; the HEVC ladder; trickplay | Yes | T4, T5, T14, T17 |
