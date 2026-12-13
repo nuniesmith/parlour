@@ -268,7 +268,7 @@ async fn transcode_probe_flow() {
     let last = client.probe(&jordan).await;
     let reason = last["ffmpeg"]["error"].as_str().expect("an error");
     assert!(
-        reason.starts_with(&format!("`{}` could not be started: ", gone.display())),
+        reason.starts_with(&format!("{} could not be started: ", gone.display())),
         "{reason}"
     );
     assert_eq!(last["ffmpeg"]["version"], Value::Null);

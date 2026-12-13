@@ -164,7 +164,8 @@
                 <td>{b.encoders.join(', ')}</td>
                 <td>{b.elapsed_ms === null ? '—' : seconds(b.elapsed_ms)}</td>
               </tr>
-              {#if b.error}
+              <!-- FFmpeg's own error, already shown above, isn't repeated. -->
+              {#if b.error && b.error !== last.ffmpeg.error}
                 <tr><td colspan="4" class="why">{b.error}</td></tr>
               {/if}
             {/each}

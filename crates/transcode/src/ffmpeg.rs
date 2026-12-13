@@ -18,7 +18,7 @@ pub enum RunError {
 }
 
 /// Says what happened to the command, so callers put its name first:
-/// "`ffmpeg` could not be started: No such file or directory".
+/// "ffmpeg could not be started: No such file or directory".
 impl std::fmt::Display for RunError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

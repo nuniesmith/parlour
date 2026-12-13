@@ -128,7 +128,7 @@ pub async fn probe(
         Ok(stdout) => {
             let encoders = ffmpeg::parse_encoders(&stdout);
             if encoders.is_empty() {
-                report.error = Some(format!("`{command} -encoders` listed no encoders"));
+                report.error = Some(format!("{command} -encoders listed no encoders"));
                 None
             } else {
                 report.hw_encoders = ffmpeg::hardware_encoders(&encoders);
@@ -180,10 +180,10 @@ async fn info(command: &str, flag: &str, limits: Timeouts) -> Result<String, Str
     let args = vec!["-hide_banner".to_string(), flag.to_string()];
     match ffmpeg::run(command, &args, limits.info).await {
         Ok(out) if out.status.success() => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
-        Ok(out) => Err(format!("`{command} {flag}` failed: {}", failure(&out))),
+        Ok(out) => Err(format!("{command} {flag} failed: {}", failure(&out))),
         // Not started at all: the command, not the flag, is the problem.
-        Err(e @ ffmpeg::RunError::Spawn(_)) => Err(format!("`{command}` {e}")),
-        Err(e) => Err(format!("`{command} {flag}` {e}")),
+        Err(e @ ffmpeg::RunError::Spawn(_)) => Err(format!("{command} {e}")),
+        Err(e) => Err(format!("{command} {flag} {e}")),
     }
 }
 
@@ -374,7 +374,7 @@ mod tests {
         let report = probe(command, &crate::backends(), quick()).await;
         let reason = report.ffmpeg.error.clone().expect("an error");
         assert!(
-            reason.starts_with(&format!("`{command}` could not be started: ")),
+            reason.starts_with(&format!("{command} could not be started: ")),
             "{reason}"
         );
         assert_eq!(report.ffmpeg.version, None);
@@ -389,7 +389,7 @@ mod tests {
         let report = run_fake("no-list", quick()).await;
         let error = report.ffmpeg.error.clone().expect("an error");
         assert!(
-            error.ends_with("-encoders` failed: Unrecognized option"),
+            error.ends_with("no-list -encoders failed: Unrecognized option"),
             "{error}"
         );
         assert_eq!(report.backends[0].status, Status::Works);
@@ -398,7 +398,10 @@ mod tests {
 
         let report = run_fake("empty-list", quick()).await;
         let error = report.ffmpeg.error.clone().expect("an error");
-        assert!(error.ends_with("-encoders` listed no encoders"), "{error}");
+        assert!(
+            error.ends_with("empty-list -encoders listed no encoders"),
+            "{error}"
+        );
         assert_eq!(report.backends[0].status, Status::Works);
     }
 
