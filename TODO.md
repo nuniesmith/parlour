@@ -1278,6 +1278,10 @@ enough to start from, and their PRs add the rest. A value marked
     - a mutation check: without the kill, the flow fails.
   - **Docs:** ARCHITECTURE §4 (the remux runner); STREAMING §5 item 2
     (the stall half, for cached copies); DECISIONS (the limit).
+  - **Done when:** a remux whose FFmpeg stops making progress fails
+    within the limit, saying why, and the next queued remux starts
+    with no restart. The flow shows it, and fails with the kill taken
+    out.
   - **Depends on:** nothing. T3 and T27 later use the same reader for
     transcodes.
 
@@ -1382,6 +1386,11 @@ enough to start from, and their PRs add the rest. A value marked
     Cross-cutting's "decision-engine tables (T2)".
   - **Docs:** ARCHITECTURE §4; DECISIONS for the HDR rule and the
     audio-stream rule.
+  - **Done when:** each row of the table plans as its rule says, with
+    its sentence, and the server still refuses a video transcode, in
+    plain words, until T3 serves one. If M1 stays here, a remux
+    carries the profile's language when the file's first track is
+    another.
   - **Depends on:** T29. Blocks T3.
 - [ ] T3 (L) Transcode sessions: **one FFmpeg process per
   session with multiple outputs** (decode once, `split` to the
@@ -1413,6 +1422,11 @@ enough to start from, and their PRs add the rest. A value marked
       request.
     - It ends with the stopped report, a newer playback-info for the
       same device and file, or T12's reaping.
+  - **How many at once.** Until T11 measures a budget, at most two
+    sessions run (*proposal*), a fixed number like `MAX_REMUXES`
+    (D61). A third waits, and the player says so, as for a queued
+    remux. The PR checks that two run faster than real time on oryx's
+    CPU, and lowers the number if they don't.
   - **The command:** one FFmpeg per session, built by the backend's
     `build_args` from the plan.
     - Input seeking to the keyframe before the start segment.
@@ -1479,6 +1493,8 @@ enough to start from, and their PRs add the rest. A value marked
       - every segment starts on an IDR at N × 6 s (ffprobe);
       - a cold request for segment 7 restarts FFmpeg there;
       - the stopped report ends the session and deletes its folder;
+    - a third session waits while two run, and starts when one ends
+      (a stand-in FFmpeg);
     - a browser smoke test (Playwright's Chromium) that plays, seeks
       and switches rungs under throttling. The PR describes it; it
       isn't committed.
@@ -1681,6 +1697,7 @@ enough to start from, and their PRs add the rest. A value marked
     1. fewer rungs;
     2. a remux or direct play, if the client can take one;
     3. a plain message.
+  - The budget replaces T3's fixed number of sessions.
   - **Tests:** admission tables; the measurement's parser.
   - **Docs:** STREAMING §5; DECISIONS for the headroom and the
     override.
@@ -1714,6 +1731,11 @@ enough to start from, and their PRs add the rest. A value marked
     - a test clock for the reaping.
   - **Docs:** STREAMING §5 item 7 (reaping), ARCHITECTURE §4,
     DECISIONS (the numbers).
+  - **Done when:** watching a film from start to end, FFmpeg is never
+    more than 20 segments ahead of the viewer, and the viewer never
+    waits on it. A viewer who goes away has their FFmpeg stopped
+    within the reaping time, and a remux nobody watches gives its
+    slot to a queued one.
 - [ ] T13 (L) Filesystem segment cache (**the** cache — D9, no
   Redis): layout `cache/<file_id>/<rendition>/seg-*.m4s` +
   playlists; keyed by (file, source mtime/hash,
@@ -1746,7 +1768,8 @@ enough to start from, and their PRs add the rest. A value marked
   - **Single-flight** per (file, ladder key, start segment), in an
     in-memory map like the remux map:
     - a second viewer within the window joins the running FFmpeg;
-    - one far from it starts its own, within T11's budget.
+    - one far from it starts its own, within T3's limit (T11's
+      budget, once built).
   - **Cache-aware start:** asked for segment N, FFmpeg starts at the
     first missing segment at or after N.
   - **Pinning and expiry:**
@@ -1776,6 +1799,12 @@ enough to start from, and their PRs add the rest. A value marked
       - an audio copy started during a sweep completes.
   - **Docs:** STREAMING §5 items 5–6, ARCHITECTURE §4, DECISIONS
     (the key, the expiry, pinning).
+  - **Done when:** a title played again, by the same viewer or
+    another, comes from the cache as far as its ladder was made, and
+    FFmpeg starts only at the first missing segment. The sweep keeps
+    the cache within its budget and never deletes a ladder in use.
+    Every segment, a remux's included, streams from disk with
+    `Range`.
 - [ ] T14 (M) Pre-transcode jobs: Postgres-queued background
   full-ladder encodes for popular / recently-added /
   partially-watched items, off-peak; output lands in the T13
