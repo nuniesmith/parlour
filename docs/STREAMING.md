@@ -41,6 +41,10 @@ robustness additions (§5) before it is built. The safe build order
 
 ## 2. What exists today (verified)
 
+*A snapshot at `18259e9`, as the header says, with italic notes on
+what was built since. Its line references are at that commit; T20–T24
+moved most of them (REVIEW-2026-12-13 R11).*
+
 - **The decision engine never plans a transcode.** `decide()`
   returns DirectPlay or Remux only (`crates/playback/src/lib.rs:109-159`).
   *Since T22 it plans one, for the sound alone (S-2).*
@@ -298,6 +302,9 @@ device and the server's own load. Nothing here adds a menu.
    - When `speed` stays below about 1.1×, drop the top rung(s).
    - When no new segment appears within two segment durations,
      restart from the last complete segment.
+   - *The stall half, for the cached copies (remuxes and audio
+     copies), is T30. It was proposed by REVIEW-2026-12-13 (R1): a
+     stalled FFmpeg holds its remux slot until a restart.*
 3. **An uplink budget, shared fairly.**
    - The home upload link is the real limit; Netflix has a CDN and
      Parlour doesn't.
@@ -330,6 +337,9 @@ device and the server's own load. Nothing here adds a menu.
      source stamp;
    - `no-cache` on playlists (the remux's has it since T20);
    - `Range` on segments.
+   - *The remux route reads each segment whole into memory, with no
+     `Range` and no cache header (REVIEW-2026-12-13 R7). T13 gives it
+     the segments' way of serving.*
 7. **Clean shutdown** (REVIEW-2026-12-11 H3), so a deploy doesn't
    orphan FFmpeg. Reap sessions whose client heartbeat stops.
    - *Shutdown done 2026-12-12 (T18):* SIGTERM, a 5 s grace for open
@@ -392,10 +402,10 @@ Each stage is shippable on its own and leaves production better.
 |---|---|---|---|
 | 0 | Clean shutdown and job reset (H3, done: T18); trusted-proxy setting (D59, done: T19) | No | review H3, M9 |
 | A | Fix the remux path (H1, M4 and H2, done: T20 and T21); audio-only transcode (S-2, done: T22); client-reported capabilities (D60, done: T23); hls.js recovery and QoE logging (done: T24) | No | part of T2, T15 |
-| B | Backend probing; ladder table; decision engine v2; software transcode with 1–2 rungs; full VOD playlist and seek restarts; ahead window; segment cache index; the new FFmpeg image (done: T25, T1's software part and T10) | No | T1, T2, T3 (subset), T10, T12, T13 |
-| C | NVENC, then VAAPI (Intel and AMD), then QSV; admission control, fallback chain and speed watchdog; uplink budget | Yes | T6, T11, §5 items 1–3 |
-| D | The full 5-rung ladder; the web ABR profile; the truck test; the admin playback dashboard | Yes | T3, T7, T8, T15, T16 |
-| E | Pre-transcode and pre-warm; tone mapping; burn-in; the HEVC ladder; trickplay | Yes | T4, T5, T14, T17 |
+| B | The new FFmpeg image, backend probing and the ladder table (done: T25, T1's software part and T10); bit depth, Dolby Vision profile, frame rate and rotation in the scan; a stall watchdog for cached copies (proposed, REVIEW-2026-12-13 R1); decision engine v2; software transcode with 1–2 rungs; full VOD playlist and seek restarts; segment cache index; ahead window | No | T25, T1, T10, T29, T30, T2, T3 (subset), T13, T12 |
+| C | NVENC, then VAAPI (Intel and AMD), then QSV, with T1's hardware tests; admission control; uplink budget; fallback chain and speed watchdog | Yes | T26, T1 (hardware), T11, T6, T27; §5 items 1–3 |
+| D | The full 5-rung ladder; the web ABR profile; the truck test; the admin playback dashboard | Yes | T3, T15, T16, T7, T8 |
+| E | Pre-transcode and pre-warm; tone mapping; burn-in; the HEVC ladder; trickplay | Yes | T4, T5, T14, T17, T28 |
 
 Stage A alone fixes most of what web viewers hit today. Stage B
 proves the segment model on any machine before GPU work starts.

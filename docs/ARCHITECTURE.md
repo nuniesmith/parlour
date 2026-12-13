@@ -28,6 +28,15 @@ has no leases. Starting and stopping rely on that (T18, 2026-12-12):
   any job still running is failed at the next boot.
 - **In Compose**, `init: true` makes Docker's init (tini) PID 1. It
   passes SIGTERM on and reaps any process left without a parent.
+- **FFmpeg stops with what waits on it.** Every FFmpeg the server
+  runs through `tokio::process` has its stdin closed and is killed
+  when the task waiting on it ends early (`kill_on_drop`). For a
+  cached copy that is the server stopping: the copy has no `.ready`
+  marker, so the next request makes it again. For a subtitle
+  extraction it is the viewer going away (review 2026-12-13, R2). The
+  exceptions are the scans' ffprobe and the audiobook cover
+  extraction, which run blocking and with no time limit until T29
+  (R8).
 
 Several servers on one database would need job leases first, and a
 DECISIONS entry.
@@ -877,8 +886,12 @@ The owner uses subtitles on most playback.
   binary, feature-flagged, speaking to the same request service.
 - Books have no *arr app (Readarr is retired): keep the manual
   Prowlarr → qBittorrent → library flow inside the requests UI.
-- Integration credentials are stored encrypted in the DB, set by an
-  admin, never shown to normal users and never sent to clients.
+- Integration credentials are never shown to normal users and never
+  sent to clients. The keys in use today come from environment
+  variables: TMDB's (`PARLOUR_TMDB_API_KEY`) and Emby's, for the
+  cutover import (`PARLOUR_EMBY_API_KEY`). Keys an admin sets, stored
+  encrypted in the database, are the plan for Phase 4's integrations
+  and aren't built (REVIEW-2026-12-11 Doc-3).
 - Apple's podcast directory (the iTunes Search API, no key; D31) is
   asked by the server for an admin's search on Server → Podcasts
   (POD7). Pages never call it, and a feed address typed as a query
@@ -890,7 +903,7 @@ The owner uses subtitles on most playback.
 |---|---|---|---|
 | Web | SvelteKit SPA, embedded | Phase 1 | The reference UI; HLS.js / native HLS |
 | Android phone + TV / Fire TV | Kotlin, Media3 | Phase 3 | One codebase; phone build may add offline downloads, **TV build is streaming-only**; no Google Play Services dependencies (Fire OS has none) — no FCM, no Cast as a hard dependency |
-| iOS / tvOS | Swift, AVPlayer | Phase 5 | Last, deliberately |
+| iOS / tvOS | Swift, AVPlayer | Phase 6 | Last, deliberately |
 
 Distribution: sideloading always works on Fire OS devices. The
 Android/Fire TV app is planned for the **Amazon Appstore** (Canada
@@ -926,7 +939,7 @@ parlour/
   migrations/                 # timestamped SQL, append-only, never renumber
   clients/
     android/                  # added in Phase 3, not scaffolded before
-    ios/                      # added in Phase 5
+    ios/                      # added in Phase 6
   Dockerfile                  # Debian 13: FFmpeg 7.1, VA-API drivers, oneVPL (D66)
   docker-compose.yml          # parlour + postgres, CPU only
   docker-compose.nvidia.yml   # a GPU, opt-in: one file per vendor,

@@ -3,9 +3,11 @@
 //! Handles the shapes Radarr/Sonarr produce:
 //! - `Movies/Some Movie (2019)/Some Movie (2019) [Bluray-1080p].mkv`
 //! - `Shows/Some Show (2020)/Season 01/Some Show - S01E02 - The Episode.mkv`
-//! - `Some Show 1x02.mkv`, multi-part movies (`... - cd1.mkv` files
-//!   in one folder group into one item), samples and extras folders
-//!   (skipped by rule, never catalogued).
+//! - `Some Show 1x02.mkv`, and samples and extras folders (skipped by
+//!   rule, never catalogued).
+//!
+//! Not grouped yet: a multi-part movie's `... - cd1.mkv` and
+//! `... - cd2.mkv` are two items (REVIEW-2026-12-11 M7, Doc-4).
 //!
 //! This is deliberately a tokeniser, not a regex: release-tag
 //! stripping is a denylist of known tokens, so an unknown word is

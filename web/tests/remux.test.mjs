@@ -12,8 +12,10 @@ import {
   playlistEnded,
   playlistErrorMessage,
   playlistSeconds,
+  pollOutcome,
   preparingLabel,
   readyToStart,
+  stuckMessage,
 } from '../src/lib/remux.ts';
 
 const playlist = (segments, ended) =>
@@ -131,4 +133,25 @@ test("T22: the plan line says how the video reaches the browser", () => {
   );
   // Anything newer still says something.
   assert.equal(planLine('Transcode', 'HdrToneMap'), 'Transcode · HdrToneMap');
+});
+
+test('review 2026-12-13: a look that never reached the server is tried again', () => {
+  // The request failed, or a gateway in front of the server couldn't reach it.
+  assert.equal(pollOutcome(null), 'unreachable');
+  assert.equal(pollOutcome(502), 'unreachable');
+  assert.equal(pollOutcome(504), 'unreachable');
+  // The server's own answers, as before.
+  assert.equal(pollOutcome(200), 'playlist');
+  assert.equal(pollOutcome(503, 'remux_queued'), 'queued');
+  assert.equal(pollOutcome(503, 'remux_running'), 'starting');
+  assert.equal(pollOutcome(503), 'starting');
+  // A failed remux, a full cache, a bad or expired token: the wait ends.
+  for (const status of [500, 507, 404, 403, 401, 422]) {
+    assert.equal(pollOutcome(status, 'conversion_failed'), 'refused', `${status}`);
+  }
+});
+
+test('a stream that never starts says why', () => {
+  assert.match(stuckMessage(true), /couldn't be reached/);
+  assert.equal(stuckMessage(false), 'The stream is taking too long to start. Try again in a bit.');
 });

@@ -2262,3 +2262,27 @@ change any of them with a word.
     the encoder's budget, and T6's uplink share drops the rungs above
     a session's share. T17's HEVC ladder would be a second table, held
     to the same rules by `Ladder::check`.
+
+## 2026-12-13 — A fix from the review (REVIEW-2026-12-13)
+
+Set by the assistant in the review's PR. The owner can change it with
+a word.
+
+- **D69 — While a remux starts, a lost look at its playlist is tried
+  again.** This is R3.
+  - **The rule.** The player asks for the playlist every 2 s while it
+    waits. A look that gets no answer, or a 502 or 504 from the proxy
+    in front of the server, is treated like a 503: the player keeps
+    waiting.
+  - **What still ends the wait:**
+    - a minute with no progress (`STUCK_MS`). The message then says
+      the server couldn't be reached, if the last look didn't reach
+      it;
+    - any other answer, with the server's message, as before.
+  - **Why.** A restart behind the proxy, or a phone changing
+    networks, ended playback before it began. The viewer saw only the
+    browser's own text: "Failed to fetch", "Load failed" or
+    "NetworkError when attempting to fetch resource.".
+  - **Where.** `pollOutcome` and `stuckMessage` in
+    `web/src/lib/remux.ts`, with their tests. Once playback runs,
+    T24's recovery ladder (D65) handles errors, as before.
