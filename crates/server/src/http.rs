@@ -68,6 +68,9 @@ pub struct AppState {
     /// stations page asks; `main` pins a base from
     /// `PARLOUR_RADIO_BROWSER_BASE`, and tests point it at a stub.
     pub radio_browser: parlour_catalog::radio::RadioBrowser,
+    /// T1 (D67): the last test of what can encode here.
+    /// `transcoding::spawn` tests at start.
+    pub transcoding: std::sync::Arc<crate::transcoding::TranscodeState>,
 }
 
 impl AppState {
@@ -88,6 +91,7 @@ impl AppState {
             podcast_http: parlour_catalog::podcasts::http_client(),
             apple_search_base: parlour_catalog::podcast_directory::APPLE_SEARCH_BASE.to_string(),
             radio_browser: parlour_catalog::radio::RadioBrowser::new(None),
+            transcoding: std::sync::Arc::new(crate::transcoding::TranscodeState::new()),
         }
     }
 }
@@ -129,6 +133,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::import::routes())
         .merge(crate::backup::routes())
         .merge(crate::cache::routes())
+        .merge(crate::transcoding::routes())
         .merge(crate::sidecars::routes())
         .merge(crate::podcast_admin::routes())
         .merge(crate::podcast_api::routes())

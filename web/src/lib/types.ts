@@ -545,6 +545,51 @@ export interface CacheView {
   last_sweep: CacheSweep | null;
 }
 
+/** T1 (D67): one backend in the test of what can encode here. */
+export interface TranscodeBackend {
+  /** `software`; from Stage C also `nvenc`, `vaapi`, `qsv`. */
+  kind: string;
+  /** `works`: its test encode passed. `failed`: it didn't, or FFmpeg
+   *  didn't run. `missing`: this FFmpeg lacks an encoder it needs, so
+   *  it wasn't tried. */
+  status: 'works' | 'failed' | 'missing';
+  /** The encoders its test encode used, such as `libx264` and `aac`. */
+  encoders: string[];
+  /** How long a passing test encode took. */
+  elapsed_ms: number | null;
+  /** Why it failed or is missing. */
+  error: string | null;
+}
+
+/** T1 (D67): one test of what can encode here. */
+export interface TranscodeProbe {
+  /** When it started. */
+  at: string;
+  /** What started it: `start` or `admin`. */
+  reason: string;
+  ffmpeg: {
+    /** `PARLOUR_FFMPEG`, or `ffmpeg`. */
+    command: string;
+    version: string | null;
+    /** The first thing FFmpeg couldn't answer. */
+    error: string | null;
+    /** Hardware video encoders FFmpeg lists; not tested before Stage C. */
+    hw_encoders: string[];
+    /** Hardware decoding methods FFmpeg lists. */
+    hwaccels: string[];
+  };
+  backends: TranscodeBackend[];
+}
+
+/** T1 (D67): `GET /api/v1/admin/transcoding`, and the answer to
+ *  `POST /api/v1/admin/transcoding/probe`. */
+export interface TranscodingView {
+  /** A test is running now. */
+  probing: boolean;
+  /** The last finished test; null until one has finished. */
+  last: TranscodeProbe | null;
+}
+
 /** XFER8: one library's sidecar status (`GET /api/v1/admin/sidecars`),
  *  from the ledgers XFER4–XFER6 already keep. */
 export interface LibrarySidecars {

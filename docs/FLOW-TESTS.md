@@ -63,7 +63,9 @@ How the script works:
   `libvpx-vp9`, `libx265`, `ac3`, `eac3`, `libmp3lame`, `libopus` and
   `libvorbis` encoders. Ubuntu's FFmpeg 6.1 has them all; a minimal
   build may not. `qoe_flow` makes one short H.264 and AAC film, so it
-  needs only `libx264` and FFmpeg's own `aac`.
+  needs only `libx264` and FFmpeg's own `aac`. `transcode_probe_flow`
+  runs the software test encode with the real FFmpeg, so it needs the
+  same two.
 
 What it deliberately doesn't do:
 - start, stop or remove a container;

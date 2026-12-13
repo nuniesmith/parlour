@@ -270,6 +270,11 @@ should show the same anatomy with *its* reasons
   streaming cache: its size (whole GB, 50 by default), what it holds
   by kind, the cache disk's free space and its 10% floor, the last
   sweep, and "Clean up now". It has no quality setting (D46).
+  *Transcoding (T1, D67):* above the cache, the last test of what
+  can encode. It shows FFmpeg's version and command, and each backend
+  with its result, what it tested, its time and FFmpeg's reason if it
+  failed. It lists the hardware encoders FFmpeg offers, as not tested
+  yet, and has "Test again".
 - **Preferences IA (UI7)**: Settings splits into Display,
   Home Screen (rail toggles/order), Playback (autoplay-next
   + skip behaviour — Phase 9 SEG5/SEG6 read these), 

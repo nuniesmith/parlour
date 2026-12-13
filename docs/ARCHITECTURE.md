@@ -368,10 +368,11 @@ FFmpeg/ffprobe run as subprocesses. Do not build a transcoding
 engine; do not bind libav*.
 
 ```rust
-trait HwBackend {
-    fn name(&self) -> &str;   // nvenc | qsv | vaapi | amf | videotoolbox | software
-    fn probe(&self, ffmpeg: &Path) -> bool; // runs a real 1 s test encode
-    fn build_args(&self, plan: &TranscodePlan) -> Vec<String>;
+trait HwBackend: Send + Sync {
+    fn kind(&self) -> BackendKind; // nvenc | qsv | vaapi | amf | videotoolbox | software
+    fn encoders(&self) -> &'static [&'static str]; // what it needs, e.g. libx264 + aac
+    fn test_args(&self) -> Vec<String>; // its 1 s test encode (T1)
+    // T3: fn build_args(&self, plan: &TranscodePlan) -> Vec<String>;
 }
 ```
 
@@ -382,8 +383,12 @@ trait HwBackend {
   VA-API drivers and oneVPL runtime, with NVIDIA through the
   container toolkit (D47; built in T25, D66). An install gives the
   container its GPU with one compose file per vendor. A present
-  driver does not count as working — probe results are cached and
-  re-probed when FFmpeg/driver changes.
+  driver does not count as working: a backend is used only if its
+  real 1 s test encode passes (T1, D67). The server tests at every
+  start, which is when a new image brings a new FFmpeg or a restart a
+  new driver, and when an admin asks on Server → Streaming. The
+  result is kept in memory (`transcoding::TranscodeState`). Stage B
+  has the software backend; T26 adds the hardware ones.
 - Output: HLS with fMP4 segments, keyframe-aligned to segment length
   (6 s), seek by restarting FFmpeg at the keyframe before the target.
 - Throttle: transcode a buffer ahead, not the whole film. Cap
@@ -905,7 +910,7 @@ parlour/
     db/                       # sqlx queries + embedded migrations
     catalog/                  # scanner, ffprobe ingest, matching, Emby importer
     playback/                 # decision engine, sessions, HLS, watch state
-    transcode/                # ffmpeg builder, backends/{nvenc,qsv,vaapi,software}
+    transcode/                # FFmpeg runs, the backends, T1's test encode (D67)
     subtitles/                # extract, convert, forced logic, download jobs
     metadata/                 # provider traits + implementations
     integrations/             # arr/, prowlarr/, qbittorrent/, requests/

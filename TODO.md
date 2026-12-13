@@ -66,8 +66,9 @@ open questions (DECISIONS.md D36(b), D46–D60), among them:
 **Next, in order (D49):**
 1. Phase 2's Stages 0 and A (T18–T24, under "Build order" below).
    Both are done (2026-12-12).
-2. Stage B (software transcoding). Its first task, T25 (the new
-   image), is done (2026-12-13). T1 (software) is next.
+2. Stage B (software transcoding). T25 (the new image) and T1's
+   software part (the test of what can encode) are done
+   (2026-12-13). T10 (the ladder table) is next.
 3. Stages C and D (NVENC, the other GPUs, the full ladder).
 4. Recommendations (REC1–REC7) and the mobile app (KMP0, then
    Phase 3).
@@ -1069,6 +1070,37 @@ before any public listener, with T19 (done) and N10's PIN limit.
 - [ ] T1 (M) Backend probing at startup: real 1 s test encodes for
   NVENC / QSV / VAAPI / software; results cached, shown in admin
   with FFmpeg version + driver
+  *Software part done 2026-12-13 (D67). The hardware part, with each
+  GPU's driver, is Stage C's, with T26.*
+  - **The test.** `parlour-transcode` asks FFmpeg for its version,
+    encoders and hardware decoders. Then each backend encodes one
+    second of a generated 1080p picture and tone, and throws it away.
+    A backend works only if that encode exits cleanly. It is missing
+    if the build lacks one of its encoders, and failed otherwise, with
+    FFmpeg's first three lines of error. There are time limits: 10 s
+    for each question, 30 s for each encode.
+  - **The one backend so far** is software: libx264 and AAC, encoded
+    the way T3 will. The trait is now `kind`, `encoders` and
+    `test_args`. T3 adds a plan's arguments, and T26 the hardware
+    backends.
+  - **When.** At every start, in the background, and from Test again
+    on Server → Streaming. One test runs at a time. The result is kept
+    in memory (`TranscodeState`); T3 asks `software_works()`.
+  - **Admins only:** `GET /api/v1/admin/transcoding` and
+    `POST /api/v1/admin/transcoding/probe`.
+  - **The page** shows FFmpeg's version and command, and each backend
+    with its result, what it tested, its time and FFmpeg's reason. It
+    lists the hardware encoders FFmpeg offers, as not tested yet. It
+    says Parlour doesn't convert video yet.
+  - **Checked:**
+    - `transcode_probe_flow`, with the real FFmpeg and with fakes
+      (missing encoder, failed encode, no FFmpeg, a slow test), on a
+      fresh database. It ran with the host's FFmpeg 6.1 and inside
+      Debian 13 with the image's FFmpeg 7.1.6. Both pass the software
+      test in about 0.3 s.
+    - Unit tests for the parsers, the probe's results, the time limit
+      and two waiting requests sharing one test.
+    - Web unit tests for the page's wording.
 - [ ] T2 (L) Decision engine v2: full plan matrix (client-reported
   capabilities (D60) × codec × network (decided by the server,
   T19) × the session's uplink share (D46) × subtitle choice) —

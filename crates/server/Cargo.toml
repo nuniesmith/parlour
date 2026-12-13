@@ -18,6 +18,7 @@ parlour-catalog = { path = "../catalog" }
 parlour-jobs = { path = "../jobs" }
 parlour-metadata = { path = "../metadata" }
 parlour-playback = { path = "../playback" }
+parlour-transcode = { path = "../transcode" }
 reqwest.workspace = true
 ipnet.workspace = true
 notify.workspace = true

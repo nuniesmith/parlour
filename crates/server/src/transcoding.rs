@@ -1,0 +1,277 @@
+//! T1 (D67): what can encode here, tested at start and when an admin
+//! asks.
+//!
+//! [`spawn`] runs `parlour_transcode::probe::probe` once the server
+//! starts. It asks FFmpeg (`PARLOUR_FFMPEG`, or `ffmpeg` from the
+//! `PATH`) for its version and encoders, then runs each backend's real
+//! 1-second test encode. The last result is kept in memory: every start
+//! tests again, which is also when a new image brings a new FFmpeg, or a
+//! new driver is mounted. Server → Streaming shows it, and an admin can
+//! test again from there.
+//!
+//! - `GET /api/v1/admin/transcoding` — the last result, and whether a
+//!   test is running.
+//! - `POST /api/v1/admin/transcoding/probe` — test now and answer with
+//!   the result.
+//!
+//! Nothing converts video yet: T3 starts with the software backend, if
+//! it passed.
+
+use std::sync::Mutex;
+
+use axum::extract::State;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+
+use parlour_transcode::probe::{ProbeReport, Status, Timeouts};
+use parlour_transcode::BackendKind;
+
+use crate::auth::AdminUser;
+use crate::http::AppState;
+
+/// The last test's result, and one test at a time.
+pub struct TranscodeState {
+    probing: tokio::sync::Mutex<()>,
+    last: Mutex<Option<ProbeView>>,
+}
+
+impl TranscodeState {
+    pub fn new() -> Self {
+        Self {
+            probing: tokio::sync::Mutex::new(()),
+            last: Mutex::new(None),
+        }
+    }
+
+    /// The last test's result; `None` until one has finished.
+    pub fn last(&self) -> Option<ProbeView> {
+        self.last.lock().unwrap().clone()
+    }
+
+    /// Whether the last test's software encode passed. False until a
+    /// test has finished.
+    pub fn software_works(&self) -> bool {
+        self.last
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|v| v.report.works(BackendKind::Software))
+    }
+
+    fn probing(&self) -> bool {
+        self.probing.try_lock().is_err()
+    }
+
+    /// Test `command` now, and keep the result. Tests run one at a
+    /// time: a call that waited for another test gets that test's
+    /// result if it started after the call, and runs its own otherwise.
+    pub async fn probe(&self, command: &str, reason: &'static str) -> ProbeView {
+        let asked = Utc::now();
+        let _one = self.probing.lock().await;
+        if let Some(fresh) = self.last().filter(|v| v.at >= asked) {
+            return fresh;
+        }
+        let at = Utc::now();
+        let report = parlour_transcode::probe::probe(
+            command,
+            &parlour_transcode::backends(),
+            Timeouts::default(),
+        )
+        .await;
+        log(&report, reason);
+        let view = ProbeView { at, reason, report };
+        *self.last.lock().unwrap() = Some(view.clone());
+        view
+    }
+}
+
+impl Default for TranscodeState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// One test's result.
+#[derive(Debug, Clone, Serialize)]
+pub struct ProbeView {
+    /// When the test started.
+    pub at: DateTime<Utc>,
+    /// What started it: `start` or `admin`.
+    pub reason: &'static str,
+    #[serde(flatten)]
+    pub report: ProbeReport,
+}
+
+/// The FFmpeg command, as for remuxing: `PARLOUR_FFMPEG`, or `ffmpeg`
+/// from the `PATH`.
+fn ffmpeg_command() -> String {
+    std::env::var("PARLOUR_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string())
+}
+
+/// Test once the server starts.
+pub fn spawn(app: AppState) {
+    tokio::spawn(async move {
+        probe_now(&app, "start").await;
+    });
+}
+
+/// Test FFmpeg now, and keep the result ([`TranscodeState::probe`]).
+pub async fn probe_now(app: &AppState, reason: &'static str) -> ProbeView {
+    app.transcoding.probe(&ffmpeg_command(), reason).await
+}
+
+fn log(report: &ProbeReport, reason: &'static str) {
+    let ffmpeg = &report.ffmpeg;
+    let version = ffmpeg.version.as_deref().unwrap_or("unknown");
+    if let Some(error) = &ffmpeg.error {
+        tracing::warn!(command = %ffmpeg.command, %error, reason, "FFmpeg did not answer in full");
+    }
+    for backend in &report.backends {
+        let name = backend.kind.name();
+        match backend.status {
+            Status::Works => tracing::info!(
+                backend = name,
+                ms = backend.elapsed_ms,
+                ffmpeg = version,
+                reason,
+                "test encode passed"
+            ),
+            Status::Failed | Status::Missing => tracing::warn!(
+                backend = name,
+                status = ?backend.status,
+                error = backend.error.as_deref().unwrap_or(""),
+                ffmpeg = version,
+                reason,
+                "test encode did not pass; this backend won't be used"
+            ),
+        }
+    }
+    if !ffmpeg.hw_encoders.is_empty() {
+        tracing::info!(
+            encoders = %ffmpeg.hw_encoders.join(", "),
+            "FFmpeg lists hardware encoders; Parlour tests them from Stage C"
+        );
+    }
+}
+
+/// `GET /api/v1/admin/transcoding` and the probe's answer.
+#[derive(Debug, Serialize)]
+pub struct TranscodingView {
+    /// A test is running now.
+    pub probing: bool,
+    /// The last test's result; `null` until one has finished.
+    pub last: Option<ProbeView>,
+}
+
+async fn get_transcoding(State(app): State<AppState>, _admin: AdminUser) -> Json<TranscodingView> {
+    Json(TranscodingView {
+        probing: app.transcoding.probing(),
+        last: app.transcoding.last(),
+    })
+}
+
+/// `POST /api/v1/admin/transcoding/probe`: test now.
+async fn probe_again(State(app): State<AppState>, _admin: AdminUser) -> Json<TranscodingView> {
+    let view = probe_now(&app, "admin").await;
+    Json(TranscodingView {
+        probing: app.transcoding.probing(),
+        last: Some(view),
+    })
+}
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/api/v1/admin/transcoding", get(get_transcoding))
+        .route("/api/v1/admin/transcoding/probe", post(probe_again))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use parlour_transcode::probe::{BackendReport, FfmpegReport};
+
+    fn view(status: Status) -> ProbeView {
+        ProbeView {
+            at: Utc::now(),
+            reason: "start",
+            report: ProbeReport {
+                ffmpeg: FfmpegReport {
+                    command: "ffmpeg".into(),
+                    version: Some("7.1.6-0+deb13u1".into()),
+                    error: None,
+                    hw_encoders: vec!["h264_nvenc".into()],
+                    hwaccels: vec!["cuda".into()],
+                },
+                backends: vec![BackendReport {
+                    kind: BackendKind::Software,
+                    status,
+                    encoders: vec!["libx264".into(), "aac".into()],
+                    elapsed_ms: (status == Status::Works).then_some(310),
+                    error: None,
+                }],
+            },
+        }
+    }
+
+    #[test]
+    fn software_works_only_after_a_passing_test() {
+        let state = TranscodeState::new();
+        assert!(!state.software_works());
+        *state.last.lock().unwrap() = Some(view(Status::Failed));
+        assert!(!state.software_works());
+        *state.last.lock().unwrap() = Some(view(Status::Works));
+        assert!(state.software_works());
+    }
+
+    #[test]
+    fn the_view_puts_the_report_beside_when_and_why() {
+        let json = serde_json::to_value(TranscodingView {
+            probing: false,
+            last: Some(view(Status::Works)),
+        })
+        .unwrap();
+        let last = &json["last"];
+        assert_eq!(last["reason"], "start");
+        assert!(last["at"].is_string());
+        assert_eq!(last["ffmpeg"]["version"], "7.1.6-0+deb13u1");
+        assert_eq!(last["backends"][0]["kind"], "software");
+        assert_eq!(last["backends"][0]["status"], "works");
+        assert_eq!(last["backends"][0]["elapsed_ms"], 310);
+    }
+
+    /// Two calls that wait for the same test share its result; a call
+    /// after it runs a test of its own.
+    #[tokio::test]
+    async fn calls_waiting_together_share_one_test() {
+        let state = TranscodeState::new();
+        let gone = "/nonexistent/parlour-t1/ffmpeg";
+        let held = state.probing.lock().await;
+        let (a, b, ()) = tokio::join!(
+            state.probe(gone, "start"),
+            state.probe(gone, "admin"),
+            async move {
+                tokio::task::yield_now().await;
+                drop(held);
+            }
+        );
+        assert_eq!(a.at, b.at, "one test for both");
+        assert_eq!((a.reason, b.reason), ("start", "start"));
+        assert_eq!(a.report.backends[0].status, Status::Failed);
+        assert!(!state.software_works());
+        let c = state.probe(gone, "admin").await;
+        assert!(c.at > a.at, "a later call tests again");
+        assert_eq!(state.last().unwrap().reason, "admin");
+    }
+
+    #[tokio::test]
+    async fn probing_shows_while_a_test_holds_the_lock() {
+        let state = TranscodeState::new();
+        assert!(!state.probing());
+        let held = state.probing.lock().await;
+        assert!(state.probing());
+        drop(held);
+        assert!(!state.probing());
+    }
+}
