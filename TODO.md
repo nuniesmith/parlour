@@ -66,9 +66,10 @@ open questions (DECISIONS.md D36(b), D46–D60), among them:
 **Next, in order (D49):**
 1. Phase 2's Stages 0 and A (T18–T24, under "Build order" below).
    Both are done (2026-12-12).
-2. Stage B (software transcoding). T25 (the new image) and T1's
-   software part (the test of what can encode) are done
-   (2026-12-13). T10 (the ladder table) is next.
+2. Stage B (software transcoding). T25 (the new image), T1's
+   software part (the test of what can encode) and T10 (the ladder
+   table) are done (2026-12-13). T29 (bit depth and the Dolby Vision
+   profile in the scan) is next.
 3. Stages C and D (NVENC, the other GPUs, the full ladder).
 4. Recommendations (REC1–REC7) and the mobile app (KMP0, then
    Phase 3).
@@ -891,7 +892,8 @@ before any public listener, with T19 (done) and N10's PIN limit.
     and `capLevelOnFPSDrop`, besides T20's `startPosition: 0`.
     - T15's EWMA and segment-retry values are already 1.7.4's
       defaults.
-    - Its buffer profile waits for T10, as T15 says.
+    - Its buffer profile waits for a ladder to play: T10's table,
+      once T3 encodes it.
   - **The ladder** (`web/src/lib/recovery.ts`) takes the task's
     steps in its order. D65 sets the rules:
     - each step is taken once per spell of trouble, and a spell ends
@@ -1118,6 +1120,13 @@ before any public listener, with T19 (done) and N10's PIN limit.
     (`-force_key_frames "expr:gte(t,n_forced*2)"`);
   - a restart at segment N keeps its start number and timestamps;
   - the software backend gets fewer rungs, which T11 measures.
+
+  *T10 (2026-12-13, D68):* the ladder's plan gives each rung's size
+  and cap. T3 adds the H.264 level and the playlists' `CODECS` from
+  each rung's size and frame rate, decides whether the low rungs
+  halve a 50 or 60 fps source, and sizes a phone video by its
+  rotation flag. The scan records neither the frame rate nor the
+  rotation yet.
 - [ ] T4 (M) HDR→SDR tone mapping order: libplacebo → vendor
   filters → CPU last resort; logged per session
 - [ ] T5 (M) Subtitle burn-in path for picture subs on clients that
@@ -1147,12 +1156,31 @@ before any public listener, with T19 (done) and N10's PIN limit.
   security headers; tailnet/LAN unchanged
 
 ### Milestone 2.1 — ABR ladder + segment cache (D8/D9, research §1–§2)
-- [ ] T10 (S) Ladder config in `core`: data-driven rendition
+- [x] T10 (S) Ladder config in `core`: data-driven rendition
   table, H.264 v1 — 360p 0.4–0.8 M, 480p 1.2–1.5 M, 540p 2 M
   (default start), 720p 3–4.5 M, 1080p 6–8 M, **one shared AAC
   stereo track (128k) across all rungs**; prune rungs above the
   source's resolution/bitrate, never upscale; 2160p only as
   DirectPlay/pre-transcode. Depends on: nothing. Blocks T11.
+  *Done 2026-12-13 (D68).*
+  - **The table** is `parlour_core::ladder::H264_V1`: H.264 High in
+    the five rungs above, AAC-LC stereo at 128 kb/s for all of them,
+    and 540p to start. A range's top is the rung's cap, and its
+    bottom the least bit rate that size needs.
+  - **`Ladder::plan`** gives a file the rungs that suit it:
+    - the picture fitted inside each rung's box, keeping its shape,
+      with even sides rounded as FFmpeg's `scale=W:-2` rounds;
+    - never bigger than the source: the first box that holds it
+      gives the last rung, at the source's own size;
+    - each rung at least 1.2 times the pixels of the one below;
+    - no rung whose least is above the file's bit rate, and each cap
+      lowered to that rate. The first rung is always made.
+  - **Checked:** unit tests for the table's rules, and for files from
+    8K down to 176×144: wide, 4:3, portrait and odd-sized, at bit
+    rates from unknown to 80 Mb/s. The sizes of 57 scaled rungs match
+    FFmpeg 6.1's own rounding.
+  - **Left for T3:** the H.264 level and `CODECS`, the rungs' frame
+    rate, and a phone video's rotation (see T3).
 - [ ] T11 (M) GPU session budget + admission control: probe the
   backend's real budget (GeForce NVENC cap is **12 sessions per
   system** — a 5-rung ladder × 3 viewers = 15 and *fails*;
@@ -1207,7 +1235,8 @@ before any public listener, with T19 (done) and N10's PIN limit.
   ladder, QoE, the seed, and the two caps (`capLevelToPlayerSize`,
   `capLevelOnFPSDrop`). Against 1.7.4, EWMA 3/9 and the segment's 6
   retries are already the defaults. What is left for T15 is the
-  buffer profile (90 s, 250 MB, 30 s behind), once T10 has a ladder.
+  buffer profile (90 s, 250 MB, 30 s behind), once T3 plays T10's
+  ladder.
 - [ ] T16 (M) Web on the TV browser: spatial/D-pad navigation +
   visible focus in the SvelteKit UI, 10-foot layout/large type,
   small `backBufferLength` + byte caps for TV-class memory;

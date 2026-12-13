@@ -2,12 +2,15 @@
 //!
 //! This crate has **no I/O** and no dependencies on the other crates.
 //! Everything else in the workspace builds on the types defined here.
+//! [`ladder`] holds the ABR ladder's table and plan (T10).
 //!
 //! Design rule: if a change here forces a rewrite in `playback`,
 //! `catalog`, or `jobs`, the boundary is wrong — fix the boundary,
 //! not the feature. See `docs/ARCHITECTURE.md` §11.
 
 use std::fmt;
+
+pub mod ladder;
 
 /// The kind of library a collection belongs to. Movies and TV ship
 /// first; the rest are planned growth, not stubs to delete.

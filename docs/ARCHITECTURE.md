@@ -389,6 +389,12 @@ trait HwBackend: Send + Sync {
   new driver, and when an admin asks on Server → Streaming. The
   result is kept in memory (`transcoding::TranscodeState`). Stage B
   has the software backend; T26 adds the hardware ones.
+- The ABR ladder is data in `core` (`parlour_core::ladder`; T10,
+  D68): H.264 High in five rungs from 360p to 1080p, and one AAC
+  stereo track at 128 kb/s that all of them share. `Ladder::plan`
+  gives a file the rungs that suit it: none bigger than the source
+  or needing more bits than it has, each a real step up. There is no
+  2160p rung. T3 encodes the plan; T11 counts its rungs.
 - Output: HLS with fMP4 segments, keyframe-aligned to segment length
   (6 s), seek by restarting FFmpeg at the keyframe before the target.
 - Throttle: transcode a buffer ahead, not the whole film. Cap
@@ -906,7 +912,7 @@ parlour/
         routes/               # native /api/v1
         compat_jellyfin/      # later, a view over the same catalog
         compat_abs/           # later
-    core/                     # types only: ids, ClientProfile, PlaybackPlan, errors
+    core/                     # types only: ids, ClientProfile, PlaybackPlan, the ABR ladder, errors
     db/                       # sqlx queries + embedded migrations
     catalog/                  # scanner, ffprobe ingest, matching, Emby importer
     playback/                 # decision engine, sessions, HLS, watch state
