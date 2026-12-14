@@ -448,23 +448,6 @@ impl PlaybackState {
     pub fn set_remux_stall(&mut self, stall: std::time::Duration) {
         self.remux_stall = stall;
     }
-
-    /// T21: the folders of the cache jobs queued, starting or running.
-    /// They are in use, so no sweep deletes them.
-    pub(crate) fn busy_dirs(&self) -> std::collections::HashSet<PathBuf> {
-        self.remux
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(_, (_, status))| {
-                matches!(
-                    status,
-                    RemuxStatus::Queued | RemuxStatus::Starting | RemuxStatus::Running
-                )
-            })
-            .map(|(dir, _)| dir.clone())
-            .collect()
-    }
 }
 
 impl Default for PlaybackState {
@@ -1482,6 +1465,8 @@ async fn plan_playback(
             profile_id,
             file.id,
             file.path,
+            // T13: a file changed in place gets a new ladder.
+            &format!("{}:{}", file.size_bytes, file.mtime.timestamp_micros()),
             out,
             resume_position_ms,
         )
@@ -1548,6 +1533,11 @@ async fn stream_file(
     )
     .await
 }
+
+/// T13: how a ladder's segment or init segment may be kept by the
+/// browser: a session's address names fixed content and carries a
+/// token.
+pub(crate) const IMMUTABLE: &str = "private, max-age=31536000, immutable";
 
 pub(crate) async fn serve_range(
     path: &str,
@@ -1723,6 +1713,8 @@ fn ensure_job(app: &AppState, job: CacheJob) {
         map.insert(job.dir.clone(), (job.stamp.clone(), status));
         permit.flatten()
     };
+    // T13 (R5): no sweep deletes the folder from now until the job ends.
+    let claim = crate::cache::claim(app, &job.dir);
     let map = app.playback.remux.clone();
     let ffmpeg = std::env::var("PARLOUR_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
     let app = app.clone();
@@ -1747,7 +1739,8 @@ fn ensure_job(app: &AppState, job: CacheJob) {
             .insert(dir.clone(), (stamp.clone(), RemuxStatus::Starting));
         // T21: room for the output first. A copy that can't fit on the
         // disk isn't started: filling the disk would harm more than this.
-        if reserve > 0 && !crate::cache::make_room(&app, &dir, reserve).await {
+        let _claim = claim;
+        if reserve > 0 && !crate::cache::make_room(&app, &dir, reserve, true).await {
             tracing::warn!(
                 dir = %dir.display(),
                 bytes = reserve,
@@ -2074,11 +2067,12 @@ fn remux_not_yet(queued: bool) -> Response {
 /// them came first.
 async fn stream_hls(
     State(app): State<AppState>,
+    headers: HeaderMap,
     user: MaybeUser,
     Path((file_id, asset)): Path<(Uuid, String)>,
     Query(q): Query<TokenQuery>,
 ) -> Result<Response, AppError> {
-    serve_remux(app, user, file_id, asset, q, RemuxSound::Copy).await
+    serve_remux(app, headers, user, file_id, asset, q, RemuxSound::Copy).await
 }
 
 /// `GET /api/v1/stream/{file_id}/hls-aac/{asset}` — T22: the same, for
@@ -2086,15 +2080,17 @@ async fn stream_hls(
 /// the plain one.
 async fn stream_hls_aac(
     State(app): State<AppState>,
+    headers: HeaderMap,
     user: MaybeUser,
     Path((file_id, asset)): Path<(Uuid, String)>,
     Query(q): Query<TokenQuery>,
 ) -> Result<Response, AppError> {
-    serve_remux(app, user, file_id, asset, q, RemuxSound::Aac).await
+    serve_remux(app, headers, user, file_id, asset, q, RemuxSound::Aac).await
 }
 
 async fn serve_remux(
     app: AppState,
+    headers: HeaderMap,
     user: MaybeUser,
     file_id: Uuid,
     asset: String,
@@ -2107,9 +2103,12 @@ async fn serve_remux(
     }
     let dir = remux_dir(&app, file_id, sound);
     if asset != REMUX_PLAYLIST {
-        let bytes = tokio::fs::read(dir.join(&asset))
+        // T13 (R7): streamed from disk with `Range`, never read whole.
+        let file = dir.join(&asset);
+        let size = tokio::fs::metadata(&file)
             .await
-            .map_err(|_| AppError::NotFound("file".into()))?;
+            .map_err(|_| AppError::NotFound("file".into()))?
+            .len();
         // T21: a remux being watched is in use, segment by segment (the
         // player stops asking for a finished playlist).
         crate::cache::touch(&app, &dir);
@@ -2118,7 +2117,16 @@ async fn serve_remux(
         } else {
             "video/mp4"
         };
-        return Ok(([(header::CONTENT_TYPE, content_type)], bytes).into_response());
+        // Not marked immutable, unlike a ladder's: a remux made again
+        // (another sound track, or a changed file) reuses the names.
+        return serve_range(
+            file.to_str()
+                .ok_or_else(|| AppError::NotFound("file".into()))?,
+            i64::try_from(size).unwrap_or(i64::MAX),
+            &headers,
+            content_type,
+        )
+        .await;
     }
 
     let file = load_file(&app, file_id).await?;
@@ -3618,6 +3626,8 @@ async fn subtitle_vtt(
         .cache_dir
         .join("subtitles")
         .join(format!("{track_id}.vtt"));
+    // T13 (R5): no sweep deletes it between making and reading it.
+    let _claim = crate::cache::claim(&app, &cache_file);
     if !cache_file.exists() {
         tokio::fs::create_dir_all(cache_file.parent().unwrap())
             .await

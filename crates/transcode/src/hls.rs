@@ -8,7 +8,9 @@
 //!   segment not yet made is made when asked for (the server's job).
 //! - **A run can start at any segment.** Its timestamps are those a run
 //!   from the start would give that segment: the input is seeked to the
-//!   segment's start, and [`align_fragment`] shifts the fragment.
+//!   segment's start, and [`align_fragment`] shifts the fragment. Once
+//!   aligned, a fragment reads as one made by a run from the start, so a
+//!   cached ladder (T13) mixes runs freely.
 //!
 //! No I/O here.
 
@@ -41,14 +43,21 @@ fn child<'a>(mut data: &'a mut [u8], name: &[u8; 4]) -> Option<&'a mut [u8]> {
 /// and add the seek to the fragment itself. FFmpeg writes one fragment
 /// per segment, numbered from 1 per run. Its sequence tells us where this
 /// run began even when a later seek has filled a hole in an older run.
-pub fn align_fragment(data: &mut [u8], segment: u32) -> Option<()> {
+///
+/// The sequence is then set to the one a run from the start gives
+/// (`segment + 1`), so the fragment reads as aligned from then on (T13
+/// writes it back to the cache). `Some(true)` when the fragment changed,
+/// `Some(false)` when it was already aligned, `None` when it isn't one
+/// FFmpeg wrote for this segment.
+pub fn align_fragment(data: &mut [u8], segment: u32) -> Option<bool> {
     let moof = child(data, b"moof")?;
     let mfhd = child(moof, b"mfhd")?;
-    let sequence = u32::from_be_bytes(mfhd.get(4..8)?.try_into().ok()?);
-    let start = segment.checked_sub(sequence.checked_sub(1)?)?;
+    let sequence: &mut [u8; 4] = mfhd.get_mut(4..8)?.try_into().ok()?;
+    let start = segment.checked_sub(u32::from_be_bytes(*sequence).checked_sub(1)?)?;
     if start == 0 {
-        return Some(());
+        return Some(false);
     }
+    *sequence = segment.checked_add(1)?.to_be_bytes();
     let sidx = child(data, b"sidx")?;
     let scale = u32::from_be_bytes(sidx.get(8..12)?.try_into().ok()?);
     let shift = (u64::from(start) * u64::from(SEGMENT_SECS)).checked_mul(u64::from(scale))?;
@@ -63,7 +72,8 @@ pub fn align_fragment(data: &mut [u8], segment: u32) -> Option<()> {
     };
     advance(sidx, 12)?;
     let traf = child(child(data, b"moof")?, b"traf")?;
-    advance(child(traf, b"tfdt")?, 4)
+    advance(child(traf, b"tfdt")?, 4)?;
+    Some(true)
 }
 
 /// One rung as the encoder makes it.
@@ -181,14 +191,24 @@ pub fn segment_name(n: u32) -> String {
 /// The folder of the sound's rendition, beside the rungs'.
 pub const AUDIO_FOLDER: &str = "audio";
 
-/// A rendition's init segment: FFmpeg names it after the rendition's
-/// place in `-var_stream_map`, the rungs first, then the sound.
-pub fn init_name(out: &Output, place: usize) -> String {
-    if out.rungs.len() == 1 && out.audio.is_none() {
-        "init.mp4".into()
+/// A rendition's init segment, as the server publishes it in the
+/// rendition's folder.
+pub const INIT: &str = "init.mp4";
+
+/// The name each run gives its init segments, as FFmpeg takes it: the
+/// run's number, then the rendition's folder name (`%v`), unless there
+/// is only one rendition, which FFmpeg doesn't name.
+pub fn run_init_pattern(out: &Output, run: u64) -> String {
+    if out.rungs.len() + usize::from(out.audio.is_some()) == 1 {
+        format!("init-r{run}.mp4")
     } else {
-        format!("init_{place}.mp4")
+        format!("init-r{run}_%v.mp4")
     }
+}
+
+/// The init segment run `run` writes in the rendition folder `folder`.
+pub fn run_init_name(out: &Output, run: u64, folder: &str) -> String {
+    run_init_pattern(out, run).replace("%v", folder)
 }
 
 /// The master playlist: each rung with its bandwidth, size, frame rate
@@ -271,6 +291,52 @@ pub fn media_playlist(duration_ms: u64, init: &str, start_secs: u32) -> String {
 mod tests {
     use super::*;
     use parlour_core::ladder::{SourceVideo, H264_V1};
+
+    fn mp4_box(name: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+        let mut b = (8 + payload.len() as u32).to_be_bytes().to_vec();
+        b.extend_from_slice(name);
+        b.extend_from_slice(payload);
+        b
+    }
+
+    /// A fragment as FFmpeg's HLS muxer writes it: `sidx` (version 1, at
+    /// 90 kHz), then `moof` with `mfhd` and a `traf` holding `tfdt`.
+    fn fragment(sequence: u32, time: u64) -> Vec<u8> {
+        let mut sidx = vec![1, 0, 0, 0, 0, 0, 0, 1];
+        sidx.extend_from_slice(&90_000u32.to_be_bytes());
+        sidx.extend_from_slice(&time.to_be_bytes());
+        sidx.extend_from_slice(&[0; 12]);
+        let mut mfhd = vec![0; 4];
+        mfhd.extend_from_slice(&sequence.to_be_bytes());
+        let mut tfdt = vec![1, 0, 0, 0];
+        tfdt.extend_from_slice(&time.to_be_bytes());
+        let traf = mp4_box(b"traf", &mp4_box(b"tfdt", &tfdt));
+        let mut moof = mp4_box(b"mfhd", &mfhd);
+        moof.extend(traf);
+        let mut data = mp4_box(b"sidx", &sidx);
+        data.extend(mp4_box(b"moof", &moof));
+        data.extend(mp4_box(b"mdat", b"tfdt moof sidx"));
+        data
+    }
+
+    #[test]
+    fn a_fragment_from_a_restart_reads_as_one_from_the_start() {
+        // Segment 7 from a run that began at 7: its first fragment, timed
+        // from zero (plus a B-frame offset of 0.1 s).
+        let mut data = fragment(1, 9_000);
+        assert_eq!(align_fragment(&mut data, 7), Some(true));
+        // 42 s on, at 90 kHz, and numbered as a run from the start would.
+        assert_eq!(data, fragment(8, 42 * 90_000 + 9_000));
+        // Aligned once: never shifted again.
+        assert_eq!(align_fragment(&mut data, 7), Some(false));
+        assert_eq!(data, fragment(8, 42 * 90_000 + 9_000));
+        // Segment 9 from a run that began at 7 is its third fragment.
+        let mut third = fragment(3, 12 * 90_000);
+        assert_eq!(align_fragment(&mut third, 9), Some(true));
+        assert_eq!(third, fragment(10, 54 * 90_000));
+        // A sequence past the segment isn't this segment's.
+        assert_eq!(align_fragment(&mut fragment(9, 0), 7), None);
+    }
 
     #[test]
     fn levels_by_size_rate_and_bits() {

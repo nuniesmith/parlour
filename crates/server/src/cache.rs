@@ -8,11 +8,20 @@
 //! - `audio-aac/<id>/`: an AAC copy (AB10) of a book track (a
 //!   `media_files.id`) or of a downloaded podcast episode (a
 //!   `podcast_episodes.id`, POD5);
-//! - `subtitles/<subtitle_tracks.id>.vtt`: an extracted subtitle (P6).
+//! - `subtitles/<subtitle_tracks.id>.vtt`: an extracted subtitle (P6);
+//! - `hls/<media_files.id>/<ladder key>/`: a video's converted ladder
+//!   (T3, T13), one copy per ladder, however much of it is made.
 //!
-//! T13's segments join it once they are built. Everything else in the
-//! folder is left alone: live runs (`live/`), export and import
+//! Everything else in the folder is left alone: live runs (`live/`),
+//! T3's old per-session folders (`transcode/`), export and import
 //! bundles, and any name that isn't one of the above.
+//!
+//! **Claims (T13, R5).** Every job that writes into the cache claims its
+//! folder or file first ([`claim`]): remuxes, audio copies, subtitle
+//! extractions and transcode ladders. A sweep never deletes a claimed
+//! copy. It checks the claims and moves the copy aside (`.trash/`) under
+//! one lock, so a job can't claim a copy between the check and the
+//! delete.
 //!
 //! **The index (D9)** is the `cache_entries` table: one row per copy,
 //! with its size and when it was last used. Serving a copy marks it
@@ -32,8 +41,10 @@
 //!    listening rows). The exception is a disk still under 10% free
 //!    once everything else is gone: then they go too, least recently
 //!    used first, and Activity says so (D62);
-//! 4. never deletes a copy in use: one being made, or one served in the
-//!    last 15 minutes.
+//! 4. never deletes a copy in use: one claimed, or one served in the
+//!    last 15 minutes;
+//! 5. deletes a ladder nobody finished converting once it has gone
+//!    unused for 7 days, unless its title is pinned (T13).
 //!
 //! When even that leaves the disk under 10% free, a notice says so
 //! (`cache_floor`). It clears once the floor is met again.
@@ -100,6 +111,14 @@ const WAKE_SETTLE: Duration = Duration::from_secs(5);
 const PART_STALE: Duration = Duration::from_secs(60 * 60);
 /// The notice raised while the floor can't be met.
 const FLOOR_NOTICE: &str = "cache_floor";
+/// T13: a ladder not converted to its end goes once unused this long,
+/// unless pinned.
+pub const UNFINISHED_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// T13: a converted ladder's folder holds this once every segment of
+/// every rendition is there.
+pub const LADDER_COMPLETE: &str = ".complete";
+/// The length of a ladder's key: lowercase hex.
+pub const LADDER_KEY_LEN: usize = 16;
 
 const REMUX_DIR: &str = "remux";
 /// T22: remuxes whose sound is converted to AAC, kept apart from the
@@ -107,6 +126,10 @@ const REMUX_DIR: &str = "remux";
 const REMUX_AAC_DIR: &str = "remux-aac";
 const AUDIO_DIR: &str = "audio-aac";
 const SUBTITLE_DIR: &str = "subtitles";
+/// T13: converted ladders, `hls/<file id>/<ladder key>/`.
+pub const SEGMENTS_DIR: &str = "hls";
+/// Copies a sweep deletes are moved here first, then deleted.
+const TRASH_DIR: &str = ".trash";
 
 // ---------------------------------------------------------------------
 // What a copy is
@@ -122,6 +145,8 @@ pub enum Kind {
     Audio,
     /// An extracted subtitle, by `subtitle_tracks.id`.
     Subtitle,
+    /// A converted ladder (T13), by `media_files.id`.
+    Segments,
 }
 
 impl Kind {
@@ -130,6 +155,7 @@ impl Kind {
             Kind::Remux => "remux",
             Kind::Audio => "audio",
             Kind::Subtitle => "subtitle",
+            Kind::Segments => "segments",
         }
     }
 
@@ -138,6 +164,7 @@ impl Kind {
             "remux" => Some(Kind::Remux),
             "audio" => Some(Kind::Audio),
             "subtitle" => Some(Kind::Subtitle),
+            "segments" => Some(Kind::Segments),
             _ => None,
         }
     }
@@ -153,10 +180,20 @@ pub fn parse_key(key: &str) -> Option<(Kind, Uuid)> {
         REMUX_DIR | REMUX_AAC_DIR => (Kind::Remux, name),
         AUDIO_DIR => (Kind::Audio, name),
         SUBTITLE_DIR => (Kind::Subtitle, name.strip_suffix(".vtt")?),
+        SEGMENTS_DIR => {
+            let (id, ladder) = name.split_once('/')?;
+            is_ladder_key(ladder).then_some((Kind::Segments, id))?
+        }
         _ => return None,
     };
     let parsed = Uuid::parse_str(id).ok()?;
     (parsed.to_string() == id).then_some((kind, parsed))
+}
+
+/// A ladder's key as the server writes it: [`LADDER_KEY_LEN`] lowercase
+/// hex digits.
+pub fn is_ladder_key(s: &str) -> bool {
+    s.len() == LADDER_KEY_LEN && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// The key of `path` under the cache folder `root`, when it is a copy
@@ -194,7 +231,13 @@ pub struct Found {
 /// deleted on the way: a run cut short leaves one behind.
 pub fn scan(root: &Path) -> Vec<Found> {
     let mut found = Vec::new();
-    for folder in [REMUX_DIR, REMUX_AAC_DIR, AUDIO_DIR, SUBTITLE_DIR] {
+    for folder in [
+        REMUX_DIR,
+        REMUX_AAC_DIR,
+        AUDIO_DIR,
+        SUBTITLE_DIR,
+        SEGMENTS_DIR,
+    ] {
         let Ok(entries) = std::fs::read_dir(root.join(folder)) else {
             continue;
         };
@@ -212,28 +255,49 @@ pub fn scan(root: &Path) -> Vec<Found> {
                 }
                 continue;
             }
-            let key = format!("{folder}/{name}");
-            let Some((kind, owner)) = parse_key(&key) else {
-                continue;
-            };
-            let (bytes, newest) = match kind {
-                Kind::Subtitle if meta.is_file() => (meta.len(), modified(&meta)),
-                Kind::Remux | Kind::Audio if meta.is_dir() => {
-                    measure_dir(&entry.path(), modified(&meta))
+            if folder == SEGMENTS_DIR {
+                // One level more: a file's ladders.
+                let Ok(ladders) = std::fs::read_dir(entry.path()) else {
+                    continue;
+                };
+                for ladder in ladders.flatten() {
+                    let (Ok(key), Ok(meta)) = (ladder.file_name().into_string(), ladder.metadata())
+                    else {
+                        continue;
+                    };
+                    found.extend(found_at(
+                        format!("{folder}/{name}/{key}"),
+                        &ladder.path(),
+                        &meta,
+                    ));
                 }
-                _ => continue,
-            };
-            found.push(Found {
-                key,
-                kind,
-                owner,
-                bytes,
-                modified: DateTime::<Utc>::from(newest),
-            });
+                continue;
+            }
+            found.extend(found_at(format!("{folder}/{name}"), &entry.path(), &meta));
         }
     }
     found.sort_by(|a, b| a.key.cmp(&b.key));
     found
+}
+
+/// The copy at `key`, if the manager owns it and it is what its kind
+/// is: a file for a subtitle, a folder otherwise.
+fn found_at(key: String, path: &Path, meta: &std::fs::Metadata) -> Option<Found> {
+    let (kind, owner) = parse_key(&key)?;
+    let (bytes, newest) = match kind {
+        Kind::Subtitle if meta.is_file() => (meta.len(), modified(meta)),
+        Kind::Remux | Kind::Audio | Kind::Segments if meta.is_dir() => {
+            measure_dir(path, modified(meta))
+        }
+        _ => return None,
+    };
+    Some(Found {
+        key,
+        kind,
+        owner,
+        bytes,
+        modified: DateTime::<Utc>::from(newest),
+    })
 }
 
 fn modified(meta: &std::fs::Metadata) -> SystemTime {
@@ -283,8 +347,11 @@ pub struct Candidate {
     pub pinned: bool,
     /// Its file, track or episode is gone.
     pub orphan: bool,
-    /// Being made, or served within `IN_USE`.
+    /// Claimed, or served within `IN_USE`.
     pub in_use: bool,
+    /// A ladder nobody finished, unused for [`UNFINISHED_TTL`] and not
+    /// pinned (T13).
+    pub expired: bool,
 }
 
 /// Why a copy is deleted.
@@ -293,6 +360,8 @@ pub struct Candidate {
 pub enum Why {
     /// Its row is gone.
     Orphan,
+    /// A ladder left unfinished too long (T13).
+    Expired,
     /// The cache is over its size.
     OverSize,
     /// The disk is under the floor.
@@ -331,7 +400,7 @@ pub fn floor_of(total: u64) -> u64 {
 }
 
 /// Decide what goes (the module comment's order): copies of rows that
-/// are gone; then the least recently used unpinned copies while the
+/// are gone, and ladders left unfinished too long; then the least recently used unpinned copies while the
 /// cache is over its size or the disk under its floor; then pinned
 /// copies, least recently used first, while the disk is still under its
 /// floor. Nothing in use goes. Ties go in the candidates' order.
@@ -365,7 +434,7 @@ pub fn plan(candidates: &[Candidate], limits: Limits) -> Plan {
         let mut order: Vec<usize> = (0..candidates.len())
             .filter(|&i| {
                 let c = &candidates[i];
-                !c.orphan && !c.in_use && c.pinned == pinned
+                !c.orphan && !c.expired && !c.in_use && c.pinned == pinned
             })
             .collect();
         order.sort_by_key(|&i| (candidates[i].last_used, i));
@@ -381,6 +450,8 @@ pub fn plan(candidates: &[Candidate], limits: Limits) -> Plan {
     for (i, c) in candidates.iter().enumerate() {
         if c.orphan && !c.in_use {
             tally.take(i, Why::Orphan);
+        } else if c.expired && !c.in_use {
+            tally.take(i, Why::Expired);
         }
     }
     for i in oldest_first(false) {
@@ -422,6 +493,9 @@ pub struct CacheState {
     wake: tokio::sync::Notify,
     /// Tests: the disk as the floor sees it, instead of measuring it.
     fake_disk: Mutex<Option<(u64, u64)>>,
+    /// The claimed copies (T13, R5), by path, with how many claims each
+    /// has.
+    claims: std::sync::Arc<Mutex<HashMap<PathBuf, usize>>>,
 }
 
 impl CacheState {
@@ -432,6 +506,44 @@ impl CacheState {
             last: Mutex::new(None),
             wake: tokio::sync::Notify::new(),
             fake_disk: Mutex::new(None),
+            claims: std::sync::Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    /// Claim the copy at `path`: see [`claim`].
+    pub fn claim(&self, path: &Path) -> Claim {
+        *self
+            .claims
+            .lock()
+            .unwrap()
+            .entry(path.to_path_buf())
+            .or_insert(0) += 1;
+        Claim {
+            claims: self.claims.clone(),
+            path: path.to_path_buf(),
+        }
+    }
+
+    fn claimed(&self, path: &Path) -> bool {
+        self.claims.lock().unwrap().contains_key(path)
+    }
+
+    /// Move the copy at `path` into the cache folder `root`'s trash,
+    /// unless it is claimed, under the claims' lock: a job claiming it
+    /// meanwhile waits, then finds it gone and starts afresh. The place
+    /// in the trash, to delete; `None` when claimed or already gone.
+    fn take(&self, root: &Path, path: &Path) -> std::io::Result<Option<PathBuf>> {
+        let claims = self.claims.lock().unwrap();
+        if claims.contains_key(path) {
+            return Ok(None);
+        }
+        let trash = root.join(TRASH_DIR);
+        std::fs::create_dir_all(&trash)?;
+        let to = trash.join(Uuid::new_v4().to_string());
+        match std::fs::rename(path, &to) {
+            Ok(()) => Ok(Some(to)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
         }
     }
 
@@ -500,6 +612,32 @@ impl Default for CacheState {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// A claim on a copy in the cache: while it is held, no sweep deletes
+/// the copy. Released when dropped.
+pub struct Claim {
+    claims: std::sync::Arc<Mutex<HashMap<PathBuf, usize>>>,
+    path: PathBuf,
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        let mut claims = self.claims.lock().unwrap();
+        if let Some(n) = claims.get_mut(&self.path) {
+            *n -= 1;
+            if *n == 0 {
+                claims.remove(&self.path);
+            }
+        }
+    }
+}
+
+/// Claim the copy at `path` (a folder or a subtitle's file) before
+/// writing to it or reading it, and hold the claim until done (R5). The
+/// copy may have been deleted just before: write it afresh then.
+pub fn claim(app: &AppState, path: &Path) -> Claim {
+    app.playback.cache.claim(path)
 }
 
 /// Mark the copy at `path` (a remux or audio copy's folder, or a
@@ -641,12 +779,13 @@ pub async fn sweep(app: &AppState, reason: &'static str) -> Result<SweepReport, 
     Ok(run(app, reason, None).await?.0)
 }
 
-/// Make room for a copy of `bytes` about to be written in `dir`. The
-/// folder's old contents go first, so they don't count. Whether the
-/// copy fits on the disk with [`HEADROOM`] to spare. A sweep that
-/// fails doesn't stop the copy.
-pub async fn make_room(app: &AppState, dir: &Path, bytes: u64) -> bool {
-    match run(app, "remux", Some((dir, bytes))).await {
+/// Make room for `bytes` more about to be written in `dir`. When
+/// `replaces`, the folder's old contents go first, so they don't count
+/// (a remux made again); otherwise they stay (a ladder's next run).
+/// Whether the copy fits on the disk with [`HEADROOM`] to spare. A sweep
+/// that fails doesn't stop the copy.
+pub async fn make_room(app: &AppState, dir: &Path, bytes: u64, replaces: bool) -> bool {
+    match run(app, "remux", Some((dir, bytes, replaces))).await {
         Ok((_, fits)) => fits,
         Err(e) => {
             tracing::warn!(error = %e, "cache sweep before a remux failed");
@@ -658,11 +797,13 @@ pub async fn make_room(app: &AppState, dir: &Path, bytes: u64) -> bool {
 async fn run(
     app: &AppState,
     reason: &'static str,
-    making: Option<(&Path, u64)>,
+    making: Option<(&Path, u64, bool)>,
 ) -> Result<(SweepReport, bool), sqlx::Error> {
     let cache = &app.playback.cache;
     let _one_at_a_time = cache.sweeping.lock().await;
     let root = app.playback.cache_dir.clone();
+    // What the last sweep moved aside and couldn't delete (a restart).
+    let _ = tokio::fs::remove_dir_all(root.join(TRASH_DIR)).await;
     let found = {
         let root = root.clone();
         tokio::task::spawn_blocking(move || scan(&root))
@@ -728,26 +869,32 @@ async fn run(
 
     let max_bytes = max_bytes(&app.pool).await?;
     let disk = cache.disk(&root);
-    let busy = app.playback.busy_dirs();
     let now = Utc::now();
     let window = chrono::Duration::from_std(IN_USE).unwrap_or(chrono::Duration::MAX);
-    let making_key = making.and_then(|(dir, _)| key_of(&root, dir));
-    // The folder a remux is about to fill: its old copy goes with the
-    // job, so it is neither a candidate nor counted as used.
+    let unfinished = chrono::Duration::from_std(UNFINISHED_TTL).unwrap_or(chrono::Duration::MAX);
+    let making_key = making.and_then(|(dir, _, _)| key_of(&root, dir));
+    // The folder a job is about to fill is never a candidate. A remux's
+    // old copy goes with the job, so it isn't counted as used either.
     let mut making_bytes = 0u64;
     let mut entries: Vec<(String, Kind, Candidate)> = Vec::new();
     for row in rows {
         let bytes = u64::try_from(row.bytes).unwrap_or(0);
         if making_key.as_deref() == Some(row.path.as_str()) {
-            making_bytes = bytes;
+            if making.is_some_and(|(_, _, replaces)| replaces) {
+                making_bytes = bytes;
+            }
             continue;
         }
         let Some(kind) = Kind::parse(&row.kind) else {
             continue;
         };
-        let in_use = busy.contains(&root.join(&row.path))
+        let in_use = cache.claimed(&root.join(&row.path))
             || cache.recently_used(&row.path)
             || now - row.last_used_at < window;
+        let expired = kind == Kind::Segments
+            && !row.pinned
+            && now - row.last_used_at > unfinished
+            && !root.join(&row.path).join(LADDER_COMPLETE).exists();
         entries.push((
             row.path,
             kind,
@@ -757,11 +904,12 @@ async fn run(
                 pinned: row.pinned,
                 orphan: !row.owned,
                 in_use,
+                expired,
             },
         ));
     }
     let candidates: Vec<Candidate> = entries.iter().map(|(_, _, c)| c.clone()).collect();
-    let reserve = making.map_or(0, |(_, bytes)| bytes);
+    let reserve = making.map_or(0, |(_, bytes, _)| bytes);
     let disk_for_plan = disk.map(|(free, total)| (free.saturating_add(making_bytes), total));
     let decided = plan(
         &candidates,
@@ -779,28 +927,30 @@ async fn run(
         let (key, kind, candidate) = &entries[i];
         let path = root.join(key);
         // Put to use since the plan was made: kept.
-        if app.playback.busy_dirs().contains(&path) || cache.recently_used(key) {
+        if cache.recently_used(key) {
             continue;
         }
-        let result = match kind {
-            Kind::Subtitle => tokio::fs::remove_file(&path).await,
-            Kind::Remux | Kind::Audio => tokio::fs::remove_dir_all(&path).await,
-        };
-        match result {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        let trash = match cache.take(&root, &path) {
+            Ok(Some(trash)) => trash,
+            // Claimed since: kept.
+            Ok(None) if cache.claimed(&path) => continue,
+            Ok(None) => path,
             Err(e) => {
                 tracing::warn!(error = %e, path = %path.display(), "could not delete a cached copy");
                 continue;
             }
-        }
+        };
+        let _ = match kind {
+            Kind::Subtitle => tokio::fs::remove_file(&trash).await,
+            Kind::Remux | Kind::Audio | Kind::Segments => tokio::fs::remove_dir_all(&trash).await,
+        };
         deleted[i] = true;
         deleted_keys.push(key.clone());
         evicted_bytes = evicted_bytes.saturating_add(candidate.bytes);
         match why {
             Why::Orphan => evicted_orphans += 1,
             Why::LowSpacePinned => evicted_pinned += 1,
-            Why::OverSize | Why::LowSpace => {}
+            Why::OverSize | Why::LowSpace | Why::Expired => {}
         }
     }
     if !deleted_keys.is_empty() {
@@ -811,7 +961,7 @@ async fn run(
     }
 
     // What is left.
-    let mut kinds: Vec<KindUsage> = [Kind::Remux, Kind::Audio, Kind::Subtitle]
+    let mut kinds: Vec<KindUsage> = [Kind::Remux, Kind::Audio, Kind::Subtitle, Kind::Segments]
         .into_iter()
         .map(|kind| KindUsage {
             kind,
@@ -842,7 +992,7 @@ async fn run(
     let free_after = disk.map(|(free, total)| (free.saturating_add(evicted_bytes), total));
     let floor_met = free_after.is_none_or(|(free, total)| free >= floor_of(total));
     let fits = match (making, free_after) {
-        (Some((_, bytes)), Some((free, _))) => {
+        (Some((_, bytes, _)), Some((free, _))) => {
             free.saturating_add(making_bytes) >= bytes.saturating_add(HEADROOM)
         }
         _ => true,
@@ -1057,6 +1207,7 @@ mod tests {
             pinned: false,
             orphan: false,
             in_use: false,
+            expired: false,
         }
     }
 
@@ -1085,8 +1236,18 @@ mod tests {
             parse_key(&format!("subtitles/{id}.vtt")),
             Some((Kind::Subtitle, id))
         );
+        // T13: a converted ladder, by its file and its key.
+        assert_eq!(
+            parse_key(&format!("hls/{id}/0123456789abcdef")),
+            Some((Kind::Segments, id))
+        );
         let upper = id.to_string().to_uppercase();
         for other in [
+            format!("hls/{id}"),
+            format!("hls/{id}/0123456789ABCDEF"),
+            format!("hls/{id}/0123456789abcde"),
+            format!("hls/{id}/0123456789abcdef/540p"),
+            format!("transcode/{id}"),
             format!("remux/{upper}"),
             format!("remux/{}", id.simple()),
             format!("remux/{{{id}}}"),
@@ -1201,6 +1362,36 @@ mod tests {
         let p = plan(&copies, limits(1_000, Some((50, 1_000))));
         assert_eq!(p.evict, vec![(1, Why::LowSpace), (2, Why::LowSpacePinned)]);
         assert!(p.floor_met);
+    }
+
+    #[test]
+    fn an_expired_ladder_goes_unless_in_use() {
+        let mut old = copy(10, 0);
+        old.expired = true;
+        let mut watched = copy(10, 1);
+        watched.expired = true;
+        watched.in_use = true;
+        let p = plan(&[copy(1, 2), old, watched], limits(100, None));
+        assert_eq!(p.evict, vec![(1, Why::Expired)]);
+    }
+
+    #[test]
+    fn a_claimed_copy_is_never_taken() {
+        let tmp = TempDir::new();
+        let state = CacheState::new();
+        let dir = tmp.0.join("hls").join("x");
+        std::fs::create_dir_all(&dir).unwrap();
+        let claim = state.claim(&dir);
+        let second = state.claim(&dir);
+        assert_eq!(state.take(&tmp.0, &dir).unwrap(), None);
+        drop(claim);
+        // Still claimed by the other.
+        assert_eq!(state.take(&tmp.0, &dir).unwrap(), None);
+        assert!(dir.exists());
+        drop(second);
+        let trash = state.take(&tmp.0, &dir).unwrap().unwrap();
+        assert!(!dir.exists() && trash.exists());
+        assert_eq!(state.take(&tmp.0, &dir).unwrap(), None, "already gone");
     }
 
     #[test]
@@ -1350,6 +1541,23 @@ mod tests {
             base,
         );
         write(&root.join("exports").join("bundle.zip"), 7, base);
+        // T13: a ladder, measured as one copy; a stray name beside it isn't.
+        let film = Uuid::new_v4();
+        let ladder = root
+            .join("hls")
+            .join(film.to_string())
+            .join("00112233aabbccdd");
+        write(&ladder.join("540p").join("init.mp4"), 30, base);
+        write(&ladder.join("audio").join("seg-00000.m4s"), 70, base);
+        write(
+            &root
+                .join("hls")
+                .join(film.to_string())
+                .join("stray")
+                .join("a"),
+            7,
+            base,
+        );
         // A subtitle extraction cut short long ago, and one under way.
         let stale = root.join("subtitles").join(format!("{sub}.vtt.0a1b.part"));
         write(
@@ -1364,7 +1572,9 @@ mod tests {
         // The folders' own times are now, as they were just written to,
         // so a folder's newest time is at least its newest file's.
         let by_key: HashMap<&str, &Found> = found.iter().map(|f| (f.key.as_str(), f)).collect();
-        assert_eq!(found.len(), 4, "{found:?}");
+        assert_eq!(found.len(), 5, "{found:?}");
+        let h = by_key[format!("hls/{film}/00112233aabbccdd").as_str()];
+        assert_eq!((h.kind, h.owner, h.bytes), (Kind::Segments, film, 100));
         let r = by_key[format!("remux/{remux}").as_str()];
         assert_eq!((r.kind, r.owner, r.bytes), (Kind::Remux, remux, 1_110));
         assert!(r.modified >= DateTime::<Utc>::from(base + Duration::from_secs(60)));

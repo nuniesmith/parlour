@@ -70,14 +70,21 @@ pub trait HwBackend: Send + Sync {
     fn build_args(&self, job: &Job) -> Vec<String>;
 }
 
-/// One run of a transcode (T3): the file, what to make of it, and the
-/// segment the run starts at.
+/// One run of a transcode (T3): the file, what to make of it, the
+/// segment the run starts at, and the run's number, which names its init
+/// segments (T13: runs share a ladder's folder).
 #[derive(Debug, Clone)]
 pub struct Job<'a> {
     pub src: &'a str,
     pub out: &'a hls::Output,
     pub start_segment: u32,
+    pub run: u64,
 }
+
+/// The version of [`Software::build_args`]'s recipe. T13's ladder key
+/// includes it: bump it whenever the arguments change what is encoded,
+/// so cached segments of the old recipe are never mixed with the new.
+pub const RECIPE_VERSION: u32 = 1;
 
 /// x264's settings for every rung, the test encode's included (R9:
 /// the test runs what streams run): High, 8-bit 4:2:0, `veryfast`, and
@@ -177,7 +184,9 @@ impl HwBackend for Software {
     /// - Each rung has its `-maxrate` (`-bufsize` twice it) and level.
     /// - fMP4 HLS, 6 s segments numbered from the start segment, written
     ///   under a temporary name and renamed once whole, one folder per
-    ///   rendition (`540p/seg-00007.m4s`). FFmpeg's own playlists
+    ///   rendition (`540p/seg-00007.m4s`). Each run writes its own init
+    ///   segments ([`hls::run_init_name`]), which the server publishes
+    ///   as `init.mp4` once whole. FFmpeg's own playlists
     ///   (`ffmpeg.m3u8`) aren't served: the server writes its own
     ///   ([`hls`]).
     fn build_args(&self, job: &Job) -> Vec<String> {
@@ -271,7 +280,7 @@ impl HwBackend for Software {
             "-start_number".into(),
             job.start_segment.to_string(),
             "-hls_fmp4_init_filename".into(),
-            "init.mp4".into(),
+            hls::run_init_pattern(out, job.run),
             "-hls_segment_filename".into(),
             "%v/seg-%05d.m4s".into(),
             "-var_stream_map".into(),
@@ -332,6 +341,7 @@ mod tests {
             src: "/media/a b.mkv",
             out: &out,
             start_segment: 0,
+            run: 3,
         };
         let golden = "-hide_banner -v error -i /media/a b.mkv \
             -filter_complex [0:v:0]split=2[s0][s1];[s0]scale=960:540[o0];[s1]scale=1920:1080[o1] \
@@ -343,7 +353,7 @@ mod tests {
             -c:a aac -ac 2 -ar 48000 -b:a 128k \
             -avoid_negative_ts disabled -f hls -hls_time 6 -hls_segment_type fmp4 -hls_playlist_type vod \
             -hls_flags temp_file+independent_segments -start_number 0 \
-            -hls_fmp4_init_filename init.mp4 -hls_segment_filename %v/seg-%05d.m4s \
+            -hls_fmp4_init_filename init-r3_%v.mp4 -hls_segment_filename %v/seg-%05d.m4s \
             -var_stream_map";
         let args = Software.build_args(&job);
         // `/media/a b.mkv` is one argument: never a shell string.
@@ -378,6 +388,7 @@ mod tests {
             src: "/m.mkv",
             out: &out,
             start_segment: 7,
+            run: 9,
         });
         let at = |flag: &str| args.iter().position(|a| a == flag).unwrap();
         let after = |flag: &str| args[at(flag) + 1].as_str();
@@ -385,7 +396,13 @@ mod tests {
         assert_eq!(after("-ss"), "42");
         assert!(at("-ss") < at("-i"));
         assert_eq!(after("-avoid_negative_ts"), "disabled");
-        assert_eq!(hls::init_name(&out, 0), "init.mp4");
+        // One rendition: FFmpeg leaves `%v` out of the init's name.
+        assert_eq!(after("-hls_fmp4_init_filename"), "init-r9.mp4");
+        assert_eq!(hls::run_init_name(&out, 9, "540p"), "init-r9.mp4");
+        assert_eq!(
+            hls::run_init_name(&two_rungs(24.0), 9, "540p"),
+            "init-r9_540p.mp4"
+        );
         assert_eq!(after("-start_number"), "7");
         assert_eq!(
             after("-filter_complex"),

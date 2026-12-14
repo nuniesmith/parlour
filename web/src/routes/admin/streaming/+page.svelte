@@ -34,6 +34,7 @@
     remux: 'Video, repackaged',
     audio: 'Audio copies (AAC)',
     subtitle: 'Subtitles (WebVTT)',
+    segments: 'Video, converted',
   };
 
   const REASONS: Record<string, string> = {
@@ -203,7 +204,7 @@
   <h3 id="cache-h">Cache</h3>
   <p class="dim note">
     When a browser can't play a file as it is, the server makes a copy it can play: the video
-    repackaged, the audio as AAC, subtitles as WebVTT. Copies are kept and played again. Once they
+    repackaged or converted, the audio as AAC, subtitles as WebVTT. Copies are kept and played again. Once they
     pass the size below, or the cache's disk has less than {view?.floor_percent ?? 10}% free, the
     least recently played go first. Copies of titles someone is partway through are kept, unless the
     disk is low on space with nothing else left to delete. A copy being made or played is never

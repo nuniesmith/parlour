@@ -1,37 +1,50 @@
-//! T3 (D74): video transcode sessions, on the CPU.
+//! T3 (D74) and T13 (D75): video transcode sessions, on the CPU, and the
+//! converted ladders they share in the cache.
 //!
-//! A **session** is one viewer's playback of one file at one plan: its
-//! own folder under the cache (`transcode/<session id>`), and at most one
-//! FFmpeg at a time writing every rung and the sound into it
-//! (`parlour_transcode::Software::build_args`).
-//!
+//! - **A ladder** is one file converted at one plan: a folder in the
+//!   cache, `hls/<file id>/<ladder key>/`, with a folder per rendition
+//!   holding `init.mp4` and `seg-NNNNN.m4s`. The key ([`ladder_key`])
+//!   hashes the source's stamp, the recipe's version, the backend and
+//!   the renditions, so a copy made another way is never mixed in. A
+//!   ladder stays when its viewers go; the cache manager keeps it within
+//!   the cache's budget (`cache.rs`).
+//! - **A session** is one viewer's playback of one file: its own address
+//!   (`/api/v1/transcode/<session id>/`) over a ladder. Many sessions can
+//!   share one ladder. Each claims its ladder's folder, so no sweep
+//!   deletes it while it is watched.
+//! - **A run** is one FFmpeg writing a ladder from one segment on
+//!   (`parlour_transcode::Software::build_args`). A session asking for a
+//!   segment a run is heading to (up to [`AHEAD_SEGMENTS`] past its
+//!   next) joins that run. Any other missing segment starts a run at the
+//!   first segment missing from there: a segment on disk is never made
+//!   again. A run stops when nobody is attached to it, and when it
+//!   reaches the segments a later run of the same ladder is making.
 //! - **The playlists are the server's** (`parlour_transcode::hls`): the
-//!   whole film, listed from its length, so a seek can go anywhere.
-//! - **A segment** on disk is served. One just ahead of FFmpeg is waited
-//!   for, up to [`WAIT_AHEAD`]. Any other (a seek) starts FFmpeg again at
-//!   that segment; the run gives it the timestamps a run from the start
-//!   would.
-//! - **At most [`MAX_SESSIONS`] run FFmpeg at once.** A session started
-//!   while both are taken waits, and its master playlist says so
+//!   whole film, listed from its length, so a seek can go anywhere. A
+//!   served fragment is aligned to the film's timeline once, on disk
+//!   (`hls::align_fragment`), then streamed with `Range`.
+//! - **At most [`MAX_RUNS`] run FFmpeg at once.** A run started while
+//!   both are taken waits, and its viewers' master playlist says so
 //!   (`transcode_queued`), as a queued remux's does.
 //! - **A session ends** with the stopped report, a newer playback-info
-//!   for the same device and file, or [`IDLE`] without a request. Its
-//!   FFmpeg is stopped and its folder deleted (until T13 keeps segments).
+//!   for the same device and file, or [`IDLE`] without a request.
 //! - FFmpeg runs as T30's cache jobs do (`run_watched`): stdin closed,
 //!   `kill_on_drop`, stopped after [`STALL`] without progress, and its
 //!   last stderr lines kept.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::extract::{Path as UrlPath, Query, State};
-use axum::http::{header, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use tokio::io::AsyncReadExt;
 use tokio::time::Instant;
 use uuid::Uuid;
 
@@ -43,15 +56,16 @@ use crate::error::AppError;
 use crate::http::AppState;
 use crate::playback::MaybeUser;
 
-/// Provisional CPU limit (D74). T11 measures the real budget.
-pub const MAX_SESSIONS: usize = 2;
+/// Provisional CPU limit (D74): FFmpeg runs at once. T11 measures the
+/// real budget.
+pub const MAX_RUNS: usize = 2;
 
 /// How long a request for a segment just ahead of FFmpeg waits for it:
 /// two segment durations.
 pub const WAIT_AHEAD: Duration = Duration::from_secs(2 * hls::SEGMENT_SECS as u64);
 
-/// How far ahead of FFmpeg's next segment a request still waits for it
-/// rather than starting FFmpeg again there.
+/// How far ahead of a run's next segment a request still joins it
+/// rather than starting another run there.
 pub const AHEAD_SEGMENTS: u32 = 2;
 
 /// A session with no request for this long ends: its viewer has gone
@@ -62,8 +76,16 @@ pub const IDLE: Duration = Duration::from_secs(120);
 /// A run with no progress for this long is stopped (T30's rule).
 pub const STALL: Duration = Duration::from_secs(60);
 
-/// The sessions' folder under the cache folder.
-pub const DIR: &str = "transcode";
+/// T3's per-session folders under the cache, from before T13: emptied
+/// at start.
+const OLD_DIR: &str = "transcode";
+
+/// How often a run publishes its init segments and checks whether a
+/// later run has overtaken it.
+const RUN_TICK: Duration = Duration::from_millis(200);
+
+/// A served segment's head, read to see whether it is aligned yet.
+const HEAD_BYTES: u64 = 64 * 1024;
 
 /// One session.
 struct Session {
@@ -72,20 +94,36 @@ struct Session {
     playback_id: Option<Uuid>,
     profile_id: Uuid,
     file_id: Uuid,
-    src: String,
-    out: Output,
-    dir: PathBuf,
-    /// The segment the session's first run starts at: where the viewer
-    /// resumes. The playlists name it as the start.
+    /// Its ladder's folder: the key into the ladders.
+    ladder: PathBuf,
+    /// The segment the viewer starts at: where they resume. The
+    /// playlists name it as the start.
     first: u32,
-    /// The run writing now, if any: the segment it started at, and how
-    /// to stop it.
-    run: Option<Run>,
-    /// A slot is held while a run is; `None` while waiting for one.
-    slot: Option<tokio::sync::OwnedSemaphorePermit>,
-    /// Why the last run failed, if it did: every later request is told.
+    /// The run making what it asked for, if any.
+    run: Option<u64>,
+    /// Why its run failed, if it did: every later request is told.
     failed: Option<Failure>,
     last_request: Instant,
+    /// No sweep deletes the ladder while this is held.
+    _claim: crate::cache::Claim,
+}
+
+/// One ladder, while a session or a run uses it.
+struct Ladder {
+    src: String,
+    out: Output,
+    runs: Vec<Run>,
+}
+
+struct Run {
+    id: u64,
+    start: u32,
+    /// The first segment from `start` on missing from the ladder, last
+    /// seen: where the run writes next.
+    next: u32,
+    /// Holds a slot; false while it waits for one.
+    running: bool,
+    task: tokio::task::JoinHandle<()>,
 }
 
 #[derive(Clone, Copy)]
@@ -107,18 +145,15 @@ impl From<Failure> for AppError {
     }
 }
 
-struct Run {
-    start: u32,
-    next: u32,
-    task: tokio::task::JoinHandle<()>,
-    /// Bumped per run: a run that ends after a newer one began changes
-    /// nothing.
-    id: u64,
+#[derive(Default)]
+struct Registry {
+    sessions: HashMap<Uuid, Session>,
+    ladders: HashMap<PathBuf, Ladder>,
 }
 
-/// Every session, and the slots their runs share.
+/// Every session and ladder, and the slots their runs share.
 pub struct Sessions {
-    sessions: Mutex<HashMap<Uuid, Session>>,
+    registry: Mutex<Registry>,
     slots: Arc<tokio::sync::Semaphore>,
     next_run: std::sync::atomic::AtomicU64,
     /// Tests shorten these.
@@ -134,8 +169,8 @@ struct Timings {
 impl Sessions {
     pub fn new() -> Self {
         Self {
-            sessions: Mutex::new(HashMap::new()),
-            slots: Arc::new(tokio::sync::Semaphore::new(MAX_SESSIONS)),
+            registry: Mutex::new(Registry::default()),
+            slots: Arc::new(tokio::sync::Semaphore::new(MAX_RUNS)),
             next_run: std::sync::atomic::AtomicU64::new(1),
             timings: Mutex::new(Timings {
                 idle: IDLE,
@@ -150,9 +185,9 @@ impl Sessions {
         *self.timings.lock().unwrap() = Timings { idle, stall };
     }
 
-    /// How many sessions there are, running or waiting.
+    /// How many sessions there are.
     pub fn len(&self) -> usize {
-        self.sessions.lock().unwrap().len()
+        self.registry.lock().unwrap().sessions.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -170,15 +205,55 @@ fn ffmpeg_command() -> String {
     std::env::var("PARLOUR_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string())
 }
 
+/// A ladder's key (T13): what its segments were made from and how. The
+/// source's `stamp` (its size and modification time), the recipe's
+/// version, the backend, and every rendition with the sound and length.
+/// The rung a player starts on isn't in it: it changes no segment.
+pub fn ladder_key(stamp: &str, out: &Output) -> String {
+    let mut hash = Sha256::new();
+    hash.update(format!(
+        "{stamp}|recipe {}|{}|{:?}|{:?}|{}",
+        parlour_transcode::RECIPE_VERSION,
+        Software.kind().name(),
+        out.rungs,
+        out.audio,
+        out.duration_ms
+    ));
+    hash.finalize()[..crate::cache::LADDER_KEY_LEN / 2]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// The rendition folders of `out`: the rungs', then the sound's.
+fn folders(out: &Output) -> impl Iterator<Item = &str> {
+    out.rungs
+        .iter()
+        .map(|r| r.name)
+        .chain(out.audio.map(|_| hls::AUDIO_FOLDER))
+}
+
+/// The first segment from `from` on missing from any rendition of the
+/// ladder in `dir`; the segment count when none is.
+fn next_segment(out: &Output, dir: &Path, from: u32) -> u32 {
+    let count = hls::segment_count(out.duration_ms);
+    (from..count)
+        .find(|n| !folders(out).all(|f| dir.join(f).join(hls::segment_name(*n)).exists()))
+        .unwrap_or(count)
+}
+
 /// Start a session for `profile_id` playing `file_id` from `start_ms`,
-/// replacing any on this device for the same file. Its first run
-/// starts at once if a slot is free, and otherwise when one frees.
+/// replacing any on this device for the same file. A run starts at the
+/// first segment from there the ladder lacks, if any: at once if a slot
+/// is free, otherwise when one frees.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn start(
     app: &AppState,
     device: Credential,
     profile_id: Uuid,
     file_id: Uuid,
     src: String,
+    stamp: &str,
     out: Output,
     start_ms: i64,
 ) -> Uuid {
@@ -188,167 +263,263 @@ pub(crate) fn start(
     let first = u32::try_from(start_ms.max(0) / seg_ms)
         .unwrap_or(0)
         .min(last);
-    let dir = app.playback.cache_dir.join(DIR).join(id.to_string());
+    let dir = app
+        .playback
+        .cache_dir
+        .join(crate::cache::SEGMENTS_DIR)
+        .join(file_id.to_string())
+        .join(ladder_key(stamp, &out));
+    let claim = crate::cache::claim(app, &dir);
     {
-        let mut sessions = app.transcodes.sessions.lock().unwrap();
-        end_matching(&mut sessions, |_, s| {
-            s.device == device && s.file_id == file_id
+        let mut reg = app.transcodes.registry.lock().unwrap();
+        end_matching(&mut reg, |_, s| s.device == device && s.file_id == file_id);
+        reg.ladders.entry(dir.clone()).or_insert_with(|| Ladder {
+            src,
+            out,
+            runs: Vec::new(),
         });
-        sessions.insert(
+        reg.sessions.insert(
             id,
             Session {
                 device,
                 playback_id: None,
                 profile_id,
                 file_id,
-                src,
-                out,
-                dir,
+                ladder: dir.clone(),
                 first,
                 run: None,
-                slot: app.transcodes.slots.clone().try_acquire_owned().ok(),
                 failed: None,
                 last_request: Instant::now(),
+                _claim: claim,
             },
         );
-        run_from(app, id, sessions.get_mut(&id).unwrap(), first);
+        attach(app, &mut reg, id, first, false);
     }
-    tracing::info!(session = %id, file = %file_id, segment = first, "transcode session started");
+    crate::cache::touch(app, &dir);
+    tracing::info!(session = %id, file = %file_id, segment = first, ladder = %dir.display(), "transcode session started");
     id
 }
 
-fn end_matching(sessions: &mut HashMap<Uuid, Session>, matches: impl Fn(Uuid, &Session) -> bool) {
-    let ids: Vec<_> = sessions
+/// End the sessions `matches` picks. Their runs stop unless another
+/// session uses them; their ladders stay in the cache.
+fn end_matching(reg: &mut Registry, matches: impl Fn(Uuid, &Session) -> bool) {
+    let ids: Vec<_> = reg
+        .sessions
         .iter()
         .filter_map(|(id, s)| matches(*id, s).then_some(*id))
         .collect();
+    let mut ladders = HashSet::new();
     for id in ids {
-        let session = sessions.remove(&id).unwrap();
-        tokio::spawn(async move {
-            if let Some(run) = session.run {
-                run.task.abort();
-                let _ = run.task.await;
-            }
-            drop(session.slot);
-            let _ = tokio::fs::remove_dir_all(session.dir).await;
-        });
+        if let Some(s) = reg.sessions.remove(&id) {
+            ladders.insert(s.ladder);
+        }
     }
+    for dir in ladders {
+        prune(reg, &dir);
+    }
+}
+
+/// Stop the ladder's runs no session is attached to, and forget the
+/// ladder once nothing uses it.
+fn prune(reg: &mut Registry, dir: &Path) {
+    let attached: HashSet<u64> = reg
+        .sessions
+        .values()
+        .filter(|s| s.ladder == dir)
+        .filter_map(|s| s.run)
+        .collect();
+    let used = reg.sessions.values().any(|s| s.ladder == dir);
+    if let Some(ladder) = reg.ladders.get_mut(dir) {
+        ladder.runs.retain(|r| {
+            let keep = attached.contains(&r.id);
+            if !keep {
+                // Dropping its FFmpeg kills it, and frees its slot.
+                r.task.abort();
+            }
+            keep
+        });
+        if ladder.runs.is_empty() && !used {
+            reg.ladders.remove(dir);
+        }
+    }
+}
+
+/// Attach the session to a run that will make segment `n`: one heading
+/// there, or a new one at the first segment from `n` the ladder lacks
+/// (at `n` itself when `force`: an init segment is wanted). Attached to
+/// nothing when the ladder lacks nothing from `n` on.
+fn attach(app: &AppState, reg: &mut Registry, id: Uuid, n: u32, force: bool) {
+    let Some(s) = reg.sessions.get(&id) else {
+        return;
+    };
+    let (dir, old) = (s.ladder.clone(), s.run);
+    let Some(ladder) = reg.ladders.get_mut(&dir) else {
+        return;
+    };
+    let count = hls::segment_count(ladder.out.duration_ms);
+    let out = &ladder.out;
+    let mut chosen = None;
+    for run in ladder.runs.iter_mut().filter(|r| n >= r.start) {
+        run.next = next_segment(out, &dir, run.next);
+        if n <= run.next.saturating_add(AHEAD_SEGMENTS) {
+            chosen = Some(run.id);
+            break;
+        }
+    }
+    if chosen.is_none() {
+        let at = if force { n } else { next_segment(out, &dir, n) };
+        if at < count {
+            chosen = Some(spawn_run(app, &dir, ladder, at));
+        }
+    }
+    if let Some(s) = reg.sessions.get_mut(&id) {
+        s.run = chosen;
+        s.failed = None;
+    }
+    if old != chosen {
+        prune(reg, &dir);
+    }
+}
+
+fn spawn_run(app: &AppState, dir: &Path, ladder: &mut Ladder, at: u32) -> u64 {
+    let run_id = app
+        .transcodes
+        .next_run
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let permit = app.transcodes.slots.clone().try_acquire_owned().ok();
+    let running = permit.is_some();
+    let task = tokio::spawn(run_task(
+        app.clone(),
+        dir.to_path_buf(),
+        ladder.src.clone(),
+        ladder.out.clone(),
+        run_id,
+        at,
+        permit,
+    ));
+    ladder.runs.push(Run {
+        id: run_id,
+        start: at,
+        next: at,
+        running,
+        task,
+    });
+    run_id
 }
 
 /// Bind a report only to the device that opened the stream. A recovery
 /// reload can replace its transcode without a new start report.
 pub(crate) fn report(app: &AppState, device: Credential, id: Uuid, playback_id: Uuid) {
-    let mut sessions = app.transcodes.sessions.lock().unwrap();
-    if let Some(s) = sessions.get_mut(&id).filter(|s| s.device == device) {
+    let mut reg = app.transcodes.registry.lock().unwrap();
+    if let Some(s) = reg.sessions.get_mut(&id).filter(|s| s.device == device) {
         s.playback_id = Some(playback_id);
         s.last_request = Instant::now();
     }
 }
 
 pub(crate) fn admin_stop(app: &AppState, playback_id: Uuid) {
-    end_matching(&mut app.transcodes.sessions.lock().unwrap(), |_, s| {
+    end_matching(&mut app.transcodes.registry.lock().unwrap(), |_, s| {
         s.playback_id == Some(playback_id)
     });
 }
 
 /// A delayed stop from an older player must not end its replacement.
 pub(crate) fn end_for(app: &AppState, device: Credential, file: Uuid, session: Option<Uuid>) {
-    let mut sessions = app.transcodes.sessions.lock().unwrap();
-    end_matching(&mut sessions, |id, s| {
+    end_matching(&mut app.transcodes.registry.lock().unwrap(), |id, s| {
         s.device == device && s.file_id == file && session.is_none_or(|v| v == id)
     });
 }
 
-/// Start the session's FFmpeg at `segment`, stopping the run it has.
-/// Without a slot it takes one, waiting for it if need be.
-fn run_from(app: &AppState, id: Uuid, s: &mut Session, segment: u32) {
-    let run_id = app
-        .transcodes
-        .next_run
-        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let app2 = app.clone();
-    let old = s.run.take();
-    if let Some(run) = &old {
-        run.task.abort();
-    }
-    let task = tokio::spawn(async move {
-        if let Some(run) = old {
-            let _ = run.task.await;
+async fn run_task(
+    app: AppState,
+    dir: PathBuf,
+    src: String,
+    out: Output,
+    run_id: u64,
+    start: u32,
+    permit: Option<tokio::sync::OwnedSemaphorePermit>,
+) {
+    // Held until FFmpeg is done; dropped too when the run is stopped.
+    let _slot = match permit {
+        Some(permit) => permit,
+        None => {
+            let Ok(permit) = app.transcodes.slots.clone().acquire_owned().await else {
+                return;
+            };
+            let mut reg = app.transcodes.registry.lock().unwrap();
+            match reg
+                .ladders
+                .get_mut(&dir)
+                .and_then(|l| l.runs.iter_mut().find(|r| r.id == run_id))
+            {
+                Some(run) => run.running = true,
+                None => return,
+            }
+            permit
         }
-        run_task(app2, id, segment, run_id).await
-    });
-    s.run = Some(Run {
-        start: segment,
-        next: segment,
-        task,
-        id: run_id,
-    });
-    s.failed = None;
-}
-
-async fn run_task(app: AppState, id: Uuid, segment: u32, run_id: u64) {
-    // A slot first: the session's own, or a free one.
-    let has_slot = app
-        .transcodes
-        .sessions
-        .lock()
-        .unwrap()
-        .get(&id)
-        .is_some_and(|s| s.slot.is_some());
-    if !has_slot {
-        let Ok(permit) = app.transcodes.slots.clone().acquire_owned().await else {
-            return;
-        };
-        let mut sessions = app.transcodes.sessions.lock().unwrap();
-        match sessions.get_mut(&id) {
-            Some(s) if s.run.as_ref().is_some_and(|r| r.id == run_id) => s.slot = Some(permit),
-            _ => return,
-        }
-    }
-    let (src, out, dir) = {
-        let sessions = app.transcodes.sessions.lock().unwrap();
-        let Some(s) = sessions.get(&id) else { return };
-        (s.src.clone(), s.out.clone(), s.dir.clone())
     };
-    // T21: room for what the whole film's rungs and sound take, before
-    // the first run writes anything.
-    if !dir.exists() {
-        let kbps: u64 = out.rungs.iter().map(|r| u64::from(r.max_kbps)).sum::<u64>()
-            + out.audio.map_or(0, |(a, _)| u64::from(a.kbps));
-        let bytes = kbps.saturating_mul(out.duration_ms) / 8;
-        if !crate::cache::make_room(&app, &dir, bytes).await {
-            finish(&app, id, run_id, Some(Failure::NoRoom));
-            return;
-        }
+    // T21: room for the rest of the film from here. What the ladder
+    // already holds stays.
+    let kbps: u64 = out.rungs.iter().map(|r| u64::from(r.max_kbps)).sum::<u64>()
+        + out.audio.map_or(0, |(a, _)| u64::from(a.kbps));
+    let left_ms = out
+        .duration_ms
+        .saturating_sub(u64::from(start) * u64::from(hls::SEGMENT_SECS) * 1000);
+    if !crate::cache::make_room(&app, &dir, kbps.saturating_mul(left_ms) / 8, false).await {
+        finish(&app, &dir, run_id, Some(Failure::NoRoom));
+        return;
     }
-    for folder in out
-        .rungs
-        .iter()
-        .map(|r| r.name)
-        .chain(out.audio.map(|_| hls::AUDIO_FOLDER))
-    {
+    for folder in folders(&out) {
         if let Err(error) = tokio::fs::create_dir_all(dir.join(folder)).await {
-            tracing::warn!(session = %id, %error, "could not create transcode folder");
-            finish(&app, id, run_id, Some(Failure::Conversion));
+            tracing::warn!(ladder = %dir.display(), %error, "could not create transcode folder");
+            finish(&app, &dir, run_id, Some(Failure::Conversion));
             return;
         }
     }
+    // Publishes this run's init segments and removes its own copies
+    // however the run ends, a stop (`abort`) included.
+    let _files = RunFiles {
+        out: out.clone(),
+        dir: dir.clone(),
+        run: run_id,
+        start,
+    };
     let job = Job {
         src: &src,
         out: &out,
-        start_segment: segment,
+        start_segment: start,
+        run: run_id,
     };
     let mut args: Vec<String> = parlour_transcode::ffmpeg::PROGRESS_ARGS
         .iter()
         .map(|a| a.to_string())
         .collect();
     args.extend(Software.build_args(&job));
-    tracing::info!(session = %id, segment, command = %args.join(" "), "transcode run");
+    tracing::info!(ladder = %dir.display(), run = run_id, segment = start, command = %args.join(" "), "transcode run");
     let stall = app.transcodes.timings.lock().unwrap().stall;
     use parlour_transcode::ffmpeg::{self as ff, Watched};
-    let result = ff::run_watched(&ffmpeg_command(), &args, &dir, stall).await;
+    let bin = ffmpeg_command();
+    let mut ffmpeg = Box::pin(ff::run_watched(&bin, &args, &dir, stall));
+    let mut tick = tokio::time::interval(RUN_TICK);
+    let result = loop {
+        tokio::select! {
+            r = &mut ffmpeg => break Some(r),
+            _ = tick.tick() => {
+                publish_inits(&out, &dir, run_id, start);
+                if overtaken(&app, &dir, run_id) {
+                    break None;
+                }
+            }
+        }
+    };
+    // A run overtaken is stopped here: its FFmpeg is killed as dropped.
+    drop(ffmpeg);
     let why = match result {
-        Ok(run) => {
+        None => {
+            tracing::info!(ladder = %dir.display(), run = run_id, "transcode run reached a later run's segments");
+            None
+        }
+        Some(Ok(run)) => {
             let said = |what: String| match run.stderr_tail.as_str() {
                 "" => what,
                 tail => format!("{what}: {tail}"),
@@ -359,37 +530,102 @@ async fn run_task(app: AppState, id: Uuid, segment: u32, run_id: u64) {
                 Watched::Stalled(limit) => Some(said(ff::stall_message(limit))),
             }
         }
-        Err(e) => Some(format!("ffmpeg {e}")),
+        Some(Err(e)) => Some(format!("ffmpeg {e}")),
     };
     if let Some(why) = &why {
-        tracing::warn!(session = %id, %why, "transcode run failed");
+        tracing::warn!(ladder = %dir.display(), %why, "transcode run failed");
     }
-    finish(&app, id, run_id, why.map(|_| Failure::Conversion));
+    // The whole film made: a finished ladder, which never expires.
+    if next_segment(&out, &dir, 0) >= hls::segment_count(out.duration_ms)
+        && folders(&out).all(|f| dir.join(f).join(hls::INIT).exists())
+    {
+        let _ = tokio::fs::write(dir.join(crate::cache::LADDER_COMPLETE), b"").await;
+    }
+    finish(&app, &dir, run_id, why.map(|_| Failure::Conversion));
+    crate::cache::touch(&app, &dir);
+    crate::cache::wake(&app);
 }
 
-// Release the slot on both success and failure, never on behalf of a newer run.
-fn finish(app: &AppState, id: Uuid, run_id: u64, failed: Option<Failure>) {
-    let mut sessions = app.transcodes.sessions.lock().unwrap();
-    if let Some(s) = sessions.get_mut(&id) {
-        if s.run.as_ref().is_some_and(|r| r.id == run_id) {
-            s.run = None;
-            s.slot = None;
+/// A run's own init segments, published and removed when it ends.
+struct RunFiles {
+    out: Output,
+    dir: PathBuf,
+    run: u64,
+    start: u32,
+}
+
+impl Drop for RunFiles {
+    fn drop(&mut self) {
+        publish_inits(&self.out, &self.dir, self.run, self.start);
+        for folder in folders(&self.out) {
+            let name = hls::run_init_name(&self.out, self.run, folder);
+            let _ = std::fs::remove_file(self.dir.join(folder).join(name));
+        }
+    }
+}
+
+/// Publish this run's init segment as a rendition's `init.mp4`, once the
+/// run has written its first segment there (FFmpeg writes the init just
+/// before). Every run's init is the same but for its name, so the first
+/// one published stays.
+fn publish_inits(out: &Output, dir: &Path, run: u64, start: u32) {
+    for folder in folders(out) {
+        let at = dir.join(folder);
+        let init = at.join(hls::INIT);
+        let mine = at.join(hls::run_init_name(out, run, folder));
+        if !init.exists() && mine.exists() && at.join(hls::segment_name(start)).exists() {
+            // A link never overwrites: two runs can't both publish.
+            let _ = std::fs::hard_link(&mine, &init);
+        }
+    }
+}
+
+/// Whether a later run of the ladder makes the segments this run would
+/// write next: it stops then, and its viewers join the later one.
+fn overtaken(app: &AppState, dir: &Path, run_id: u64) -> bool {
+    let mut reg = app.transcodes.registry.lock().unwrap();
+    let Some(ladder) = reg.ladders.get_mut(dir) else {
+        return false;
+    };
+    let Some(i) = ladder.runs.iter().position(|r| r.id == run_id) else {
+        return false;
+    };
+    let next = next_segment(&ladder.out, dir, ladder.runs[i].next);
+    ladder.runs[i].next = next;
+    let start = ladder.runs[i].start;
+    ladder
+        .runs
+        .iter()
+        .any(|r| r.id != run_id && r.start > start && r.start <= next)
+}
+
+/// The run is over: its sessions are attached to nothing (told why, if
+/// it failed), and the ladder is let go if nothing else uses it.
+fn finish(app: &AppState, dir: &Path, run_id: u64, failed: Option<Failure>) {
+    let mut reg = app.transcodes.registry.lock().unwrap();
+    if let Some(ladder) = reg.ladders.get_mut(dir) {
+        ladder.runs.retain(|r| r.id != run_id);
+    }
+    for s in reg.sessions.values_mut().filter(|s| s.run == Some(run_id)) {
+        s.run = None;
+        if failed.is_some() {
             s.failed = failed;
         }
     }
+    prune(&mut reg, dir);
 }
 
 /// End the sessions nobody has asked anything of for the idle time.
 fn reap(app: &AppState) {
     let idle = app.transcodes.timings.lock().unwrap().idle;
-    let mut sessions = app.transcodes.sessions.lock().unwrap();
-    end_matching(&mut sessions, |_, s| s.last_request.elapsed() > idle);
+    let mut reg = app.transcodes.registry.lock().unwrap();
+    end_matching(&mut reg, |_, s| s.last_request.elapsed() > idle);
 }
 
 /// Spawn the reaper: every few seconds, the idle sessions end.
 pub async fn start_reaper(app: AppState) {
-    // No session survives a restart. This tree is outside the remux index.
-    let _ = tokio::fs::remove_dir_all(app.playback.cache_dir.join(DIR)).await;
+    // T3's per-session folders, from before T13. Outside the cache index.
+    let _ = tokio::fs::remove_dir_all(app.playback.cache_dir.join(OLD_DIR)).await;
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_secs(5)).await;
@@ -406,7 +642,7 @@ struct TokenQuery {
 /// What a session's address asks for, once checked.
 enum Asset {
     Master,
-    Playlist(usize),
+    Playlist,
     Init(usize),
     Segment(usize, u32),
 }
@@ -427,9 +663,9 @@ fn parse_asset(out: &Output, path: &str) -> Option<Asset> {
     let (folder, name) = path.split_once('/')?;
     let place = rendition(out, folder)?;
     if name == "playlist.m3u8" {
-        return Some(Asset::Playlist(place));
+        return Some(Asset::Playlist);
     }
-    if name == hls::init_name(out, place) {
+    if name == hls::INIT {
         return Some(Asset::Init(place));
     }
     let n: u32 = name
@@ -473,6 +709,7 @@ fn playlist(text: String) -> Response {
 /// playlist, its renditions' playlists, init segments and segments.
 async fn serve(
     State(app): State<AppState>,
+    headers: HeaderMap,
     user: MaybeUser,
     UrlPath((id, path)): UrlPath<(Uuid, String)>,
     Query(q): Query<TokenQuery>,
@@ -480,9 +717,10 @@ async fn serve(
     reap(&app);
     let file_id = app
         .transcodes
-        .sessions
+        .registry
         .lock()
         .unwrap()
+        .sessions
         .get(&id)
         .map(|s| s.file_id)
         .ok_or_else(|| AppError::NotFound("transcode session".into()))?;
@@ -490,60 +728,72 @@ async fn serve(
         crate::playback::authorise_media(&app, file_id, q.token.as_deref(), user.0.as_ref())
             .await?;
     let (out, dir, first) = {
-        let mut sessions = app.transcodes.sessions.lock().unwrap();
+        let mut reg = app.transcodes.registry.lock().unwrap();
+        let Registry { sessions, ladders } = &mut *reg;
         let s = sessions
             .get_mut(&id)
+            .filter(|s| s.profile_id == profile)
             .ok_or_else(|| AppError::NotFound("transcode session".into()))?;
-        if s.profile_id != profile {
-            return Err(AppError::NotFound("transcode session".into()));
-        }
         s.last_request = Instant::now();
         if let Some(reason) = s.failed {
             return Err(reason.into());
         }
-        (s.out.clone(), s.dir.clone(), s.first)
+        let ladder = ladders
+            .get(&s.ladder)
+            .ok_or_else(|| AppError::NotFound("transcode session".into()))?;
+        (ladder.out.clone(), s.ladder.clone(), s.first)
     };
+    crate::cache::touch(&app, &dir);
     let asset = parse_asset(&out, &path).ok_or_else(|| AppError::NotFound("not found".into()))?;
     let start_secs = first * hls::SEGMENT_SECS;
     match asset {
         Asset::Master => {
-            // Served once the first run's first segment is there, so the
-            // player's wait says what it waits for.
+            // Served once the viewer's first segment and the init
+            // segments are there, so the player's wait says what it
+            // waits for.
             let ready = out
                 .rungs
                 .iter()
-                .all(|r| dir.join(r.name).join(hls::segment_name(first)).exists());
-            if !ready {
-                let queued = app
-                    .transcodes
-                    .sessions
-                    .lock()
-                    .unwrap()
-                    .get(&id)
-                    .is_some_and(|s| s.run.is_some() && s.slot.is_none());
-                return Ok(not_yet(queued));
+                .all(|r| dir.join(r.name).join(hls::segment_name(first)).exists())
+                && folders(&out).all(|f| dir.join(f).join(hls::INIT).exists());
+            if ready {
+                return Ok(playlist(hls::master_playlist(&out)));
             }
-            Ok(playlist(hls::master_playlist(&out)))
+            let mut reg = app.transcodes.registry.lock().unwrap();
+            if reg.sessions.get(&id).is_some_and(|s| s.run.is_none()) {
+                attach(&app, &mut reg, id, first, true);
+            }
+            let run = reg.sessions.get(&id).and_then(|s| s.run);
+            let queued = reg
+                .ladders
+                .get(&dir)
+                .and_then(|l| l.runs.iter().find(|r| Some(r.id) == run))
+                .is_some_and(|r| !r.running);
+            Ok(not_yet(queued))
         }
-        Asset::Playlist(place) => Ok(playlist(hls::media_playlist(
+        Asset::Playlist => Ok(playlist(hls::media_playlist(
             out.duration_ms,
-            &hls::init_name(&out, place),
+            hls::INIT,
             start_secs,
         ))),
         Asset::Init(place) => {
-            let folder = folder_of(&out, place);
-            let file = dir.join(folder).join(hls::init_name(&out, place));
+            let file = dir.join(folder_of(&out, place)).join(hls::INIT);
             if !file.exists() {
-                wait_for(&app, id, &file, first).await?;
+                wait_for(&app, id, &file, first, true).await?;
             }
-            serve_file(&file, None).await
+            serve_cached(&file, &headers, "video/mp4").await
         }
         Asset::Segment(place, n) => {
             let file = dir.join(folder_of(&out, place)).join(hls::segment_name(n));
             if !file.exists() {
-                wait_for(&app, id, &file, n).await?;
+                wait_for(&app, id, &file, n, false).await?;
             }
-            serve_file(&file, Some(n)).await
+            if !file.exists() {
+                // Not there in time: the player asks again.
+                return Ok(not_yet(false));
+            }
+            align_on_disk(&file, n).await?;
+            serve_cached(&file, &headers, "video/iso.segment").await
         }
     }
 }
@@ -552,38 +802,22 @@ fn folder_of(out: &Output, place: usize) -> &str {
     out.rungs.get(place).map_or(hls::AUDIO_FOLDER, |r| r.name)
 }
 
-/// The segment a run would write next: the first of its own not on
-/// disk in every rendition.
-fn next_segment(out: &Output, dir: &Path, from: u32) -> u32 {
-    let count = hls::segment_count(out.duration_ms);
-    (from..count)
-        .find(|n| {
-            !out.rungs
-                .iter()
-                .all(|r| dir.join(r.name).join(hls::segment_name(*n)).exists())
-        })
-        .unwrap_or(count)
-}
-
-/// Wait for `file`, segment `n`: when a run is writing towards it, up to
-/// [`WAIT_AHEAD`]; otherwise (a seek, or no run) FFmpeg starts again at
-/// `n` first.
-async fn wait_for(app: &AppState, id: Uuid, file: &Path, n: u32) -> Result<(), AppError> {
+/// Wait for `file`, of segment `n`, up to [`WAIT_AHEAD`], attaching the
+/// session to a run that makes it (see [`attach`]).
+async fn wait_for(
+    app: &AppState,
+    id: Uuid,
+    file: &Path,
+    n: u32,
+    force: bool,
+) -> Result<(), AppError> {
     {
-        let mut sessions = app.transcodes.sessions.lock().unwrap();
-        let s = sessions
-            .get_mut(&id)
-            .ok_or_else(|| AppError::NotFound("transcode session".into()))?;
-        let restart = match &mut s.run {
-            Some(run) if n >= run.start => {
-                // Don't rescan the whole film under the registry lock.
-                run.next = next_segment(&s.out, &s.dir, run.next);
-                n > run.next.saturating_add(AHEAD_SEGMENTS)
-            }
-            _ => true,
-        };
-        if restart && !file.exists() {
-            run_from(app, id, s, n);
+        let mut reg = app.transcodes.registry.lock().unwrap();
+        if !reg.sessions.contains_key(&id) {
+            return Err(AppError::NotFound("transcode session".into()));
+        }
+        if !file.exists() {
+            attach(app, &mut reg, id, n, force);
         }
     }
     let deadline = Instant::now() + WAIT_AHEAD;
@@ -593,9 +827,10 @@ async fn wait_for(app: &AppState, id: Uuid, file: &Path, n: u32) -> Result<(), A
         }
         let failed = app
             .transcodes
-            .sessions
+            .registry
             .lock()
             .unwrap()
+            .sessions
             .get(&id)
             .ok_or_else(|| AppError::NotFound("transcode session".into()))?
             .failed;
@@ -609,27 +844,107 @@ async fn wait_for(app: &AppState, id: Uuid, file: &Path, n: u32) -> Result<(), A
     }
 }
 
-async fn serve_file(file: &Path, segment: Option<u32>) -> Result<Response, AppError> {
-    match tokio::fs::read(file).await {
-        Ok(mut bytes) => {
-            let content_type = if let Some(n) = segment {
-                hls::align_fragment(&mut bytes, n)
-                    .ok_or_else(|| AppError::ConversionFailed("invalid video fragment".into()))?;
-                "video/iso.segment"
-            } else {
-                "video/mp4"
-            };
-            Ok(([(header::CONTENT_TYPE, content_type)], bytes).into_response())
-        }
-        // Not there in time: the player asks again.
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(not_yet(false)),
+/// Align segment `n`'s fragment to the film's timeline on disk, once: a
+/// fragment from a run that started part way is rewritten, under a
+/// temporary name and renamed, so it can then stream with `Range`.
+async fn align_on_disk(file: &Path, n: u32) -> Result<(), AppError> {
+    let invalid = || AppError::ConversionFailed("invalid video fragment".into());
+    let mut head = Vec::new();
+    if let Ok(f) = tokio::fs::File::open(file).await {
+        let _ = f.take(HEAD_BYTES).read_to_end(&mut head).await;
+    }
+    if hls::align_fragment(&mut head, n) == Some(false) {
+        return Ok(());
+    }
+    let mut bytes = match tokio::fs::read(file).await {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => {
             tracing::warn!(error = %e, "could not read transcode fragment");
-            Err(Failure::Conversion.into())
+            return Err(Failure::Conversion.into());
         }
+    };
+    if !hls::align_fragment(&mut bytes, n).ok_or_else(invalid)? {
+        return Ok(());
     }
+    let mut tmp = file.as_os_str().to_owned();
+    tmp.push(format!(".{}.tmp", Uuid::new_v4().simple()));
+    let tmp = PathBuf::from(tmp);
+    let written = match tokio::fs::write(&tmp, &bytes).await {
+        Ok(()) => tokio::fs::rename(&tmp, file).await,
+        Err(e) => Err(e),
+    };
+    if let Err(e) = written {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        tracing::warn!(error = %e, "could not write an aligned transcode fragment");
+        return Err(Failure::Conversion.into());
+    }
+    Ok(())
+}
+
+/// A cached init segment or segment, streamed from disk with `Range`.
+/// Its address names one session's fixed content, so the browser may
+/// keep it; `private`, as the address carries a token.
+async fn serve_cached(
+    file: &Path,
+    headers: &HeaderMap,
+    content_type: &'static str,
+) -> Result<Response, AppError> {
+    let (Some(path), Ok(meta)) = (file.to_str(), tokio::fs::metadata(file).await) else {
+        return Ok(not_yet(false));
+    };
+    let size = i64::try_from(meta.len()).unwrap_or(i64::MAX);
+    let mut response = crate::playback::serve_range(path, size, headers, content_type).await?;
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(crate::playback::IMMUTABLE),
+    );
+    Ok(response)
 }
 
 pub fn routes() -> Router<AppState> {
     Router::new().route("/api/v1/transcode/{session}/{*path}", get(serve))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use parlour_core::ladder::{SourceVideo, H264_V1};
+
+    fn output() -> Output {
+        let plan = H264_V1
+            .plan(&SourceVideo {
+                width: 1920,
+                height: 1080,
+                kbps: None,
+            })
+            .unwrap();
+        let rungs = hls::rungs_out(&plan, Some(24.0));
+        Output {
+            rungs: vec![rungs[2].clone(), rungs[4].clone()],
+            start: 0,
+            audio: Some((H264_V1.audio, 0)),
+            duration_ms: 60_000,
+        }
+    }
+
+    #[test]
+    fn a_ladder_key_names_what_its_segments_are_made_from() {
+        let out = output();
+        let key = ladder_key("100:5", &out);
+        assert!(crate::cache::is_ladder_key(&key), "{key}");
+        assert_eq!(key, ladder_key("100:5", &out));
+        // The rung a player starts on changes no segment.
+        let mut other_start = out.clone();
+        other_start.start = 1;
+        assert_eq!(key, ladder_key("100:5", &other_start));
+        // A changed source, another sound track, or other rungs do.
+        assert_ne!(key, ladder_key("100:6", &out));
+        let mut track = out.clone();
+        track.audio = Some((H264_V1.audio, 1));
+        assert_ne!(key, ladder_key("100:5", &track));
+        let mut one = out.clone();
+        one.rungs.pop();
+        assert_ne!(key, ladder_key("100:5", &one));
+    }
 }

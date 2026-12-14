@@ -503,7 +503,7 @@ export interface BackupSettingsView {
 
 /** T21: one kind's share of the streaming cache. */
 export interface CacheKindUsage {
-  kind: 'remux' | 'audio' | 'subtitle';
+  kind: 'remux' | 'audio' | 'subtitle' | 'segments';
   entries: number;
   bytes: number;
 }
