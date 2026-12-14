@@ -371,7 +371,9 @@ session's uplink share, D46).
 - **What it holds.** Every copy playback writes, under
   `PARLOUR_CACHE_DIR`: remuxes (`remux/<file id>`), AAC copies of
   book tracks and podcast episodes (`audio-aac/<id>`), and extracted
-  subtitles (`subtitles/<track id>.vtt`). T13's segments join later.
+  subtitles (`subtitles/<track id>.vtt`), and converted ladders
+  (`hls/<file id>/<ladder key>/`, T13, D75). Every job writing a copy
+  claims it first, and a sweep never deletes a claimed copy (R5).
   Live runs, export and import bundles, and anything else in the
   folder are left alone (`parlour_server::cache`).
 - **The index.** D9's Postgres index, `cache_entries`: one row per
@@ -438,12 +440,13 @@ trait HwBackend: Send + Sync {
 - **Software (T3, D74).** One watched FFmpeg splits the decoded
   picture to one or two libx264 High outputs with a shared 128 kb/s
   AAC-LC stereo group when there is sound. The server asks `make_room`
-  for the combined caps × duration before writing `transcode/<id>`.
-  The cache sweep doesn't index these private folders. Stop, replacement,
-  idle expiry and startup remove them. Two encodes may run at once.
-  A request up to two segments ahead waits at most 12 s, then gets
-  503. A missing segment farther away starts a new run there. Existing
-  segments remain available across seeks. See D74 for timestamp handling.
+  for the caps × the rest of the film before each run. Runs write into
+  the file's ladder in the cache (T13, D75), which outlives the
+  session and is shared by every viewer of the same plan. Two FFmpegs
+  may run at once. A request up to two segments ahead of a run joins
+  it and waits at most 12 s, then gets 503. Any other missing segment
+  starts a run at the first segment missing from there. See D74 for
+  timestamp handling.
 - Default preference: NVENC → QSV → VAAPI → software. Owner's main
   GPU is NVIDIA (a GeForce, D48: NVENC is built first, then VAAPI,
   then QSV, after software); the design must still work on

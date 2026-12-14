@@ -2525,3 +2525,39 @@ with a word.
   `mfhd`, so segment 7 with sequence 1 started at 42 s, and segment
   7 with sequence 8 started at zero. Both play at 42 s relative to
   the start of the film.
+
+## 2026-12-14 — The segment cache (T13)
+
+- **D75 — A converted ladder is kept, shared and resumed.**
+  - **Layout and key.** `hls/<file id>/<ladder key>/`, a folder per
+    rendition with `init.mp4` and `seg-NNNNN.m4s`. The key is 16 hex
+    digits of a SHA-256 over the source's size and modification time,
+    the recipe's version (`RECIPE_VERSION`, bumped whenever the
+    arguments change what is encoded), the backend, the renditions, the
+    sound track and the length. The rung a player starts on isn't in
+    it. A copy made another way is never mixed in.
+  - **One timeline on disk.** A fragment from a run that started part
+    way is aligned (D74) the first time it is served and written back,
+    with its `mfhd` sequence set to what a run from the start gives.
+    It then reads as aligned and streams from disk with `Range`. Each
+    run writes its init segments under its own name; the first whole
+    one is linked as the rendition's `init.mp4`, never overwritten.
+  - **Sharing.** Sessions keep their own addresses over a shared
+    ladder. A request for a segment up to two past a run's next joins
+    that run; any other missing segment starts a run at the first
+    segment missing from there. A run stops when no session is attached
+    to it, or when it reaches a later run's start. The two-run limit
+    (D74) counts FFmpegs, not viewers.
+  - **Claims (R5).** Every job writing into the cache claims its
+    folder or file first: remuxes, audio copies, subtitle extractions,
+    and each session its ladder. A sweep checks the claims and moves a
+    copy aside under one lock, then deletes it, so nothing claims a
+    copy between the check and the delete.
+  - **Expiry.** A ladder without its `.complete` marker goes after 7
+    days unused, unless its title is pinned. A finished one follows
+    the cache's size and floor like any copy.
+  - **HTTP (R7).** Ladder segments and init segments carry
+    `Cache-Control: private, max-age=31536000, immutable`: a session's
+    address names fixed content and carries a token. Remux segments
+    stream with `Range` too, but aren't marked immutable: a remux made
+    again reuses their names.

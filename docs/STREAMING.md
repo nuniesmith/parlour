@@ -343,14 +343,19 @@ device and the server's own load. Nothing here adds a menu.
    - *Built 2026-12-12 (T21, D62)* for the remux output, the audio
      copies and the extracted subtitles. Its index, `cache_entries`,
      is where T13's segments go.
+   - *Built 2026-12-14 (T13, D75)* for converted ladders: kept, shared
+     between viewers, resumed at the first missing segment, expired
+     after 7 days unfinished, and claimed by every job that writes
+     (R5).
 6. **HTTP behaviour:**
    - immutable `Cache-Control` on segments, whose key includes the
      source stamp;
    - `no-cache` on playlists (the remux's has it since T20);
    - `Range` on segments.
-   - *The remux route reads each segment whole into memory, with no
-     `Range` and no cache header (REVIEW-2026-12-13 R7). T13 gives it
-     the segments' way of serving.*
+   - *Done 2026-12-14 (T13, D75):* ladder segments stream from disk
+     with `Range` and an immutable, `private` `Cache-Control`. Remux
+     segments stream with `Range` (R7), without the immutable header,
+     as a remux made again reuses their names.
 7. **Clean shutdown** (REVIEW-2026-12-11 H3), so a deploy doesn't
    orphan FFmpeg. Reap sessions whose client heartbeat stops.
    - *Shutdown done 2026-12-12 (T18):* SIGTERM, a 5 s grace for open

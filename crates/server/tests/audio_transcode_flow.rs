@@ -10,7 +10,11 @@
 //! - a client that decodes the sound (`?client=androidtv`) gets the file
 //!   as it is;
 //! - T3: MPEG-2 plays at two aligned rungs after the encoder passes;
-//!   a cold seek restarts it, stopped removes it, and a third waits;
+//!   stopped ends the session, and a third run waits for a slot;
+//! - T13: the converted ladder stays in the cache: played again, it is
+//!   served from there, FFmpeg starts only at the first missing segment,
+//!   two viewers of one segment share one run, and a segment answers a
+//!   `Range` request with 206;
 //! - a file that only its container keeps out is still a plain copy at
 //!   `…/hls/`, its sound untouched;
 //! - one file's two remuxes are kept apart, each in its own folder and
@@ -94,9 +98,7 @@ fn write_ffmpeg_script(path: &Path, log: &Path) {
 case "$*" in
   *ffmpeg.m3u8*)
     printf '%s\n' "$*" >> '{log}'
-    case "$*" in
-      *'-start_number 0 '*) if [ -f '{log}.hold' ]; then exec sleep 45; fi ;;
-    esac ;;
+    if [ -f '{log}.hold' ]; then exec sleep 45; fi ;;
   *playlist.m3u8*) printf '%s\n' "$*" >> '{log}' ;;
 esac
 exec ffmpeg "$@"
@@ -573,7 +575,7 @@ async fn audio_transcode_flow() {
         "This file's video is MPEG-2, which the web player can't decode. \
          Parlour is converting it to H.264.",
     );
-    video_sessions(&app, &body, &cache, &log).await;
+    video_sessions(&app, &body, &cache, &log, &pool).await;
     assert!(probe_state.transcodes.is_empty());
     // A full disk refuses the job before the stand-in can start. A
     // fresh plan retries, this time hitting the stall watchdog.
@@ -768,7 +770,7 @@ async fn audio_transcode_flow() {
     let _ = std::fs::remove_dir_all(&fixtures);
 }
 
-async fn video_sessions(app: &App, info: &Value, cache: &Path, log: &Path) {
+async fn video_sessions(app: &App, info: &Value, cache: &Path, log: &Path, pool: &sqlx::PgPool) {
     let item = info["item_id"].as_str().unwrap();
     let master = info["stream_url"].as_str().unwrap();
     let base = master.rsplit_once('/').unwrap().0;
@@ -826,9 +828,27 @@ async fn video_sessions(app: &App, info: &Value, cache: &Path, log: &Path) {
     let probe = cache.join("fragment.mp4");
     let mut session = info.clone();
     let hold = log.with_extension("log.hold");
+    let file = info["file_id"].as_str().unwrap();
+    let ladders: Vec<_> = std::fs::read_dir(cache.join("hls").join(file))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(ladders.len(), 1, "{ladders:?}");
+    let ladder = ladders[0].clone();
     for cold in [false, true] {
         if cold {
-            std::fs::write(&hold, "").unwrap();
+            // T13: the ladder is all made. Lose its end, as a run cut
+            // short would, and play it again: FFmpeg starts at the
+            // first segment missing, never at 0.
+            for n in 7..10 {
+                for folder in ["540p", "1080p", "audio"] {
+                    std::fs::remove_file(ladder.join(folder).join(format!("seg-{n:05}.m4s")))
+                        .unwrap();
+                }
+            }
+            // The first run may still be writing its marker; it is
+            // stopped by the new session either way.
+            let _ = std::fs::remove_file(ladder.join(".complete"));
             session = app.info(item, "web").await.1;
             assert_eq!(app.get(master).await.status(), 404);
         }
@@ -838,7 +858,7 @@ async fn video_sessions(app: &App, info: &Value, cache: &Path, log: &Path) {
             .rsplit_once('/')
             .unwrap()
             .0;
-        for n in if cold { 7..9 } else { 0..10 } {
+        for n in if cold { 7..10 } else { 0..10 } {
             for (folder, init) in &inits {
                 let r = app.get(&format!("{root}/{folder}/seg-{n:05}.m4s")).await;
                 assert_eq!(r.status(), 200, "{folder} {n}");
@@ -875,26 +895,69 @@ async fn video_sessions(app: &App, info: &Value, cache: &Path, log: &Path) {
             }
         }
     }
-    assert!(runs(log, "Mpeg Two Movie")
-        .iter()
-        .any(|r| r.contains("-ss 42 -i") && r.contains("-start_number 7 ")));
-    let dir = cache
-        .join("transcode")
-        .join(session["transcode_id"].as_str().unwrap());
-    stop(app, &session).await;
-    for _ in 0..100 {
-        if !dir.exists() {
+    let video_runs = runs(log, "Mpeg Two Movie");
+    assert_eq!(video_runs.len(), 2, "{video_runs:#?}");
+    assert!(video_runs[0].contains("-start_number 0 "));
+    assert!(video_runs[1].contains("-ss 42 -i") && video_runs[1].contains("-start_number 7 "));
+    // A segment streams from disk with `Range`, and the browser may keep it.
+    let root = session["stream_url"]
+        .as_str()
+        .unwrap()
+        .rsplit_once('/')
+        .unwrap()
+        .0;
+    let part = app
+        .http
+        .get(format!("{}{root}/540p/seg-00008.m4s", app.base))
+        .header(COOKIE, &app.cookie)
+        .header(reqwest::header::RANGE, "bytes=0-99")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(part.status(), 206);
+    assert_eq!(part.headers()["content-length"], "100");
+    assert!(part.headers()["cache-control"]
+        .to_str()
+        .unwrap()
+        .contains("immutable"));
+    // Finished again: the run at 7 marks the ladder whole as it ends.
+    for _ in 0..200 {
+        if ladder.join(".complete").exists() {
             break;
         }
         sleep(Duration::from_millis(50)).await;
     }
-    assert!(!dir.exists());
+    stop(app, &session).await;
+    // The ladder outlives the session.
+    assert!(ladder.join("1080p").join("seg-00009.m4s").exists());
+    assert!(ladder.join(".complete").exists());
+    let (kind,): (String,) = sqlx::query_as("SELECT kind FROM cache_entries WHERE path = $1")
+        .bind(format!(
+            "hls/{file}/{}",
+            ladder.file_name().unwrap().to_str().unwrap()
+        ))
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(kind, "segments");
 
-    // Three logins for the same profile and file. Hold both workers
-    // with a finite stand-in, then return one to the queue.
+    // An empty ladder, and a stand-in that never ends. Logins for the
+    // same profile and file, resuming at 0 s, 0 s, 30 s and 48 s: the
+    // first two share one run, the third takes the other slot, and the
+    // fourth waits until one ends.
+    std::fs::remove_dir_all(&ladder).unwrap();
+    std::fs::write(&hold, "").unwrap();
     let count = runs(log, "Mpeg Two Movie").len();
     let mut viewers = Vec::new();
-    for _ in 0..3 {
+    for at_ms in [0, 0, 30_000, 48_000] {
+        sqlx::query(
+            "UPDATE user_data SET position_ms = $1, played = false WHERE item_id = $2::uuid",
+        )
+        .bind(at_ms)
+        .bind(item)
+        .execute(pool)
+        .await
+        .unwrap();
         let resp = app
             .http
             .post(format!("{}/api/v1/auth/login", app.base))
@@ -928,12 +991,20 @@ async fn video_sessions(app: &App, info: &Value, cache: &Path, log: &Path) {
             .await;
         let (status, play) = viewer.info(item, "web").await;
         assert_eq!(status, 200);
+        assert_eq!(play["resume_position_ms"], at_ms, "{play}");
         viewers.push((viewer, play));
-        if viewers.len() <= 2 {
-            wait_runs(log, count + viewers.len()).await;
+        match viewers.len() {
+            1 => wait_runs(log, count + 1).await,
+            3 => wait_runs(log, count + 2).await,
+            _ => {}
         }
     }
-    let (third, play) = &viewers[2];
+    // The second viewer joined the first's run.
+    sleep(Duration::from_millis(300)).await;
+    let held = runs(log, "Mpeg Two Movie");
+    assert_eq!(held.len(), count + 2, "{held:#?}");
+    assert!(held[count + 1].contains("-start_number 5 "));
+    let (third, play) = &viewers[3];
     let url = play["stream_url"].as_str().unwrap();
     let queued = third.get(url).await;
     assert_eq!(queued.status(), 503);
@@ -941,15 +1012,25 @@ async fn video_sessions(app: &App, info: &Value, cache: &Path, log: &Path) {
         queued.json::<Value>().await.unwrap()["error"]["code"],
         "transcode_queued"
     );
+    // The run at 0 s still has a viewer; the one at 30 s ends.
     stop(&viewers[0].0, &viewers[0].1).await;
+    sleep(Duration::from_millis(300)).await;
+    assert_eq!(runs(log, "Mpeg Two Movie").len(), count + 2);
+    stop(&viewers[2].0, &viewers[2].1).await;
     wait_runs(log, count + 3).await;
+    assert!(runs(log, "Mpeg Two Movie")[count + 2].contains("-start_number 8 "));
     assert_eq!(
         third.get(url).await.json::<Value>().await.unwrap()["error"]["code"],
         "transcode_running"
     );
-    for (viewer, play) in &viewers[1..] {
-        stop(viewer, play).await;
+    for i in [1, 3] {
+        stop(&viewers[i].0, &viewers[i].1).await;
     }
+    sqlx::query("UPDATE user_data SET position_ms = 0 WHERE item_id = $1::uuid")
+        .bind(item)
+        .execute(pool)
+        .await
+        .unwrap();
 }
 
 async fn wait_failure(app: &App, info: &Value, status: u16) {

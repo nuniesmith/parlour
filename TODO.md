@@ -80,10 +80,10 @@ open questions (DECISIONS.md D36(b), D46–D60), among them:
 2. Stage B (software transcoding). T25 (the new image), T1's
    software part (the test of what can encode) and T10 (the ladder
    table) are done (2026-12-13), and T29 (the probe's new facts),
-   T30 (the stall watchdog), T2 (the plan) and T3's CPU path
-   (2026-12-14). Next:
+   T30 (the stall watchdog), T2 (the plan), T3's CPU path and T13
+   (the segment cache) (2026-12-14). Next:
    - verify T3's cold start, seek and concurrency limit on oryx;
-   - T13 (the segment cache), then T12 (the ahead window).
+   - T12 (the ahead window).
 3. Stages C and D (NVENC, the other GPUs, the full ladder).
 4. Recommendations (REC1–REC7) and the mobile app (KMP0, then
    Phase 3).
@@ -1837,7 +1837,7 @@ enough to start from, and their PRs add the rest. A value marked
     waits on it. A viewer who goes away has their FFmpeg stopped
     within the reaping time, and a remux nobody watches gives its
     slot to a queued one.
-- [ ] T13 (L) Filesystem segment cache (**the** cache — D9, no
+- [x] T13 (L, D75) Filesystem segment cache (**the** cache — D9, no
   Redis): layout `cache/<file_id>/<rendition>/seg-*.m4s` +
   playlists; keyed by (file, source mtime/hash,
   rendition-params hash incl. encoder-settings version);
@@ -1853,6 +1853,13 @@ enough to start from, and their PRs add the rest. A value marked
   resume encoding at the first missing segment, not from 0.
   Depends on: T3.
   Blocks T12, T14.
+
+  *Built 2026-12-14 (D75).* As detailed below, with two differences:
+  - single-flight is per run, not per (file, ladder, start segment):
+    a viewer within two segments of a run's next joins it, so two
+    viewers at one point share a run whatever segment each started at;
+  - pinning keeps the whole ladder of a partly watched title, as T21
+    pins a remux, not only the segments from the resume point.
 
   *Detailed 2026-12-13 (REVIEW-2026-12-13):*
   - **Layout and key:** `cache/hls/<file_id>/<ladder key>/`, with a
