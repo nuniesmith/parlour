@@ -413,7 +413,7 @@ Each stage is shippable on its own and leaves production better.
 |---|---|---|---|
 | 0 | Clean shutdown and job reset (H3, done: T18); trusted-proxy setting (D59, done: T19) | No | review H3, M9 |
 | A | Fix the remux path (H1, M4 and H2, done: T20 and T21); audio-only transcode (S-2, done: T22); client-reported capabilities (D60, done: T23); hls.js recovery and QoE logging (done: T24) | No | part of T2, T15 |
-| B | The new FFmpeg image, backend probing and the ladder table (done: T25, T1's software part and T10); bit depth, Dolby Vision profile, frame rate and rotation in the scan; a stall watchdog for cached copies (done: T30, REVIEW-2026-12-13 R1); decision engine v2; software transcode with 1–2 rungs; full VOD playlist and seek restarts; segment cache index; ahead window | No | T25, T1, T10, T29, T30, T2, T3 (subset), T13, T12 |
+| B | The new FFmpeg image, backend probing and the ladder table (done: T25, T1's software part and T10); bit depth, Dolby Vision profile, frame rate and rotation in the scan; a stall watchdog for cached copies (done: T30, REVIEW-2026-12-13 R1); decision engine v2 (done: T2); software transcode with 1–2 rungs; full VOD playlist and seek restarts; segment cache index; ahead window | No | T25, T1, T10, T29, T30, T2, T3 (subset), T13, T12 |
 | C | NVENC, then VAAPI (Intel and AMD), then QSV, with T1's hardware tests; admission control; uplink budget; fallback chain and speed watchdog | Yes | T26, T1 (hardware), T11, T6, T27; §5 items 1–3 |
 | D | The full 5-rung ladder; the web ABR profile; the truck test; the admin playback dashboard | Yes | T3, T15, T16, T7, T8 |
 | E | Pre-transcode and pre-warm; tone mapping; burn-in; the HEVC ladder; trickplay | Yes | T4, T5, T14, T17, T28 |

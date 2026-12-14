@@ -68,8 +68,8 @@ use uuid::Uuid;
 
 use parlour_core::{ClientKind, NetworkKind};
 use parlour_playback::{
-    container_for_plan, decide, hdr_shown_as, pick_subtitle, shows_hdr, CapsSource, DeviceCaps,
-    FileFacts, FileFormat, SubtitleChoice,
+    container_for_plan, hdr_shown_as, pick_audio, pick_subtitle, shows_hdr, AudioStream,
+    CapsSource, DeviceCaps, FileFacts, FileFormat, SubtitleChoice,
 };
 
 use crate::auth::{AdminUser, AuthUser, ClientIp};
@@ -973,6 +973,11 @@ struct PlaybackInfo {
     played: bool,
     subtitles: Vec<SubtitleDto>,
     default_subtitle_id: Option<Uuid>,
+    /// T2 (review M1): the audio stream the plan carries, by its
+    /// `stream_index`: the profile's language, else the file's default,
+    /// else the first. A remux carries only it; an app that plays the
+    /// file itself selects it. Null for a file with no sound.
+    audio_stream_index: Option<i32>,
     audio_streams: Vec<AudioDto>,
     segments: Vec<SegmentDto>,
     /// The active profile's choice for those segments (SEG5, D22):
@@ -1201,7 +1206,29 @@ async fn plan_playback(
     .fetch_all(&app.pool)
     .await
     .map_err(AppError::from)?;
-    let audio_codec = audio.first().and_then(|a| a.codec.clone());
+    let profile = sqlx::query_as::<_, ProfilePrefs>(
+        "SELECT audio_lang, subtitle_lang, subtitle_mode, segment_skip, autoplay_next
+         FROM profiles WHERE id = $1",
+    )
+    .bind(profile_id)
+    .fetch_one(&app.pool)
+    .await
+    .map_err(AppError::from)?;
+
+    // T2 (review M1): the sound in the profile's language, else the
+    // file's default, else the first. Its place among the audio streams
+    // is what the remux maps and stamps.
+    let audio_place = pick_audio(
+        &audio
+            .iter()
+            .map(|a| AudioStream {
+                language: a.language.clone(),
+                is_default: a.is_default,
+            })
+            .collect::<Vec<_>>(),
+        profile.audio_lang.as_deref(),
+    );
+    let audio_codec = audio_place.and_then(|i| audio[i].codec.clone());
     let video_facts: Option<VideoFacts> = sqlx::query_as(
         "SELECT codec, width, height, hdr_format, bit_depth, dv_profile, dv_compat
              FROM media_streams
@@ -1213,9 +1240,10 @@ async fn plan_playback(
     .map_err(AppError::from)?;
     let audio_facts: Option<AudioFacts> = sqlx::query_as(
         "SELECT codec, language, channels, is_default FROM media_streams
-         WHERE file_id = $1 AND kind = 'audio' ORDER BY stream_index LIMIT 1",
+         WHERE file_id = $1 AND kind = 'audio' ORDER BY stream_index OFFSET $2 LIMIT 1",
     )
     .bind(file.id)
+    .bind(audio_place.unwrap_or(0) as i64)
     .fetch_optional(&app.pool)
     .await
     .map_err(AppError::from)?;
@@ -1223,15 +1251,6 @@ async fn plan_playback(
         (Some(d), s) if d > 0 => Some(s * 8 / d),
         _ => None,
     };
-
-    let profile = sqlx::query_as::<_, ProfilePrefs>(
-        "SELECT audio_lang, subtitle_lang, subtitle_mode, segment_skip, autoplay_next
-         FROM profiles WHERE id = $1",
-    )
-    .bind(profile_id)
-    .fetch_one(&app.pool)
-    .await
-    .map_err(AppError::from)?;
 
     // Video reads a missing or unknown profile name as the browser's.
     let client = parse_client(q.client.as_deref()).unwrap_or(ClientKind::Web);
@@ -1258,8 +1277,17 @@ async fn plan_playback(
         bit_depth: video_facts.as_ref().and_then(|v| v.bit_depth),
         dv_profile: video_facts.as_ref().and_then(|v| v.dv_profile),
         dv_compat: video_facts.as_ref().and_then(|v| v.dv_compat),
+        // T2: the size a video transcode's ladder is cut from.
+        width: video_facts.as_ref().and_then(|v| v.width),
+        height: video_facts.as_ref().and_then(|v| v.height),
     };
-    let plan = decide(&facts, &caps);
+    // T2: the software encoder, if its test encode passed (T1).
+    let encoder = app
+        .transcoding
+        .software_works()
+        .then_some(parlour_playback::SOFTWARE);
+    let decision = parlour_playback::plan(&facts, &caps, encoder);
+    let plan = decision.plan;
     // T22: the remux, if any, and what it does with the sound.
     let remux = match (plan.action, plan.reason) {
         (parlour_core::PlaybackAction::DirectPlay, _) => None,
@@ -1269,14 +1297,20 @@ async fn plan_playback(
             parlour_core::PlaybackReason::AudioCodecUnsupported,
         ) => Some(RemuxSound::Aac),
         // Any other transcode needs the video converted. A copy can't
-        // help, so until Stage B builds a video transcoder the viewer is
-        // told why, and nothing is started.
+        // help, so the viewer is told why, and nothing is started: what
+        // stops the conversion (T2), or, where an encoder could run it,
+        // that the server serves no video transcode until T3.
         (parlour_core::PlaybackAction::Transcode, _) => {
+            let blocker = match decision.video {
+                Some(Err(blocker)) => blocker,
+                Some(Ok(_)) | None => parlour_playback::Blocker::NotServedYet,
+            };
             return Err(AppError::Unplayable(parlour_playback::video_refusal(
                 &facts,
                 &caps,
                 plan.reason,
                 client,
+                blocker,
             )));
         }
     };
@@ -1287,11 +1321,18 @@ async fn plan_playback(
             // T21: a viewer starting the video again tries a remux that
             // found no room again (its playlist's polls don't).
             forget_no_room(&app, &remux_dir(&app, file.id, sound));
-            ensure_job(&app, remux_job(&app, &file, sound));
+            let audio = audio_place.unwrap_or(0);
+            ensure_job(&app, remux_job(&app, &file, sound, audio));
+            // T2: the playlist rebuilds the job from its address, so a
+            // stream other than the first is named there.
+            let carried = match audio {
+                0 => String::new(),
+                n => format!("&audio={n}"),
+            };
             (
                 "hls",
                 format!(
-                    "/api/v1/stream/{}/{}/playlist.m3u8?token={token}",
+                    "/api/v1/stream/{}/{}/playlist.m3u8?token={token}{carried}",
                     file.id,
                     sound.route()
                 ),
@@ -1345,10 +1386,6 @@ async fn plan_playback(
         );
     }
 
-    // T22: no codec warning any more. A sound the client can't decode
-    // is converted, and a video it can't decode was refused above.
-    let warnings = Vec::new();
-
     // Subtitles for this file + auto-pick.
     let track_rows = sqlx::query_as::<_, SubTrackRow>(
         "SELECT id, stream_index, source, format, language, title, is_forced, is_default, is_sdh
@@ -1374,6 +1411,19 @@ async fn plan_playback(
         profile.audio_lang.as_deref(),
     );
     let default_subtitle_id = default_idx.map(|i| track_rows[i].id);
+    // T22: no codec warning any more. A sound the client can't decode is
+    // converted, and a video it can't decode was refused above. T2: the
+    // player says when picture subtitles won't be shown (T5 burns them
+    // in).
+    let pictures: Vec<&str> = track_rows
+        .iter()
+        .filter(|t| !is_text_sub(t.format.as_deref()))
+        .filter_map(|t| t.format.as_deref())
+        .collect();
+    let warnings: Vec<String> =
+        parlour_playback::picture_subtitle_note(&pictures, client, plan.action)
+            .into_iter()
+            .collect();
     let subtitles: Vec<SubtitleDto> = track_rows
         .iter()
         .map(|t| {
@@ -1424,6 +1474,7 @@ async fn plan_playback(
         played,
         subtitles,
         default_subtitle_id,
+        audio_stream_index: audio_place.map(|i| audio[i].stream_index),
         audio_streams: audio,
         segments,
         segment_skip: profile.segment_skip,
@@ -1439,6 +1490,10 @@ async fn plan_playback(
 #[derive(Deserialize)]
 struct TokenQuery {
     token: Option<String>,
+    /// A remux's playlist (T2): the audio stream it carries, by its place
+    /// among the file's audio streams. Playback-info adds it when the
+    /// profile's language isn't the first stream's.
+    audio: Option<usize>,
 }
 
 async fn stream_file(
@@ -1823,19 +1878,36 @@ const AAC_SOUND: [&str; 8] = ["-c:a", "aac", "-ac", "2", "-ar", "48000", "-b:a",
 
 /// What a remux was made from (T20): the recipe and the source's size
 /// and mtime, so a file changed in place is remuxed again and a failed
-/// remux is tried again once its file changes.
-pub fn remux_stamp(sound: RemuxSound, size_bytes: i64, mtime: DateTime<Utc>) -> String {
-    format!(
+/// remux is tried again once its file changes. `audio` is the sound it
+/// carries, by its place among the file's audio streams (T2, review
+/// M1). The first adds nothing, so copies made before T2 are kept;
+/// another adds `:a<place>`.
+pub fn remux_stamp(
+    sound: RemuxSound,
+    size_bytes: i64,
+    mtime: DateTime<Utc>,
+    audio: usize,
+) -> String {
+    let stamp = format!(
         "{}:{size_bytes}:{}",
         sound.recipe(),
         mtime.timestamp_micros()
-    )
+    );
+    match audio {
+        0 => stamp,
+        n => format!("{stamp}:a{n}"),
+    }
 }
 
-/// The ffmpeg arguments for a file's remux: its first video and first
-/// audio stream copied into fMP4 HLS (subtitles travel as separate
-/// WebVTT tracks, and the HLS muxer rejects copied subtitle streams).
+/// The ffmpeg arguments for a file's remux: its first video stream, and
+/// the audio stream at place `audio` among its audio streams, copied
+/// into fMP4 HLS (subtitles travel as separate WebVTT tracks, and the
+/// HLS muxer rejects copied subtitle streams).
 ///
+/// - **The sound is the profile's language** (T2, review M1:
+///   [`parlour_playback::pick_audio`]). The first stream is optional,
+///   for a file with no sound; a later one is there, as the catalog
+///   recorded it.
 /// - **An event playlist** (T20). ffmpeg rewrites it after every
 ///   segment and adds `#EXT-X-ENDLIST` at the end, so a player can start
 ///   once the first segments exist rather than after the whole copy.
@@ -1846,9 +1918,18 @@ pub fn remux_stamp(sound: RemuxSound, size_bytes: i64, mtime: DateTime<Utc>) -> 
 ///   `hev1` for HEVC copied out of MKV, which Apple's players refuse.
 /// - **The sound is copied, or converted to AAC** (T22, [`AAC_SOUND`])
 ///   when the client can't decode it. The video is always copied.
-pub fn remux_args(src: &str, video_codec: Option<&str>, sound: RemuxSound) -> Vec<String> {
+pub fn remux_args(
+    src: &str,
+    video_codec: Option<&str>,
+    sound: RemuxSound,
+    audio: usize,
+) -> Vec<String> {
+    let audio_map = match audio {
+        0 => "0:a:0?".to_string(),
+        n => format!("0:a:{n}"),
+    };
     let mut args: Vec<&str> = vec![
-        "-y", "-v", "error", "-i", src, "-map", "0:v:0", "-map", "0:a:0?",
+        "-y", "-v", "error", "-i", src, "-map", "0:v:0", "-map", &audio_map,
     ];
     match sound {
         RemuxSound::Copy => args.extend(["-c", "copy"]),
@@ -1883,11 +1964,16 @@ pub fn remux_args(src: &str, video_codec: Option<&str>, sound: RemuxSound) -> Ve
 /// The remux's playlist, as ffmpeg writes it and the player asks for it.
 const REMUX_PLAYLIST: &str = "playlist.m3u8";
 
-fn remux_job(app: &AppState, file: &FileRow, sound: RemuxSound) -> CacheJob {
+/// The remux of `file` with its sound as `sound` says, carrying the
+/// audio stream at place `audio` (T2). One folder holds a file's remux
+/// whichever stream it carries: a viewer who wants another waits for
+/// the running copy, then the folder is made again for them, as for a
+/// file changed in place.
+fn remux_job(app: &AppState, file: &FileRow, sound: RemuxSound, audio: usize) -> CacheJob {
     CacheJob {
         dir: remux_dir(app, file.id, sound),
-        stamp: remux_stamp(sound, file.size_bytes, file.mtime),
-        args: remux_args(&file.path, file.video_codec.as_deref(), sound),
+        stamp: remux_stamp(sound, file.size_bytes, file.mtime, audio),
+        args: remux_args(&file.path, file.video_codec.as_deref(), sound, audio),
         publish: None,
         slots: Some(app.playback.remux_slots.clone()),
         fresh: true,
@@ -2001,7 +2087,22 @@ async fn serve_remux(
     }
 
     let file = load_file(&app, file_id).await?;
-    let job = remux_job(&app, &file, sound);
+    // T2: a place the file has, or a request made by hand would start a
+    // copy that can only fail.
+    let audio = q.audio.unwrap_or(0);
+    if audio > 0 {
+        let (streams,): (i64,) = sqlx::query_as(
+            "SELECT count(*) FROM media_streams WHERE file_id = $1 AND kind = 'audio'",
+        )
+        .bind(file_id)
+        .fetch_one(&app.pool)
+        .await
+        .map_err(AppError::from)?;
+        if i64::try_from(audio).map_or(true, |a| a >= streams) {
+            return Err(AppError::NotFound("audio stream".into()));
+        }
+    }
+    let job = remux_job(&app, &file, sound, audio);
     let stamp = job.stamp.clone();
     ensure_job(&app, job);
     let text = match job_status(&app, &dir, &stamp) {
@@ -3904,19 +4005,19 @@ mod tests {
     #[test]
     fn a_remux_writes_an_event_playlist_and_tags_only_hevc_as_hvc1() {
         for sound in [RemuxSound::Copy, RemuxSound::Aac] {
-            let h264 = remux_args("/media/a.mkv", Some("h264"), sound);
+            let h264 = remux_args("/media/a.mkv", Some("h264"), sound, 0);
             assert_eq!(after(&h264, "-i"), Some("/media/a.mkv"));
             assert_eq!(after(&h264, "-hls_playlist_type"), Some("event"));
             assert_eq!(after(&h264, "-hls_flags"), Some("temp_file"));
             assert_eq!(h264.last().map(String::as_str), Some(REMUX_PLAYLIST));
             assert_eq!(after(&h264, "-tag:v"), None);
             assert_eq!(
-                after(&remux_args("/media/a.mkv", None, sound), "-tag:v"),
+                after(&remux_args("/media/a.mkv", None, sound, 0), "-tag:v"),
                 None
             );
 
             for codec in ["hevc", "HEVC"] {
-                let hevc = remux_args("/media/b.mkv", Some(codec), sound);
+                let hevc = remux_args("/media/b.mkv", Some(codec), sound, 0);
                 assert_eq!(after(&hevc, "-tag:v"), Some("hvc1"), "{codec}");
                 // An output option: after the input, before the muxer's.
                 let at = |flag: &str| hevc.iter().position(|a| a == flag).unwrap();
@@ -3932,11 +4033,11 @@ mod tests {
     /// video and converts the sound to stereo AAC at 48 kHz.
     #[test]
     fn a_remux_copies_the_sound_or_converts_it_to_stereo_aac() {
-        let copy = remux_args("/media/a.mkv", Some("h264"), RemuxSound::Copy);
+        let copy = remux_args("/media/a.mkv", Some("h264"), RemuxSound::Copy, 0);
         assert_eq!(after(&copy, "-c"), Some("copy"));
         assert_eq!(after(&copy, "-c:a"), None);
 
-        let aac = remux_args("/media/a.mkv", Some("h264"), RemuxSound::Aac);
+        let aac = remux_args("/media/a.mkv", Some("h264"), RemuxSound::Aac, 0);
         assert_eq!(after(&aac, "-c"), None, "{aac:?}");
         assert_eq!(after(&aac, "-c:v"), Some("copy"));
         assert_eq!(after(&aac, "-c:a"), Some("aac"));
@@ -3973,10 +4074,10 @@ mod tests {
         }
         let t = Utc::now();
         assert_ne!(
-            remux_stamp(RemuxSound::Copy, 1_000, t),
-            remux_stamp(RemuxSound::Aac, 1_000, t)
+            remux_stamp(RemuxSound::Copy, 1_000, t, 0),
+            remux_stamp(RemuxSound::Aac, 1_000, t, 0)
         );
-        assert!(remux_stamp(RemuxSound::Aac, 1_000, t).starts_with(REMUX_AAC_RECIPE));
+        assert!(remux_stamp(RemuxSound::Aac, 1_000, t, 0).starts_with(REMUX_AAC_RECIPE));
     }
 
     #[test]
@@ -3984,18 +4085,23 @@ mod tests {
         let t = DateTime::parse_from_rfc3339("2026-12-12T08:00:00.123456Z")
             .unwrap()
             .with_timezone(&Utc);
-        let stamp = remux_stamp(RemuxSound::Copy, 1_000, t);
+        let stamp = remux_stamp(RemuxSound::Copy, 1_000, t, 0);
         assert!(stamp.starts_with(REMUX_RECIPE), "{stamp}");
         // T22 changes nothing for the plain remux: T20's copies are kept.
         assert_eq!(stamp, "remux-2:1000:1797062400123456");
-        assert_eq!(stamp, remux_stamp(RemuxSound::Copy, 1_000, t));
-        assert_ne!(stamp, remux_stamp(RemuxSound::Copy, 1_001, t), "a new size");
+        assert_eq!(stamp, remux_stamp(RemuxSound::Copy, 1_000, t, 0));
+        assert_ne!(
+            stamp,
+            remux_stamp(RemuxSound::Copy, 1_001, t, 0),
+            "a new size"
+        );
         assert_ne!(
             stamp,
             remux_stamp(
                 RemuxSound::Copy,
                 1_000,
-                t + chrono::Duration::microseconds(1)
+                t + chrono::Duration::microseconds(1),
+                0
             ),
             "a new mtime"
         );

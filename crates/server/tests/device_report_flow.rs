@@ -665,7 +665,8 @@ async fn device_report_flow() {
     // and nothing started.
     let bright = item("Bright Film");
     let hdr10_refusal = "This file's video is HEVC (H.265) in HDR10, which the web player \
-                         can't decode. Parlour can't convert video until transcoding arrives.";
+                         can't decode. Converting it means mapping its HDR to SDR, which \
+                         Parlour can't do yet.";
     let (status, refused) = app.reported(&bright, chromium()).await;
     assert_eq!(status, 422, "{refused}");
     assert_eq!(refused["error"]["code"], "unplayable", "{refused}");
@@ -679,7 +680,8 @@ async fn device_report_flow() {
     assert_eq!(
         refused["error"]["message"],
         "This file's video is 10-bit HEVC (H.265) in HDR10, which the web player decodes \
-         only at 8 bits. Parlour can't convert video until transcoding arrives.",
+         only at 8 bits. Converting it means mapping its HDR to SDR, which Parlour can't \
+         do yet.",
         "{refused}"
     );
     assert!(runs(&log, "Bright Film").is_empty(), "nothing started");

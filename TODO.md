@@ -79,9 +79,9 @@ open questions (DECISIONS.md D36(b), D46–D60), among them:
    Both are done (2026-12-12).
 2. Stage B (software transcoding). T25 (the new image), T1's
    software part (the test of what can encode) and T10 (the ladder
-   table) are done (2026-12-13), and T29 (the probe's new facts)
-   and T30 (the stall watchdog) (2026-12-14). Next:
-   - T2 (the plan), then T3 (software transcoding at 1–2 rungs);
+   table) are done (2026-12-13), and T29 (the probe's new facts),
+   T30 (the stall watchdog) and T2 (the plan) (2026-12-14). Next:
+   - T3 (software transcoding at 1–2 rungs);
    - T13 (the segment cache), then T12 (the ahead window).
 3. Stages C and D (NVENC, the other GPUs, the full ladder).
 4. Recommendations (REC1–REC7) and the mobile app (KMP0, then
@@ -407,7 +407,7 @@ shares its uplink.
 |---|---|---|
 | 0 | T18, T19 | No |
 | A | T20, T21, T22, T23, T24 | No |
-| B | T25; T1 (software); T10; T29; T30; T2; T3 (software, 1–2 rungs); T13; T12 | No |
+| B | T25; T1 (software); T10; T29; T30; T2 (done); T3 (software, 1–2 rungs); T13; T12 | No |
 | C | T26 (NVENC, then VAAPI, then QSV: D48); T1 (hardware); T11; T6; T27 | Yes |
 | D | T3 (the full ladder); T15; T16; T7; T8 | Yes |
 | E (not yet placed) | T4; T5; T14; T17; T28 | Yes |
@@ -597,7 +597,8 @@ enough to start from, and their PRs add the rest. A value marked
   - **Not fixed by this:**
     - the cache still grows, and nothing deletes a copy (T21, since
       done);
-    - the audio track is still the first one (review M1);
+    - the audio track is still the first one (review M1; since
+      fixed by T2, D72);
     - a remux nobody watches any more still runs to its end, and
       now holds a slot while it does. Nothing stops abandoned work
       yet. T12 (Stage B) reaps idle transcode sessions and could
@@ -1403,10 +1404,37 @@ enough to start from, and their PRs add the rest. A value marked
       - VAAPI and QSV: `vainfo`'s driver line;
     - Server → Streaming shows the card and driver beside each
       backend's result.
-- [ ] T2 (L) Decision engine v2: full plan matrix (client-reported
+- [x] T2 (L) Decision engine v2: full plan matrix (client-reported
   capabilities (D60) × codec × network (decided by the server,
   T19) × the session's uplink share (D46) × subtitle choice) —
   pure function, table-driven tests for every row
+
+  *Done 2026-12-14 (D72), with review M1.*
+  - **Built:** `parlour_playback::plan` returns a `Decision`: the
+    plan, and for a video transcode either the ladder an encoder runs
+    (`VideoTranscode`) or what stops it (`Blocker`). The software
+    encoder gets two rungs (`SOFTWARE`, `cut_ladder`): the start rung
+    and the file's best. Playback-info passes in whether T1's software
+    test passed.
+  - **Refusals say what stops the conversion:** HDR (tone mapping,
+    T4), no passing test encode, no picture size, or, where the
+    software encoder could run it, that T3 hasn't shipped.
+  - **Review M1:** `pick_audio` (language, then default, then first).
+    The remux maps that stream; its address carries `&audio=<place>`
+    and its stamp `:a<place>` when it isn't the first, so copies made
+    before T2 are kept. Playback-info says which as
+    `audio_stream_index`. A place the file lacks is a 404.
+  - **Picture subtitles:** playback-info's `warnings` says when PGS,
+    VobSub or DVB tracks won't be shown (web, or any remux).
+  - **Not done:** network kind and the uplink share stay out of the
+    plan (T6). The web player still leaves a direct-played file's
+    track to the browser, and languages still match literally (`eng`
+    isn't `en`) until review M2.
+  - **Verified:** `the_plan_table` and three more unit tests;
+    `audio_transcode_flow` (both refusals, and a two-track file whose
+    profile language is the second); ten flows on Postgres 17; with
+    the language step taken out of `pick_audio`, the flow fails.
+  - *As written before it was built:*
 
   *Detailed 2026-12-13 (REVIEW-2026-12-13).* Stage B's part plans a
   video transcode where `decide()` refuses one today. The uplink share
@@ -5616,8 +5644,8 @@ them. Those tracked elsewhere:
 - L3: P2.0-0;
 - H1–H3, M3–M5 and M9: built (T18–T23).
 
-- [ ] Review M1 (M): **the profile's audio language picks the
-  video's sound.**
+- [x] Review M1 (M): **the profile's audio language picks the
+  video's sound.** *Done 2026-12-14 by T2 (D72).*
   - **Now:** the remux and the AAC remux map the first audio stream
     (`playback.rs:1795`, `0:a:0?`). The profile's `audio_lang` only
     keys forced subtitles (`:1341`).

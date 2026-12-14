@@ -187,8 +187,11 @@ Phase 13.
    - T30 is done (2026-12-14, D71). A remux or audio copy whose
      FFmpeg makes no progress for 2 minutes is stopped and fails,
      saying why, and its slot goes to the next one waiting (R1).
+   - T2 is done (2026-12-14, D72). The plan names the video
+     transcode a file needs (the ladder cut to two rungs for the CPU)
+     or what stops it, and the profile's language picks the sound
+     (review M1). The server still refuses video transcodes until T3.
    - Next, in order:
-     - T2: the plan;
      - T3: software transcoding at 1–2 rungs;
      - T13: the segment cache;
      - T12: the ahead window.

@@ -2425,3 +2425,39 @@ a word.
   - **Not this rule:** a copy nobody watches any more (T12 reaps
     those), and a transcode that runs too slowly (T27, which reads
     the same progress).
+
+## 2026-12-14 — The plan names the transcode (T2)
+
+Set by the assistant while building T2. The owner can change any of
+them with a word.
+
+- **D72 — A video transcode is planned as a ladder an encoder runs,
+  or refused with what stops it; the profile's language picks the
+  sound.**
+  - **HDR waits for tone mapping** (T2's proposal, taken). The ladder
+    is 8-bit H.264 SDR, so converting HDR means mapping it to SDR,
+    which is T4. Until then an HDR video that needs converting is
+    refused in plain words, with any encoder. Converting it without
+    the mapping would play with washed-out colours.
+  - **The CPU gets two rungs** (S-6 point 4) until T11 measures what
+    it runs: the ladder's start rung (540p) and the file's best rung.
+    So a player starts where it would on the whole ladder, and a fast
+    network gets the best picture. A file with two rungs or fewer
+    keeps them all.
+  - **A refusal names what stops the conversion:** HDR, no encoder
+    whose test encode passed (T1), no picture size, or, when the CPU
+    could run it, that the server serves no video transcode until T3.
+  - **The sound (review M1)** is the first audio stream in the
+    profile's language, else the one the file marks default, else the
+    first. Languages match literally until review M2 normalises them.
+    - The remux maps that stream. Its stamp gains `:a<place>` and its
+      address `&audio=<place>` when it isn't the first, so every copy
+      made before T2 is kept.
+    - One folder holds a file's remux whichever stream it carries. A
+      viewer who wants another stream waits for the copy running,
+      then it is made again for them, as for a file changed in place.
+  - **Picture subtitles** (PGS, VobSub, DVB) that won't be shown are
+    named in playback-info's `warnings`: in the web player always, in
+    an app only when it plays a remux. T5 burns them in.
+  - **Not in the plan yet:** the network kind and the uplink share
+    (T6), and the GPU budget (T11).

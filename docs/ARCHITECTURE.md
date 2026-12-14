@@ -274,7 +274,24 @@ session's uplink share, D46).
   - A refusal says which rule refused, in plain words
     (`parlour_playback::video_refusal`): the codec, the depth ("10-bit
     H.264, which the web player decodes only at 8 bits") or Dolby
-    Vision.
+    Vision. Then what stops the conversion (T2, D72).
+- **The video transcode** (T2, D72). `parlour_playback::plan` adds to
+  `decide()` what a video transcode would be:
+  - HDR waits for T4's tone mapping, whatever the encoder;
+  - no encoder whose test encode passed (T1): refused, saying so;
+  - no picture size in the catalog: refused, saying so;
+  - otherwise T10's ladder for the file, cut to the encoder's rungs:
+    two for the CPU, the start rung and the file's best.
+  - Until T3 serves one, playback-info refuses the transcode, saying
+    transcoding hasn't arrived.
+- **The sound** (T2, review M1). The plan reads the audio stream in
+  the profile's language, else the file's default, else the first
+  (`pick_audio`). A remux maps it; its address (`&audio=<place>`) and
+  stamp (`:a<place>`) name it when it isn't the first. Playback-info
+  reports it as `audio_stream_index`.
+- **Picture subtitles.** Playback-info's `warnings` says when PGS,
+  VobSub or DVB tracks won't be shown: in the web player, and in any
+  remux. Burning them in is T5's.
 - **Limits.**
   - A name is 1 to 32 of `a`–`z`, `0`–`9`, `_`, `.` and `-`.
   - A list has at most 64 names, and `direct` at most 16 formats.

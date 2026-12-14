@@ -15,7 +15,14 @@
 //!   `…/hls/`, its sound untouched;
 //! - one file's two remuxes are kept apart, each in its own folder and
 //!   indexed under its own key, and making one doesn't remake the other;
-//! - `…/hls-aac/` asks for the same access as `…/hls/`.
+//! - `…/hls-aac/` asks for the same access as `…/hls/`;
+//! - T2: a video refusal says what stops the conversion: no passing
+//!   test encode, then (once T1's test passes) that video transcodes
+//!   aren't served yet;
+//! - T2 (review M1): a film whose dub comes first plays the file's
+//!   default track until the profile names a language, then the track in
+//!   that language: the remux maps it, its address and stamp name it,
+//!   and a place the file doesn't have is a 404.
 //!
 //! The ffmpeg the server runs is a script (`PARLOUR_FFMPEG`) that writes
 //! down the arguments of every remux and runs the real ffmpeg.
@@ -246,6 +253,45 @@ async fn audio_transcode_flow() {
             surround,
         );
     }
+    // T2: a German dub first (mono, the file's default), then the
+    // English original (stereo), so the served sound tells them apart.
+    let dub = media.join("Dub Film (2020)");
+    std::fs::create_dir_all(&dub).unwrap();
+    let status = Command::new("ffmpeg")
+        .args(["-y", "-v", "error", "-f", "lavfi", "-i"])
+        .arg("testsrc2=s=320x240:r=25:d=3")
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=3:sample_rate=48000",
+        ])
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=660:duration=3:sample_rate=48000",
+        ])
+        .args(["-map", "0:v", "-map", "1:a", "-map", "2:a"])
+        .args(X264)
+        .args(["-c:a", "aac", "-ac:a:0", "1", "-ac:a:1", "2"])
+        .args([
+            "-metadata:s:a:0",
+            "language=deu",
+            "-metadata:s:a:1",
+            "language=eng",
+        ])
+        .args([
+            "-disposition:a:0",
+            "default",
+            "-disposition:a:1",
+            "0",
+            "-shortest",
+        ])
+        .arg(dub.join("Dub Film (2020).mkv"))
+        .status()
+        .expect("ffmpeg available");
+    assert!(status.success(), "ffmpeg failed for the dub film");
 
     let db_url = std::env::var("PARLOUR_TEST_DATABASE_URL").expect("test database url");
     let pool = parlour_db::connect(&db_url).await.expect("connect");
@@ -267,6 +313,7 @@ async fn audio_transcode_flow() {
         .await
         .unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
+    let probe_state = state.clone();
     tokio::spawn(async move {
         axum::serve(
             listener,
@@ -487,8 +534,18 @@ async fn audio_transcode_flow() {
     );
 
     // --- MPEG-2 video: no transcoder for it until Stage B, so the plan
-    // is refused in plain words and nothing is started.
+    // is refused in plain words and nothing is started. T2: before T1's
+    // test encode has passed, the refusal says so.
     let mpeg_item = item("Mpeg Two Movie");
+    let (status, body) = app.info(&mpeg_item, "web").await;
+    assert_eq!(status, 422, "{body}");
+    assert_eq!(
+        body["error"]["message"],
+        "This file's video is MPEG-2, which the web player can't decode. Parlour can't \
+         convert it: the server's test encode hasn't passed (Server → Streaming says why).",
+    );
+    let test = parlour_server::transcoding::probe_now(&probe_state, "admin").await;
+    assert!(probe_state.transcoding.software_works(), "{test:?}");
     let (status, body) = app.info(&mpeg_item, "web").await;
     assert_eq!(status, 422, "{body}");
     assert_eq!(body["error"]["code"], "unplayable", "{body}");
@@ -617,6 +674,52 @@ async fn audio_transcode_flow() {
         .await
         .unwrap();
     assert_eq!(resp.status(), 200, "its own token, with no cookie");
+
+    // --- T2 (review M1): the dub film. With no language set, the
+    // file's default (the German dub, first) plays, and the address names
+    // no track.
+    let dub_item = item("Dub Film");
+    let (status, info) = app.info(&dub_item, "web").await;
+    assert_eq!(status, 200, "{info}");
+    assert_eq!(info["action"], "Remux", "{info}");
+    assert_eq!(info["audio_stream_index"], 1, "{info}");
+    let first_url = info["stream_url"].as_str().unwrap().to_string();
+    assert!(!first_url.contains("audio="), "{first_url}");
+    app.until_ended(&first_url, 60).await;
+    let streams = app
+        .probe_served(&first_url, &fixtures.join("dub-first.mp4"))
+        .await;
+    assert_eq!(stream(&streams, "audio")["channels"], 1, "{streams:?}");
+    // The profile asks for English: the second track, by name.
+    let (status, body) = app
+        .json(
+            reqwest::Method::PATCH,
+            &format!("/api/v1/profiles/{profile_id}"),
+            Some(json!({"audio_lang": "eng"})),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let (status, info) = app.info(&dub_item, "web").await;
+    assert_eq!(status, 200, "{info}");
+    assert_eq!(info["audio_stream_index"], 2, "{info}");
+    let eng_url = info["stream_url"].as_str().unwrap().to_string();
+    assert!(eng_url.ends_with("&audio=1"), "{eng_url}");
+    app.until_ended(&eng_url, 60).await;
+    let dub_runs = runs(&log, "Dub Film");
+    assert_eq!(dub_runs.len(), 2, "{dub_runs:?}");
+    assert!(dub_runs[0].contains("-map 0:a:0?"), "{}", dub_runs[0]);
+    assert!(dub_runs[1].contains("-map 0:a:1 "), "{}", dub_runs[1]);
+    let streams = app
+        .probe_served(&eng_url, &fixtures.join("dub-eng.mp4"))
+        .await;
+    assert_eq!(stream(&streams, "audio")["channels"], 2, "{streams:?}");
+    let dub_file = info["file_id"].as_str().unwrap();
+    let ready = std::fs::read_to_string(cache.join("remux").join(dub_file).join(".ready")).unwrap();
+    assert!(ready.ends_with(":a1"), "{ready}");
+    // A place the file doesn't have starts nothing.
+    let resp = app.get(&eng_url.replace("&audio=1", "&audio=2")).await;
+    assert_eq!(resp.status(), 404);
+    assert_eq!(runs(&log, "Dub Film").len(), 2);
 
     let _ = std::fs::remove_dir_all(&fixtures);
 }

@@ -87,6 +87,7 @@ fn seed_remux(cache: &Path, file: &FileRow, bytes: u64, age: SystemTime) {
         parlour_server::playback::RemuxSound::Copy,
         file.size_bytes,
         file.mtime,
+        0,
     );
     std::fs::write(dir.join(".ready"), stamp).unwrap();
     std::fs::write(
