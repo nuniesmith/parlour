@@ -2461,3 +2461,30 @@ them with a word.
     an app only when it plays a remux. T5 burns them in.
   - **Not in the plan yet:** the network kind and the uplink share
     (T6), and the GPU budget (T11).
+
+## 2026-12-14 — Languages match across naming systems (review M2)
+
+Set by the assistant while fixing review M2. The owner can change it
+with a word.
+
+- **D73 — Every name of a language reduces to one key when matching;
+  nothing stored is rewritten.**
+  - **The key** (`parlour_core::language::key`) is the ISO 639-1 code
+    where the language has one, else its ISO 639-2 code. It reads
+    ISO 639-1, both forms of 639-2 (MP4's `deu`, Matroska's `ger`),
+    BCP 47 tags by their primary language, and English names, from a
+    table of about 75 languages. A 2- or 3-letter code outside the
+    table is its own key. `und`, `mul`, `zxx` and `mis` match nothing.
+  - **The region and script don't count:** a profile's `pt` finds
+    `pt-BR` and `pt-PT` alike, and `zh` finds both scripts.
+  - **Matched, not stored.** The review proposed normalising at scan
+    and on profile save. Matching by key instead needs no migration,
+    rescan or re-probe, and the player keeps showing each track's own
+    tag (`pt-BR`, not `pt`). A sidecar's language is stored as its
+    file name gives it, in BCP 47's case; an English name is stored as
+    its ISO 639-1 code.
+  - **`hi`** right after a language (`Movie.en.hi.srt`) is Bazarr's
+    hearing-impaired mark, so the track is SDH. Alone (`Movie.hi.srt`)
+    it is Hindi.
+  - **Not covered:** native names (`Deutsch`, `Español`) and region
+    names (`Brazilian`). Bazarr and the *arr apps write codes.

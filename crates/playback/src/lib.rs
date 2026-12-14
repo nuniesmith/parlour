@@ -493,16 +493,16 @@ pub struct AudioStream {
 
 /// The audio stream a video plays with (review M1): the first in the
 /// profile's language, else the one the file marks default, else the
-/// first. Languages match as the subtitle pick matches them, ignoring
-/// case: `eng` doesn't match `en` until review M2 maps one onto the
-/// other. `None` for a file with no sound.
+/// first. Languages match as the subtitle pick matches them, across
+/// naming systems (review M2): a profile's `en` or `English` finds a
+/// stream's `eng`. `None` for a file with no sound.
 pub fn pick_audio(streams: &[AudioStream], lang: Option<&str>) -> Option<usize> {
     let lang = lang.map(str::trim).filter(|l| !l.is_empty());
     let in_lang = lang.and_then(|lang| {
         streams.iter().position(|s| {
             s.language
                 .as_deref()
-                .is_some_and(|l| l.eq_ignore_ascii_case(lang))
+                .is_some_and(|l| parlour_core::language::same(l, lang))
         })
     });
     in_lang
@@ -852,7 +852,7 @@ pub fn pick_subtitle(
 ) -> Option<usize> {
     let lang_eq = |track: &SubtitleChoice, lang: Option<&str>| -> bool {
         match (track.language.as_deref(), lang) {
-            (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+            (Some(a), Some(b)) => parlour_core::language::same(a, b),
             _ => false,
         }
     };
@@ -1821,6 +1821,40 @@ mod tests {
         );
     }
 
+    /// Review M2: the profile's language finds a track named in another
+    /// system: an embedded `eng`, a Bazarr `.en.srt`, a `pt-BR` sidecar.
+    #[test]
+    fn subtitle_languages_match_across_naming_systems() {
+        // An embedded English track, then a forced one from a sidecar.
+        let tracks = vec![track("ger", false, true), track("eng", false, true), {
+            SubtitleChoice {
+                is_forced: true,
+                ..track("en", false, true)
+            }
+        }];
+        assert_eq!(pick_subtitle(&tracks, "always", Some("en"), None), Some(1));
+        assert_eq!(
+            pick_subtitle(&tracks, "always", Some("English"), None),
+            Some(1)
+        );
+        assert_eq!(pick_subtitle(&tracks, "always", Some("deu"), None), Some(0));
+        // `auto`: the forced track in the audio's language, however named.
+        assert_eq!(pick_subtitle(&tracks, "auto", None, Some("eng")), Some(2));
+        assert_eq!(pick_subtitle(&tracks, "auto", None, Some("fra")), None);
+        // A regional sidecar matches its language.
+        let pt = vec![track("pt-BR", false, true)];
+        assert_eq!(pick_subtitle(&pt, "always", Some("por"), None).unwrap(), 0);
+        // `und` is no language: it matches nothing, so the default wins.
+        let none = vec![
+            track("und", false, true),
+            SubtitleChoice {
+                is_default: true,
+                ..track("fr", false, true)
+            },
+        ];
+        assert_eq!(pick_subtitle(&none, "always", Some("und"), None), Some(1));
+    }
+
     fn seg(
         kind: SegmentKind,
         source: parlour_core::SegmentSource,
@@ -2376,8 +2410,9 @@ mod tests {
         let plain = [s(None, false), s(Some("eng"), false)];
         assert_eq!(pick_audio(&plain, Some("spa")), Some(0));
         assert_eq!(pick_audio(&plain, Some("eng")), Some(1));
-        // Until review M2, a two-letter code doesn't find a three-letter one.
-        assert_eq!(pick_audio(&anime, Some("en")), Some(0));
+        // Review M2: a two-letter code or a name finds a three-letter one.
+        assert_eq!(pick_audio(&anime, Some("en")), Some(1));
+        assert_eq!(pick_audio(&anime, Some("Japanese")), Some(0));
         assert_eq!(pick_audio(&[], Some("eng")), None);
     }
 
