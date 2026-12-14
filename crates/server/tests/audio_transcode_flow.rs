@@ -9,16 +9,13 @@
 //!   sound transcoded;
 //! - a client that decodes the sound (`?client=androidtv`) gets the file
 //!   as it is;
-//! - a video the browser can't decode (MPEG-2) is refused with 422
-//!   `unplayable` and a plain message, and nothing is started for it;
+//! - T3: MPEG-2 plays at two aligned rungs after the encoder passes;
+//!   a cold seek restarts it, stopped removes it, and a third waits;
 //! - a file that only its container keeps out is still a plain copy at
 //!   `…/hls/`, its sound untouched;
 //! - one file's two remuxes are kept apart, each in its own folder and
 //!   indexed under its own key, and making one doesn't remake the other;
 //! - `…/hls-aac/` asks for the same access as `…/hls/`;
-//! - T2: a video refusal says what stops the conversion: no passing
-//!   test encode, then (once T1's test passes) that video transcodes
-//!   aren't served yet;
 //! - T2 (review M1): a film whose dub comes first plays the file's
 //!   default track until the profile names a language, then the track in
 //!   that language: the remux maps it, its address and stamp name it,
@@ -95,6 +92,11 @@ fn write_ffmpeg_script(path: &Path, log: &Path) {
     let script = format!(
         r#"#!/bin/sh
 case "$*" in
+  *ffmpeg.m3u8*)
+    printf '%s\n' "$*" >> '{log}'
+    case "$*" in
+      *'-start_number 0 '*) if [ -f '{log}.hold' ]; then exec sleep 45; fi ;;
+    esac ;;
   *playlist.m3u8*) printf '%s\n' "$*" >> '{log}' ;;
 esac
 exec ffmpeg "$@"
@@ -236,11 +238,31 @@ async fn audio_transcode_flow() {
     let dts = ["-c:a", "dca", "-strict", "-2"];
     let truehd = ["-c:a", "truehd", "-strict", "-2"];
     let aac = ["-c:a", "aac"];
-    let mpeg2 = ["-c:v", "mpeg2video", "-g", "25"];
+    let movie = media.join("Mpeg Two Movie (2020)");
+    std::fs::create_dir_all(&movie).unwrap();
+    let mut args: Vec<String> = "-v error -f lavfi -i testsrc2=s=1920x1080:r=30:d=60 \
+        -f lavfi -i sine=frequency=440:duration=60:sample_rate=48000 \
+        -c:v mpeg2video -q:v 4 -g 15 -c:a pcm_s16le"
+        .split_whitespace()
+        .map(String::from)
+        .collect();
+    args.push(
+        movie
+            .join("Mpeg Two Movie (2020).mkv")
+            .display()
+            .to_string(),
+    );
+    let made = parlour_transcode::ffmpeg::run("ffmpeg", &args, Duration::from_secs(90))
+        .await
+        .unwrap();
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
     for (title, secs, video, sound, surround) in [
         ("Surround Film", 8, &X264[..], &dts[..], true),
         ("Lossless Film", 4, &X264[..], &truehd[..], true),
-        ("Mpeg Two Movie", 2, &mpeg2[..], &aac[..], false),
         ("Plain Movie", 3, &X264[..], &aac[..], false),
     ] {
         let name = format!("{title} (2020)");
@@ -533,9 +555,7 @@ async fn audio_transcode_flow() {
         "{sound}"
     );
 
-    // --- MPEG-2 video: no transcoder for it until Stage B, so the plan
-    // is refused in plain words and nothing is started. T2: before T1's
-    // test encode has passed, the refusal says so.
+    // Before T1's test encode has passed, the refusal says so.
     let mpeg_item = item("Mpeg Two Movie");
     let (status, body) = app.info(&mpeg_item, "web").await;
     assert_eq!(status, 422, "{body}");
@@ -547,13 +567,38 @@ async fn audio_transcode_flow() {
     let test = parlour_server::transcoding::probe_now(&probe_state, "admin").await;
     assert!(probe_state.transcoding.software_works(), "{test:?}");
     let (status, body) = app.info(&mpeg_item, "web").await;
-    assert_eq!(status, 422, "{body}");
-    assert_eq!(body["error"]["code"], "unplayable", "{body}");
+    assert_eq!(status, 200, "{body}");
     assert_eq!(
-        body["error"]["message"],
+        body["video_sentence"],
         "This file's video is MPEG-2, which the web player can't decode. \
-         Parlour can't convert video until transcoding arrives.",
+         Parlour is converting it to H.264.",
     );
+    video_sessions(&app, &body, &cache, &log).await;
+    assert!(probe_state.transcodes.is_empty());
+    // A full disk refuses the job before the stand-in can start. A
+    // fresh plan retries, this time hitting the stall watchdog.
+    probe_state
+        .playback
+        .cache
+        .fake_disk(Some((0, 100_000_000_000)));
+    let (_, full) = app.info(&mpeg_item, "web").await;
+    wait_failure(&app, &full, 507).await;
+    probe_state.playback.cache.fake_disk(None);
+    probe_state
+        .transcodes
+        .set_timings(Duration::from_secs(60), Duration::from_millis(300));
+    let (_, stalled) = app.info(&mpeg_item, "web").await;
+    wait_failure(&app, &stalled, 500).await;
+    probe_state
+        .transcodes
+        .set_timings(Duration::ZERO, Duration::from_secs(60));
+    assert_eq!(
+        app.get(stalled["stream_url"].as_str().unwrap())
+            .await
+            .status(),
+        404
+    );
+    assert!(probe_state.transcodes.is_empty());
     let (mpeg_file,): (uuid::Uuid,) =
         sqlx::query_as("SELECT id FROM media_files WHERE path LIKE '%Mpeg Two Movie%'")
             .fetch_one(&pool)
@@ -566,7 +611,6 @@ async fn audio_transcode_flow() {
             "{folder}: a remux was started for a video the browser can't decode"
         );
     }
-    assert!(runs(&log, "Mpeg Two Movie").is_empty());
     // An app that decodes MPEG-2 plays it.
     let (status, tv) = app.info(&mpeg_item, "androidtv").await;
     assert_eq!(status, 200, "{tv}");
@@ -722,4 +766,229 @@ async fn audio_transcode_flow() {
     assert_eq!(runs(&log, "Dub Film").len(), 2);
 
     let _ = std::fs::remove_dir_all(&fixtures);
+}
+
+async fn video_sessions(app: &App, info: &Value, cache: &Path, log: &Path) {
+    let item = info["item_id"].as_str().unwrap();
+    let master = info["stream_url"].as_str().unwrap();
+    let base = master.rsplit_once('/').unwrap().0;
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let text = loop {
+        let r = app.get(master).await;
+        if r.status() == 200 {
+            break r.text().await.unwrap();
+        }
+        assert!(
+            r.status() == 503 && Instant::now() < deadline,
+            "{}",
+            r.text().await.unwrap()
+        );
+        sleep(Duration::from_millis(100)).await;
+    };
+    let variants: Vec<_> = text.lines().filter(|l| !l.starts_with('#')).collect();
+    assert_eq!(variants, ["540p/playlist.m3u8", "1080p/playlist.m3u8"]);
+    assert!(text.contains("audio/playlist.m3u8"));
+    assert_eq!(
+        app.http
+            .get(format!("{}{base}/540p/playlist.m3u8", app.base))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    let mut inits = Vec::new();
+    for v in variants.into_iter().chain(["audio/playlist.m3u8"]) {
+        let playlist = app.get(&format!("{base}/{v}")).await.text().await.unwrap();
+        assert_eq!(playlist.matches("#EXTINF:").count(), 10);
+        assert!(playlist.contains("#EXT-X-ENDLIST"));
+        let init = playlist
+            .split("URI=\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap();
+        let folder = v.split('/').next().unwrap();
+        inits.push((
+            folder,
+            app.get(&format!("{base}/{folder}/{init}"))
+                .await
+                .error_for_status()
+                .unwrap()
+                .bytes()
+                .await
+                .unwrap(),
+        ));
+    }
+    // Compare both continuous renditions and a cold restart, using the
+    // original init segments, as a player which already has them does.
+    let probe = cache.join("fragment.mp4");
+    let mut session = info.clone();
+    let hold = log.with_extension("log.hold");
+    for cold in [false, true] {
+        if cold {
+            std::fs::write(&hold, "").unwrap();
+            session = app.info(item, "web").await.1;
+            assert_eq!(app.get(master).await.status(), 404);
+        }
+        let root = session["stream_url"]
+            .as_str()
+            .unwrap()
+            .rsplit_once('/')
+            .unwrap()
+            .0;
+        for n in if cold { 7..9 } else { 0..10 } {
+            for (folder, init) in &inits {
+                let r = app.get(&format!("{root}/{folder}/seg-{n:05}.m4s")).await;
+                assert_eq!(r.status(), 200, "{folder} {n}");
+                let mut fragment = init.to_vec();
+                fragment.extend_from_slice(&r.bytes().await.unwrap());
+                std::fs::write(&probe, fragment).unwrap();
+                let args = [
+                    "-v",
+                    "error",
+                    "-read_intervals",
+                    "%+#1",
+                    "-show_entries",
+                    "packet=pts_time,flags",
+                    "-of",
+                    "csv=p=0",
+                    probe.to_str().unwrap(),
+                ]
+                .map(String::from);
+                let packet =
+                    parlour_transcode::ffmpeg::run("ffprobe", &args, Duration::from_secs(10))
+                        .await
+                        .unwrap();
+                let line = String::from_utf8(packet.stdout).unwrap();
+                if *folder == "audio" {
+                    // AAC priming and whole frames can move the cut.
+                    let pts: f64 = line.split(',').next().unwrap().parse().unwrap();
+                    assert!((pts - f64::from(6 * n)).abs() < 0.05, "audio {n}: {line}");
+                } else {
+                    assert!(
+                        line.starts_with(&format!("{}.000000,K", 6 * n)),
+                        "{folder} {n}: {line}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(runs(log, "Mpeg Two Movie")
+        .iter()
+        .any(|r| r.contains("-ss 42 -i") && r.contains("-start_number 7 ")));
+    let dir = cache
+        .join("transcode")
+        .join(session["transcode_id"].as_str().unwrap());
+    stop(app, &session).await;
+    for _ in 0..100 {
+        if !dir.exists() {
+            break;
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!dir.exists());
+
+    // Three logins for the same profile and file. Hold both workers
+    // with a finite stand-in, then return one to the queue.
+    let count = runs(log, "Mpeg Two Movie").len();
+    let mut viewers = Vec::new();
+    for _ in 0..3 {
+        let resp = app
+            .http
+            .post(format!("{}/api/v1/auth/login", app.base))
+            .json(&json!({"username": ADMIN, "password": PASSWORD}))
+            .send()
+            .await
+            .unwrap();
+        let cookie = resp.headers()[SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_owned();
+        let viewer = App {
+            base: app.base.clone(),
+            http: app.http.clone(),
+            cookie,
+        };
+        let profiles = viewer
+            .json(reqwest::Method::GET, "/api/v1/profiles", None)
+            .await
+            .1;
+        let profile = profiles[0]["id"].as_str().unwrap();
+        viewer
+            .json(
+                reqwest::Method::POST,
+                &format!("/api/v1/profiles/{profile}/select"),
+                Some(json!({})),
+            )
+            .await;
+        let (status, play) = viewer.info(item, "web").await;
+        assert_eq!(status, 200);
+        viewers.push((viewer, play));
+        if viewers.len() <= 2 {
+            wait_runs(log, count + viewers.len()).await;
+        }
+    }
+    let (third, play) = &viewers[2];
+    let url = play["stream_url"].as_str().unwrap();
+    let queued = third.get(url).await;
+    assert_eq!(queued.status(), 503);
+    assert_eq!(
+        queued.json::<Value>().await.unwrap()["error"]["code"],
+        "transcode_queued"
+    );
+    stop(&viewers[0].0, &viewers[0].1).await;
+    wait_runs(log, count + 3).await;
+    assert_eq!(
+        third.get(url).await.json::<Value>().await.unwrap()["error"]["code"],
+        "transcode_running"
+    );
+    for (viewer, play) in &viewers[1..] {
+        stop(viewer, play).await;
+    }
+}
+
+async fn wait_failure(app: &App, info: &Value, status: u16) {
+    for _ in 0..100 {
+        let r = app.get(info["stream_url"].as_str().unwrap()).await;
+        if r.status() != 503 {
+            assert_eq!(r.status(), status);
+            return;
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+    panic!("expected transcode failure {status}");
+}
+
+async fn wait_runs(log: &Path, count: usize) {
+    for _ in 0..100 {
+        if runs(log, "Mpeg Two Movie").len() == count {
+            return;
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+    panic!("expected {count} video runs");
+}
+
+async fn stop(app: &App, play: &Value) {
+    let body = json!({
+        "item_id":play["item_id"], "file_id":play["file_id"],
+        "transcode_id":play["transcode_id"], "position_ms":0
+    });
+    let (status, _) = app
+        .json(
+            reqwest::Method::POST,
+            "/api/v1/playback/stopped",
+            Some(body),
+        )
+        .await;
+    assert_eq!(status, 204);
+    assert_eq!(
+        app.get(play["stream_url"].as_str().unwrap()).await.status(),
+        404
+    );
 }

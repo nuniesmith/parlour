@@ -138,6 +138,8 @@ pub struct SessionInfo {
 /// reads (T23, T29).
 #[derive(sqlx::FromRow)]
 struct VideoFacts {
+    frame_rate: Option<f64>,
+    rotation: Option<i32>,
     codec: Option<String>,
     width: Option<i32>,
     height: Option<i32>,
@@ -949,6 +951,8 @@ async fn load_segments(app: &AppState, item_id: Uuid) -> Result<Vec<SegmentDto>,
 
 #[derive(Serialize)]
 struct PlaybackInfo {
+    transcode_id: Option<Uuid>,
+    video_sentence: Option<String>,
     item_id: Uuid,
     file_id: Uuid,
     action: String,
@@ -1230,7 +1234,7 @@ async fn plan_playback(
     );
     let audio_codec = audio_place.and_then(|i| audio[i].codec.clone());
     let video_facts: Option<VideoFacts> = sqlx::query_as(
-        "SELECT codec, width, height, hdr_format, bit_depth, dv_profile, dv_compat
+        "SELECT codec, width, height, hdr_format, bit_depth, dv_profile, dv_compat, frame_rate, rotation
              FROM media_streams
              WHERE file_id = $1 AND kind = 'video' ORDER BY stream_index LIMIT 1",
     )
@@ -1280,6 +1284,9 @@ async fn plan_playback(
         // T2: the size a video transcode's ladder is cut from.
         width: video_facts.as_ref().and_then(|v| v.width),
         height: video_facts.as_ref().and_then(|v| v.height),
+        frame_rate: video_facts.as_ref().and_then(|v| v.frame_rate),
+        rotation: video_facts.as_ref().and_then(|v| v.rotation),
+        duration_ms: file.duration_ms,
     };
     // T2: the software encoder, if its test encode passed (T1).
     let encoder = app
@@ -1288,6 +1295,8 @@ async fn plan_playback(
         .then_some(parlour_playback::SOFTWARE);
     let decision = parlour_playback::plan(&facts, &caps, encoder);
     let plan = decision.plan;
+    let mut video_sentence = None;
+    let mut output = None;
     // T22: the remux, if any, and what it does with the sound.
     let remux = match (plan.action, plan.reason) {
         (parlour_core::PlaybackAction::DirectPlay, _) => None,
@@ -1296,27 +1305,37 @@ async fn plan_playback(
             parlour_core::PlaybackAction::Transcode,
             parlour_core::PlaybackReason::AudioCodecUnsupported,
         ) => Some(RemuxSound::Aac),
-        // Any other transcode needs the video converted. A copy can't
-        // help, so the viewer is told why, and nothing is started: what
-        // stops the conversion (T2), or, where an encoder could run it,
-        // that the server serves no video transcode until T3.
         (parlour_core::PlaybackAction::Transcode, _) => {
-            let blocker = match decision.video {
-                Some(Err(blocker)) => blocker,
-                Some(Ok(_)) | None => parlour_playback::Blocker::NotServedYet,
-            };
-            return Err(AppError::Unplayable(parlour_playback::video_refusal(
+            use parlour_transcode::hls;
+            let video = decision.video.expect("video conversion plan");
+            let sentence = parlour_playback::video_sentence(
                 &facts,
                 &caps,
                 plan.reason,
                 client,
-                blocker,
-            )));
+                video.as_ref().err().copied(),
+            );
+            let Ok(video) = video else {
+                return Err(AppError::Unplayable(sentence));
+            };
+            video_sentence = Some(sentence);
+            output = Some(hls::Output {
+                rungs: hls::rungs_out(&video.ladder, facts.frame_rate),
+                start: video.ladder.start,
+                audio: audio_place.map(|i| (video.ladder.audio, i)),
+                duration_ms: file.duration_ms.expect("planned length") as u64,
+            });
+            None
         }
     };
 
     let token = make_token(&app.playback, file.id, profile_id, user.device_id());
-    let (stream_kind, stream_url) = match remux {
+    let stream_kind = if remux.is_some() || output.is_some() {
+        "hls"
+    } else {
+        "file"
+    };
+    let stream_url = match remux {
         Some(sound) => {
             // T21: a viewer starting the video again tries a remux that
             // found no room again (its playlist's polls don't).
@@ -1329,16 +1348,13 @@ async fn plan_playback(
                 0 => String::new(),
                 n => format!("&audio={n}"),
             };
-            (
-                "hls",
-                format!(
-                    "/api/v1/stream/{}/{}/playlist.m3u8?token={token}{carried}",
-                    file.id,
-                    sound.route()
-                ),
-            )
+            Some(format!(
+                "/api/v1/stream/{}/{}/playlist.m3u8?token={token}{carried}",
+                file.id,
+                sound.route()
+            ))
         }
-        None => ("file", format!("/api/v1/stream/{}?token={token}", file.id)),
+        None => None,
     };
 
     // UI3: remember the plan this profile was just handed for this
@@ -1347,6 +1363,7 @@ async fn plan_playback(
         // Each stream's own mode: T22's remux copies the video and
         // converts the sound.
         let (video_mode, audio_mode) = match remux {
+            None if output.is_some() => ("transcode", "transcode"),
             None => ("direct_play", "direct_play"),
             Some(RemuxSound::Copy) => ("copy", "copy"),
             Some(RemuxSound::Aac) => ("copy", "transcode"),
@@ -1411,10 +1428,8 @@ async fn plan_playback(
         profile.audio_lang.as_deref(),
     );
     let default_subtitle_id = default_idx.map(|i| track_rows[i].id);
-    // T22: no codec warning any more. A sound the client can't decode is
-    // converted, and a video it can't decode was refused above. T2: the
-    // player says when picture subtitles won't be shown (T5 burns them
-    // in).
+    // T2: the player says when picture subtitles won't be shown (T5
+    // burns them in).
     let pictures: Vec<&str> = track_rows
         .iter()
         .filter(|t| !is_text_sub(t.format.as_deref()))
@@ -1460,7 +1475,27 @@ async fn plan_playback(
         .await
         .map_err(AppError::from)?;
 
+    let transcode_id = output.map(|out| {
+        crate::transcode::start(
+            &app,
+            user.credential,
+            profile_id,
+            file.id,
+            file.path,
+            out,
+            resume_position_ms,
+        )
+    });
+    let stream_url = match transcode_id {
+        Some(id) => format!("/api/v1/transcode/{id}/master.m3u8?token={token}"),
+        None => {
+            crate::transcode::end_for(&app, user.credential, file.id, None);
+            stream_url.unwrap_or_else(|| format!("/api/v1/stream/{}?token={token}", file.id))
+        }
+    };
     Ok(Json(PlaybackInfo {
+        transcode_id,
+        video_sentence,
         item_id,
         file_id: file.id,
         action: format!("{:?}", plan.action),
@@ -2429,6 +2464,7 @@ pub(crate) async fn serve_audio_fallback(
 
 #[derive(Deserialize)]
 struct ReportBody {
+    transcode_id: Option<Uuid>,
     /// The item played. POD5: absent when `episode_id` names a podcast
     /// episode instead (the handlers then put the episode's id here).
     #[serde(default)]
@@ -2678,6 +2714,9 @@ async fn report_start(
     });
     let now = Utc::now();
     let session_id = Uuid::new_v4();
+    if let Some(id) = body.transcode_id {
+        crate::transcode::report(&app, user.credential, id, session_id);
+    }
     {
         let mut sessions = app.playback.sessions.lock().unwrap();
         sessions.retain(|_, s| (now - s.last_seen).num_seconds() <= SESSION_FORGET_SECS);
@@ -2749,6 +2788,9 @@ async fn report_progress(
             ));
         }
         s.last_seen = Utc::now();
+        if let (Some(id), Some(playback_id)) = (body.transcode_id, body.session_id) {
+            crate::transcode::report(&app, user.credential, id, playback_id);
+        }
         if !live {
             s.position_ms = body.position_ms.unwrap_or(s.position_ms);
             if let Some(d) = body.duration_ms.filter(|d| *d > 0) {
@@ -2814,6 +2856,9 @@ async fn report_stopped(
         ReportTarget::Video => {}
     }
     upsert_position(&app, profile_id, &body, false).await?;
+    if let Some(file) = body.file_id {
+        crate::transcode::end_for(&app, user.credential, file, body.transcode_id);
+    }
     // T24: the registry's entry for the session the report names, read
     // before the report ends it.
     let named = named_session(&app, profile_id, &body);
@@ -3350,6 +3395,7 @@ async fn stop_session(
     };
     if let Some(file_id) = file_id {
         revoke_tokens(&app.playback, profile_id, file_id);
+        crate::transcode::admin_stop(&app, session_id);
     }
     if channel {
         // LTV6: the channel's stream token goes; its playlist and

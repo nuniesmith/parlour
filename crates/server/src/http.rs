@@ -41,6 +41,7 @@ pub struct AppState {
     /// Milestone 1.6 playback state (stream tokens, sessions,
     /// remux cache). `main` configures dir/secret from Config.
     pub playback: std::sync::Arc<crate::playback::PlaybackState>,
+    pub transcodes: std::sync::Arc<crate::transcode::Sessions>,
     /// Milestone 1.7 Emby connection (optional).
     pub emby: parlour_catalog::EmbySettings,
     /// UI2 Dashboard facts (name, port, access URLs). Defaults to
@@ -83,6 +84,7 @@ impl AppState {
             trusted_proxies: std::sync::Arc::default(),
             metadata: crate::metadata::MetadataSettings::default(),
             playback: std::sync::Arc::new(crate::playback::PlaybackState::new()),
+            transcodes: std::sync::Arc::default(),
             emby: parlour_catalog::EmbySettings::default(),
             server: crate::dashboard::ServerSettings::default(),
             export_dir: crate::export::export_dir(std::path::Path::new("cache")),
@@ -133,6 +135,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::import::routes())
         .merge(crate::backup::routes())
         .merge(crate::cache::routes())
+        .merge(crate::transcode::routes())
         .merge(crate::transcoding::routes())
         .merge(crate::sidecars::routes())
         .merge(crate::podcast_admin::routes())

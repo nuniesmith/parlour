@@ -135,9 +135,8 @@
   <h3 id="transcoding-h">Transcoding</h3>
   <p class="dim note">
     Each time the server starts, it encodes one second of 1080p video with each encoder it knows, and
-    throws the result away. Only an encoder that passes this test is used. Parlour doesn't convert
-    video yet; when it does, it will use what passed here. Graphics cards are tested from a later
-    update.
+    throws the result away. If the software encoder passes, Parlour can convert SDR video to H.264
+    for players that need it. Graphics cards aren't tested yet.
   </p>
 
   {#if transcoding}

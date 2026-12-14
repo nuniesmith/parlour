@@ -205,6 +205,8 @@ export interface AudioStreamInfo {
 }
 
 export interface PlaybackInfo {
+  transcode_id: string | null;
+  video_sentence: string | null;
   item_id: string;
   file_id: string;
   action: string;

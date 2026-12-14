@@ -183,10 +183,8 @@ session's uplink share, D46).
     (`ContainerUnsupported`);
   - the sound doesn't: Transcode, `AudioCodecUnsupported`, served as
     a remux that copies the video and converts the sound;
-  - the video doesn't: Transcode, `VideoCodecUnsupported`. There is
-    no video transcoder until Stage B, so playback-info answers 422
-    `unplayable` with a plain message
-    (`parlour_playback::video_refusal`), and nothing is started.
+  - the video doesn't: Transcode, `VideoCodecUnsupported`. T3 serves
+    the plan below or answers 422 `unplayable` with the reason.
   - A codec the probe didn't name counts as playable.
 - **The sound converted.** AAC-LC, stereo, 48 kHz, 192 kb/s
   (`AAC_SOUND`). FFmpeg's default matrix mixes 5.1 and 7.1 down.
@@ -279,11 +277,18 @@ session's uplink share, D46).
   `decide()` what a video transcode would be:
   - HDR waits for T4's tone mapping, whatever the encoder;
   - no encoder whose test encode passed (T1): refused, saying so;
-  - no picture size in the catalog: refused, saying so;
+  - no picture size or positive duration in the catalog: refused;
   - otherwise T10's ladder for the file, cut to the encoder's rungs:
     two for the CPU, the start rung and the file's best.
-  - Until T3 serves one, playback-info refuses the transcode, saying
-    transcoding hasn't arrived.
+  - T3 returns `stream_kind: hls`, `video_sentence` and a master at
+    `/api/v1/transcode/{transcode_id}/master.m3u8`. The player sends
+    `transcode_id` back on stop so a late report from another tab
+    can't end its replacement. The web session authorises the relative
+    playlists, init files and segments against the file and profile.
+  - The master answers 503 while waiting (`transcode_queued`) or
+    starting (`transcode_running`). Once ready it points to complete
+    VOD playlists. hls.js starts at the chosen position and uses T24's
+    recovery rules. T22's remux still grows as an event playlist.
 - **The sound** (T2, review M1). The plan reads the audio stream in
   the profile's language, else the file's default, else the first
   (`pick_audio`). A remux maps it; its address (`&audio=<place>`) and
@@ -426,10 +431,19 @@ trait HwBackend: Send + Sync {
     fn kind(&self) -> BackendKind; // nvenc | qsv | vaapi | amf | videotoolbox | software
     fn encoders(&self) -> &'static [&'static str]; // what it needs, e.g. libx264 + aac
     fn test_args(&self) -> Vec<String>; // its 1 s test encode (T1)
-    // T3: fn build_args(&self, plan: &TranscodePlan) -> Vec<String>;
+    fn build_args(&self, job: &Job<'_>) -> Vec<String>;
 }
 ```
 
+- **Software (T3, D74).** One watched FFmpeg splits the decoded
+  picture to one or two libx264 High outputs with a shared 128 kb/s
+  AAC-LC stereo group when there is sound. The server asks `make_room`
+  for the combined caps × duration before writing `transcode/<id>`.
+  The cache sweep doesn't index these private folders. Stop, replacement,
+  idle expiry and startup remove them. Two encodes may run at once.
+  A request up to two segments ahead waits at most 12 s, then gets
+  503. A missing segment farther away starts a new run there. Existing
+  segments remain available across seeks. See D74 for timestamp handling.
 - Default preference: NVENC → QSV → VAAPI → software. Owner's main
   GPU is NVIDIA (a GeForce, D48: NVENC is built first, then VAAPI,
   then QSV, after software); the design must still work on

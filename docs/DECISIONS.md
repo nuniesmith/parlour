@@ -2488,3 +2488,40 @@ with a word.
     it is Hindi.
   - **Not covered:** native names (`Deutsch`, `Español`) and region
     names (`Brazilian`). Bazarr and the *arr apps write codes.
+
+## 2026-12-14 — Software video sessions (T3, Stage B)
+
+- **D74 — Decode once per viewer, at most two CPU jobs.** A web
+  sign-in identifies the device, so two devices on one profile can
+  watch the same file independently. The limit is provisional until
+  measured on oryx. A third waits for a slot. A stopped report, a new
+  plan for that device and file, or 120 s without a request ends the
+  session. T13 owns reuse and T12 the encode-ahead window.
+- **Picture.** Apply the scan's quarter turn before sizing. Below a
+  720-pixel short side, halve rates over 40 fps to save CPU. Keep
+  the source rate otherwise. Choose the first H.264 High level fitting
+  the coded picture (16×16 blocks rounded up), rate (assume 30 if
+  unknown) and cap. The playlist uses `avc1.6400` plus the level in
+  hex. D72's HDR refusal stands until T4.
+
+  | Level | Blocks/frame | Blocks/s | High kb/s |
+  | --- | ---: | ---: | ---: |
+  | 3.0 | 1620 | 40500 | 12500 |
+  | 3.1 | 3600 | 108000 | 17500 |
+  | 3.2 | 5120 | 216000 | 25000 |
+  | 4.0 | 8192 | 245760 | 25000 |
+  | 4.1 | 8192 | 245760 | 62500 |
+  | 4.2 | 8704 | 522240 | 62500 |
+  | 5.0 | 22080 | 589824 | 168750 |
+  | 5.1 | 36864 | 983040 | 300000 |
+  | 5.2 | 36864 | 2073600 | 300000 |
+
+- **One timeline across seeks.** Allow negative decode timestamps for
+  B-frames and AAC priming, so the picture starts at zero. FFmpeg puts an output offset in
+  the init's edit list. Changing it on a seek fails when the player
+  keeps the old init. Instead the server adds the run's start time to
+  each served fragment's `tfdt` and `sidx`, in that track's ticks.
+  FFmpeg's single-track HLS output numbers fragments from one in
+  `mfhd`, so segment 7 with sequence 1 started at 42 s, and segment
+  7 with sequence 8 started at zero. Both play at 42 s relative to
+  the start of the film.

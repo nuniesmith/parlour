@@ -151,6 +151,7 @@ async fn main() {
     // T21 (D58): keep the streaming cache within its size and the disk's
     // free-space floor.
     parlour_server::cache::spawn(state.clone());
+    parlour_server::transcode::start_reaper(state.clone()).await;
     // T1 (D67): test what can encode here: FFmpeg's version and
     // encoders, and a real 1 s test encode per backend.
     parlour_server::transcoding::spawn(state.clone());

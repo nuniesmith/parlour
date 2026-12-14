@@ -31,9 +31,11 @@ export function playlistSeconds(playlist: string): number {
   return total;
 }
 
-/** The playlist is whole: ffmpeg has finished the remux. */
+/** A finished remux or a transcode master pointing to complete VOD playlists. */
 export function playlistEnded(playlist: string): boolean {
-  return playlist.split('\n').some((line) => line.trim() === '#EXT-X-ENDLIST');
+  return playlist.split('\n').some((line) =>
+    line.trim() === '#EXT-X-ENDLIST' || line.startsWith('#EXT-X-STREAM-INF:'),
+  );
 }
 
 /** Whether a playlist is enough to start from `fromSecs`: it has ended,
@@ -94,7 +96,7 @@ export type PollOutcome = 'playlist' | 'queued' | 'starting' | 'unreachable' | '
 export function pollOutcome(status: number | null, code?: unknown): PollOutcome {
   if (status === null || status === 502 || status === 504) return 'unreachable';
   if (status >= 200 && status < 300) return 'playlist';
-  if (status === 503) return code === 'remux_queued' ? 'queued' : 'starting';
+  if (status === 503) return code === 'remux_queued' || code === 'transcode_queued' ? 'queued' : 'starting';
   return 'refused';
 }
 
