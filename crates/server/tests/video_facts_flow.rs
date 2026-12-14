@@ -468,8 +468,10 @@ async fn video_facts_flow() {
     let eight = item("Vision Eight Film");
 
     // --- Playback. 10-bit H.264 needs H.264 in `ten_bit`; 8-bit doesn't.
+    // No test encode runs here (T1), so nothing can convert it (T2).
     let ten_bit = "This file's video is 10-bit H.264, which the web player decodes only at \
-                   8 bits. Parlour can't convert video until transcoding arrives.";
+                   8 bits. Parlour can't convert it: the server's test encode hasn't passed \
+                   (Server → Streaming says why).";
     let (status, answer) = app.reported(&anime, device(&[], &[])).await;
     assert_eq!(refusal(status, &answer), ten_bit);
     let (status, answer) = app.reported(&anime, device(&["h264"], &[])).await;
@@ -483,7 +485,8 @@ async fn video_facts_flow() {
     // client that sends no report is refused it too.
     let five_refusal = "This file's video is Dolby Vision profile 5, which only a Dolby Vision \
                         screen shows in its true colours, and the web player didn't report \
-                        one. Parlour can't convert video until transcoding arrives.";
+                        one. Converting it means mapping its HDR to SDR, which Parlour can't \
+                        do yet.";
     let (status, answer) = app.reported(&five, device(&["hevc"], &["hdr10"])).await;
     assert_eq!(refusal(status, &answer), five_refusal);
     let (status, answer) = app.info(&five).await;

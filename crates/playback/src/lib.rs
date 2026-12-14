@@ -26,6 +26,7 @@
 //! precedence rule (SEG1), pure so the server and future clients
 //! agree on them.
 
+use parlour_core::ladder::{LadderPlan, SourceVideo, H264_V1};
 use parlour_core::{
     ClientKind, MediaSegment, PlaybackAction, PlaybackPlan, PlaybackReason, SegmentKind,
 };
@@ -50,6 +51,10 @@ pub struct FileFacts {
     /// HDR10, 2 SDR, 4 HLG and 6 Ultra HD Blu-ray HDR10.
     pub dv_profile: Option<i32>,
     pub dv_compat: Option<i32>,
+    /// The first video stream's picture size, as the scan recorded it:
+    /// what a video transcode's ladder is cut from (T2).
+    pub width: Option<i32>,
+    pub height: Option<i32>,
 }
 
 /// What a client family plays: the static table [`DeviceCaps::table`]
@@ -356,9 +361,195 @@ pub fn decide(facts: &FileFacts, caps: &DeviceCaps) -> PlaybackPlan {
     PlaybackPlan { action, reason }
 }
 
-/// What a viewer is told when [`decide`] planned a video transcode,
-/// which the server refuses until Stage B can transcode video (T22).
-/// Worded like [`live_refusal`], it names the rule that refused (T29):
+// ---------------------------------------------------------------------
+// T2: the video transcode, and what stops one
+
+/// An encoder that passed its test encode (T1), as the plan sees it:
+/// its name, and how many rungs it may run for one viewer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Encoder {
+    pub name: &'static str,
+    pub rungs: usize,
+}
+
+/// The CPU, through libx264: two rungs (D72; STREAMING.md S-6 point 4)
+/// until T11 measures what it runs.
+pub const SOFTWARE: Encoder = Encoder {
+    name: "software",
+    rungs: 2,
+};
+
+/// A video transcode that an encoder here can run: the ladder's rungs
+/// for this file, cut to what the encoder may run, and the rung a player
+/// starts on (`ladder.start`). The sound is the ladder's one AAC stereo
+/// track, made from the stream [`pick_audio`] chose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VideoTranscode {
+    pub encoder: &'static str,
+    pub ladder: LadderPlan,
+}
+
+/// Why a video that needs converting isn't converted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Blocker {
+    /// It is HDR. The ladder is 8-bit H.264, so converting it means
+    /// mapping its HDR to SDR, which waits for T4 (D72).
+    ToneMapping,
+    /// No encoder here has passed its test encode (T1).
+    NoEncoder,
+    /// The scan recorded no picture size for it, so no ladder fits.
+    NoPictureSize,
+    /// An encoder could run it, but the server serves no video transcode
+    /// until T3. The server says this; [`plan`] never does.
+    NotServedYet,
+}
+
+/// The plan for one video, with the transcode it needs (T2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Decision {
+    pub plan: PlaybackPlan,
+    /// For a plan that converts the video: the transcode an encoder
+    /// runs, or what stops it. `None` for every other plan.
+    pub video: Option<Result<VideoTranscode, Blocker>>,
+}
+
+/// Plan one video for one client (T2). [`decide`] chooses among direct
+/// play, a remux, a remux with the sound converted and a video
+/// transcode; this adds what the transcode would be. In order:
+///
+/// | the file and the client | plan |
+/// |---|---|
+/// | the client plays the container, both codecs, the depth and the HDR | DirectPlay, `Direct` |
+/// | only the container doesn't suit | Remux, `ContainerUnsupported` |
+/// | only the sound doesn't suit | Transcode, `AudioCodecUnsupported`: the sound converted to AAC |
+/// | the video doesn't suit, and it is HDR | Transcode, refused: [`Blocker::ToneMapping`] |
+/// | the video doesn't suit, and no encoder works | Transcode, refused: [`Blocker::NoEncoder`] |
+/// | the video doesn't suit, and the scan has no picture size | Transcode, refused: [`Blocker::NoPictureSize`] |
+/// | the video doesn't suit | Transcode: the ladder for the file, cut to the encoder's rungs ([`cut_ladder`]) |
+///
+/// `encoder` is the first that passed its test, if any.
+pub fn plan(facts: &FileFacts, caps: &DeviceCaps, encoder: Option<Encoder>) -> Decision {
+    let plan = decide(facts, caps);
+    let converts_video = plan.action == PlaybackAction::Transcode
+        && plan.reason != PlaybackReason::AudioCodecUnsupported;
+    if !converts_video {
+        return Decision { plan, video: None };
+    }
+    let size = |v: Option<i32>| v.and_then(|v| u32::try_from(v).ok());
+    let video = if facts.hdr_format.is_some() {
+        Err(Blocker::ToneMapping)
+    } else if let Some(encoder) = encoder {
+        let source = size(facts.width)
+            .zip(size(facts.height))
+            .map(|(width, height)| SourceVideo {
+                width,
+                height,
+                kbps: facts.bitrate_kbps.and_then(|k| u32::try_from(k).ok()),
+            });
+        source
+            .and_then(|s| H264_V1.plan(&s))
+            .map(|ladder| VideoTranscode {
+                encoder: encoder.name,
+                ladder: cut_ladder(ladder, encoder.rungs),
+            })
+            .ok_or(Blocker::NoPictureSize)
+    } else {
+        Err(Blocker::NoEncoder)
+    };
+    Decision {
+        plan,
+        video: Some(video),
+    }
+}
+
+/// A ladder cut to `rungs` (at least one) for an encoder that can't run
+/// it whole (D72): the start rung, and the biggest rungs above it. So a
+/// player starts where it would on the whole ladder, and a fast network
+/// gets the file's best picture. When the start rung is among the
+/// biggest, the biggest are kept.
+pub fn cut_ladder(mut ladder: LadderPlan, rungs: usize) -> LadderPlan {
+    let len = ladder.rungs.len();
+    let n = rungs.max(1);
+    if len <= n {
+        return ladder;
+    }
+    let mut keep: Vec<usize> = (len - (n - 1)..len).collect();
+    if keep.contains(&ladder.start) {
+        keep = (len - n..len).collect();
+    } else {
+        keep.insert(0, ladder.start);
+    }
+    ladder.start = keep.iter().position(|&i| i == ladder.start).unwrap_or(0);
+    ladder.rungs = keep.into_iter().map(|i| ladder.rungs[i]).collect();
+    ladder
+}
+
+/// One audio stream of a video file, in stream order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AudioStream {
+    pub language: Option<String>,
+    pub is_default: bool,
+}
+
+/// The audio stream a video plays with (review M1): the first in the
+/// profile's language, else the one the file marks default, else the
+/// first. Languages match as the subtitle pick matches them, ignoring
+/// case: `eng` doesn't match `en` until review M2 maps one onto the
+/// other. `None` for a file with no sound.
+pub fn pick_audio(streams: &[AudioStream], lang: Option<&str>) -> Option<usize> {
+    let lang = lang.map(str::trim).filter(|l| !l.is_empty());
+    let in_lang = lang.and_then(|lang| {
+        streams.iter().position(|s| {
+            s.language
+                .as_deref()
+                .is_some_and(|l| l.eq_ignore_ascii_case(lang))
+        })
+    });
+    in_lang
+        .or_else(|| streams.iter().position(|s| s.is_default))
+        .or((!streams.is_empty()).then_some(0))
+}
+
+/// What the player says when a file's picture subtitles (PGS, VobSub,
+/// DVB) won't be shown (T2). Parlour serves text subtitles only, as
+/// WebVTT, and burning a picture subtitle in is T5's. So they are lost
+/// in the web player, and in any remux, which carries no subtitles. An
+/// app that plays the file itself may show them, so it hears nothing.
+/// `formats` are the picture tracks' formats; `None` when there are none.
+pub fn picture_subtitle_note(
+    formats: &[&str],
+    client: ClientKind,
+    action: PlaybackAction,
+) -> Option<String> {
+    if formats.is_empty() || (client != ClientKind::Web && action == PlaybackAction::DirectPlay) {
+        return None;
+    }
+    let mut labels: Vec<String> = Vec::new();
+    for format in formats {
+        let label = match format.to_ascii_lowercase().as_str() {
+            "hdmv_pgs_subtitle" | "pgssub" | "pgs" => "PGS".to_string(),
+            "dvd_subtitle" | "vobsub" => "VobSub".to_string(),
+            "dvb_subtitle" => "DVB".to_string(),
+            other => other.to_ascii_uppercase(),
+        };
+        if !labels.contains(&label) {
+            labels.push(label);
+        }
+    }
+    let player = match client {
+        ClientKind::Web => "the web player",
+        _ => "this app",
+    };
+    Some(format!(
+        "This file's picture subtitles ({}) can't be shown in {player} yet, so it plays \
+         without them.",
+        labels.join(", ")
+    ))
+}
+
+/// What a viewer is told when the video needs converting and isn't
+/// (T22). Worded like [`live_refusal`], it names the rule that refused
+/// (T29), then what stops the conversion (T2):
 ///
 /// - `HdrToneMap`: Dolby Vision for Dolby Vision screens only, on a
 ///   client that doesn't say it shows Dolby Vision;
@@ -375,6 +566,7 @@ pub fn video_refusal(
     caps: &DeviceCaps,
     reason: PlaybackReason,
     client: ClientKind,
+    blocker: Blocker,
 ) -> String {
     let player = match client {
         ClientKind::Web => "the web player",
@@ -412,7 +604,21 @@ pub fn video_refusal(
         }
         (_, None) => format!("isn't in a format {player} can decode"),
     };
-    format!("This file's video {video}. Parlour can't convert video until transcoding arrives.")
+    let why = match blocker {
+        Blocker::NotServedYet => "Parlour can't convert video until transcoding arrives.",
+        Blocker::ToneMapping => {
+            "Converting it means mapping its HDR to SDR, which Parlour can't do yet."
+        }
+        Blocker::NoEncoder => {
+            "Parlour can't convert it: the server's test encode hasn't passed (Server → \
+             Streaming says why)."
+        }
+        Blocker::NoPictureSize => {
+            "Parlour can't convert it: the scan didn't record its picture size. Scanning the \
+             library again may help."
+        }
+    };
+    format!("This file's video {video}. {why}")
 }
 
 // ---------------------------------------------------------------------
@@ -889,7 +1095,8 @@ mod tests {
                 &facts("matroska", "vc1", "aac"),
                 &web,
                 codec,
-                ClientKind::Web
+                ClientKind::Web,
+                Blocker::NotServedYet,
             ),
             "This file's video is VC-1, which the web player can't decode. Parlour can't \
              convert video until transcoding arrives."
@@ -899,6 +1106,7 @@ mod tests {
             &web,
             codec,
             ClientKind::Web,
+            Blocker::NotServedYet,
         );
         assert!(why.starts_with("This file's video is MPEG-2,"), "{why}");
         let app = table(ClientKind::Ios);
@@ -907,19 +1115,32 @@ mod tests {
             &app,
             codec,
             ClientKind::Ios,
+            Blocker::NotServedYet,
         );
         assert!(why.contains("WMV3, which this app can't decode"), "{why}");
         // T23: an HDR video names its format.
         let mut hdr10 = facts("matroska", "hevc", "aac");
         hdr10.hdr_format = Some("HDR10".into());
         assert_eq!(
-            video_refusal(&hdr10, &chromium_linux(), codec, ClientKind::Web),
+            video_refusal(
+                &hdr10,
+                &chromium_linux(),
+                codec,
+                ClientKind::Web,
+                Blocker::ToneMapping
+            ),
             "This file's video is HEVC (H.265) in HDR10, which the web player can't decode. \
-             Parlour can't convert video until transcoding arrives."
+             Converting it means mapping its HDR to SDR, which Parlour can't do yet."
         );
         let mut dv = facts("matroska", "hevc", "aac");
         dv.hdr_format = Some("Dolby Vision".into());
-        let why = video_refusal(&dv, &chromium_linux(), codec, ClientKind::AndroidTv);
+        let why = video_refusal(
+            &dv,
+            &chromium_linux(),
+            codec,
+            ClientKind::AndroidTv,
+            Blocker::ToneMapping,
+        );
         assert!(
             why.contains("HEVC (H.265) in Dolby Vision, which this app"),
             "{why}"
@@ -929,7 +1150,13 @@ mod tests {
             ..FileFacts::default()
         };
         assert_eq!(
-            video_refusal(&unnamed, &web, codec, ClientKind::Web),
+            video_refusal(
+                &unnamed,
+                &web,
+                codec,
+                ClientKind::Web,
+                Blocker::NotServedYet
+            ),
             "This file's video isn't in a format the web player can decode. Parlour can't \
              convert video until transcoding arrives."
         );
@@ -946,7 +1173,13 @@ mod tests {
         let plan = decide(&anime, &firefox());
         assert_eq!(plan.reason, PlaybackReason::VideoCodecUnsupported);
         assert_eq!(
-            video_refusal(&anime, &firefox(), plan.reason, ClientKind::Web),
+            video_refusal(
+                &anime,
+                &firefox(),
+                plan.reason,
+                ClientKind::Web,
+                Blocker::NotServedYet
+            ),
             "This file's video is 10-bit H.264, which the web player decodes only at 8 bits. \
              Parlour can't convert video until transcoding arrives."
         );
@@ -957,18 +1190,37 @@ mod tests {
         hdr10.hdr_format = Some("HDR10".into());
         let plan = decide(&hdr10, &caps);
         assert_eq!(
-            video_refusal(&hdr10, &caps, plan.reason, ClientKind::Web),
+            video_refusal(
+                &hdr10,
+                &caps,
+                plan.reason,
+                ClientKind::Web,
+                Blocker::ToneMapping
+            ),
             "This file's video is 10-bit HEVC (H.265) in HDR10, which the web player decodes \
-             only at 8 bits. Parlour can't convert video until transcoding arrives."
+             only at 8 bits. Converting it means mapping its HDR to SDR, which Parlour can't \
+             do yet."
         );
         hdr10.bit_depth = Some(12);
         let plan = decide(&hdr10, &caps);
-        let why = video_refusal(&hdr10, &caps, plan.reason, ClientKind::Web);
+        let why = video_refusal(
+            &hdr10,
+            &caps,
+            plan.reason,
+            ClientKind::Web,
+            Blocker::ToneMapping,
+        );
         assert!(why.starts_with("This file's video is 12-bit HEVC"), "{why}");
         // A codec it doesn't decode at all is named as before, whatever
         // the depth.
         let plan = decide(&hdr10, &chromium_linux());
-        let why = video_refusal(&hdr10, &chromium_linux(), plan.reason, ClientKind::Web);
+        let why = video_refusal(
+            &hdr10,
+            &chromium_linux(),
+            plan.reason,
+            ClientKind::Web,
+            Blocker::ToneMapping,
+        );
         assert!(
             why.contains("in HDR10, which the web player can't decode"),
             "{why}"
@@ -979,14 +1231,26 @@ mod tests {
         let plan = decide(&p5, &chrome_windows());
         assert_eq!(plan.reason, PlaybackReason::HdrToneMap);
         assert_eq!(
-            video_refusal(&p5, &chrome_windows(), plan.reason, ClientKind::Web),
+            video_refusal(
+                &p5,
+                &chrome_windows(),
+                plan.reason,
+                ClientKind::Web,
+                Blocker::ToneMapping
+            ),
             "This file's video is Dolby Vision profile 5, which only a Dolby Vision screen \
-             shows in its true colours, and the web player didn't report one. Parlour can't \
-             convert video until transcoding arrives."
+             shows in its true colours, and the web player didn't report one. Converting it \
+             means mapping its HDR to SDR, which Parlour can't do yet."
         );
         let app = table(ClientKind::AndroidTv);
-        let why = video_refusal(&p5, &app, decide(&p5, &app).reason, ClientKind::AndroidTv);
-        assert!(why.ends_with("and this app didn't report one. Parlour can't convert video until transcoding arrives."), "{why}");
+        let why = video_refusal(
+            &p5,
+            &app,
+            decide(&p5, &app).reason,
+            ClientKind::AndroidTv,
+            Blocker::ToneMapping,
+        );
+        assert!(why.ends_with("and this app didn't report one. Converting it means mapping its HDR to SDR, which Parlour can't do yet."), "{why}");
     }
 
     /// A Dolby Vision MP4 with HEVC video of 10 bits: its profile, its
@@ -1894,5 +2158,260 @@ mod tests {
             decide_audio(None, Some("aac"), ClientKind::Web).action,
             PlaybackAction::Remux
         );
+    }
+
+    /// T2: a video file, for `plan`'s rows: its codec, depth, HDR and
+    /// sound in Matroska, and its picture size and bit rate.
+    fn video(
+        codec: &str,
+        depth: Option<i32>,
+        hdr: Option<&str>,
+        sound: &str,
+        size: Option<(i32, i32)>,
+        kbps: Option<i64>,
+    ) -> FileFacts {
+        FileFacts {
+            bit_depth: depth,
+            hdr_format: hdr.map(str::to_string),
+            width: size.map(|s| s.0),
+            height: size.map(|s| s.1),
+            bitrate_kbps: kbps,
+            ..facts("matroska", codec, sound)
+        }
+    }
+
+    /// T2: every rule of `plan`, row by row. Each row names the plan,
+    /// and for a video transcode the rungs and the start rung, or what
+    /// stops it; then the sentence the viewer reads for a refusal.
+    #[test]
+    fn the_plan_table() {
+        use Blocker::{NoEncoder, NoPictureSize, ToneMapping};
+        use PlaybackAction::{DirectPlay, Remux, Transcode};
+        use PlaybackReason::{
+            AudioCodecUnsupported as Sound, ContainerUnsupported as Container, Direct, HdrToneMap,
+            VideoCodecUnsupported as Video,
+        };
+        type Outcome = Option<Result<(&'static [&'static str], usize), Blocker>>;
+        /// A name, the file, the client, the encoder: the plan, and the
+        /// transcode's rungs and start, or what stops it.
+        type Row = (
+            &'static str,
+            FileFacts,
+            DeviceCaps,
+            Option<Encoder>,
+            PlaybackAction,
+            PlaybackReason,
+            Outcome,
+        );
+        let hd = Some((1920, 1080));
+        let sw = Some(SOFTWARE);
+        let web = table(ClientKind::Web);
+        let app = table(ClientKind::AndroidTv);
+        #[rustfmt::skip]
+        let rows: Vec<Row> = vec![
+            // 1. Direct play: an MP4 of what the client plays.
+            ("mp4", FileFacts { container: Some("mp4".into()), ..video("h264", Some(8), None, "aac", hd, None) },
+             web.clone(), sw, DirectPlay, Direct, None),
+            // ...an app opens Matroska with VC-1 and TrueHD.
+            ("app vc1", video("vc1", Some(8), None, "truehd", hd, None), app.clone(), sw, DirectPlay, Direct, None),
+            // 2. A remux: only the container.
+            ("remux", video("h264", Some(8), None, "aac", hd, None), web.clone(), sw, Remux, Container, None),
+            // 3. The sound converted: only the sound.
+            ("sound", video("h264", Some(8), None, "dts", hd, None), web.clone(), sw, Transcode, Sound, None),
+            // 4. A video transcode: 1080p gets 540p, where a player starts,
+            // and 1080p, the best the file has.
+            ("vc1 1080p", video("vc1", Some(8), None, "aac", hd, None), web.clone(), sw, Transcode, Video,
+             Some(Ok((&["540p", "1080p"], 0)))),
+            // ...whatever the sound.
+            ("vc1 dts", video("vc1", Some(8), None, "dts", hd, None), web.clone(), sw, Transcode, Video,
+             Some(Ok((&["540p", "1080p"], 0)))),
+            // ...a 720p file: 540p and 720p.
+            ("10-bit h264 720p", video("h264", Some(10), None, "aac", Some((1280, 720)), None), firefox(), sw,
+             Transcode, Video, Some(Ok((&["540p", "720p"], 0)))),
+            // ...a 480p file has two rungs, so keeps both, and starts on its own size.
+            ("mpeg2 480p", video("mpeg2video", Some(8), None, "aac", Some((854, 480)), None), web.clone(), sw,
+             Transcode, Video, Some(Ok((&["360p", "480p"], 1)))),
+            // ...a 1080p file of 3.5 Mb/s has no 1080p rung, so 720p is its best.
+            ("vc1 1080p thin", video("vc1", Some(8), None, "aac", hd, Some(3500)), web.clone(), sw, Transcode,
+             Video, Some(Ok((&["540p", "720p"], 0)))),
+            // 4, HDR: waits for tone mapping, whatever the encoder.
+            ("hevc hdr10", video("hevc", Some(10), Some("HDR10"), "aac", hd, None), chromium_linux(), sw,
+             Transcode, Video, Some(Err(ToneMapping))),
+            ("hlg 8-bit", video("hevc", Some(8), Some("HLG"), "aac", hd, None), chromium_linux(), None,
+             Transcode, Video, Some(Err(ToneMapping))),
+            ("dv profile 5", FileFacts { width: Some(3840), height: Some(2160), ..dolby_vision(5, Some(0), "aac") },
+             chrome_windows(), sw, Transcode, HdrToneMap, Some(Err(ToneMapping))),
+            // 5. Refused: no encoder passed its test, or no picture size.
+            ("no encoder", video("vc1", Some(8), None, "aac", hd, None), web.clone(), None, Transcode, Video,
+             Some(Err(NoEncoder))),
+            ("no size", video("vc1", Some(8), None, "aac", None, None), web.clone(), sw, Transcode, Video,
+             Some(Err(NoPictureSize))),
+        ];
+        for (name, file, caps, encoder, action, reason, want) in rows {
+            let got = plan(&file, &caps, encoder);
+            assert_eq!(got.plan, PlaybackPlan { action, reason }, "{name}");
+            let got_video = got.video.as_ref().map(|v| {
+                v.as_ref()
+                    .map(|t| {
+                        let names: Vec<&str> = t.ladder.rungs.iter().map(|r| r.name).collect();
+                        (names, t.ladder.start)
+                    })
+                    .map_err(|b| *b)
+            });
+            let want_video = want.map(|w| w.map(|(names, start)| (names.to_vec(), start)));
+            assert_eq!(got_video, want_video, "{name}");
+            if let Some(Ok(t)) = &got.video {
+                assert_eq!(t.encoder, "software", "{name}");
+            }
+        }
+        // The thin 1080p file's top rung is capped at the file's rate.
+        let thin = plan(
+            &video("vc1", Some(8), None, "aac", hd, Some(3500)),
+            &web,
+            sw,
+        );
+        let Some(Ok(t)) = thin.video else {
+            panic!("{thin:?}")
+        };
+        assert_eq!(t.ladder.rungs[1].max_kbps, 3500);
+        assert_eq!(t.ladder.rungs[0].max_kbps, 2000);
+        // The sentence for each refusal.
+        let say = |file: &FileFacts, caps: &DeviceCaps, encoder| {
+            let d = plan(file, caps, encoder);
+            let blocker = match d.video {
+                Some(Err(b)) => b,
+                _ => Blocker::NotServedYet,
+            };
+            video_refusal(file, caps, d.plan.reason, ClientKind::Web, blocker)
+        };
+        let vc1 = video("vc1", Some(8), None, "aac", hd, None);
+        assert_eq!(
+            say(&vc1, &web, None),
+            "This file's video is VC-1, which the web player can't decode. Parlour can't \
+             convert it: the server's test encode hasn't passed (Server → Streaming says why)."
+        );
+        assert_eq!(
+            say(&video("vc1", Some(8), None, "aac", None, None), &web, sw),
+            "This file's video is VC-1, which the web player can't decode. Parlour can't \
+             convert it: the scan didn't record its picture size. Scanning the library again \
+             may help."
+        );
+        assert_eq!(
+            say(&vc1, &web, sw),
+            "This file's video is VC-1, which the web player can't decode. Parlour can't \
+             convert video until transcoding arrives."
+        );
+        assert_eq!(
+            say(
+                &video("hevc", Some(10), Some("HDR10"), "aac", hd, None),
+                &chromium_linux(),
+                sw
+            ),
+            "This file's video is HEVC (H.265) in HDR10, which the web player can't decode. \
+             Converting it means mapping its HDR to SDR, which Parlour can't do yet."
+        );
+    }
+
+    #[test]
+    fn cutting_a_ladder() {
+        let whole = |w: u32, h: u32| {
+            H264_V1
+                .plan(&SourceVideo {
+                    width: w,
+                    height: h,
+                    kbps: None,
+                })
+                .unwrap()
+        };
+        let names = |l: &LadderPlan| l.rungs.iter().map(|r| r.name).collect::<Vec<_>>();
+        let full = whole(1920, 1080);
+        assert_eq!(names(&full), ["360p", "480p", "540p", "720p", "1080p"]);
+        // One rung: the start rung.
+        let one = cut_ladder(full.clone(), 1);
+        assert_eq!((names(&one), one.start), (vec!["540p"], 0));
+        // Three: the start rung and the two biggest.
+        let three = cut_ladder(full.clone(), 3);
+        assert_eq!(
+            (names(&three), three.start),
+            (vec!["540p", "720p", "1080p"], 0)
+        );
+        // Four: the start rung is among the four biggest, so those.
+        let four = cut_ladder(full.clone(), 4);
+        assert_eq!(
+            (names(&four), four.start),
+            (vec!["480p", "540p", "720p", "1080p"], 1)
+        );
+        // As many as it has, or more: unchanged. Zero counts as one.
+        assert_eq!(cut_ladder(full.clone(), 5), full);
+        assert_eq!(cut_ladder(full.clone(), 9), full);
+        assert_eq!(cut_ladder(full, 0), one);
+    }
+
+    #[test]
+    fn the_audio_stream_by_language_then_default_then_first() {
+        let s = |lang: Option<&str>, default: bool| AudioStream {
+            language: lang.map(str::to_string),
+            is_default: default,
+        };
+        // An anime file: Japanese first and default, an English dub second.
+        let anime = [s(Some("jpn"), true), s(Some("eng"), false)];
+        assert_eq!(pick_audio(&anime, Some("eng")), Some(1));
+        assert_eq!(pick_audio(&anime, Some("ENG ")), Some(1));
+        assert_eq!(pick_audio(&anime, Some("jpn")), Some(0));
+        // No preference, or one the file lacks: the default.
+        assert_eq!(pick_audio(&anime, None), Some(0));
+        assert_eq!(pick_audio(&anime, Some("fra")), Some(0));
+        assert_eq!(pick_audio(&anime, Some("")), Some(0));
+        // A film whose dub is first, with the original marked default.
+        let film = [
+            s(Some("deu"), false),
+            s(Some("eng"), true),
+            s(Some("eng"), false),
+        ];
+        assert_eq!(pick_audio(&film, None), Some(1));
+        assert_eq!(pick_audio(&film, Some("deu")), Some(0));
+        // The first in the language, not a later one.
+        assert_eq!(pick_audio(&film, Some("eng")), Some(1));
+        // Nothing marked default: the first.
+        let plain = [s(None, false), s(Some("eng"), false)];
+        assert_eq!(pick_audio(&plain, Some("spa")), Some(0));
+        assert_eq!(pick_audio(&plain, Some("eng")), Some(1));
+        // Until review M2, a two-letter code doesn't find a three-letter one.
+        assert_eq!(pick_audio(&anime, Some("en")), Some(0));
+        assert_eq!(pick_audio(&[], Some("eng")), None);
+    }
+
+    #[test]
+    fn picture_subtitles_the_player_wont_show() {
+        use PlaybackAction::{DirectPlay, Remux, Transcode};
+        let pgs = ["hdmv_pgs_subtitle"];
+        assert_eq!(
+            picture_subtitle_note(&pgs, ClientKind::Web, DirectPlay).as_deref(),
+            Some(
+                "This file's picture subtitles (PGS) can't be shown in the web player yet, so \
+                 it plays without them."
+            )
+        );
+        // A remux carries no subtitles, whoever plays it.
+        let why = picture_subtitle_note(
+            &["dvd_subtitle", "hdmv_pgs_subtitle", "dvd_subtitle"],
+            ClientKind::Ios,
+            Remux,
+        );
+        assert_eq!(
+            why.as_deref(),
+            Some(
+                "This file's picture subtitles (VobSub, PGS) can't be shown in this app yet, so \
+                 it plays without them."
+            )
+        );
+        assert!(picture_subtitle_note(&pgs, ClientKind::AndroidTv, Transcode).is_some());
+        // An app playing the file itself may show them.
+        assert_eq!(
+            picture_subtitle_note(&pgs, ClientKind::AndroidTv, DirectPlay),
+            None
+        );
+        // No picture tracks: nothing to say.
+        assert_eq!(picture_subtitle_note(&[], ClientKind::Web, Remux), None);
     }
 }
