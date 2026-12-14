@@ -33,10 +33,11 @@ has no leases. Starting and stopping rely on that (T18, 2026-12-12):
   when the task waiting on it ends early (`kill_on_drop`). For a
   cached copy that is the server stopping: the copy has no `.ready`
   marker, so the next request makes it again. For a subtitle
-  extraction it is the viewer going away (review 2026-12-13, R2). The
-  exceptions are the scans' ffprobe and the audiobook cover
-  extraction, which run blocking and with no time limit until T29
-  (R8).
+  extraction it is the viewer going away (review 2026-12-13, R2).
+  Since T29 (R8) the scans' ffprobe and the audiobook cover
+  extraction run so too, each for at most 60 s
+  (`parlour_catalog::PROBE_LIMIT`). One that runs past it is
+  stopped, and is a probe error.
 
 Several servers on one database would need job leases first, and a
 DECISIONS entry.
@@ -237,17 +238,35 @@ session's uplink share, D46).
     M2TS).
 - **The plan.** `decide()` checks the file's first video and first
   sound stream against the report, in order:
-  1. a `direct` format opens the file's container with both its
+  1. the video is Dolby Vision whose base layer only a Dolby Vision
+     screen shows (profile 5), and `hdr` lacks `dolby_vision`:
+     `HdrToneMap`, refused until T4 (T29). A client that sends no
+     report doesn't show it either (D70);
+  2. a `direct` format opens the file's container with both its
      codecs: direct play;
-  2. the video isn't in `hls.video`: `VideoCodecUnsupported`, refused
+  3. the video isn't in `hls.video`: `VideoCodecUnsupported`, refused
      until Stage B (T22);
-  3. the sound isn't in `hls.audio`: the sound converted (T22);
-  4. otherwise: the remux.
-  - HDR10 and Dolby Vision video also needs its codec in `ten_bit`,
-    both to play as a file and in HLS. HLG doesn't: some of it is
-    8-bit.
-  - `hdr` only sets the session's `hdr_shown`, whether the HDR is
-    shown as HDR. Until T4 maps HDR to SDR, it changes no plan.
+  4. the sound isn't in `hls.audio`: the sound converted (T22);
+  5. otherwise: the remux.
+  - Video of more than 8 bits also needs its codec in `ten_bit`,
+    both to play as a file and in HLS (T29). The scan records each
+    video's depth (§7). For a file it hasn't read yet, the rule from
+    before T29 stands: HDR10 and Dolby Vision are 10-bit, and HLG
+    isn't assumed to be, as some of it is 8-bit.
+  - Apart from Dolby Vision profile 5, `hdr` only sets the session's
+    `hdr_shown`, whether the HDR is shown as HDR. Until T4 maps HDR
+    to SDR, it changes no other plan.
+    - When it isn't, `hdr_shown_as` says what is shown instead:
+      `HDR10`, `HLG` or `SDR` (T29). Dolby Vision that the client
+      doesn't show plays as its base layer: HDR10 for profiles 7 and
+      8.1, and HLG for 8.4, where the report lists them. Now Playing
+      shows it: "DOLBY VISION (shown as HDR10)". Any other HDR the
+      client doesn't list, and Dolby Vision whose base layer isn't
+      known, is `SDR`.
+  - A refusal says which rule refused, in plain words
+    (`parlour_playback::video_refusal`): the codec, the depth ("10-bit
+    H.264, which the web player decodes only at 8 bits") or Dolby
+    Vision.
 - **Limits.**
   - A name is 1 to 32 of `a`–`z`, `0`–`9`, `_`, `.` and `-`.
   - A list has at most 64 names, and `direct` at most 16 formats.
@@ -261,7 +280,8 @@ session's uplink share, D46).
   - Media Source Extensions for HLS, as hls.js uses them;
   - MediaCapabilities for files;
   - `canPlayType`'s "probably" where an API is missing;
-  - HDR only on an HDR screen.
+  - HDR only on an HDR screen. Dolby Vision is tested as profile 5
+    (`dvh1.05.06`), the one profile its claim decides (T29).
   - Past 2 s it sends nothing, and the table plans. Now Playing says
     which.
 - **An app** reports from its OS what its player plays, as a file
@@ -867,6 +887,43 @@ The owner uses subtitles on most playback.
 - Scanner: `notify` watcher for local disks + *arr webhooks/history
   polling for targeted rescans + a periodic full scan. Skip unchanged
   files by (path, size, mtime) fingerprint before probing.
+- *What the probe records about video, as T29 built it (2026-12-14;
+  D70):*
+  - **Each video stream's facts**, in `media_streams`, null when the
+    probe can't tell and for sound:
+    - `bit_depth`: ffprobe's `bits_per_raw_sample` when it gives one
+      (H.264 does, HEVC doesn't), else the pixel format's
+      (`yuv420p10le` is 10, `p010le` 10, `yuv420p12le` 12);
+    - `dv_profile` and `dv_compat`: the Dolby Vision configuration
+      record's profile and base-layer compatibility id (0 none, 1
+      HDR10, 2 SDR, 4 HLG, 6 Ultra HD Blu-ray HDR10). Profile 5 has
+      none; 7 and 8.1 carry HDR10, 8.4 HLG;
+    - `frame_rate`: the average rate, to 3 places (23.976);
+    - `rotation`: the display matrix's, in degrees counter-clockwise,
+      in (-180, 180]; 0 when the file has none.
+    - The playback plan reads the depth and the Dolby Vision record
+      (§4). The frame rate and rotation are for the transcoder
+      (T3).
+  - **The probe's version.** `media_files.probe_version` is the
+    `parlour_catalog::PROBE_VERSION` that read the file. A scan
+    probes an unchanged video file again when its version is older,
+    once, so a probe that learns to read more fills in what the
+    catalog already holds. Rows from before T29 are version 0.
+    - Only what the probe gives is replaced: the container, the
+      duration and the streams. The file's subtitle tracks keep their
+      ids, which the subtitle cache files its copies under (T21), and
+      its segment detection and fingerprint stand: the bytes are the
+      same.
+    - A re-probe that fails leaves a file that read well as it was,
+      to be tried at the next scan. A file whose probe had failed
+      takes the new error and version, as a failed probe of a changed
+      file does.
+    - The scan's report counts them apart: `reprobed_files`, with
+      `probed_files` for new and changed files.
+  - **A time limit.** Each ffprobe, and each audiobook cover
+    extraction, runs for at most `PROBE_LIMIT` (60 s) and is then
+    stopped (R8). That is a probe error, as a failed probe is.
+    `PARLOUR_FFPROBE` and `PARLOUR_FFMPEG` name the tools, for both.
 - Filenames follow the *arr / TRaSH conventions the owner already
   uses; TMDB/TVDB IDs in folder names are a primary match signal.
 - Metadata behind traits: TMDB, TheTVDB first; MusicBrainz,

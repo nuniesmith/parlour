@@ -178,9 +178,13 @@ Phase 13.
    - A review of the work so far (`docs/REVIEW-2026-12-13.md`, the
      same day) found it sound. It fixed two small things, and wrote
      out the rest of Stage B in TODO.md.
+   - T29 is done (2026-12-14, D70). The scan records each video's
+     bit depth, Dolby Vision record, frame rate and rotation, and
+     probes the catalog's files once more for them. The plan asks
+     for 10-bit decoding by the depth, and Dolby Vision profile 5
+     needs a client that shows Dolby Vision. Probes have a time
+     limit (R8).
    - Next, in order:
-     - T29: bit depth, Dolby Vision profile, frame rate and rotation
-       in the scan;
      - T30: a stall watchdog, proposed by the review;
      - T2: the plan;
      - T3: software transcoding at 1–2 rungs;

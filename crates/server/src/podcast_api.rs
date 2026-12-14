@@ -961,12 +961,12 @@ async fn episode_chapters(
     let profile_id = active_profile(&user)?;
     let episode = load_episode(&app, profile_id, parse_id(&id, "episode")?).await?;
     if let Some(path) = episode.file_path.clone() {
-        let probed = tokio::task::spawn_blocking(move || {
-            parlour_catalog::audiobooks::probe_audio(std::path::Path::new(&path))
-        })
+        let probed = parlour_catalog::audiobooks::probe_audio(
+            std::path::Path::new(&path),
+            parlour_catalog::PROBE_LIMIT,
+        )
         .await
-        .ok()
-        .and_then(Result::ok);
+        .ok();
         let chapters = probed.map(|p| from_file(&p.chapters)).unwrap_or_default();
         if !chapters.is_empty() {
             return Ok(Json(ChaptersDto {

@@ -87,7 +87,7 @@ test('without MSE or MediaCapabilities, canPlayType answers, and only "probably"
 });
 
 test('HDR is tested only on an HDR screen', async () => {
-  const hevc = ['hvc1.1.6.L120.90', 'hvc1.2.4.L120.90', 'dvh1.08.06'];
+  const hevc = ['hvc1.1.6.L120.90', 'hvc1.2.4.L120.90', 'dvh1.05.06'];
   const safari = (hdrScreen) =>
     browser({
       mse: [...hevc.map(mp4), mp4Audio('mp4a.40.2')],
@@ -109,6 +109,18 @@ test('HDR is tested only on an HDR screen', async () => {
   assert.deepEqual((await probe(pqOnly)).hdr, ['hdr10']);
   const eightBit = browser({ mse: [mp4('avc1.640028')], files: [], hdrScreen: true });
   assert.deepEqual((await probe(eightBit)).hdr, []);
+});
+
+test('Dolby Vision is claimed only for profile 5, which needs its own processing', async () => {
+  // T29: the claim is tested with profile 5. A browser that takes profile 8
+  // alone doesn't make it: profile 8 has a base layer that plays without
+  // Dolby Vision.
+  const hevc = ['hvc1.1.6.L120.90', 'hvc1.2.4.L120.90'];
+  const hdr = [`${mp4('hvc1.2.4.L120.90')}|pq`];
+  const profile8 = browser({ mse: [...hevc, 'dvh1.08.06'].map(mp4), files: [], hdr, hdrScreen: true });
+  assert.deepEqual((await probe(profile8)).hdr, ['hdr10']);
+  const profile5 = browser({ mse: [...hevc, 'dvh1.05.06'].map(mp4), files: [], hdr, hdrScreen: true });
+  assert.deepEqual((await probe(profile5)).hdr, ['hdr10', 'dolby_vision']);
 });
 
 test('a container with no video that plays is left out', async () => {

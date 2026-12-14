@@ -162,9 +162,10 @@
     const v = p.video;
     if (!v) return '';
     const res = v.height ? (v.height >= 2160 ? '4K' : `${v.height}p`) : '';
-    // T23: the client's report says whether it shows the HDR as HDR.
+    // T23: the client's report says whether it shows the HDR as HDR;
+    // T29: and if not, what it shows instead.
     const hdr = v.hdr_format
-      ? `${v.hdr_format.toUpperCase()}${v.hdr_shown === false ? ' (shown as SDR)' : ''}`
+      ? `${v.hdr_format.toUpperCase()}${v.hdr_shown === false ? ` (shown as ${v.hdr_shown_as ?? 'SDR'})` : ''}`
       : null;
     return [res, upper(v.codec), hdr].filter(Boolean).join(' ');
   }

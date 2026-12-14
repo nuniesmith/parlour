@@ -110,9 +110,12 @@ async function hdrFormats(a: Answers, tenBit: string[]): Promise<string[]> {
     if (await a.decodes({ type: 'media-source', video: pq })) formats.push('hdr10');
     if (await a.decodes({ type: 'media-source', video: hlg })) formats.push('hlg');
   }
-  // Dolby Vision profile 8, its HDR10-compatible form, tagged as an MP4
-  // carries it.
-  if (playsInHls(a, 'video/mp4; codecs="dvh1.08.06"')) formats.push('dolby_vision');
+  // Dolby Vision profile 5, tagged as an MP4 carries it (T29). Its base
+  // layer is for Dolby Vision screens only, so a browser that plays it
+  // does Dolby Vision's own processing; and it is the one profile the
+  // server asks this claim for. Profiles 7 and 8 carry an HDR10, SDR or
+  // HLG picture that plays without it.
+  if (playsInHls(a, 'video/mp4; codecs="dvh1.05.06"')) formats.push('dolby_vision');
   return formats;
 }
 

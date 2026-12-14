@@ -41,6 +41,15 @@ pub struct FileFacts {
     /// The first video stream's HDR format as the catalog names it
     /// (`HDR10`, `HLG`, `Dolby Vision`), or `None` for SDR (T23).
     pub hdr_format: Option<String>,
+    /// Its bits per sample (T29). `None` when the probe couldn't tell,
+    /// and for a file no probe since T29 has read.
+    pub bit_depth: Option<i32>,
+    /// Its Dolby Vision configuration record, when it has one (T29): the
+    /// profile, and the base layer's compatibility id. That id is 0 when
+    /// the base layer is for Dolby Vision screens only (profile 5), 1
+    /// HDR10, 2 SDR, 4 HLG and 6 Ultra HD Blu-ray HDR10.
+    pub dv_profile: Option<i32>,
+    pub dv_compat: Option<i32>,
 }
 
 /// What a client family plays: the static table [`DeviceCaps::table`]
@@ -140,12 +149,14 @@ pub struct FileFormat {
 ///   the sound or converts it to AAC. The sound is in MP4 there,
 ///   whatever the source's container, so a browser tests it as
 ///   `audio/mp4`.
-/// - `ten_bit`: the video codecs it decodes at 10 bits. HDR10 and Dolby
-///   Vision video is 10-bit. The catalog doesn't record bit depth
-///   otherwise (D64).
+/// - `ten_bit`: the video codecs it decodes at 10 bits. Video of more
+///   than 8 bits needs its codec here (T29); a report can't say more, so
+///   12-bit video asks the same.
 /// - `hdr`: the HDR formats it shows as HDR (`hdr10`, `hlg`,
-///   `dolby_vision`). The plan doesn't use it: there is no tone mapping
-///   until T4. Now Playing shows it ([`shows_hdr`]).
+///   `dolby_vision`). The plan uses it for one thing (T29): Dolby Vision
+///   whose base layer is for Dolby Vision screens only (profile 5) plays
+///   only where `dolby_vision` is listed. Otherwise there is no tone
+///   mapping until T4. Now Playing shows it ([`shows_hdr`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceCaps {
     pub direct: Vec<FileFormat>,
@@ -218,17 +229,40 @@ fn hdr_key(name: &str) -> String {
         .collect()
 }
 
-/// Whether video in this HDR format is certainly 10-bit. HDR10 (PQ) and
-/// Dolby Vision are. HLG isn't assumed to be, because some cameras
-/// record it at 8 bits.
-fn is_ten_bit(hdr: Option<&str>) -> bool {
-    matches!(hdr.map(hdr_key).as_deref(), Some("hdr10" | "dolbyvision"))
+/// Whether the client must decode the video at 10 bits (T29): when its
+/// depth is above 8. A file whose depth the catalog doesn't know is held
+/// to the rule from before T29 (D64): HDR10 (PQ) and Dolby Vision are
+/// 10-bit, and HLG isn't assumed to be, because some cameras record it
+/// at 8 bits.
+fn needs_ten_bit(facts: &FileFacts) -> bool {
+    match facts.bit_depth {
+        Some(depth) => depth > 8,
+        None => matches!(
+            facts.hdr_format.as_deref().map(hdr_key).as_deref(),
+            Some("hdr10" | "dolbyvision")
+        ),
+    }
+}
+
+/// Whether the video is Dolby Vision whose base layer only a Dolby
+/// Vision screen shows (T29): compatibility id 0, as in profile 5. Any
+/// other screen shows its colours wrong, where profiles 7 and 8 carry an
+/// HDR10, SDR or HLG picture for it. A record whose id the probe
+/// couldn't read is planned as before T29.
+fn needs_dolby_vision(facts: &FileFacts) -> bool {
+    facts.dv_compat == Some(0)
+}
+
+/// Whether the client says it shows Dolby Vision. The tables don't say,
+/// so a client that sent no report doesn't (T29).
+fn shows_dolby_vision(caps: &DeviceCaps) -> bool {
+    caps.hdr.iter().any(|h| hdr_key(h) == "dolbyvision")
 }
 
 /// Whether the client shows the file's HDR as HDR: `None` for an SDR
 /// file, and for a client that sent no report, because the tables don't
-/// say (T23). Now Playing shows it. No plan depends on it until T4 maps
-/// HDR to SDR.
+/// say (T23). Now Playing shows it. The plan depends on it only for
+/// Dolby Vision profile 5 ([`decide`]) until T4 maps HDR to SDR.
 pub fn shows_hdr(caps: &DeviceCaps, hdr_format: Option<&str>) -> Option<bool> {
     let key = hdr_key(hdr_format?);
     if caps.source == CapsSource::Table {
@@ -237,28 +271,56 @@ pub fn shows_hdr(caps: &DeviceCaps, hdr_format: Option<&str>) -> Option<bool> {
     Some(caps.hdr.iter().any(|h| hdr_key(h) == key))
 }
 
-/// Decide the plan for one video file and client (Stage A: T22, T23).
-/// The first video and first audio stream decide, as they are the ones
-/// a remux carries. In order:
+/// What the client shows when its report says it doesn't show the
+/// file's HDR ([`shows_hdr`] is `Some(false)`), for Now Playing (T29).
+/// Dolby Vision that it doesn't show plays as its base layer: `HDR10`
+/// for compatibility ids 1 and 6 (profiles 8.1 and 7), and `HLG` for 4
+/// (8.4), when the report lists them. Otherwise `SDR`, as for any HDR
+/// the client doesn't list, and for Dolby Vision whose base layer the
+/// catalog doesn't know. `None` whenever [`shows_hdr`] isn't
+/// `Some(false)`.
+pub fn hdr_shown_as(caps: &DeviceCaps, facts: &FileFacts) -> Option<&'static str> {
+    if shows_hdr(caps, facts.hdr_format.as_deref()) != Some(false) {
+        return None;
+    }
+    let lists = |key: &str| caps.hdr.iter().any(|h| hdr_key(h) == key);
+    Some(match facts.dv_compat {
+        Some(1 | 6) if lists("hdr10") => "HDR10",
+        Some(4) if lists("hlg") => "HLG",
+        _ => "SDR",
+    })
+}
+
+/// Decide the plan for one video file and client (Stage A: T22, T23,
+/// T29). The first video and first audio stream decide, as they are the
+/// ones a remux carries. In order:
 ///
 /// | the client | plan |
 /// |---|---|
+/// | doesn't show Dolby Vision, and the video is Dolby Vision for Dolby Vision screens only | Transcode, `HdrToneMap`: refused for now (below) |
 /// | opens the file's container with both its codecs | DirectPlay, `Direct` |
 /// | doesn't decode the video in HLS | Transcode, `VideoCodecUnsupported`: refused for now (below) |
 /// | decodes the video in HLS, but not the sound | Transcode, `AudioCodecUnsupported`: the video copied and the sound converted to AAC, into HLS |
 /// | decodes both in HLS | Remux, `ContainerUnsupported`: both streams copied into HLS |
 ///
-/// HDR10 and Dolby Vision video is 10-bit, so the client must also list
-/// its codec in `ten_bit`, both to play the file and in HLS. A codec the
-/// probe didn't name counts as playable. A file with no sound has
-/// nothing to convert.
+/// Video of more than 8 bits needs its codec in the client's `ten_bit`
+/// too, both to play the file and in HLS; when the catalog doesn't know
+/// the depth, HDR10 and Dolby Vision count as 10-bit ([`needs_ten_bit`]).
+/// A codec the probe didn't name counts as playable. A file with no
+/// sound has nothing to convert.
 ///
-/// A video the client can't decode needs a video transcode. The plan
-/// says so, but there is no video transcoder until Stage B, so the
+/// A video the client can't decode or show needs a video transcode. The
+/// plan says so, but there is no video transcoder until Stage B, so the
 /// server refuses the plan and tells the viewer why ([`video_refusal`]).
 /// A copy can't help: it carries the same video.
 pub fn decide(facts: &FileFacts, caps: &DeviceCaps) -> PlaybackPlan {
-    let ten_bit = is_ten_bit(facts.hdr_format.as_deref());
+    if needs_dolby_vision(facts) && !shows_dolby_vision(caps) {
+        return PlaybackPlan {
+            action: PlaybackAction::Transcode,
+            reason: PlaybackReason::HdrToneMap,
+        };
+    }
+    let ten_bit = needs_ten_bit(facts);
     let video_in = |set: &[String]| match facts.video_codec.as_deref() {
         None => true,
         Some(c) => contains(set, c) && (!ten_bit || contains(&caps.ten_bit, c)),
@@ -294,26 +356,61 @@ pub fn decide(facts: &FileFacts, caps: &DeviceCaps) -> PlaybackPlan {
     PlaybackPlan { action, reason }
 }
 
-/// T22: what a viewer is told when the file's video is `codec`, which
-/// `client` can't decode: [`decide`]'s `VideoCodecUnsupported`, which
-/// the server refuses until Stage B can transcode video. Worded like
-/// [`live_refusal`]. An HDR video names its format (T23), since that
-/// is often why: HDR10 is 10-bit. `None` (a codec the probe didn't
-/// name) can't come from [`decide`], but reads plainly too.
-pub fn video_refusal(codec: Option<&str>, hdr: Option<&str>, client: ClientKind) -> String {
+/// What a viewer is told when [`decide`] planned a video transcode,
+/// which the server refuses until Stage B can transcode video (T22).
+/// Worded like [`live_refusal`], it names the rule that refused (T29):
+///
+/// - `HdrToneMap`: Dolby Vision for Dolby Vision screens only, on a
+///   client that doesn't say it shows Dolby Vision;
+/// - `VideoCodecUnsupported`, the codec decoded but not at the video's
+///   depth: video of more than 8 bits, which the client decodes only at
+///   8 bits;
+/// - otherwise: the codec, which the client can't decode.
+///
+/// An HDR video names its format (T23). `None` for the codec (one the
+/// probe didn't name) can't come from [`decide`], but reads plainly
+/// too.
+pub fn video_refusal(
+    facts: &FileFacts,
+    caps: &DeviceCaps,
+    reason: PlaybackReason,
+    client: ClientKind,
+) -> String {
     let player = match client {
         ClientKind::Web => "the web player",
         _ => "this app",
     };
-    let video = match codec {
-        Some(codec) => {
-            let hdr = hdr.map(|h| format!(" in {h}")).unwrap_or_default();
+    let video = match (reason, facts.video_codec.as_deref()) {
+        (PlaybackReason::HdrToneMap, _) => {
+            let dolby_vision = match facts.dv_profile {
+                Some(profile) => format!("Dolby Vision profile {profile}"),
+                None => "Dolby Vision".to_string(),
+            };
             format!(
-                "is {}{hdr}, which {player} can't decode",
-                codec_label(codec)
+                "is {dolby_vision}, which only a Dolby Vision screen shows in its true \
+                 colours, and {player} didn't report one"
             )
         }
-        None => format!("isn't in a format {player} can decode"),
+        (_, Some(codec)) => {
+            let hdr = facts
+                .hdr_format
+                .as_deref()
+                .map(|h| format!(" in {h}"))
+                .unwrap_or_default();
+            if contains(&caps.hls_video, codec) && needs_ten_bit(facts) {
+                let depth = facts.bit_depth.unwrap_or(10);
+                format!(
+                    "is {depth}-bit {}{hdr}, which {player} decodes only at 8 bits",
+                    codec_label(codec)
+                )
+            } else {
+                format!(
+                    "is {}{hdr}, which {player} can't decode",
+                    codec_label(codec)
+                )
+            }
+        }
+        (_, None) => format!("isn't in a format {player} can decode"),
     };
     format!("This file's video {video}. Parlour can't convert video until transcoding arrives.")
 }
@@ -657,8 +754,7 @@ mod tests {
             container: Some(container.into()),
             video_codec: Some(video.into()),
             audio_codec: Some(audio.into()),
-            bitrate_kbps: None,
-            hdr_format: None,
+            ..FileFacts::default()
         }
     }
 
@@ -774,8 +870,7 @@ mod tests {
                 container: container.map(str::to_string),
                 video_codec: video.map(str::to_string),
                 audio_codec: audio.map(str::to_string),
-                bitrate_kbps: None,
-                hdr_format: None,
+                ..FileFacts::default()
             };
             assert_eq!(
                 decide(&file, &table(client)),
@@ -787,31 +882,293 @@ mod tests {
 
     #[test]
     fn a_video_the_client_cant_decode_is_refused_in_plain_words() {
+        let codec = PlaybackReason::VideoCodecUnsupported;
+        let web = table(ClientKind::Web);
         assert_eq!(
-            video_refusal(Some("vc1"), None, ClientKind::Web),
+            video_refusal(
+                &facts("matroska", "vc1", "aac"),
+                &web,
+                codec,
+                ClientKind::Web
+            ),
             "This file's video is VC-1, which the web player can't decode. Parlour can't \
              convert video until transcoding arrives."
         );
-        let why = video_refusal(Some("mpeg2video"), None, ClientKind::Web);
+        let why = video_refusal(
+            &facts("mp4", "mpeg2video", "aac"),
+            &web,
+            codec,
+            ClientKind::Web,
+        );
         assert!(why.starts_with("This file's video is MPEG-2,"), "{why}");
-        let why = video_refusal(Some("wmv3"), None, ClientKind::Ios);
+        let app = table(ClientKind::Ios);
+        let why = video_refusal(
+            &facts("asf", "wmv3", "wmapro"),
+            &app,
+            codec,
+            ClientKind::Ios,
+        );
         assert!(why.contains("WMV3, which this app can't decode"), "{why}");
         // T23: an HDR video names its format.
+        let mut hdr10 = facts("matroska", "hevc", "aac");
+        hdr10.hdr_format = Some("HDR10".into());
         assert_eq!(
-            video_refusal(Some("hevc"), Some("HDR10"), ClientKind::Web),
+            video_refusal(&hdr10, &chromium_linux(), codec, ClientKind::Web),
             "This file's video is HEVC (H.265) in HDR10, which the web player can't decode. \
              Parlour can't convert video until transcoding arrives."
         );
-        let why = video_refusal(Some("hevc"), Some("Dolby Vision"), ClientKind::AndroidTv);
+        let mut dv = facts("matroska", "hevc", "aac");
+        dv.hdr_format = Some("Dolby Vision".into());
+        let why = video_refusal(&dv, &chromium_linux(), codec, ClientKind::AndroidTv);
         assert!(
             why.contains("HEVC (H.265) in Dolby Vision, which this app"),
             "{why}"
         );
+        let unnamed = FileFacts {
+            container: Some("mp4".into()),
+            ..FileFacts::default()
+        };
         assert_eq!(
-            video_refusal(None, None, ClientKind::Web),
+            video_refusal(&unnamed, &web, codec, ClientKind::Web),
             "This file's video isn't in a format the web player can decode. Parlour can't \
              convert video until transcoding arrives."
         );
+    }
+
+    /// T29: the refusal names the rule that refused: the video's depth,
+    /// or Dolby Vision that needs a Dolby Vision screen.
+    #[test]
+    fn the_refusal_names_the_depth_or_dolby_vision() {
+        // 10-bit H.264, as anime is often encoded, to a browser that
+        // decodes H.264 only at 8 bits.
+        let mut anime = facts("matroska", "h264", "aac");
+        anime.bit_depth = Some(10);
+        let plan = decide(&anime, &firefox());
+        assert_eq!(plan.reason, PlaybackReason::VideoCodecUnsupported);
+        assert_eq!(
+            video_refusal(&anime, &firefox(), plan.reason, ClientKind::Web),
+            "This file's video is 10-bit H.264, which the web player decodes only at 8 bits. \
+             Parlour can't convert video until transcoding arrives."
+        );
+        // HDR10 whose depth the catalog doesn't know yet is 10-bit all
+        // the same; 12-bit names its own depth.
+        let caps = hevc_8_bit_only();
+        let mut hdr10 = facts("matroska", "hevc", "aac");
+        hdr10.hdr_format = Some("HDR10".into());
+        let plan = decide(&hdr10, &caps);
+        assert_eq!(
+            video_refusal(&hdr10, &caps, plan.reason, ClientKind::Web),
+            "This file's video is 10-bit HEVC (H.265) in HDR10, which the web player decodes \
+             only at 8 bits. Parlour can't convert video until transcoding arrives."
+        );
+        hdr10.bit_depth = Some(12);
+        let plan = decide(&hdr10, &caps);
+        let why = video_refusal(&hdr10, &caps, plan.reason, ClientKind::Web);
+        assert!(why.starts_with("This file's video is 12-bit HEVC"), "{why}");
+        // A codec it doesn't decode at all is named as before, whatever
+        // the depth.
+        let plan = decide(&hdr10, &chromium_linux());
+        let why = video_refusal(&hdr10, &chromium_linux(), plan.reason, ClientKind::Web);
+        assert!(
+            why.contains("in HDR10, which the web player can't decode"),
+            "{why}"
+        );
+        // Dolby Vision profile 5, to a browser and an app that don't say
+        // they show Dolby Vision.
+        let p5 = dolby_vision(5, Some(0), "aac");
+        let plan = decide(&p5, &chrome_windows());
+        assert_eq!(plan.reason, PlaybackReason::HdrToneMap);
+        assert_eq!(
+            video_refusal(&p5, &chrome_windows(), plan.reason, ClientKind::Web),
+            "This file's video is Dolby Vision profile 5, which only a Dolby Vision screen \
+             shows in its true colours, and the web player didn't report one. Parlour can't \
+             convert video until transcoding arrives."
+        );
+        let app = table(ClientKind::AndroidTv);
+        let why = video_refusal(&p5, &app, decide(&p5, &app).reason, ClientKind::AndroidTv);
+        assert!(why.ends_with("and this app didn't report one. Parlour can't convert video until transcoding arrives."), "{why}");
+    }
+
+    /// A Dolby Vision MP4 with HEVC video of 10 bits: its profile, its
+    /// base layer's compatibility id, and its sound.
+    fn dolby_vision(profile: i32, compat: Option<i32>, sound: &str) -> FileFacts {
+        FileFacts {
+            container: Some("mov".into()),
+            video_codec: Some("hevc".into()),
+            audio_codec: Some(sound.into()),
+            hdr_format: Some("Dolby Vision".into()),
+            bit_depth: Some(10),
+            dv_profile: Some(profile),
+            dv_compat: compat,
+            ..FileFacts::default()
+        }
+    }
+
+    /// T29: Dolby Vision whose base layer is for Dolby Vision screens
+    /// only (profile 5) plays only where the client says it shows Dolby
+    /// Vision. A client that sent no report doesn't say, so it is refused
+    /// it too. Profiles 7 and 8 carry a picture other screens show, and
+    /// plan as their base layer.
+    #[test]
+    fn dolby_vision_profile_5_needs_a_dolby_vision_screen() {
+        let tone_map = PlaybackPlan {
+            action: PlaybackAction::Transcode,
+            reason: PlaybackReason::HdrToneMap,
+        };
+        let p5 = dolby_vision(5, Some(0), "aac");
+        assert_eq!(decide(&p5, &safari_mac()), PlaybackPlan::direct());
+        for (name, caps) in [
+            ("chrome_windows", chrome_windows()),
+            ("chromium_linux", chromium_linux()),
+            ("web table", table(ClientKind::Web)),
+            ("app table", table(ClientKind::AndroidTv)),
+        ] {
+            assert_eq!(decide(&p5, &caps), tone_map, "{name}");
+        }
+        // The rule comes first: neither a remux nor a converted sound
+        // changes the picture.
+        let mut mkv = dolby_vision(5, Some(0), "dts");
+        mkv.container = Some("matroska".into());
+        assert_eq!(decide(&mkv, &chrome_windows()), tone_map);
+        // Safari plans it as any 10-bit HEVC.
+        assert_eq!(
+            decide(&mkv, &safari_mac()).reason,
+            PlaybackReason::AudioCodecUnsupported
+        );
+        // Profiles 7 (HDR10 for Ultra HD Blu-ray), 8.1 (HDR10), 8.2 (SDR)
+        // and 8.4 (HLG): a base layer any screen shows.
+        for (profile, compat) in [(7, 6), (8, 1), (8, 2), (8, 4)] {
+            let file = dolby_vision(profile, Some(compat), "aac");
+            assert_eq!(
+                decide(&file, &chrome_windows()),
+                PlaybackPlan::direct(),
+                "{profile}/{compat}"
+            );
+            assert_eq!(
+                decide(&file, &table(ClientKind::Web)),
+                PlaybackPlan::direct(),
+                "{profile}/{compat}"
+            );
+        }
+        // A record whose base layer the probe couldn't read is planned as
+        // before T29.
+        assert_eq!(
+            decide(&dolby_vision(5, None, "aac"), &chrome_windows()),
+            PlaybackPlan::direct()
+        );
+    }
+
+    /// T29: video of more than 8 bits needs its codec in `ten_bit`,
+    /// whatever its HDR. SDR 10-bit H.264 did not before T29. 8-bit HLG
+    /// plays where 8 bits do.
+    #[test]
+    fn the_depth_decides_ten_bit() {
+        let caps = hevc_8_bit_only();
+        let refused = |f: &FileFacts, caps: &DeviceCaps| {
+            decide(f, caps).reason == PlaybackReason::VideoCodecUnsupported
+        };
+        let mut hevc = facts("matroska", "hevc", "aac");
+        for (hdr, depth, plays) in [
+            (None, Some(8), true),
+            (None, Some(10), false),
+            (None, Some(12), false),
+            (Some("HLG"), Some(8), true),
+            (Some("HLG"), Some(10), false),
+            (Some("HDR10"), Some(10), false),
+            // The depth wins over the HDR rule when the catalog has it.
+            (Some("HDR10"), Some(8), true),
+        ] {
+            hevc.hdr_format = hdr.map(str::to_string);
+            hevc.bit_depth = depth;
+            assert_eq!(!refused(&hevc, &caps), plays, "{hdr:?} {depth:?}");
+        }
+        // 10-bit H.264 in an MP4: Firefox's report lacks H.264 in
+        // `ten_bit`, so it is refused even as a file; Chromium's has it.
+        let mut anime = facts("mov", "h264", "aac");
+        anime.bit_depth = Some(10);
+        assert!(refused(&anime, &firefox()));
+        assert_eq!(decide(&anime, &chromium_linux()), PlaybackPlan::direct());
+        anime.bit_depth = Some(8);
+        assert_eq!(decide(&anime, &firefox()), PlaybackPlan::direct());
+        // The tables decode everything at 10 bits, as before.
+        anime.bit_depth = Some(10);
+        assert_eq!(
+            decide(&anime, &table(ClientKind::Web)),
+            PlaybackPlan::direct()
+        );
+    }
+
+    /// T29: each file `catalog/tests/fixtures/ffprobe` holds the probe's
+    /// output for, with the facts the probe reads from it (the catalog's
+    /// `the_video_facts_of_real_ffprobe_output`), planned for the
+    /// browsers' reports and the tables.
+    #[test]
+    fn the_probe_fixtures_planned() {
+        use PlaybackAction::{DirectPlay, Remux, Transcode};
+        use PlaybackReason::{ContainerUnsupported, Direct, HdrToneMap, VideoCodecUnsupported};
+        let d = PlaybackPlan {
+            action: DirectPlay,
+            reason: Direct,
+        };
+        let r = PlaybackPlan {
+            action: Remux,
+            reason: ContainerUnsupported,
+        };
+        let v = PlaybackPlan {
+            action: Transcode,
+            reason: VideoCodecUnsupported,
+        };
+        let t = PlaybackPlan {
+            action: Transcode,
+            reason: HdrToneMap,
+        };
+        /// Container, video, sound, HDR, depth, Dolby Vision profile and
+        /// base layer.
+        type Probed = (
+            &'static str,
+            &'static str,
+            Option<&'static str>,
+            Option<&'static str>,
+            i32,
+            Option<(i32, i32)>,
+        );
+        let dv = Some("Dolby Vision");
+        #[rustfmt::skip]
+        let rows: [(&str, Probed, [PlaybackPlan; 7]); 8] = [
+            //                                                                          chromium chrome firefox safari hevc8 web app
+            ("h264-8bit-23.976", ("matroska", "h264", Some("aac"), None, 8, None), [r, r, r, r, r, r, d]),
+            ("h264-10bit", ("matroska", "h264", Some("aac"), None, 10, None), [r, r, v, v, r, r, d]),
+            ("hevc-hdr10", ("matroska", "hevc", Some("aac"), Some("HDR10"), 10, None), [v, r, v, r, v, r, d]),
+            ("hevc-hlg", ("matroska", "hevc", Some("aac"), Some("HLG"), 10, None), [v, r, v, r, v, r, d]),
+            ("dv-profile5", ("mov", "hevc", None, dv, 10, Some((5, 0))), [t, t, t, d, t, t, t]),
+            ("dv-profile7", ("mov", "hevc", None, dv, 10, Some((7, 6))), [v, d, v, d, v, d, d]),
+            ("dv-profile8.1", ("mov", "hevc", None, dv, 10, Some((8, 1))), [v, d, v, d, v, d, d]),
+            ("phone-rotated-59.94", ("mov", "h264", Some("aac"), None, 8, None), [d, d, d, d, d, d, d]),
+        ];
+        let clients = [
+            ("chromium_linux", chromium_linux()),
+            ("chrome_windows", chrome_windows()),
+            ("firefox", firefox()),
+            ("safari_mac", safari_mac()),
+            ("hevc_8_bit_only", hevc_8_bit_only()),
+            ("web table", table(ClientKind::Web)),
+            ("app table", table(ClientKind::AndroidTv)),
+        ];
+        for (name, (container, video, audio, hdr, depth, record), plans) in rows {
+            let file = FileFacts {
+                container: Some(container.into()),
+                video_codec: Some(video.into()),
+                audio_codec: audio.map(str::to_string),
+                hdr_format: hdr.map(str::to_string),
+                bit_depth: Some(depth),
+                dv_profile: record.map(|(profile, _)| profile),
+                dv_compat: record.map(|(_, compat)| compat),
+                ..FileFacts::default()
+            };
+            for ((client, caps), plan) in clients.iter().zip(plans) {
+                assert_eq!(decide(&file, caps), plan, "{name} for {client}");
+            }
+        }
     }
 
     #[test]
@@ -1014,8 +1371,8 @@ mod tests {
                     container: Some(container.to_string()),
                     video_codec: Some(video.to_string()),
                     audio_codec: Some(audio.to_string()),
-                    bitrate_kbps: None,
                     hdr_format: hdr.map(str::to_string),
+                    ..FileFacts::default()
                 };
                 assert_eq!(&decide(&file, caps), plan, "{browser}: {name}");
             }
@@ -1024,7 +1381,8 @@ mod tests {
 
     /// T23: HDR10 and Dolby Vision video is 10-bit, so a client that
     /// decodes its codec only at 8 bits can't play it. HLG may be 8-bit,
-    /// so it isn't held to that.
+    /// so it isn't held to that. Since T29 this is the rule only for a
+    /// file whose depth the catalog doesn't know ([`needs_ten_bit`]).
     #[test]
     fn hdr10_and_dolby_vision_need_ten_bit_decoding() {
         let caps = hevc_8_bit_only();
@@ -1066,6 +1424,40 @@ mod tests {
         assert_eq!(shows_hdr(&safari_mac(), Some("Dolby Vision")), Some(true));
         assert_eq!(shows_hdr(&chromium_linux(), Some("HDR10")), Some(false));
         assert_eq!(shows_hdr(&table(ClientKind::Web), Some("HDR10")), None);
+    }
+
+    /// T29: what Now Playing says a client shows in place of HDR it
+    /// doesn't show. Dolby Vision profiles 7 and 8 play as their base
+    /// layer.
+    #[test]
+    fn now_playing_names_the_base_layer_shown() {
+        // HDR10 and HLG, but no Dolby Vision; and no HDR at all.
+        let hdr_screen = chrome_windows();
+        let sdr_screen = chromium_linux();
+        let dv = |profile, compat| dolby_vision(profile, compat, "aac");
+        // 7 and 8.1: HDR10, where the screen shows it.
+        assert_eq!(hdr_shown_as(&hdr_screen, &dv(7, Some(6))), Some("HDR10"));
+        assert_eq!(hdr_shown_as(&hdr_screen, &dv(8, Some(1))), Some("HDR10"));
+        assert_eq!(hdr_shown_as(&sdr_screen, &dv(8, Some(1))), Some("SDR"));
+        // 8.4: HLG, where the screen shows it; 8.2: SDR.
+        assert_eq!(hdr_shown_as(&hdr_screen, &dv(8, Some(4))), Some("HLG"));
+        assert_eq!(hdr_shown_as(&sdr_screen, &dv(8, Some(4))), Some("SDR"));
+        assert_eq!(hdr_shown_as(&hdr_screen, &dv(8, Some(2))), Some("SDR"));
+        // A base layer the catalog doesn't know: SDR, as before T29.
+        assert_eq!(hdr_shown_as(&hdr_screen, &dv(8, None)), Some("SDR"));
+        // Other HDR the screen doesn't show is SDR.
+        let mut hdr10 = facts("matroska", "hevc", "aac");
+        hdr10.hdr_format = Some("HDR10".into());
+        assert_eq!(hdr_shown_as(&sdr_screen, &hdr10), Some("SDR"));
+        // Nothing to say: HDR shown as itself, a client with no report,
+        // and SDR video.
+        assert_eq!(hdr_shown_as(&safari_mac(), &dv(8, Some(1))), None);
+        assert_eq!(hdr_shown_as(&hdr_screen, &hdr10), None);
+        assert_eq!(hdr_shown_as(&table(ClientKind::Web), &dv(8, Some(1))), None);
+        assert_eq!(
+            hdr_shown_as(&sdr_screen, &facts("matroska", "h264", "aac")),
+            None
+        );
     }
 
     /// T23: ffprobe names WebM and Matroska alike, so a WebM file is told

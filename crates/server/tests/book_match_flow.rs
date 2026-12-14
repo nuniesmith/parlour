@@ -493,6 +493,7 @@ async fn book_match_flow_end_to_end() {
     assert_eq!(s, 204);
     let options = parlour_catalog::ScanOptions {
         artwork_dir: Some(artwork.clone()),
+        ..Default::default()
     };
     let scan = || parlour_catalog::scan_library_with(&pool, library_id, None, &options);
 

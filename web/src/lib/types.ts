@@ -321,6 +321,9 @@ export interface StreamPlan {
     /** T23: whether the client shows that HDR as HDR, as its report
      *  says; null for SDR video or without a report. */
     hdr_shown: boolean | null;
+    /** T29: when `hdr_shown` is false, what the client shows instead:
+     *  `HDR10`, `HLG` or `SDR` (Dolby Vision plays as its base layer). */
+    hdr_shown_as: string | null;
     mode: string;
   } | null;
   audio: {

@@ -211,7 +211,8 @@ Severity is for a single-household install like sullivan.
     and HEVC video refused with a plain message. The table sent both
     on unchanged, as the file or in a copy, which that browser can't
     decode.
-  - HDR10 and Dolby Vision video needs 10-bit decoding.
+  - HDR10 and Dolby Vision video needs 10-bit decoding. Since T29,
+    so does any video of more than 8 bits, as the scan records.
   - The table stays as the fallback for a client that sends nothing.
 
   The review's finding: the table lists AC-3, E-AC-3 and HEVC as
@@ -390,8 +391,16 @@ device and the server's own load. Nothing here adds a menu.
     - The stopped report now also goes out when the tab closes.
 13. **Client-reported capabilities** (codecs, profiles, HDR via
     `MediaCapabilities`) instead of static tables (DN-12, decided as
-    D60). *Done 2026-12-12: T23 (D64).* The scan doesn't record bit
-    depth or the Dolby Vision profile yet (T29).
+    D60). *Done 2026-12-12: T23 (D64).* *Since 2026-12-14 (T29,
+    D70)* the scan records each video's bit depth and Dolby Vision
+    record, and the plan reads them:
+    - video of more than 8 bits needs its codec in the report's
+      `ten_bit`, SDR 10-bit H.264 included;
+    - Dolby Vision profile 5, which has no base layer other screens
+      show, needs `dolby_vision` in its `hdr`. A client that sends no
+      report is refused it.
+    - Files already in the catalog are probed again once, at their
+      library's next scan.
 14. **Trickplay thumbnails** for scrubbing, made by a background job.
 
 ## 6. Build order (decided: D49)

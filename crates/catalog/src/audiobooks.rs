@@ -43,8 +43,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
@@ -52,6 +51,7 @@ use uuid::Uuid;
 
 use crate::book_meta::{BookFields, BookSourceFiles, BookSources, MetadataSource};
 use crate::parse::sort_title;
+use crate::probe::run_tool;
 use crate::scan::{mark_missing, ScanReport};
 
 /// Audio file extensions an audiobooks library picks up.
@@ -503,21 +503,29 @@ pub fn parse_audio_probe_json(json: &str) -> Result<AudioProbe, String> {
     Ok(probe)
 }
 
-/// Run ffprobe on one audio file.
-pub fn probe_audio(path: &Path) -> Result<AudioProbe, String> {
-    let output = Command::new("ffprobe")
-        .args([
-            "-v",
-            "error",
-            "-print_format",
-            "json",
-            "-show_format",
-            "-show_streams",
-            "-show_chapters",
-        ])
-        .arg(path)
-        .output()
-        .map_err(|e| format!("could not run ffprobe: {e}"))?;
+/// Run ffprobe on one audio file (`PARLOUR_FFPROBE` overrides the
+/// binary, as for video), for at most `limit` (R8: [`PROBE_LIMIT`]
+/// outside tests).
+///
+/// [`PROBE_LIMIT`]: crate::probe::PROBE_LIMIT
+pub async fn probe_audio(path: &Path, limit: Duration) -> Result<AudioProbe, String> {
+    let bin = std::env::var("PARLOUR_FFPROBE").unwrap_or_else(|_| "ffprobe".to_string());
+    let mut args: Vec<std::ffi::OsString> = [
+        "-v",
+        "error",
+        "-print_format",
+        "json",
+        "-show_format",
+        "-show_streams",
+        "-show_chapters",
+    ]
+    .iter()
+    .map(Into::into)
+    .collect();
+    args.push(path.into());
+    let output = run_tool(&bin, &args, limit)
+        .await
+        .map_err(|e| e.describe("ffprobe", &bin))?;
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);
         return Err(format!("ffprobe failed: {}", err.trim()));
@@ -708,11 +716,13 @@ fn plan_sources(
 ///
 /// `artwork_dir` is the artwork cache embedded covers are extracted
 /// into (AB6); without one, embedded covers aren't extracted.
+/// `probe_limit` bounds each ffprobe and each cover extraction (R8).
 pub async fn scan_audiobooks(
     pool: &parlour_db::PgPool,
     library_id: Uuid,
     job_id: Option<Uuid>,
     artwork_dir: Option<&Path>,
+    probe_limit: Duration,
 ) -> Result<ScanReport, sqlx::Error> {
     let mut report = ScanReport::default();
     let paths: Vec<(String,)> =
@@ -866,6 +876,7 @@ pub async fn scan_audiobooks(
                 sources: plan,
                 precedence: &precedence,
                 parse_subtitles,
+                probe_limit,
             };
             let (id, embedded) = rebuild_book(pool, job_id, &book, &mut report).await?;
             (id, Some(embedded))
@@ -877,6 +888,7 @@ pub async fn scan_audiobooks(
             book_cover.get(key).map(String::as_str),
             embedded.as_ref().map(Option::as_ref),
             artwork_dir,
+            probe_limit,
         )
         .await?;
         for e in cover_errors {
@@ -927,6 +939,8 @@ struct BookToBuild<'a> {
     sources: &'a BookSourcePlan,
     precedence: &'a [MetadataSource],
     parse_subtitles: bool,
+    /// How long each track's ffprobe may take (R8).
+    probe_limit: Duration,
 }
 
 /// An embedded cover found while probing: the track and its picture
@@ -975,7 +989,7 @@ async fn rebuild_book(
     // Probe all tracks (a failed probe still catalogues the file).
     let mut probed: Vec<(&DiscoveredAudio, Option<u32>, AudioProbe, Option<String>)> = Vec::new();
     for (file, disc) in book.files {
-        let (probe, err) = match probe_audio(Path::new(&file.abs_path)) {
+        let (probe, err) = match probe_audio(Path::new(&file.abs_path), book.probe_limit).await {
             Ok(p) => (p, None),
             Err(e) => (AudioProbe::default(), Some(e)),
         };
@@ -1216,8 +1230,14 @@ async fn rebuild_book(
 
 /// Extract an embedded cover into `dest_dir` as
 /// `poster-embedded.jpg` (`.png` for a PNG picture): the picture is
-/// copied as it is, or re-encoded to JPEG when it is neither.
-pub fn extract_embedded_cover(cover: &EmbeddedCover, dest_dir: &Path) -> Result<PathBuf, String> {
+/// copied as it is, or re-encoded to JPEG when it is neither. FFmpeg
+/// (`PARLOUR_FFMPEG` overrides the binary) runs for at most `limit`
+/// (R8).
+pub async fn extract_embedded_cover(
+    cover: &EmbeddedCover,
+    dest_dir: &Path,
+    limit: Duration,
+) -> Result<PathBuf, String> {
     let png = cover.stream.codec.as_deref() == Some("png");
     let copy = png || cover.stream.codec.as_deref() == Some("mjpeg");
     let dest = dest_dir.join(if png {
@@ -1231,24 +1251,33 @@ pub fn extract_embedded_cover(cover: &EmbeddedCover, dest_dir: &Path) -> Result<
         Uuid::new_v4().simple(),
         if png { "png" } else { "jpg" }
     ));
-    let output = Command::new("ffmpeg")
-        .args(["-v", "error", "-y", "-i"])
-        .arg(&cover.abs_path)
-        .args([
-            "-map",
-            &format!("0:{}", cover.stream.index),
-            "-frames:v",
-            "1",
-            "-c:v",
-            if copy { "copy" } else { "mjpeg" },
-            "-f",
-            "image2",
-            "-update",
-            "1",
-        ])
-        .arg(&tmp)
-        .output()
-        .map_err(|e| format!("could not run ffmpeg: {e}"))?;
+    let bin = std::env::var("PARLOUR_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
+    let mut args: Vec<std::ffi::OsString> =
+        ["-v", "error", "-y", "-i"].iter().map(Into::into).collect();
+    args.push((&cover.abs_path).into());
+    let map = format!("0:{}", cover.stream.index);
+    for a in [
+        "-map",
+        &map,
+        "-frames:v",
+        "1",
+        "-c:v",
+        if copy { "copy" } else { "mjpeg" },
+        "-f",
+        "image2",
+        "-update",
+        "1",
+    ] {
+        args.push(a.into());
+    }
+    args.push(tmp.clone().into());
+    let output = match run_tool(&bin, &args, limit).await {
+        Ok(output) => output,
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e.describe("ffmpeg", &bin));
+        }
+    };
     let ok = output.status.success()
         && std::fs::metadata(&tmp)
             .map(|m| m.len() > 0)
@@ -1292,6 +1321,7 @@ async fn sync_cover(
     folder_cover: Option<&str>,
     embedded: Option<Option<&EmbeddedCover>>,
     artwork_dir: Option<&Path>,
+    limit: Duration,
 ) -> Result<Vec<String>, sqlx::Error> {
     let rows: Vec<(String, String)> =
         sqlx::query_as("SELECT variant, path FROM images WHERE item_id = $1 AND kind = 'poster'")
@@ -1325,7 +1355,7 @@ async fn sync_cover(
     match (embedded, artwork_dir) {
         (Some(Some(cover)), Some(dir)) => {
             let dest_dir = dir.join(item_id.to_string());
-            match extract_embedded_cover(cover, &dest_dir) {
+            match extract_embedded_cover(cover, &dest_dir, limit).await {
                 Ok(dest) => {
                     let path = dest.to_string_lossy().to_string();
                     let hash = std::fs::read(&dest)
