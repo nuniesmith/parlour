@@ -184,8 +184,10 @@ Phase 13.
      for 10-bit decoding by the depth, and Dolby Vision profile 5
      needs a client that shows Dolby Vision. Probes have a time
      limit (R8).
+   - T30 is done (2026-12-14, D71). A remux or audio copy whose
+     FFmpeg makes no progress for 2 minutes is stopped and fails,
+     saying why, and its slot goes to the next one waiting (R1).
    - Next, in order:
-     - T30: a stall watchdog, proposed by the review;
      - T2: the plan;
      - T3: software transcoding at 1–2 rungs;
      - T13: the segment cache;

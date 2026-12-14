@@ -401,6 +401,9 @@ pub struct PlaybackState {
     /// T20: the video remuxes that may run at once (`MAX_REMUXES`). A
     /// remux started while all are taken waits for one, `Queued`.
     remux_slots: std::sync::Arc<tokio::sync::Semaphore>,
+    /// T30: how long a cache job's ffmpeg may go without progress before
+    /// it is stopped (`REMUX_STALL`; tests shorten it).
+    remux_stall: std::time::Duration,
     /// LTV6 (D44): the live runs, one per watched channel, apart from
     /// the remux cache above.
     pub live: crate::live_runner::LiveRuns,
@@ -422,6 +425,7 @@ impl PlaybackState {
             revoked: Mutex::new(HashMap::new()),
             remux: std::sync::Arc::new(Mutex::new(HashMap::new())),
             remux_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_REMUXES)),
+            remux_stall: REMUX_STALL,
             live: crate::live_runner::LiveRuns::new(std::path::Path::new("cache")),
             cache: crate::cache::CacheState::new(),
         }
@@ -435,6 +439,12 @@ impl PlaybackState {
                 self.secret = s.into_bytes();
             }
         }
+    }
+
+    /// T30: how long a cache job's ffmpeg may go without progress
+    /// (tests shorten it).
+    pub fn set_remux_stall(&mut self, stall: std::time::Duration) {
+        self.remux_stall = stall;
     }
 
     /// T21: the folders of the cache jobs queued, starting or running.
@@ -1675,17 +1685,29 @@ fn ensure_job(app: &AppState, job: CacheJob) {
         // As the T1 runner (review 2026-12-13, R2): ffmpeg never reads
         // the server's terminal, and it stops with the server rather
         // than writing on into a folder the next run starts afresh.
-        let result = tokio::process::Command::new(ffmpeg)
-            .current_dir(&dir)
-            .args(&args)
-            .stdin(std::process::Stdio::null())
-            .kill_on_drop(true)
-            .status()
-            .await;
+        // T30: and it is stopped once it makes no progress for the
+        // stall limit, so a read stuck on a dead mount frees its slot.
+        use parlour_transcode::ffmpeg::{self as ff, Watched};
+        let args: Vec<String> = ff::PROGRESS_ARGS
+            .iter()
+            .map(|a| a.to_string())
+            .chain(args)
+            .collect();
+        let result = ff::run_watched(&ffmpeg, &args, &dir, app.playback.remux_stall).await;
         let mut status = match result {
-            Ok(s) if s.success() => RemuxStatus::Ready,
-            Ok(s) => RemuxStatus::Failed(format!("ffmpeg exited {s}")),
-            Err(e) => RemuxStatus::Failed(e.to_string()),
+            Ok(run) => {
+                // Why it stopped, in FFmpeg's own last words when it left any.
+                let why = |what: String| match run.stderr_tail.as_str() {
+                    "" => what,
+                    said => format!("{what}: {said}"),
+                };
+                match run.end {
+                    Watched::Exited(s) if s.success() => RemuxStatus::Ready,
+                    Watched::Exited(s) => RemuxStatus::Failed(why(format!("ffmpeg exited {s}"))),
+                    Watched::Stalled(limit) => RemuxStatus::Failed(why(ff::stall_message(limit))),
+                }
+            }
+            Err(e) => RemuxStatus::Failed(format!("ffmpeg {e}")),
         };
         if let (RemuxStatus::Ready, Some((from, to))) = (&status, publish) {
             if let Err(e) = tokio::fs::rename(dir.join(from), dir.join(to)).await {
@@ -1777,6 +1799,12 @@ fn remux_dir(app: &AppState, file_id: Uuid, sound: RemuxSound) -> PathBuf {
 /// cache's), not the CPU's. A household watches a handful of streams
 /// at a time; a fourth remux started at once waits for a slot.
 pub const MAX_REMUXES: usize = 3;
+
+/// T30 (D71): a cache job's ffmpeg that reports no progress for this
+/// long is stopped, and the job fails. FFmpeg reports twice a second; a
+/// slow mount that answers late still moves within two minutes, and one
+/// that stopped answering holds a slot no longer than that.
+pub const REMUX_STALL: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// The remux recipe's version, part of every remux stamp: changing the
 /// arguments below makes every kept remux again. `remux-2` is T20's

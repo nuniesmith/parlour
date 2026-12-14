@@ -10,13 +10,17 @@
 //! - a remux that failed answers `conversion_failed`, isn't run again on
 //!   every poll, and runs again once its file changes; HEVC is tagged
 //!   `hvc1`;
-//! - at most `MAX_REMUXES` run at once: the next one waits, and says so.
+//! - at most `MAX_REMUXES` run at once: the next one waits, and says so;
+//! - T30: a remux whose ffmpeg stops making progress is stopped within
+//!   the stall limit (shortened here), fails saying why, and the remux
+//!   queued behind it starts.
 //!
 //! The ffmpeg the server runs is a script (`PARLOUR_FFMPEG`, set once
 //! before the server starts) that picks by the file's name: the real
 //! ffmpeg, slowed to real time, for "Grow"; a failure that writes down
-//! its arguments for "Broken"; a slow failure for "Queue". Anything that
-//! isn't a remux goes to the real ffmpeg.
+//! its arguments for "Broken"; a slow failure that reports progress for
+//! "Queue"; one progress block and then a sleep, for "Stall". Anything
+//! that isn't a remux goes to the real ffmpeg.
 //!
 //! Ignored by default; needs PARLOUR_TEST_DATABASE_URL (a fresh
 //! database) and ffmpeg/ffprobe on PATH.
@@ -32,6 +36,8 @@ use tokio::time::{sleep, Duration, Instant};
 
 const ADMIN: &str = "jordan";
 const PASSWORD: &str = "admin-pass-123";
+/// The stall limit here, for the 120 s the server has.
+const STALL: Duration = Duration::from_secs(3);
 
 /// An H.264/AAC MKV of `secs` seconds, a keyframe every second.
 fn make_mkv(dir: &Path, name: &str, secs: u32) {
@@ -68,13 +74,23 @@ case "$*" in
   *playlist.m3u8*)
     case "$*" in
       *Broken*) printf '%s\n' "$*" >> '{log}'; exit 1 ;;
-      *Queue*) sleep 4; exit 1 ;;
+      *Queue*)
+        for t in 1 2 3 4 5 6 7 8; do
+          printf 'out_time_us=%s\nprogress=continue\n' "$t"; sleep 0.5
+        done
+        exit 1 ;;
+      *Stall*)
+        printf 'out_time_us=1000\nprogress=continue\n'
+        echo 'stand-in: the source stopped answering' >&2
+        echo $$ >> '{pids}'
+        exec sleep 600 ;;
       *Grow*) exec ffmpeg -re "$@" ;;
     esac ;;
 esac
 exec ffmpeg "$@"
 "#,
-        log = log.display()
+        log = log.display(),
+        pids = log.with_extension("pids").display()
     );
     std::fs::write(path, script).unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -208,6 +224,15 @@ async fn remux_flow() {
         let name = format!("Queue {n} (2020)");
         make_mkv(&media.join(&name), &format!("{name}.mkv"), 2);
     }
+    for n in ["One", "Two", "Three"] {
+        let name = format!("Stall {n} (2020)");
+        make_mkv(&media.join(&name), &format!("{name}.mkv"), 2);
+    }
+    make_mkv(
+        &media.join("After Movie (2020)"),
+        "After Movie (2020).mkv",
+        2,
+    );
 
     let db_url = std::env::var("PARLOUR_TEST_DATABASE_URL").expect("test database url");
     let pool = parlour_db::connect(&db_url).await.expect("connect");
@@ -222,9 +247,11 @@ async fn remux_flow() {
         .expect("bootstrap");
 
     let mut state = parlour_server::http::AppState::new(pool.clone(), None, false);
-    std::sync::Arc::get_mut(&mut state.playback)
-        .expect("fresh playback state")
-        .configure(fixtures.join("cache"), None);
+    let playback = std::sync::Arc::get_mut(&mut state.playback).expect("fresh playback state");
+    playback.configure(fixtures.join("cache"), None);
+    // T30: every remux here reports progress at least once a second, but
+    // a "Stall" one.
+    playback.set_remux_stall(STALL);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
         .unwrap();
@@ -254,7 +281,7 @@ async fn remux_flow() {
         .to_string();
     let app = App { base, http, cookie };
 
-    // A library of the six films, granted to the admin's profile.
+    // A library of the films, granted to the admin's profile.
     let (_, profiles) = app
         .json(reqwest::Method::GET, "/api/v1/profiles", None)
         .await;
@@ -481,6 +508,77 @@ async fn remux_flow() {
         ["remux_queued", "remux_running", "conversion_failed"],
         "queued, then run once a slot was free"
     );
+
+    // --- T30: three remuxes stall, holding every slot; a fourth waits
+    // behind them. Each stalled one is stopped within the limit and fails
+    // saying why, its ffmpeg is gone, and the one behind starts and ends.
+    let mut stall_urls = Vec::new();
+    for n in ["One", "Two", "Three"] {
+        stall_urls.push(app.stream_url(&item(&format!("Stall {n}"))).await.0);
+    }
+    let (after_url, _) = app.stream_url(&item("After Movie")).await;
+    let started = Instant::now();
+    let (status, code, text, _) = app.playlist(&after_url).await;
+    assert_eq!(
+        (status, code.as_deref()),
+        (503, Some("remux_queued")),
+        "{text}"
+    );
+    for url in &stall_urls {
+        let (status, code, _, _) = app.playlist(url).await;
+        assert_eq!((status, code.as_deref()), (503, Some("remux_running")));
+    }
+    for url in &stall_urls {
+        app.until(url, Some("conversion_failed"), 15).await;
+    }
+    let took = started.elapsed();
+    assert!(
+        took >= STALL - Duration::from_millis(500) && took < STALL * 3,
+        "stopped after {took:?}, for a limit of {STALL:?}"
+    );
+    // A 2 s copy: it may be done already.
+    app.until(&after_url, None, 15).await;
+    assert!(app
+        .until_ended(&after_url, 15)
+        .await
+        .contains("#EXT-X-ENDLIST"));
+
+    // Why, in the log's and `.failed`'s words: the limit, then the
+    // stand-in's last line on stderr.
+    let (stall_file,): (uuid::Uuid,) =
+        sqlx::query_as("SELECT id FROM media_files WHERE path LIKE '%Stall One%'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let failed = std::fs::read_to_string(
+        fixtures
+            .join("cache/remux")
+            .join(stall_file.to_string())
+            .join(".failed"),
+    )
+    .expect(".failed written");
+    assert_eq!(
+        failed,
+        "no progress for 3 s: stand-in: the source stopped answering"
+    );
+    // The stalled ffmpegs were killed, not left reading.
+    let pids = std::fs::read_to_string(log.with_extension("pids")).unwrap();
+    assert_eq!(pids.lines().count(), 3, "{pids}");
+    for pid in pids.lines() {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        let state = stat.rsplit(") ").next().and_then(|s| s.chars().next());
+        assert!(
+            matches!(state, None | Some('Z')),
+            "the stalled ffmpeg {pid} still runs: {stat}"
+        );
+    }
+    // A failure sticks for its stamp: asked again, it isn't run again.
+    app.stream_url(&item("Stall One")).await;
+    let (status, code, _, _) = app.playlist(&stall_urls[0]).await;
+    assert_eq!((status, code.as_deref()), (500, Some("conversion_failed")));
+    sleep(Duration::from_millis(300)).await;
+    let pids = std::fs::read_to_string(log.with_extension("pids")).unwrap();
+    assert_eq!(pids.lines().count(), 3, "run again: {pids}");
 
     let _ = std::fs::remove_dir_all(&fixtures);
 }

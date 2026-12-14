@@ -156,6 +156,14 @@ session's uplink share, D46).
   copies.
 - **Limits.** At most three remuxes run at once (`MAX_REMUXES`,
   D61), and the next one waits. HEVC is tagged `hvc1`.
+- **Stalls** (T30, D71). Every cache job's FFmpeg (the remux, the
+  AAC remux, the audio copy) runs with `-progress pipe:1 -nostats`
+  (`parlour_transcode::ffmpeg::run_watched`). One whose `out_time_us`
+  and `total_size` don't move for `REMUX_STALL` (120 s) is killed.
+  Its job fails as `no progress for 120 s`, its slot goes to the next
+  job waiting, and the failure sticks for its stamp, as any does.
+  Every failure carries the last three lines of FFmpeg's stderr, in
+  the log and in `.failed`.
 - **The web player.** It waits for the playlist to reach the start
   point plus 12 s. It uses hls.js wherever the browser has Media
   Source Extensions, and native HLS only without them (D61): in

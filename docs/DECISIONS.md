@@ -2388,3 +2388,40 @@ them with a word.
     ffprobe that prints them.
     - Debian 13's ffprobe 7.1.6, the image's (D66), read the same
       clips. It gave the same value in every field the probe reads.
+
+## 2026-12-14 — A stalled FFmpeg is stopped (T30)
+
+Set by the assistant while building T30. The owner can change it with
+a word.
+
+- **D71 — A cache job's FFmpeg with no progress for 2 minutes is
+  stopped, and the job fails.** This is REVIEW-2026-12-13 R1.
+  - **The rule.** Every cache job (the remux, the AAC remux, the
+    audio copy) runs FFmpeg with `-progress pipe:1 -nostats`. The
+    server reads its blocks. When neither `out_time_us` nor
+    `total_size` has moved past its highest value for 120 s
+    (`REMUX_STALL`), FFmpeg is killed. The clock starts when FFmpeg
+    starts, so one whose input never opens is stopped too.
+    - For HLS output FFmpeg gives `total_size=N/A`, so a remux moves
+      by its time alone. A time that goes back isn't movement.
+    - The last block (`progress=end`) counts as movement: FFmpeg is
+      finishing.
+  - **What follows.** The job fails as `no progress for 120 s`, and
+    its slot goes to the next job waiting. The failure sticks for its
+    stamp, as any failure does (T20): "try again" gets the same
+    answer until the file changes or the server restarts.
+  - **Why 2 minutes** (T30's proposal, taken). FFmpeg reports twice a
+    second, and a stream copy reads far faster than real time. A slow
+    network mount that answers late still moves within two minutes.
+    One that stopped answering now holds a slot for two minutes,
+    where it held it until a restart. The player gives up after a
+    minute (`STUCK_MS`) anyway, so a shorter limit would only free
+    the slot sooner; it would also fail more copies on a busy disk.
+  - **The reason travels.** Every failure, a stall or an exit, ends
+    with the last three non-empty lines of FFmpeg's stderr, in the
+    log and in `.failed`: `ffmpeg exited exit status: 1: <lines>`.
+    The cause is usually FFmpeg's last word, unlike the probe's test
+    encode (T1), whose first words are kept.
+  - **Not this rule:** a copy nobody watches any more (T12 reaps
+    those), and a transcode that runs too slowly (T27, which reads
+    the same progress).
