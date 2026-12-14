@@ -18,6 +18,14 @@ import {
   stuckMessage,
 } from '../src/lib/remux.ts';
 
+test('a transcode master is ready even when resuming far into the film', () => {
+  const master = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2128000\n540p/playlist.m3u8\n';
+  assert.equal(readyToStart(master, 600), true);
+  assert.equal(playlistEnded(master), true);
+  assert.equal(pollOutcome(503, 'transcode_queued'), 'queued');
+  assert.equal(pollOutcome(503, 'transcode_running'), 'starting');
+});
+
 const playlist = (segments, ended) =>
   [
     '#EXTM3U',

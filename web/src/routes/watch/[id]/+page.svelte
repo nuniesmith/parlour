@@ -172,6 +172,7 @@
     const body: Record<string, unknown> = {
       item_id: info.item_id,
       file_id: info.file_id,
+      transcode_id: info.transcode_id,
       position_ms: positionMs ?? playheadMs(),
       duration_ms: lengthMs ? Math.round(lengthMs) : undefined,
     };
@@ -746,7 +747,10 @@
         // where this device last measured on this kind of network.
         const startEstimate =
           startBps ?? startEstimateBps(info.last_bandwidth_kbps, connectionDownlink());
-        const instance = new Hls(vodHlsConfig(startEstimate));
+        const config = vodHlsConfig(startEstimate);
+        // Asking for segment zero first would restart a resumed encode.
+        if (info.transcode_id) config.startPosition = (startMs ?? 0) / 1000;
+        const instance = new Hls(config);
         hls = instance;
         instance.on(Hls.Events.ERROR, (_event, data) => {
           if (!data.fatal || hls !== instance) return;
@@ -965,7 +969,7 @@
         failPlayback(errorText(e));
       }
     } else {
-      // T22: a video this browser can't decode is refused with the reason.
+      // The server says what prevented playback.
       error = p.error ? asSentence(p.error) : 'Playback is not available for this item.';
     }
   });
@@ -1005,7 +1009,7 @@
     </p>
   {/if}
   <p class="dim plan">
-    {planLine(info.action, info.reason)}
+    {info.video_sentence ?? planLine(info.action, info.reason)}
     {#each info.warnings as w (w)}<br /><span class="warn">{w}</span>{/each}
   </p>
 

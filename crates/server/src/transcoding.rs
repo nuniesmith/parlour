@@ -14,8 +14,7 @@
 //! - `POST /api/v1/admin/transcoding/probe` — test now and answer with
 //!   the result.
 //!
-//! Nothing converts video yet: T3 starts with the software backend, if
-//! it passed.
+//! Video sessions use the software backend only after it passes.
 
 use std::sync::Mutex;
 

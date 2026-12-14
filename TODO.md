@@ -80,8 +80,9 @@ open questions (DECISIONS.md D36(b), D46–D60), among them:
 2. Stage B (software transcoding). T25 (the new image), T1's
    software part (the test of what can encode) and T10 (the ladder
    table) are done (2026-12-13), and T29 (the probe's new facts),
-   T30 (the stall watchdog) and T2 (the plan) (2026-12-14). Next:
-   - T3 (software transcoding at 1–2 rungs);
+   T30 (the stall watchdog), T2 (the plan) and T3's CPU path
+   (2026-12-14). Next:
+   - verify T3's cold start, seek and concurrency limit on oryx;
    - T13 (the segment cache), then T12 (the ahead window).
 3. Stages C and D (NVENC, the other GPUs, the full ladder).
 4. Recommendations (REC1–REC7) and the mobile app (KMP0, then
@@ -407,7 +408,7 @@ shares its uplink.
 |---|---|---|
 | 0 | T18, T19 | No |
 | A | T20, T21, T22, T23, T24 | No |
-| B | T25; T1 (software); T10; T29; T30; T2 (done); T3 (software, 1–2 rungs); T13; T12 | No |
+| B | T25; T1 (software); T10; T29; T30; T2; T3 (software, 1–2 rungs built, oryx check pending); T13; T12 | No |
 | C | T26 (NVENC, then VAAPI, then QSV: D48); T1 (hardware); T11; T6; T27 | Yes |
 | D | T3 (the full ladder); T15; T16; T7; T8 | Yes |
 | E (not yet placed) | T4; T5; T14; T17; T28 | Yes |
@@ -1491,7 +1492,7 @@ enough to start from, and their PRs add the rest. A value marked
     carries the profile's language when the file's first track is
     another.
   - **Depends on:** T29. Blocks T3.
-- [ ] T3 (L) Transcode sessions: **one FFmpeg process per
+- [x] T3 (L, Stage B software implementation, D74) Transcode sessions: **one FFmpeg process per
   session with multiple outputs** (decode once, `split` to the
   ladder rungs, `-var_stream_map` + master playlist), never one
   process per rung; keyframe-aligned HLS/fMP4 — **6 s segments,
@@ -1509,8 +1510,7 @@ enough to start from, and their PRs add the rest. A value marked
   and cap. T3 adds the H.264 level and the playlists' `CODECS` from
   each rung's size and frame rate, decides whether the low rungs
   halve a 50 or 60 fps source, and sizes a phone video by its
-  rotation flag. The scan records neither the frame rate nor the
-  rotation yet.
+  rotation flag. T29 records both facts.
 
   *Detailed 2026-12-13 (REVIEW-2026-12-13).* Stage B builds the
   software backend at 1–2 rungs; Stage D runs the full ladder on a
@@ -1603,9 +1603,11 @@ enough to start from, and their PRs add the rest. A value marked
     - DECISIONS: the level table, the frame-rate rule, and the HDR
       refusal if T2 hasn't recorded it;
     - FLOW-TESTS, for the new flow.
-  - **Done when:** on oryx's CPU, a file the browser can't decode
-    plays at 2 rungs. It starts in under 5 s cold (S-6 point 5), and
-    a seek anywhere plays in about 3 s.
+  - [ ] **Verify on oryx's CPU:** a file the browser can't decode
+    plays at 2 rungs. It starts in under 5 s cold (S-6 point 5),
+    seeks in about 3 s, and two sessions stay ahead of real time.
+    Lower the two-job limit if they don't.
+  - [ ] **Stage D:** the full ladder on a card.
   - **Depends on:** T1, T2, T10, T29, and T30's progress reader.
 - [ ] T4 (M) HDR→SDR tone mapping order: libplacebo → vendor
   filters → CPU last resort; logged per session

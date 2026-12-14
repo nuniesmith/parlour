@@ -19,7 +19,7 @@ round:
 
 The tasks are in TODO.md, Phase 2, "Build order".
 
-## 1. Verdict
+## 1. Verdict at `18259e9`
 
 **The Netflix-style buffering system is designed in detail but not
 built.** D8 (ABR ladder), D9 (filesystem segment cache), Phase 2
@@ -40,6 +40,14 @@ robustness additions (§5) before it is built. The safe build order
 (§6) starts with fixes that need no GPU at all.
 
 ## 2. What exists today (verified)
+
+**Stage B, T3 (D74).** When the browser needs a video conversion,
+the software backend serves one or two H.264 variants and shared AAC
+from one FFmpeg process. The master appears when the first requested
+segment is ready. Every media playlist already lists the whole film.
+A seek can start another run at the requested segment without changing
+the player's init or losing earlier segments. HDR conversion, GPU
+backends and sharing across sessions are still ahead.
 
 *A snapshot at `18259e9`, as the header says, with italic notes on
 what was built since. Its line references are at that commit; T20–T24
@@ -66,7 +74,7 @@ moved most of them (REVIEW-2026-12-13 R11).*
     parser and a radio test
     (`crates/catalog/src/livetv_m3u.rs:262`, `crates/catalog/src/radio.rs:878`).
     *Since T10 (D68) the ladder's table and plan are in
-    `parlour_core::ladder`. Nothing plays them until T3.*
+    `parlour_core::ladder`. T3 plays the CPU subset.*
   - The VOD player builds `new Hls()` with defaults and no error
     handler (`web/src/routes/watch/[id]/+page.svelte:450-452`).
     *Since T20 the player shows its errors, and uses hls.js wherever
@@ -83,7 +91,7 @@ moved most of them (REVIEW-2026-12-13 R11).*
     (`crates/server/Cargo.toml:14-20`).
   - *Since T1's software part (D67), the crate tests FFmpeg and has
     a software backend. The server depends on it, and runs the test
-    at start and when an admin asks. Nothing converts video yet.*
+    at start and when an admin asks. T3 uses the passing encoder.*
 - **The only encode Parlour runs is audio.** AB10's AAC copy covers
   audiobook tracks and podcast episodes, and "a video file's sound is
   never converted this way" (`crates/server/tests/transcode_fallback_flow.rs`,
@@ -355,6 +363,10 @@ device and the server's own load. Nothing here adds a menu.
    - Easy content then uses fewer bits than the rung allows: a cheap
      cousin of per-title encoding.
    - The cap keeps each variant's `BANDWIDTH` honest.
+   - *T3 uses the x264 recipe above, forcing IDRs every two seconds
+     and cutting fMP4 every six. `AVERAGE-BANDWIDTH` estimates 75%
+     of the picture cap plus sound. Two CPU jobs may run, with a
+     60 s stall watchdog and 120 s idle expiry. See D74.*
 9. **Audio:** a shared AAC stereo track (T10), plus an optional 5.1
    rendition for clients that report support. *T10 (D68): AAC-LC,
    48 kHz, 128 kb/s.*

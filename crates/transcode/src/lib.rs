@@ -14,6 +14,7 @@
 //! implements the same trait and passes the same test.
 
 pub mod ffmpeg;
+pub mod hls;
 pub mod probe;
 
 use serde::{Serialize, Serializer};
@@ -63,6 +64,63 @@ pub trait HwBackend: Send + Sync {
     /// picture and tone, encoded as a stream would be and thrown away.
     /// Arguments only, never a shell string.
     fn test_args(&self) -> Vec<String>;
+    /// A transcode's arguments (T3), after [`ffmpeg::PROGRESS_ARGS`]:
+    /// one FFmpeg that decodes once and writes every rung, and the
+    /// sound, as fMP4 HLS into the current folder. Arguments only.
+    fn build_args(&self, job: &Job) -> Vec<String>;
+}
+
+/// One run of a transcode (T3): the file, what to make of it, and the
+/// segment the run starts at.
+#[derive(Debug, Clone)]
+pub struct Job<'a> {
+    pub src: &'a str,
+    pub out: &'a hls::Output,
+    pub start_segment: u32,
+}
+
+/// x264's settings for every rung, the test encode's included (R9:
+/// the test runs what streams run): High, 8-bit 4:2:0, `veryfast`, and
+/// capped quality (CRF 23 under each rung's `-maxrate`).
+const X264: [&str; 10] = [
+    "-c:v",
+    "libx264",
+    "-preset",
+    "veryfast",
+    "-profile:v",
+    "high",
+    "-pix_fmt",
+    "yuv420p",
+    "-crf",
+    "23",
+];
+
+/// Keyframes every [`hls::KEYFRAME_SECS`] at fixed times, never at a
+/// scene cut, each an IDR: so every rung, and every run, cuts at the
+/// same instants.
+fn keyframe_args() -> Vec<String> {
+    vec![
+        "-force_key_frames".into(),
+        format!("expr:gte(t,n_forced*{})", hls::KEYFRAME_SECS),
+        "-forced-idr".into(),
+        "1".into(),
+        "-sc_threshold".into(),
+        "0".into(),
+    ]
+}
+
+/// The ladder's sound (D68): AAC-LC, stereo.
+fn sound_args(audio: &parlour_core::ladder::AudioSpec) -> Vec<String> {
+    vec![
+        "-c:a".into(),
+        "aac".into(),
+        "-ac".into(),
+        audio.channels.to_string(),
+        "-ar".into(),
+        audio.sample_rate.to_string(),
+        "-b:a".into(),
+        format!("{}k", audio.kbps),
+    ]
 }
 
 /// Software encoding on the CPU: H.264 through libx264, and AAC
@@ -80,10 +138,10 @@ impl HwBackend for Software {
     }
 
     /// 24 frames of `testsrc2` at 1920×1080 and a 440 Hz tone, encoded
-    /// as T3 will: H.264 High in 8-bit 4:2:0, a 2 s GOP with no scene
-    /// cuts (T3's rule), and the stereo AAC playback already makes.
+    /// as T3 does: the same x264 settings, keyframes and sound as
+    /// [`Software::build_args`] (R9).
     fn test_args(&self) -> Vec<String> {
-        [
+        let head = [
             "-hide_banner",
             "-nostdin",
             "-nostats",
@@ -101,35 +159,126 @@ impl HwBackend for Software {
             "0:v",
             "-map",
             "1:a",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-profile:v",
-            "high",
-            "-pix_fmt",
-            "yuv420p",
-            "-g",
-            "48",
-            "-keyint_min",
-            "48",
-            "-sc_threshold",
-            "0",
-            "-c:a",
-            "aac",
-            "-ac",
-            "2",
-            "-ar",
-            "48000",
-            "-b:a",
-            "192k",
-            "-f",
-            "null",
-            "-",
-        ]
-        .iter()
-        .map(|s| s.to_string())
-        .collect()
+        ];
+        let mut args: Vec<String> = head.iter().map(|s| s.to_string()).collect();
+        args.extend(X264.iter().map(|s| s.to_string()));
+        args.extend(keyframe_args());
+        args.extend(sound_args(&parlour_core::ladder::H264_V1.audio));
+        args.extend(["-f", "null", "-"].map(String::from));
+        args
+    }
+
+    /// - Seek the input to the start segment. Keep the init's offset
+    ///   constant across runs; [`hls::align_fragment`] adds the seek.
+    /// - The video is decoded once and `split` to the rungs. Each is
+    ///   scaled to its size; a halved rung keeps every second frame
+    ///   (`framestep`, D74). FFmpeg turns a rotated picture upright as
+    ///   it decodes, so the sizes are the upright ones.
+    /// - Each rung has its `-maxrate` (`-bufsize` twice it) and level.
+    /// - fMP4 HLS, 6 s segments numbered from the start segment, written
+    ///   under a temporary name and renamed once whole, one folder per
+    ///   rendition (`540p/seg-00007.m4s`). FFmpeg's own playlists
+    ///   (`ffmpeg.m3u8`) aren't served: the server writes its own
+    ///   ([`hls`]).
+    fn build_args(&self, job: &Job) -> Vec<String> {
+        let out = job.out;
+        let start_secs = job.start_segment * hls::SEGMENT_SECS;
+        let mut args: Vec<String> = ["-hide_banner", "-v", "error"].map(String::from).to_vec();
+        if start_secs > 0 {
+            args.extend(["-ss".into(), start_secs.to_string()]);
+        }
+        args.extend(["-i".into(), job.src.to_string()]);
+        let n = out.rungs.len();
+        let mut graph = if n == 1 {
+            "[0:v:0]".to_string()
+        } else {
+            let outs: String = (0..n).map(|i| format!("[s{i}]")).collect();
+            format!("[0:v:0]split={n}{outs};")
+        };
+        for (i, r) in out.rungs.iter().enumerate() {
+            if n > 1 {
+                graph.push_str(&format!("[s{i}]"));
+            }
+            if r.halved {
+                graph.push_str("framestep=2,");
+            }
+            graph.push_str(&format!("scale={}:{}[o{i}]", r.width, r.height));
+            if i + 1 < n {
+                graph.push(';');
+            }
+        }
+        args.extend(["-filter_complex".into(), graph]);
+        for i in 0..n {
+            args.extend(["-map".into(), format!("[o{i}]")]);
+        }
+        if let Some((_, stream)) = out.audio {
+            args.extend(["-map".into(), format!("0:a:{stream}")]);
+        }
+        args.extend(X264.iter().map(|s| s.to_string()));
+        for (i, r) in out.rungs.iter().enumerate() {
+            if let Some(fps) = r.fps {
+                // Round up for fractional rates: never force an early cut.
+                let gop = (fps * f64::from(hls::KEYFRAME_SECS)).ceil().to_string();
+                args.extend([
+                    format!("-g:v:{i}"),
+                    gop.clone(),
+                    format!("-keyint_min:v:{i}"),
+                    gop,
+                ]);
+            }
+            args.extend([
+                format!("-maxrate:v:{i}"),
+                format!("{}k", r.max_kbps),
+                format!("-bufsize:v:{i}"),
+                format!("{}k", r.max_kbps * 2),
+                format!("-level:v:{i}"),
+                r.level_name(),
+            ]);
+        }
+        args.extend(keyframe_args());
+        if let Some((audio, _)) = &out.audio {
+            args.extend(sound_args(audio));
+        }
+        let group = if out.audio.is_some() {
+            ",agroup:aud"
+        } else {
+            ""
+        };
+        let mut map: Vec<String> = out
+            .rungs
+            .iter()
+            .enumerate()
+            .map(|(i, r)| format!("v:{i}{group},name:{}", r.name))
+            .collect();
+        if out.audio.is_some() {
+            map.push(format!("a:0{group},name:{}", hls::AUDIO_FOLDER));
+        }
+        args.extend([
+            // B-frame decode times and AAC priming can be negative. Do
+            // not shift the first displayed frame away from time zero.
+            "-avoid_negative_ts".into(),
+            "disabled".into(),
+            "-f".into(),
+            "hls".into(),
+            "-hls_time".into(),
+            hls::SEGMENT_SECS.to_string(),
+            "-hls_segment_type".into(),
+            "fmp4".into(),
+            "-hls_playlist_type".into(),
+            "vod".into(),
+            "-hls_flags".into(),
+            "temp_file+independent_segments".into(),
+            "-start_number".into(),
+            job.start_segment.to_string(),
+            "-hls_fmp4_init_filename".into(),
+            "init.mp4".into(),
+            "-hls_segment_filename".into(),
+            "%v/seg-%05d.m4s".into(),
+            "-var_stream_map".into(),
+            map.join(" "),
+            "%v/ffmpeg.m3u8".into(),
+        ]);
+        args
     }
 }
 
@@ -154,6 +303,100 @@ mod tests {
     fn a_kind_is_written_as_its_name() {
         let json = serde_json::to_string(&[BackendKind::Software, BackendKind::QuickSync]).unwrap();
         assert_eq!(json, r#"["software","qsv"]"#);
+    }
+
+    fn two_rungs(fps: f64) -> hls::Output {
+        use parlour_core::ladder::{SourceVideo, H264_V1};
+        let plan = H264_V1
+            .plan(&SourceVideo {
+                width: 1920,
+                height: 1080,
+                kbps: None,
+            })
+            .unwrap();
+        let rungs = hls::rungs_out(&plan, Some(fps));
+        hls::Output {
+            rungs: vec![rungs[2].clone(), rungs[4].clone()],
+            start: 0,
+            audio: Some((H264_V1.audio, 1)),
+            duration_ms: 60_000,
+        }
+    }
+
+    /// T3: the whole command for two rungs from the start, with the
+    /// second audio stream.
+    #[test]
+    fn a_two_rung_transcode_from_the_start() {
+        let out = two_rungs(24.0);
+        let job = Job {
+            src: "/media/a b.mkv",
+            out: &out,
+            start_segment: 0,
+        };
+        let golden = "-hide_banner -v error -i /media/a b.mkv \
+            -filter_complex [0:v:0]split=2[s0][s1];[s0]scale=960:540[o0];[s1]scale=1920:1080[o1] \
+            -map [o0] -map [o1] -map 0:a:1 \
+            -c:v libx264 -preset veryfast -profile:v high -pix_fmt yuv420p -crf 23 \
+            -g:v:0 48 -keyint_min:v:0 48 -maxrate:v:0 2000k -bufsize:v:0 4000k -level:v:0 3.1 \
+            -g:v:1 48 -keyint_min:v:1 48 -maxrate:v:1 8000k -bufsize:v:1 16000k -level:v:1 4.0 \
+            -force_key_frames expr:gte(t,n_forced*2) -forced-idr 1 -sc_threshold 0 \
+            -c:a aac -ac 2 -ar 48000 -b:a 128k \
+            -avoid_negative_ts disabled -f hls -hls_time 6 -hls_segment_type fmp4 -hls_playlist_type vod \
+            -hls_flags temp_file+independent_segments -start_number 0 \
+            -hls_fmp4_init_filename init.mp4 -hls_segment_filename %v/seg-%05d.m4s \
+            -var_stream_map";
+        let args = Software.build_args(&job);
+        // `/media/a b.mkv` is one argument: never a shell string.
+        let want: Vec<String> = golden
+            .replace("/media/a b.mkv", "SRC")
+            .split_whitespace()
+            .map(|a| {
+                if a == "SRC" {
+                    "/media/a b.mkv".to_string()
+                } else {
+                    a.to_string()
+                }
+            })
+            .collect();
+        assert_eq!(args[..want.len()], want[..]);
+        assert_eq!(
+            args[want.len()..],
+            [
+                "v:0,agroup:aud,name:540p v:1,agroup:aud,name:1080p a:0,agroup:aud,name:audio",
+                "%v/ffmpeg.m3u8"
+            ]
+        );
+    }
+
+    /// T3: a run restarted at segment 7, of one halved rung and no sound.
+    #[test]
+    fn a_restart_part_way_seeks_and_offsets() {
+        let mut out = two_rungs(60.0);
+        out.rungs.remove(1);
+        out.audio = None;
+        let args = Software.build_args(&Job {
+            src: "/m.mkv",
+            out: &out,
+            start_segment: 7,
+        });
+        let at = |flag: &str| args.iter().position(|a| a == flag).unwrap();
+        let after = |flag: &str| args[at(flag) + 1].as_str();
+        // Seek to 42 s; the player keeps the same init segment.
+        assert_eq!(after("-ss"), "42");
+        assert!(at("-ss") < at("-i"));
+        assert_eq!(after("-avoid_negative_ts"), "disabled");
+        assert_eq!(hls::init_name(&out, 0), "init.mp4");
+        assert_eq!(after("-start_number"), "7");
+        assert_eq!(
+            after("-filter_complex"),
+            "[0:v:0]framestep=2,scale=960:540[o0]"
+        );
+        assert_eq!(after("-level:v:0"), "3.1");
+        assert_eq!(after("-var_stream_map"), "v:0,name:540p");
+        assert!(
+            !args.iter().any(|a| a == "-c:a" || a.starts_with("0:a")),
+            "{args:?}"
+        );
     }
 
     #[test]

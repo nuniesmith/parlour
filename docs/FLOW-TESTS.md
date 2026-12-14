@@ -58,6 +58,10 @@ How the script works:
   `audio_transcode_flow` also makes DTS and TrueHD files with ffmpeg's
   own encoders (`dca`, `truehd`), which default builds include. Both
   are marked experimental, so the flow passes `-strict -2`.
+  T3 extends that flow with a 60 s 1080p MPEG-2 film. It checks both
+  H.264 variants with ffprobe, including a cold seek to segment 7
+  using the original init, and exercises cleanup and three sign-ins
+  competing for two slots. Allow space for the source and both rungs.
   `device_report_flow` makes VP8, VP9 and 10-bit HDR10 HEVC video and
   AC-3, E-AC-3, MP3, Opus and Vorbis sound. It needs the `libvpx`,
   `libvpx-vp9`, `libx265`, `ac3`, `eac3`, `libmp3lame`, `libopus` and

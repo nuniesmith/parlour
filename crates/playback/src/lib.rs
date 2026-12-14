@@ -14,8 +14,7 @@
 //! Stage A (T22, STREAMING.md S-2) plans one transcode: when only the
 //! sound is outside the client's set, the video is copied and the
 //! sound converted to AAC. When the video is outside it, the plan
-//! names the video transcode the file needs, and the server refuses it
-//! with [`video_refusal`] until Stage B builds a video transcoder.
+//! names the video transcode the file needs or what stops it.
 //!
 //! AB10: audio-only media (book tracks) has its own explicit
 //! profiles, [`AudioProfile`], and [`decide_audio`] does plan a
@@ -32,7 +31,7 @@ use parlour_core::{
 };
 
 /// Probe facts about one media file (from `media_streams`).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct FileFacts {
     pub container: Option<String>,
     pub video_codec: Option<String>,
@@ -55,6 +54,13 @@ pub struct FileFacts {
     /// what a video transcode's ladder is cut from (T2).
     pub width: Option<i32>,
     pub height: Option<i32>,
+    /// Its frame rate and rotation (T29), which a video transcode's
+    /// rungs follow (T3): a rotated picture's ladder is cut from its
+    /// upright size.
+    pub frame_rate: Option<f64>,
+    pub rotation: Option<i32>,
+    /// The file's length, which a transcode's playlists list (T3).
+    pub duration_ms: Option<i64>,
 }
 
 /// What a client family plays: the static table [`DeviceCaps::table`]
@@ -304,7 +310,7 @@ pub fn hdr_shown_as(caps: &DeviceCaps, facts: &FileFacts) -> Option<&'static str
 /// |---|---|
 /// | doesn't show Dolby Vision, and the video is Dolby Vision for Dolby Vision screens only | Transcode, `HdrToneMap`: refused for now (below) |
 /// | opens the file's container with both its codecs | DirectPlay, `Direct` |
-/// | doesn't decode the video in HLS | Transcode, `VideoCodecUnsupported`: refused for now (below) |
+/// | doesn't decode the video in HLS | Transcode, `VideoCodecUnsupported`: H.264 ladder or refusal (below) |
 /// | decodes the video in HLS, but not the sound | Transcode, `AudioCodecUnsupported`: the video copied and the sound converted to AAC, into HLS |
 /// | decodes both in HLS | Remux, `ContainerUnsupported`: both streams copied into HLS |
 ///
@@ -315,8 +321,7 @@ pub fn hdr_shown_as(caps: &DeviceCaps, facts: &FileFacts) -> Option<&'static str
 /// sound has nothing to convert.
 ///
 /// A video the client can't decode or show needs a video transcode. The
-/// plan says so, but there is no video transcoder until Stage B, so the
-/// server refuses the plan and tells the viewer why ([`video_refusal`]).
+/// server explains the conversion or refusal with [`video_sentence`].
 /// A copy can't help: it carries the same video.
 pub fn decide(facts: &FileFacts, caps: &DeviceCaps) -> PlaybackPlan {
     if needs_dolby_vision(facts) && !shows_dolby_vision(caps) {
@@ -399,9 +404,9 @@ pub enum Blocker {
     NoEncoder,
     /// The scan recorded no picture size for it, so no ladder fits.
     NoPictureSize,
-    /// An encoder could run it, but the server serves no video transcode
-    /// until T3. The server says this; [`plan`] never does.
-    NotServedYet,
+    /// The scan recorded no length for it, so its playlists can't list
+    /// the whole film (T3).
+    NoLength,
 }
 
 /// The plan for one video, with the transcode it needs (T2).
@@ -425,6 +430,7 @@ pub struct Decision {
 /// | the video doesn't suit, and it is HDR | Transcode, refused: [`Blocker::ToneMapping`] |
 /// | the video doesn't suit, and no encoder works | Transcode, refused: [`Blocker::NoEncoder`] |
 /// | the video doesn't suit, and the scan has no picture size | Transcode, refused: [`Blocker::NoPictureSize`] |
+/// | the video doesn't suit, and the scan has no length | Transcode, refused: [`Blocker::NoLength`] |
 /// | the video doesn't suit | Transcode: the ladder for the file, cut to the encoder's rungs ([`cut_ladder`]) |
 ///
 /// `encoder` is the first that passed its test, if any.
@@ -439,13 +445,20 @@ pub fn plan(facts: &FileFacts, caps: &DeviceCaps, encoder: Option<Encoder>) -> D
     let video = if facts.hdr_format.is_some() {
         Err(Blocker::ToneMapping)
     } else if let Some(encoder) = encoder {
-        let source = size(facts.width)
-            .zip(size(facts.height))
-            .map(|(width, height)| SourceVideo {
-                width,
-                height,
-                kbps: facts.bitrate_kbps.and_then(|k| u32::try_from(k).ok()),
-            });
+        // FFmpeg turns a rotated picture upright as it decodes (T3).
+        let upright = |(w, h): (u32, u32)| match facts.rotation {
+            Some(90 | -90) => (h, w),
+            _ => (w, h),
+        };
+        let source =
+            size(facts.width)
+                .zip(size(facts.height))
+                .map(upright)
+                .map(|(width, height)| SourceVideo {
+                    width,
+                    height,
+                    kbps: facts.bitrate_kbps.and_then(|k| u32::try_from(k).ok()),
+                });
         source
             .and_then(|s| H264_V1.plan(&s))
             .map(|ladder| VideoTranscode {
@@ -453,6 +466,10 @@ pub fn plan(facts: &FileFacts, caps: &DeviceCaps, encoder: Option<Encoder>) -> D
                 ladder: cut_ladder(ladder, encoder.rungs),
             })
             .ok_or(Blocker::NoPictureSize)
+            .and_then(|t| match facts.duration_ms {
+                Some(d) if d > 0 => Ok(t),
+                _ => Err(Blocker::NoLength),
+            })
     } else {
         Err(Blocker::NoEncoder)
     };
@@ -547,9 +564,7 @@ pub fn picture_subtitle_note(
     ))
 }
 
-/// What a viewer is told when the video needs converting and isn't
-/// (T22). Worded like [`live_refusal`], it names the rule that refused
-/// (T29), then what stops the conversion (T2):
+/// Why the video needs converting, and what happens next:
 ///
 /// - `HdrToneMap`: Dolby Vision for Dolby Vision screens only, on a
 ///   client that doesn't say it shows Dolby Vision;
@@ -561,12 +576,12 @@ pub fn picture_subtitle_note(
 /// An HDR video names its format (T23). `None` for the codec (one the
 /// probe didn't name) can't come from [`decide`], but reads plainly
 /// too.
-pub fn video_refusal(
+pub fn video_sentence(
     facts: &FileFacts,
     caps: &DeviceCaps,
     reason: PlaybackReason,
     client: ClientKind,
-    blocker: Blocker,
+    blocker: impl Into<Option<Blocker>>,
 ) -> String {
     let player = match client {
         ClientKind::Web => "the web player",
@@ -604,8 +619,10 @@ pub fn video_refusal(
         }
         (_, None) => format!("isn't in a format {player} can decode"),
     };
+    let Some(blocker) = blocker.into() else {
+        return format!("This file's video {video}. Parlour is converting it to H.264.");
+    };
     let why = match blocker {
-        Blocker::NotServedYet => "Parlour can't convert video until transcoding arrives.",
         Blocker::ToneMapping => {
             "Converting it means mapping its HDR to SDR, which Parlour can't do yet."
         }
@@ -616,6 +633,10 @@ pub fn video_refusal(
         Blocker::NoPictureSize => {
             "Parlour can't convert it: the scan didn't record its picture size. Scanning the \
              library again may help."
+        }
+        Blocker::NoLength => {
+            "Parlour can't convert it: the scan didn't record its length. Scanning the library \
+             again may help."
         }
     };
     format!("This file's video {video}. {why}")
@@ -1091,38 +1112,37 @@ mod tests {
         let codec = PlaybackReason::VideoCodecUnsupported;
         let web = table(ClientKind::Web);
         assert_eq!(
-            video_refusal(
+            video_sentence(
                 &facts("matroska", "vc1", "aac"),
                 &web,
                 codec,
                 ClientKind::Web,
-                Blocker::NotServedYet,
+                None,
             ),
-            "This file's video is VC-1, which the web player can't decode. Parlour can't \
-             convert video until transcoding arrives."
+            "This file's video is VC-1, which the web player can't decode. Parlour is converting it to H.264."
         );
-        let why = video_refusal(
+        let why = video_sentence(
             &facts("mp4", "mpeg2video", "aac"),
             &web,
             codec,
             ClientKind::Web,
-            Blocker::NotServedYet,
+            None,
         );
         assert!(why.starts_with("This file's video is MPEG-2,"), "{why}");
         let app = table(ClientKind::Ios);
-        let why = video_refusal(
+        let why = video_sentence(
             &facts("asf", "wmv3", "wmapro"),
             &app,
             codec,
             ClientKind::Ios,
-            Blocker::NotServedYet,
+            None,
         );
         assert!(why.contains("WMV3, which this app can't decode"), "{why}");
         // T23: an HDR video names its format.
         let mut hdr10 = facts("matroska", "hevc", "aac");
         hdr10.hdr_format = Some("HDR10".into());
         assert_eq!(
-            video_refusal(
+            video_sentence(
                 &hdr10,
                 &chromium_linux(),
                 codec,
@@ -1134,7 +1154,7 @@ mod tests {
         );
         let mut dv = facts("matroska", "hevc", "aac");
         dv.hdr_format = Some("Dolby Vision".into());
-        let why = video_refusal(
+        let why = video_sentence(
             &dv,
             &chromium_linux(),
             codec,
@@ -1150,15 +1170,14 @@ mod tests {
             ..FileFacts::default()
         };
         assert_eq!(
-            video_refusal(
+            video_sentence(
                 &unnamed,
                 &web,
                 codec,
                 ClientKind::Web,
-                Blocker::NotServedYet
+                None
             ),
-            "This file's video isn't in a format the web player can decode. Parlour can't \
-             convert video until transcoding arrives."
+            "This file's video isn't in a format the web player can decode. Parlour is converting it to H.264."
         );
     }
 
@@ -1173,15 +1192,9 @@ mod tests {
         let plan = decide(&anime, &firefox());
         assert_eq!(plan.reason, PlaybackReason::VideoCodecUnsupported);
         assert_eq!(
-            video_refusal(
-                &anime,
-                &firefox(),
-                plan.reason,
-                ClientKind::Web,
-                Blocker::NotServedYet
-            ),
+            video_sentence(&anime, &firefox(), plan.reason, ClientKind::Web, None),
             "This file's video is 10-bit H.264, which the web player decodes only at 8 bits. \
-             Parlour can't convert video until transcoding arrives."
+             Parlour is converting it to H.264."
         );
         // HDR10 whose depth the catalog doesn't know yet is 10-bit all
         // the same; 12-bit names its own depth.
@@ -1190,7 +1203,7 @@ mod tests {
         hdr10.hdr_format = Some("HDR10".into());
         let plan = decide(&hdr10, &caps);
         assert_eq!(
-            video_refusal(
+            video_sentence(
                 &hdr10,
                 &caps,
                 plan.reason,
@@ -1203,7 +1216,7 @@ mod tests {
         );
         hdr10.bit_depth = Some(12);
         let plan = decide(&hdr10, &caps);
-        let why = video_refusal(
+        let why = video_sentence(
             &hdr10,
             &caps,
             plan.reason,
@@ -1214,7 +1227,7 @@ mod tests {
         // A codec it doesn't decode at all is named as before, whatever
         // the depth.
         let plan = decide(&hdr10, &chromium_linux());
-        let why = video_refusal(
+        let why = video_sentence(
             &hdr10,
             &chromium_linux(),
             plan.reason,
@@ -1231,7 +1244,7 @@ mod tests {
         let plan = decide(&p5, &chrome_windows());
         assert_eq!(plan.reason, PlaybackReason::HdrToneMap);
         assert_eq!(
-            video_refusal(
+            video_sentence(
                 &p5,
                 &chrome_windows(),
                 plan.reason,
@@ -1243,7 +1256,7 @@ mod tests {
              means mapping its HDR to SDR, which Parlour can't do yet."
         );
         let app = table(ClientKind::AndroidTv);
-        let why = video_refusal(
+        let why = video_sentence(
             &p5,
             &app,
             decide(&p5, &app).reason,
@@ -2210,6 +2223,7 @@ mod tests {
             width: size.map(|s| s.0),
             height: size.map(|s| s.1),
             bitrate_kbps: kbps,
+            duration_ms: Some(60_000),
             ..facts("matroska", codec, sound)
         }
     }
@@ -2219,7 +2233,7 @@ mod tests {
     /// stops it; then the sentence the viewer reads for a refusal.
     #[test]
     fn the_plan_table() {
-        use Blocker::{NoEncoder, NoPictureSize, ToneMapping};
+        use Blocker::{NoEncoder, NoLength, NoPictureSize, ToneMapping};
         use PlaybackAction::{DirectPlay, Remux, Transcode};
         use PlaybackReason::{
             AudioCodecUnsupported as Sound, ContainerUnsupported as Container, Direct, HdrToneMap,
@@ -2280,6 +2294,12 @@ mod tests {
              Some(Err(NoEncoder))),
             ("no size", video("vc1", Some(8), None, "aac", None, None), web.clone(), sw, Transcode, Video,
              Some(Err(NoPictureSize))),
+            // T3: no length, no playlists.
+            ("no length", FileFacts { duration_ms: None, ..video("vc1", Some(8), None, "aac", hd, None) },
+             web.clone(), sw, Transcode, Video, Some(Err(NoLength))),
+            // T3: a phone video recorded on its side is cut from its upright size.
+            ("rotated", FileFacts { rotation: Some(-90), ..video("vc1", Some(8), None, "aac", hd, None) },
+             web.clone(), sw, Transcode, Video, Some(Ok((&["540p", "1080p"], 0)))),
         ];
         for (name, file, caps, encoder, action, reason, want) in rows {
             let got = plan(&file, &caps, encoder);
@@ -2298,6 +2318,16 @@ mod tests {
                 assert_eq!(t.encoder, "software", "{name}");
             }
         }
+        // The rotated one's rungs stand upright.
+        let phone = FileFacts {
+            rotation: Some(90),
+            ..video("vc1", Some(8), None, "aac", hd, None)
+        };
+        let Some(Ok(t)) = plan(&phone, &web, sw).video else {
+            panic!()
+        };
+        let sizes: Vec<(u32, u32)> = t.ladder.rungs.iter().map(|r| (r.width, r.height)).collect();
+        assert_eq!(sizes, [(540, 960), (1080, 1920)]);
         // The thin 1080p file's top rung is capped at the file's rate.
         let thin = plan(
             &video("vc1", Some(8), None, "aac", hd, Some(3500)),
@@ -2312,11 +2342,8 @@ mod tests {
         // The sentence for each refusal.
         let say = |file: &FileFacts, caps: &DeviceCaps, encoder| {
             let d = plan(file, caps, encoder);
-            let blocker = match d.video {
-                Some(Err(b)) => b,
-                _ => Blocker::NotServedYet,
-            };
-            video_refusal(file, caps, d.plan.reason, ClientKind::Web, blocker)
+            let blocker = d.video.unwrap().err();
+            video_sentence(file, caps, d.plan.reason, ClientKind::Web, blocker)
         };
         let vc1 = video("vc1", Some(8), None, "aac", hd, None);
         assert_eq!(
@@ -2332,8 +2359,7 @@ mod tests {
         );
         assert_eq!(
             say(&vc1, &web, sw),
-            "This file's video is VC-1, which the web player can't decode. Parlour can't \
-             convert video until transcoding arrives."
+            "This file's video is VC-1, which the web player can't decode. Parlour is converting it to H.264."
         );
         assert_eq!(
             say(

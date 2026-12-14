@@ -1,0 +1,429 @@
+//! A video transcode as T3 runs it: what each rung is encoded as, and
+//! the HLS playlists the server writes for it (T3, D74).
+//!
+//! - **Segments** are 6 s, and keyframes come every 2 s at fixed times,
+//!   so every rung cuts at the same instants.
+//! - **The playlists are the server's.** The whole film is listed from
+//!   the start, from its duration, so a player can seek anywhere; a
+//!   segment not yet made is made when asked for (the server's job).
+//! - **A run can start at any segment.** Its timestamps are those a run
+//!   from the start would give that segment: the input is seeked to the
+//!   segment's start, and [`align_fragment`] shifts the fragment.
+//!
+//! No I/O here.
+
+use parlour_core::ladder::{AudioSpec, LadderPlan};
+
+/// A segment's length, in seconds.
+pub const SEGMENT_SECS: u32 = 6;
+
+/// The keyframe interval, in seconds: three to a segment.
+pub const KEYFRAME_SECS: u32 = 2;
+
+/// Find a child box in FFmpeg's single-track fMP4 output. Never scan
+/// through sample data for a byte pattern that might also be a box name.
+fn child<'a>(mut data: &'a mut [u8], name: &[u8; 4]) -> Option<&'a mut [u8]> {
+    loop {
+        let size = u32::from_be_bytes(data.get(..4)?.try_into().ok()?) as usize;
+        if size < 8 || size > data.len() {
+            return None;
+        }
+        let (head, tail) = data.split_at_mut(size);
+        if &head[4..8] == name {
+            return Some(&mut head[8..]);
+        }
+        data = tail;
+    }
+}
+
+/// FFmpeg puts `-output_ts_offset` in the init segment's edit list.
+/// Players keep the *first* init across seeks, so keep that list constant
+/// and add the seek to the fragment itself. FFmpeg writes one fragment
+/// per segment, numbered from 1 per run. Its sequence tells us where this
+/// run began even when a later seek has filled a hole in an older run.
+pub fn align_fragment(data: &mut [u8], segment: u32) -> Option<()> {
+    let moof = child(data, b"moof")?;
+    let mfhd = child(moof, b"mfhd")?;
+    let sequence = u32::from_be_bytes(mfhd.get(4..8)?.try_into().ok()?);
+    let start = segment.checked_sub(sequence.checked_sub(1)?)?;
+    if start == 0 {
+        return Some(());
+    }
+    let sidx = child(data, b"sidx")?;
+    let scale = u32::from_be_bytes(sidx.get(8..12)?.try_into().ok()?);
+    let shift = (u64::from(start) * u64::from(SEGMENT_SECS)).checked_mul(u64::from(scale))?;
+    // Both boxes are version 1 (64-bit times) in FFmpeg's HLS muxer.
+    let advance = |payload: &mut [u8], offset| {
+        if *payload.first()? != 1 {
+            return None;
+        }
+        let time: &mut [u8; 8] = payload.get_mut(offset..offset + 8)?.try_into().ok()?;
+        *time = u64::from_be_bytes(*time).checked_add(shift)?.to_be_bytes();
+        Some(())
+    };
+    advance(sidx, 12)?;
+    let traf = child(child(data, b"moof")?, b"traf")?;
+    advance(child(traf, b"tfdt")?, 4)
+}
+
+/// One rung as the encoder makes it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RungOut {
+    /// The ladder's name (`540p`): the rung's folder and address.
+    pub name: &'static str,
+    pub width: u32,
+    pub height: u32,
+    pub max_kbps: u32,
+    /// Its frame rate; `None` when the source's isn't known.
+    pub fps: Option<f64>,
+    /// Every second frame of the source is dropped (D74).
+    pub halved: bool,
+    /// Its H.264 level, times ten: 31 is level 3.1.
+    pub level: u32,
+}
+
+impl RungOut {
+    /// The level as x264 takes it: `3.1`.
+    pub fn level_name(&self) -> String {
+        format!("{}.{}", self.level / 10, self.level % 10)
+    }
+
+    /// The playlist's `CODECS` entry: H.264 High (`64`), no constraint
+    /// flags, and the level in hex: `avc1.64001f`.
+    pub fn codecs(&self) -> String {
+        format!("avc1.6400{:02x}", self.level)
+    }
+}
+
+/// What one transcode makes from one file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Output {
+    /// Smallest first.
+    pub rungs: Vec<RungOut>,
+    /// The rung a player starts on.
+    pub start: usize,
+    /// The sound every rung shares, made from the audio stream at this
+    /// place among the file's audio streams; `None` for a silent file.
+    pub audio: Option<(AudioSpec, usize)>,
+    /// The file's length, in milliseconds: what the playlists list.
+    pub duration_ms: u64,
+}
+
+/// H.264's levels, as (level × 10, frame size in macroblocks, macroblocks
+/// a second, the High profile's bit rate cap in kb/s): ITU-T H.264
+/// table A-1, with High's 1.25 factor on the cap.
+const LEVELS: [(u32, u64, u64, u32); 9] = [
+    (30, 1_620, 40_500, 12_500),
+    (31, 3_600, 108_000, 17_500),
+    (32, 5_120, 216_000, 25_000),
+    (40, 8_192, 245_760, 25_000),
+    (41, 8_192, 245_760, 62_500),
+    (42, 8_704, 522_240, 62_500),
+    (50, 22_080, 589_824, 168_750),
+    (51, 36_864, 983_040, 300_000),
+    (52, 36_864, 2_073_600, 300_000),
+];
+
+/// The lowest level that holds a picture of `width` × `height` at `fps`
+/// (30 when unknown) and `kbps`. Level 3.0 at the least: every player
+/// that plays H.264 High plays it.
+pub fn h264_level(width: u32, height: u32, fps: Option<f64>, kbps: u32) -> u32 {
+    let mbs = u64::from(width.div_ceil(16)) * u64::from(height.div_ceil(16));
+    let per_sec = (mbs as f64 * fps.unwrap_or(30.0)).ceil() as u64;
+    LEVELS
+        .iter()
+        .find(|(_, fs, mbps, br)| mbs <= *fs && per_sec <= *mbps && kbps <= *br)
+        .map_or(52, |l| l.0)
+}
+
+/// Rungs below this height drop every second frame of a source above
+/// [`HALVE_ABOVE_FPS`] (D74).
+pub const HALVE_BELOW_HEIGHT: u32 = 720;
+
+/// A source above this frame rate is halved on the low rungs: 50 and 60
+/// fps (and 59.94) are, 30 isn't.
+pub const HALVE_ABOVE_FPS: f64 = 40.0;
+
+/// What `plan`'s rungs are encoded as, for a source of `fps`. The audio
+/// and duration are the caller's.
+pub fn rungs_out(plan: &LadderPlan, fps: Option<f64>) -> Vec<RungOut> {
+    plan.rungs
+        .iter()
+        .map(|r| {
+            let short = r.width.min(r.height);
+            let halved = fps.is_some_and(|f| f > HALVE_ABOVE_FPS) && short < HALVE_BELOW_HEIGHT;
+            let out_fps = fps.map(|f| if halved { f / 2.0 } else { f });
+            RungOut {
+                name: r.name,
+                width: r.width,
+                height: r.height,
+                max_kbps: r.max_kbps,
+                fps: out_fps,
+                halved,
+                level: h264_level(r.width, r.height, out_fps, r.max_kbps),
+            }
+        })
+        .collect()
+}
+
+/// How many segments the film has: its length in whole segments, the
+/// last one shorter. At least one.
+pub fn segment_count(duration_ms: u64) -> u32 {
+    let seg = u64::from(SEGMENT_SECS) * 1000;
+    u32::try_from(duration_ms.div_ceil(seg).max(1)).unwrap_or(u32::MAX)
+}
+
+/// A segment's file name, as FFmpeg writes it and the playlists list it.
+pub fn segment_name(n: u32) -> String {
+    format!("seg-{n:05}.m4s")
+}
+
+/// The folder of the sound's rendition, beside the rungs'.
+pub const AUDIO_FOLDER: &str = "audio";
+
+/// A rendition's init segment: FFmpeg names it after the rendition's
+/// place in `-var_stream_map`, the rungs first, then the sound.
+pub fn init_name(out: &Output, place: usize) -> String {
+    if out.rungs.len() == 1 && out.audio.is_none() {
+        "init.mp4".into()
+    } else {
+        format!("init_{place}.mp4")
+    }
+}
+
+/// The master playlist: each rung with its bandwidth, size, frame rate
+/// and codecs, the sound as an audio group they share, and the rung to
+/// start on listed first, where players start.
+pub fn master_playlist(out: &Output) -> String {
+    let mut text = String::from("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n");
+    let audio_kbps = out.audio.map_or(0, |(a, _)| a.kbps);
+    if out.audio.is_some() {
+        text.push_str(&format!(
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Sound\",DEFAULT=YES,AUTOSELECT=YES,\
+             CHANNELS=\"2\",URI=\"{AUDIO_FOLDER}/playlist.m3u8\"\n"
+        ));
+    }
+    let mut order: Vec<usize> = (0..out.rungs.len()).collect();
+    if out.start < order.len() {
+        order.remove(out.start);
+        order.insert(0, out.start);
+    }
+    for i in order {
+        let r = &out.rungs[i];
+        // The cap is the peak; a capped-quality encode averages less.
+        let peak = (r.max_kbps + audio_kbps) * 1000;
+        let average = (r.max_kbps * 3 / 4 + audio_kbps) * 1000;
+        let mut attrs = format!(
+            "BANDWIDTH={peak},AVERAGE-BANDWIDTH={average},RESOLUTION={}x{}",
+            r.width, r.height
+        );
+        if let Some(fps) = r.fps {
+            attrs.push_str(&format!(",FRAME-RATE={fps:.3}"));
+        }
+        match out.audio {
+            Some(_) => attrs.push_str(&format!(
+                ",CODECS=\"{},mp4a.40.2\",AUDIO=\"aud\"",
+                r.codecs()
+            )),
+            None => attrs.push_str(&format!(",CODECS=\"{}\"", r.codecs())),
+        }
+        text.push_str(&format!(
+            "#EXT-X-STREAM-INF:{attrs}\n{}/playlist.m3u8\n",
+            r.name
+        ));
+    }
+    text
+}
+
+/// One rendition's playlist: the whole film in 6 s segments, the last
+/// shorter, whole from the start. `start_secs` is where a player starts
+/// (`EXT-X-START`): where the session's first run starts, for a viewer
+/// resuming part way.
+pub fn media_playlist(duration_ms: u64, init: &str, start_secs: u32) -> String {
+    let count = segment_count(duration_ms);
+    let seg_ms = u64::from(SEGMENT_SECS) * 1000;
+    let mut text = format!(
+        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:{SEGMENT_SECS}\n\
+         #EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n"
+    );
+    if start_secs > 0 {
+        text.push_str(&format!("#EXT-X-START:TIME-OFFSET={start_secs}\n"));
+    }
+    text.push_str(&format!("#EXT-X-MAP:URI=\"{init}\"\n"));
+    for n in 0..count {
+        let len = if n + 1 == count {
+            duration_ms - u64::from(n) * seg_ms
+        } else {
+            seg_ms
+        };
+        text.push_str(&format!(
+            "#EXTINF:{}.{:03},\n{}\n",
+            len / 1000,
+            len % 1000,
+            segment_name(n)
+        ));
+    }
+    text.push_str("#EXT-X-ENDLIST\n");
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use parlour_core::ladder::{SourceVideo, H264_V1};
+
+    #[test]
+    fn levels_by_size_rate_and_bits() {
+        // 1080p: 4.0 at 30 fps and 8 Mb/s, 4.2 at 60.
+        assert_eq!(h264_level(1920, 1080, Some(30.0), 8000), 40);
+        assert_eq!(h264_level(1920, 1080, Some(23.976), 8000), 40);
+        assert_eq!(h264_level(1920, 1080, Some(60.0), 8000), 42);
+        // Unknown rate counts as 30.
+        assert_eq!(h264_level(1920, 1080, None, 8000), 40);
+        // 720p: 3.1 at 30, 3.2 at 60.
+        assert_eq!(h264_level(1280, 720, Some(30.0), 4500), 31);
+        assert_eq!(h264_level(1280, 720, Some(60.0), 4500), 32);
+        // 540p at 30 is over 3.0's rate (40 500 MB/s): 3.1.
+        assert_eq!(h264_level(960, 540, Some(30.0), 2000), 31);
+        // 360p at 25: 3.0, the least.
+        assert_eq!(h264_level(640, 360, Some(25.0), 800), 30);
+        // Bits alone can raise it: 1080p30 over 25 Mb/s is 4.1.
+        assert_eq!(h264_level(1920, 1080, Some(30.0), 30_000), 41);
+        // A portrait 1080p picture has the same macroblocks.
+        assert_eq!(h264_level(1080, 1920, Some(30.0), 8000), 40);
+    }
+
+    #[test]
+    fn codecs_name_the_level_in_hex() {
+        let r = |level| RungOut {
+            name: "x",
+            width: 2,
+            height: 2,
+            max_kbps: 1,
+            fps: None,
+            halved: false,
+            level,
+        };
+        assert_eq!(r(31).codecs(), "avc1.64001f");
+        assert_eq!(r(40).codecs(), "avc1.640028");
+        assert_eq!(r(42).codecs(), "avc1.64002a");
+        assert_eq!(r(40).level_name(), "4.0");
+        assert_eq!(r(31).level_name(), "3.1");
+    }
+
+    fn plan(w: u32, h: u32) -> LadderPlan {
+        H264_V1
+            .plan(&SourceVideo {
+                width: w,
+                height: h,
+                kbps: None,
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn low_rungs_halve_a_fast_source() {
+        let p = plan(1920, 1080);
+        let at60 = rungs_out(&p, Some(59.94));
+        let halved: Vec<(&str, bool)> = at60.iter().map(|r| (r.name, r.halved)).collect();
+        assert_eq!(
+            halved,
+            [
+                ("360p", true),
+                ("480p", true),
+                ("540p", true),
+                ("720p", false),
+                ("1080p", false)
+            ]
+        );
+        assert_eq!(at60[2].fps, Some(29.97));
+        assert_eq!(at60[2].level, 31);
+        assert_eq!(at60[4].level, 42);
+        // 30 fps, and an unknown rate, aren't halved.
+        assert!(rungs_out(&p, Some(30.0)).iter().all(|r| !r.halved));
+        assert!(rungs_out(&p, None)
+            .iter()
+            .all(|r| !r.halved && r.fps.is_none()));
+        // A portrait phone video: its short side decides.
+        let phone = rungs_out(&plan(1080, 1920), Some(60.0));
+        assert_eq!(
+            (phone[2].width, phone[2].height, phone[2].halved),
+            (540, 960, true)
+        );
+    }
+
+    fn output() -> Output {
+        let rungs = rungs_out(&plan(1920, 1080), Some(24.0));
+        Output {
+            rungs: vec![rungs[2].clone(), rungs[4].clone()],
+            start: 0,
+            audio: Some((H264_V1.audio, 0)),
+            duration_ms: 62_500,
+        }
+    }
+
+    #[test]
+    fn the_master_playlist() {
+        assert_eq!(
+            master_playlist(&output()),
+            "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n\
+             #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Sound\",DEFAULT=YES,AUTOSELECT=YES,\
+             CHANNELS=\"2\",URI=\"audio/playlist.m3u8\"\n\
+             #EXT-X-STREAM-INF:BANDWIDTH=2128000,AVERAGE-BANDWIDTH=1628000,RESOLUTION=960x540,\
+             FRAME-RATE=24.000,CODECS=\"avc1.64001f,mp4a.40.2\",AUDIO=\"aud\"\n540p/playlist.m3u8\n\
+             #EXT-X-STREAM-INF:BANDWIDTH=8128000,AVERAGE-BANDWIDTH=6128000,RESOLUTION=1920x1080,\
+             FRAME-RATE=24.000,CODECS=\"avc1.640028,mp4a.40.2\",AUDIO=\"aud\"\n1080p/playlist.m3u8\n"
+        );
+        // A silent file: no audio group; the start rung first.
+        let mut silent = output();
+        silent.audio = None;
+        silent.start = 1;
+        silent.rungs[1].fps = None;
+        let text = master_playlist(&silent);
+        assert!(!text.contains("TYPE=AUDIO"), "{text}");
+        let first = text
+            .lines()
+            .find(|l| l.starts_with("#EXT-X-STREAM-INF"))
+            .unwrap();
+        assert!(first.ends_with("CODECS=\"avc1.640028\""), "{first}");
+        assert!(!first.contains("FRAME-RATE"), "{first}");
+    }
+
+    #[test]
+    fn a_media_playlist_lists_the_whole_film() {
+        let text = media_playlist(62_500, "init_0.mp4", 0);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines[..7],
+            [
+                "#EXTM3U",
+                "#EXT-X-VERSION:7",
+                "#EXT-X-TARGETDURATION:6",
+                "#EXT-X-MEDIA-SEQUENCE:0",
+                "#EXT-X-PLAYLIST-TYPE:VOD",
+                "#EXT-X-INDEPENDENT-SEGMENTS",
+                "#EXT-X-MAP:URI=\"init_0.mp4\"",
+            ]
+        );
+        // 62.5 s: ten of 6 s, and one of 2.5 s.
+        let durations: Vec<&str> = lines
+            .iter()
+            .filter(|l| l.starts_with("#EXTINF:"))
+            .copied()
+            .collect();
+        assert_eq!(durations.len(), 11);
+        assert!(durations[..10].iter().all(|d| *d == "#EXTINF:6.000,"));
+        assert_eq!(durations[10], "#EXTINF:2.500,");
+        assert_eq!(lines[lines.len() - 2], "seg-00010.m4s");
+        assert_eq!(lines[lines.len() - 1], "#EXT-X-ENDLIST");
+        // A whole number of segments ends with a full one.
+        let even = media_playlist(60_000, "init_2.mp4", 0);
+        assert_eq!(even.matches("#EXTINF:6.000,").count(), 10);
+        assert!(!even.contains("seg-00010"));
+        // Resuming part way: the start is named.
+        assert!(media_playlist(60_000, "init_0.mp4", 42).contains("#EXT-X-START:TIME-OFFSET=42\n"));
+        // A tiny file still has one segment.
+        assert_eq!(segment_count(0), 1);
+        assert_eq!(segment_count(6_001), 2);
+    }
+}
