@@ -671,12 +671,17 @@ async fn device_report_flow() {
     assert_eq!(refused["error"]["code"], "unplayable", "{refused}");
     assert_eq!(refused["error"]["message"], hdr10_refusal, "{refused}");
     // A report that decodes HEVC only at 8 bits: refused too, as HDR10 is
-    // 10-bit.
+    // 10-bit. Since T29 the message names the depth.
     let (status, refused) = app
         .reported(&bright, safari_with("ten_bit", json!([])))
         .await;
     assert_eq!(status, 422, "{refused}");
-    assert_eq!(refused["error"]["message"], hdr10_refusal, "{refused}");
+    assert_eq!(
+        refused["error"]["message"],
+        "This file's video is 10-bit HEVC (H.265) in HDR10, which the web player decodes \
+         only at 8 bits. Parlour can't convert video until transcoding arrives.",
+        "{refused}"
+    );
     assert!(runs(&log, "Bright Film").is_empty(), "nothing started");
     // One with 10-bit HEVC gets a plain copy, tagged `hvc1`, and the
     // session says the HDR is shown as HDR.

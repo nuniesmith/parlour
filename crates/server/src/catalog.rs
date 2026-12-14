@@ -617,6 +617,7 @@ async fn run_scan_job_claimed(
     let trigger = job.payload["trigger"].as_str().unwrap_or("manual");
     let options = parlour_catalog::ScanOptions {
         artwork_dir: Some(artwork_dir.to_path_buf()),
+        ..Default::default()
     };
     match parlour_catalog::scan_library_with(&pool, library_id, Some(job.id), &options).await {
         Ok(report) => {
@@ -640,6 +641,7 @@ async fn run_scan_job_claimed(
                     "trigger": trigger,
                     "seen_files": report.seen_files,
                     "probed_files": report.probed_files,
+                    "reprobed_files": report.reprobed_files,
                     "created_items": report.created_items,
                     "missing_files": report.missing_files,
                     "errors": report.errors.len(),

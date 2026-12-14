@@ -40,6 +40,7 @@ use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
 use crate::audiobooks::{probe_audio, AudioProbe};
+use crate::probe::PROBE_LIMIT;
 
 /// A download larger than this is refused (a sanity limit, not D32's
 /// disk cap, which doesn't exist).
@@ -535,10 +536,7 @@ pub async fn download_episode(
     };
 
     // 2. Probe it the way the scanner probes book tracks.
-    let probe_path = tmp.clone();
-    let probed = tokio::task::spawn_blocking(move || probe_audio(&probe_path))
-        .await
-        .unwrap_or_else(|e| Err(format!("the probe stopped: {e}")));
+    let probed = probe_audio(&tmp, PROBE_LIMIT).await;
     let probe = match probed {
         Ok(p) if !p.streams.is_empty() => p,
         Ok(_) => {

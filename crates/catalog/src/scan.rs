@@ -8,6 +8,10 @@
 //!    subtitle tracks replaced. An unchanged file's sidecar subtitles
 //!    are still brought up to date: one added beside it is listed, one
 //!    taken away is dropped (not under a root that didn't walk cleanly).
+//!    An unchanged file an older probe read (`probe_version` below
+//!    [`PROBE_VERSION`]) is probed again, once (T29): its streams are
+//!    replaced, and the rest stands, since its bytes are the same
+//!    ([`reprobe_unchanged`]). ffprobe has a time limit (R8).
 //! 3. Items are upserted by `stable_key` (parsed series/season/
 //!    episode structure, or the movie grouping), so re-scanning
 //!    the same tree changes nothing: the scan is idempotent.
@@ -30,20 +34,25 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use uuid::Uuid;
 
 use crate::parse::{normalize_key, parse_file_name, sort_title};
-use crate::probe::probe_file;
-use crate::walk::{walk_library, SidecarSubtitle};
+use crate::probe::{probe_file, StreamProbe, SubtitleProbe, PROBE_LIMIT, PROBE_VERSION};
+use crate::walk::{walk_library, DiscoveredVideo, SidecarSubtitle};
 
 #[derive(Debug, Default, Serialize)]
 pub struct ScanReport {
     pub seen_files: i32,
     pub unchanged_files: i32,
+    /// New or changed files, probed.
     pub probed_files: i32,
+    /// Unchanged files probed again because an older probe read them
+    /// (T29). They count as unchanged too.
+    pub reprobed_files: i32,
     pub created_items: i32,
     pub missing_files: i32,
     pub skipped_samples: i32,
@@ -360,6 +369,9 @@ pub struct ScanOptions {
     /// The artwork cache. Audiobook scans extract embedded cover art
     /// into it (AB6); without one they don't.
     pub artwork_dir: Option<std::path::PathBuf>,
+    /// How long one ffprobe, or one cover extraction, may run (R8):
+    /// [`PROBE_LIMIT`] when unset. Tests set a short one.
+    pub probe_limit: Option<Duration>,
 }
 
 /// [`scan_library`] with options.
@@ -415,12 +427,14 @@ pub async fn scan_library_with(
             ..ScanReport::default()
         });
     }
+    let probe_limit = options.probe_limit.unwrap_or(PROBE_LIMIT);
     if matches!(kind, Some((ref k,)) if k == "audiobooks") {
         return crate::audiobooks::scan_audiobooks(
             pool,
             library_id,
             job_id,
             options.artwork_dir.as_deref(),
+            probe_limit,
         )
         .await;
     }
@@ -504,15 +518,17 @@ pub async fn scan_library_with(
         let mtime = mtime_utc(video.mtime);
         let size = video.size_bytes as i64;
 
-        // Fingerprint check (C3): unchanged -> no probe, just seen.
-        let existing: Option<(Uuid, i64, DateTime<Utc>)> = sqlx::query_as(
-            "SELECT id, size_bytes, mtime FROM media_files WHERE library_id = $1 AND path = $2",
+        // Fingerprint check (C3): unchanged -> no probe, just seen. One
+        // an older probe read is probed again, once (T29).
+        let existing: Option<(Uuid, i64, DateTime<Utc>, i32, bool)> = sqlx::query_as(
+            "SELECT id, size_bytes, mtime, probe_version, probe_error IS NOT NULL
+             FROM media_files WHERE library_id = $1 AND path = $2",
         )
         .bind(library_id)
         .bind(&video.abs_path)
         .fetch_optional(pool)
         .await?;
-        if let Some((file_id, old_size, old_mtime)) = existing {
+        if let Some((file_id, old_size, old_mtime, old_version, failed_before)) = existing {
             if old_size == size && old_mtime == mtime {
                 report.unchanged_files += 1;
                 sqlx::query(
@@ -521,6 +537,15 @@ pub async fn scan_library_with(
                 .bind(file_id)
                 .execute(pool)
                 .await?;
+                if old_version < PROBE_VERSION {
+                    let reprobe = Reprobe {
+                        file_id,
+                        failed_before,
+                        limit: probe_limit,
+                        job_id,
+                    };
+                    reprobe_unchanged(pool, video, &reprobe, &mut report).await?;
+                }
                 // A subtitle dropped beside (or taken from beside) a
                 // file that hasn't changed still counts.
                 let have = stored_sidecars.remove(&file_id).unwrap_or_default();
@@ -544,7 +569,7 @@ pub async fn scan_library_with(
 
         // Probe (C4). A probe failure still catalogues the file —
         // the item exists, probe_error says why streams are empty.
-        let (probe, probe_error) = match probe_file(Path::new(&video.abs_path)) {
+        let (probe, probe_error) = match probe_file(Path::new(&video.abs_path), probe_limit).await {
             Ok(p) => (Some(p), None),
             Err(e) => (None, Some(e)),
         };
@@ -565,16 +590,19 @@ pub async fn scan_library_with(
         // cleared on re-probe, so the job queued after this scan
         // looks at it again. Its `file_hash` (SEG3's fingerprint
         // cache key) described the old bytes, so it goes too.
+        // The probe's version is kept even when it failed: the file isn't
+        // probed again until it changes, as before T29.
         let (file_id,): (Uuid,) = sqlx::query_as(
             "INSERT INTO media_files
                  (item_id, library_id, path, relative_path, size_bytes, mtime,
-                  container, duration_ms, probe_error, available, last_seen_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, true, now())
+                  container, duration_ms, probe_error, probe_version, available, last_seen_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, true, now())
              ON CONFLICT (library_id, path) DO UPDATE
                  SET item_id = EXCLUDED.item_id, relative_path = EXCLUDED.relative_path,
                      size_bytes = EXCLUDED.size_bytes, mtime = EXCLUDED.mtime,
                      container = EXCLUDED.container, duration_ms = EXCLUDED.duration_ms,
-                     probe_error = EXCLUDED.probe_error, available = true,
+                     probe_error = EXCLUDED.probe_error,
+                     probe_version = EXCLUDED.probe_version, available = true,
                      segments_detected_at = NULL, file_hash = NULL,
                      last_seen_at = now(), updated_at = now()
              RETURNING id",
@@ -588,6 +616,7 @@ pub async fn scan_library_with(
         .bind(&container)
         .bind(duration_ms)
         .bind(&probe_error)
+        .bind(PROBE_VERSION)
         .fetch_one(pool)
         .await?;
 
@@ -601,46 +630,9 @@ pub async fn scan_library_with(
             .execute(pool)
             .await?;
         if let Some(p) = &probe {
-            for s in &p.streams {
-                sqlx::query(
-                    "INSERT INTO media_streams
-                         (file_id, stream_index, kind, codec, width, height, hdr_format,
-                          language, title, channels, bit_rate, is_default)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
-                )
-                .bind(file_id)
-                .bind(s.index)
-                .bind(&s.kind)
-                .bind(&s.codec)
-                .bind(s.width)
-                .bind(s.height)
-                .bind(&s.hdr_format)
-                .bind(&s.language)
-                .bind(&s.title)
-                .bind(s.channels)
-                .bind(s.bit_rate)
-                .bind(s.is_default)
-                .execute(pool)
-                .await?;
-            }
-            for sub in &p.subtitles {
-                sqlx::query(
-                    "INSERT INTO subtitle_tracks
-                         (file_id, stream_index, source, format, language, title,
-                          is_forced, is_default, is_sdh)
-                     VALUES ($1, $2, 'embedded', $3, $4, $5, $6, $7, $8)",
-                )
-                .bind(file_id)
-                .bind(sub.index)
-                .bind(&sub.format)
-                .bind(&sub.language)
-                .bind(&sub.title)
-                .bind(sub.is_forced)
-                .bind(sub.is_default)
-                .bind(sub.is_sdh)
-                .execute(pool)
-                .await?;
-            }
+            let mut conn = pool.acquire().await?;
+            insert_streams(&mut conn, file_id, &p.streams).await?;
+            insert_embedded_subtitles(&mut conn, file_id, &p.subtitles).await?;
         }
         // Its tracks were all deleted above: add every sidecar.
         sync_sidecar_subtitles(pool, file_id, file_sidecars, &HashSet::new(), false).await?;
@@ -713,6 +705,153 @@ pub async fn scan_library_with(
     .await?;
 
     Ok(report)
+}
+
+/// Write a probed video file's streams (C4), with T29's facts for a
+/// video stream. The audiobook scanner writes its own, audio only.
+async fn insert_streams(
+    conn: &mut sqlx::PgConnection,
+    file_id: Uuid,
+    streams: &[StreamProbe],
+) -> Result<(), sqlx::Error> {
+    for s in streams {
+        sqlx::query(
+            "INSERT INTO media_streams
+                 (file_id, stream_index, kind, codec, width, height, hdr_format,
+                  language, title, channels, bit_rate, is_default,
+                  bit_depth, dv_profile, dv_compat, frame_rate, rotation)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+                     $13, $14, $15, $16, $17)",
+        )
+        .bind(file_id)
+        .bind(s.index)
+        .bind(&s.kind)
+        .bind(&s.codec)
+        .bind(s.width)
+        .bind(s.height)
+        .bind(&s.hdr_format)
+        .bind(&s.language)
+        .bind(&s.title)
+        .bind(s.channels)
+        .bind(s.bit_rate)
+        .bind(s.is_default)
+        .bind(s.bit_depth)
+        .bind(s.dv_profile)
+        .bind(s.dv_compat)
+        .bind(s.frame_rate)
+        .bind(s.rotation)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+async fn insert_embedded_subtitles(
+    conn: &mut sqlx::PgConnection,
+    file_id: Uuid,
+    subtitles: &[SubtitleProbe],
+) -> Result<(), sqlx::Error> {
+    for sub in subtitles {
+        sqlx::query(
+            "INSERT INTO subtitle_tracks
+                 (file_id, stream_index, source, format, language, title,
+                  is_forced, is_default, is_sdh)
+             VALUES ($1, $2, 'embedded', $3, $4, $5, $6, $7, $8)",
+        )
+        .bind(file_id)
+        .bind(sub.index)
+        .bind(&sub.format)
+        .bind(&sub.language)
+        .bind(&sub.title)
+        .bind(sub.is_forced)
+        .bind(sub.is_default)
+        .bind(sub.is_sdh)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+/// What [`reprobe_unchanged`] needs about the file and the scan.
+struct Reprobe {
+    file_id: Uuid,
+    /// Its last probe failed, so it has no streams or embedded
+    /// subtitles to keep.
+    failed_before: bool,
+    limit: Duration,
+    job_id: Option<Uuid>,
+}
+
+/// T29: probe an unchanged file again, because an older probe read it.
+///
+/// Its bytes are the same, so only what the probe gives is replaced: the
+/// container, the duration and the streams. Its subtitle tracks stand and
+/// keep their ids, which a cached subtitle is filed under (T21), and so
+/// do its segment detection and fingerprint (SEG2, SEG3). A file whose
+/// last probe failed has no embedded subtitle tracks, so it gets them.
+///
+/// When the probe fails, a file that read well before is left as it was,
+/// to be probed again at the next scan: a mount that stopped answering
+/// mustn't cost a file its streams. A file whose last probe failed too
+/// takes the new error and the new version, so it isn't probed at every
+/// scan, as an unchanged file that failed never was.
+async fn reprobe_unchanged(
+    pool: &parlour_db::PgPool,
+    video: &DiscoveredVideo,
+    file: &Reprobe,
+    report: &mut ScanReport,
+) -> Result<(), sqlx::Error> {
+    report.reprobed_files += 1;
+    let probe = match probe_file(Path::new(&video.abs_path), file.limit).await {
+        Ok(probe) => probe,
+        Err(e) => {
+            report.errors.push(format!("{}: {e}", video.rel_path));
+            if let Some(job) = file.job_id {
+                let _ = parlour_jobs::add_error(pool, job, Some(&video.rel_path), &e).await;
+            }
+            if file.failed_before {
+                sqlx::query(
+                    "UPDATE media_files SET probe_error = $2, probe_version = $3,
+                         updated_at = now()
+                     WHERE id = $1",
+                )
+                .bind(file.file_id)
+                .bind(&e)
+                .bind(PROBE_VERSION)
+                .execute(pool)
+                .await?;
+            }
+            return Ok(());
+        }
+    };
+    // In one transaction, so a viewer never finds the file without its
+    // streams.
+    let mut tx = pool.begin().await?;
+    sqlx::query(
+        "UPDATE media_files SET container = $2, duration_ms = $3, probe_error = NULL,
+             probe_version = $4, updated_at = now()
+         WHERE id = $1",
+    )
+    .bind(file.file_id)
+    .bind(&probe.container)
+    .bind(probe.duration_ms)
+    .bind(PROBE_VERSION)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM media_streams WHERE file_id = $1")
+        .bind(file.file_id)
+        .execute(&mut *tx)
+        .await?;
+    insert_streams(&mut tx, file.file_id, &probe.streams).await?;
+    if file.failed_before {
+        sqlx::query("DELETE FROM subtitle_tracks WHERE file_id = $1 AND source = 'embedded'")
+            .bind(file.file_id)
+            .execute(&mut *tx)
+            .await?;
+        insert_embedded_subtitles(&mut tx, file.file_id, &probe.subtitles).await?;
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 #[cfg(test)]

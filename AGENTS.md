@@ -10,7 +10,7 @@ architecture are fine; their code and branding are not.
 - The shared agent context: `soul.md` and `memory.md` (§3a) in the [agents repo](https://github.com/nuniesmith/agents) — read alongside this file.
 - `TODO.md` — the living checklist; work items top-down by
   phase, check boxes off in the same PR that does the work.
-- `docs/DECISIONS.md` — settled judgment calls (D1–D69).
+- `docs/DECISIONS.md` — settled judgment calls (D1–D70).
   Don't relitigate; if one must change, say so in the PR.
 - `docs/ROADMAP.md`, `docs/ARCHITECTURE.md`,
   `docs/WEBUI-EMBY-NOTES.md` (UI spec for Phase 7),
@@ -79,6 +79,8 @@ architecture are fine; their code and branding are not.
   (`crates/transcode/src/ffmpeg.rs::run`): stdin closed,
   `kill_on_drop`, and a time limit or a watchdog. Two spawns
   without the first two were found in review 2026-12-13 (R2).
+  In `catalog`, `probe::run_tool` does all three for ffprobe and
+  the cover extraction (T29).
 - A child process a test starts must end by itself, or be killed
   when dropped. Otherwise a failing test leaves it running, holding
   the test run's output open, and the run hangs instead of failing

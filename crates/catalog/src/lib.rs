@@ -98,7 +98,7 @@ pub use metadata_sync::{
     MatchOutcome,
 };
 pub use parse::{parse_file_name, ParsedName};
-pub use probe::{probe_file, ProbeResult};
+pub use probe::{probe_file, ProbeResult, PROBE_LIMIT, PROBE_VERSION};
 pub use scan::{scan_library, scan_library_with, ScanOptions, ScanReport};
 pub use segments::{detect_library, needs_detection, DetectError, DetectReport};
 pub use sidecar::{copy_item_artwork, write_item_sidecars, ArtworkCopyReport, SidecarWriteReport};

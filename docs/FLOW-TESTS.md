@@ -65,7 +65,10 @@ How the script works:
   build may not. `qoe_flow` makes one short H.264 and AAC film, so it
   needs only `libx264` and FFmpeg's own `aac`. `transcode_probe_flow`
   runs the software test encode with the real FFmpeg, so it needs the
-  same two.
+  same two. `video_facts_flow` runs no FFmpeg or ffprobe: a stand-in
+  ffprobe (`PARLOUR_FFPROBE`) prints the fixtures in
+  `crates/catalog/tests/fixtures/ffprobe`, and one probe that hangs is
+  stopped after 3 s, so the flow takes about 5 s.
 
 What it deliberately doesn't do:
 - start, stop or remove a container;

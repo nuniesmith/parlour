@@ -2286,3 +2286,105 @@ a word.
   - **Where.** `pollOutcome` and `stuckMessage` in
     `web/src/lib/remux.ts`, with their tests. Once playback runs,
     T24's recovery ladder (D65) handles errors, as before.
+
+## 2026-12-14 — What the scan records about video (T29)
+
+Set by the assistant while building T29. The owner can change any of
+them with a word.
+
+- **D70 — The scan records each video's depth and Dolby Vision
+  record, probes the catalog once more for them, and gives every probe
+  a time limit. The plan reads them.**
+  - **What is recorded** (ARCHITECTURE §7, the migration's comments):
+    each video stream's bit depth, Dolby Vision profile and base-layer
+    compatibility id, frame rate and rotation, in `media_streams`.
+    Each column is nullable, with a range CHECK.
+    - A value the probe can't read is null; it never fails the probe.
+      ffprobe's output differs between versions and codecs: 6.1 gives
+      `bits_per_raw_sample` as text, and none at all for HEVC, whose
+      depth then comes from the pixel format.
+    - Rotation is the display matrix's: degrees counter-clockwise, in
+      (-180, 180], and 0 when the file has none. FFmpeg 4's `rotate`
+      tag counts clockwise, so it is negated.
+    - The frame rate and rotation are for T3. Nothing reads them yet.
+  - **The re-probe** (T29's proposal, taken).
+    `media_files.probe_version` holds the probe's version
+    (`parlour_catalog::PROBE_VERSION`, 1 now). Rows from before T29
+    are 0. A scan probes an unchanged video file again when its
+    version is older, once. A later change to what the probe reads
+    raises the number.
+    - Only what the probe gives is replaced: the container, the
+      duration and the streams. The bytes are the same, so the file
+      keeps its subtitle tracks and their ids, which the subtitle
+      cache files its copies under (T21), and its segment detection
+      and fingerprint (SEG2, SEG3).
+    - **A re-probe that fails leaves a file that read well as it
+      was.** It is tried again at the next scan. A mount that stops
+      answering mustn't cost the catalog its streams. A file whose
+      probe had failed before takes the new error and version, so it
+      isn't probed at every scan: an unchanged file whose probe failed
+      never was.
+    - The scan counts them apart, as `reprobed_files`. The
+      `scan.completed` activity entry carries the count.
+    - The audiobook scanner doesn't use the version. It rebuilds a
+      book's rows when a file changes, and its streams are sound,
+      with nothing new to record.
+  - **A time limit of 60 s** (R8; T29's proposal, taken). Each
+    ffprobe, and each audiobook cover extraction, runs as T1's runner
+    runs FFmpeg: `tokio::process`, stdin closed, `kill_on_drop`, and
+    `parlour_catalog::PROBE_LIMIT`. One that runs past it is stopped,
+    and is a probe error. The podcast paths use the same, in place of
+    `spawn_blocking`.
+    - Why a minute: a probe of a local file takes well under a
+      second, and a slow network mount gets time to answer. One that
+      never answers now costs a minute per file, where it held the
+      scan job until a restart.
+    - `PARLOUR_FFPROBE` and `PARLOUR_FFMPEG` name the tools for all
+      of them; the audiobook probe and the cover extraction used to
+      run whatever `ffprobe` and `ffmpeg` were on `PATH`.
+  - **10-bit decoding by the depth.** Video of more than 8 bits needs
+    its codec in the report's `ten_bit`, to play as a file and in
+    HLS. 12-bit asks the same: a report can't say more. For a file the
+    catalog has no depth for, D64's rule stands: HDR10 and Dolby
+    Vision are 10-bit.
+    - What changes for viewers: SDR 10-bit H.264, common in anime
+      encodes, is refused to a browser that decodes H.264 only at 8
+      bits, with a plain message. Before, it was sent to a browser
+      whose own report said it couldn't decode it. 10-bit HLG now
+      needs 10-bit decoding too; 8-bit HLG doesn't.
+  - **Dolby Vision profile 5 needs a client that shows Dolby Vision**
+    (T29's proposal for a client that sends no report, taken).
+    - The rule: a Dolby Vision record whose base-layer compatibility
+      id is 0, as profile 5's is, needs `dolby_vision` in the
+      report's `hdr`. Otherwise the plan is `HdrToneMap`, refused
+      until T4 maps HDR to SDR, and the message says why.
+    - **A client that sends no report is refused it too.** The tables
+      don't say whether a screen shows Dolby Vision. Profile 5's base
+      layer isn't in a colour space other screens read, so a screen
+      that can't process Dolby Vision shows it in the wrong colours.
+      D64 lets other HDR through to screens that may not show it,
+      because that picture is only flatter; this one would be wrong.
+    - Profiles 7 and 8 plan as their base layer: HDR10 (7 and 8.1),
+      SDR (8.2) or HLG (8.4). A record whose compatibility id the
+      probe couldn't read is planned as before T29.
+  - **The web tests Dolby Vision as profile 5**: `dvh1.05.06`, where
+    T23 tested profile 8 (`dvh1.08.06`). The claim now decides a plan,
+    and only profile 5 needs Dolby Vision's own processing. A browser
+    that takes profile 8 alone no longer claims Dolby Vision. It shows
+    such a file's base layer, and Now Playing says so (next).
+  - **Now Playing names the base layer that is shown** (the session's
+    `hdr_shown_as`). Dolby Vision that a client doesn't show plays as
+    its base layer, so a profile 8.1 file on an HDR10 screen reads
+    "DOLBY VISION (shown as HDR10)". T23 said "shown as SDR" for any
+    HDR a report didn't list; it still does where the screen doesn't
+    show the base layer either, and where the base layer isn't known.
+  - **How it was checked.** The probe's fixtures are real ffprobe 6.1
+    output for clips made on the build host
+    (`crates/catalog/tests/fixtures/ffprobe/README.md`). No free
+    encoder makes Dolby Vision, so the Dolby Vision clips are HEVC
+    with a configuration record written into the MP4: ffprobe reads
+    the record as it would from a real file, but their pictures
+    aren't Dolby Vision. `video_facts_flow` scans with a stand-in
+    ffprobe that prints them.
+    - Debian 13's ffprobe 7.1.6, the image's (D66), read the same
+      clips. It gave the same value in every field the probe reads.

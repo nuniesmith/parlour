@@ -68,8 +68,8 @@ use uuid::Uuid;
 
 use parlour_core::{ClientKind, NetworkKind};
 use parlour_playback::{
-    container_for_plan, decide, pick_subtitle, shows_hdr, CapsSource, DeviceCaps, FileFacts,
-    FileFormat, SubtitleChoice,
+    container_for_plan, decide, hdr_shown_as, pick_subtitle, shows_hdr, CapsSource, DeviceCaps,
+    FileFacts, FileFormat, SubtitleChoice,
 };
 
 use crate::auth::{AdminUser, AuthUser, ClientIp};
@@ -134,8 +134,18 @@ pub struct SessionInfo {
     pub channel: bool,
 }
 
-/// First video stream: codec, width, height, HDR format.
-type VideoFacts = (Option<String>, Option<i32>, Option<i32>, Option<String>);
+/// First video stream: what Now Playing shows of it, and what the plan
+/// reads (T23, T29).
+#[derive(sqlx::FromRow)]
+struct VideoFacts {
+    codec: Option<String>,
+    width: Option<i32>,
+    height: Option<i32>,
+    hdr_format: Option<String>,
+    bit_depth: Option<i32>,
+    dv_profile: Option<i32>,
+    dv_compat: Option<i32>,
+}
 /// First audio stream: codec, language, channels, default flag.
 type AudioFacts = (Option<String>, Option<String>, Option<i32>, bool);
 
@@ -149,6 +159,10 @@ pub struct VideoPlan {
     /// T23: whether the client shows that HDR as HDR, as its report says:
     /// null for SDR video, and when the client sent no report.
     pub hdr_shown: Option<bool>,
+    /// T29: when `hdr_shown` is false, what the client shows instead:
+    /// `HDR10`, `HLG` or `SDR`. Dolby Vision it doesn't show plays as
+    /// its base layer ([`hdr_shown_as`]).
+    pub hdr_shown_as: Option<&'static str>,
     /// "direct_play" | "copy" | "transcode"
     pub mode: &'static str,
 }
@@ -248,6 +262,7 @@ impl StreamPlan {
                 height: input.height,
                 hdr_format: None,
                 hdr_shown: None,
+                hdr_shown_as: None,
                 mode: "copy",
             }),
             audio: input.audio.as_ref().map(|codec| AudioPlan {
@@ -1178,7 +1193,8 @@ async fn plan_playback(
     .map_err(AppError::from)?;
     let audio_codec = audio.first().and_then(|a| a.codec.clone());
     let video_facts: Option<VideoFacts> = sqlx::query_as(
-        "SELECT codec, width, height, hdr_format FROM media_streams
+        "SELECT codec, width, height, hdr_format, bit_depth, dv_profile, dv_compat
+             FROM media_streams
              WHERE file_id = $1 AND kind = 'video' ORDER BY stream_index LIMIT 1",
     )
     .bind(file.id)
@@ -1226,7 +1242,12 @@ async fn plan_playback(
         video_codec,
         audio_codec,
         bitrate_kbps,
-        hdr_format: video_facts.as_ref().and_then(|(_, _, _, hdr)| hdr.clone()),
+        hdr_format: video_facts.as_ref().and_then(|v| v.hdr_format.clone()),
+        // T29: the depth and the Dolby Vision record, null until a probe
+        // since T29 has read the file.
+        bit_depth: video_facts.as_ref().and_then(|v| v.bit_depth),
+        dv_profile: video_facts.as_ref().and_then(|v| v.dv_profile),
+        dv_compat: video_facts.as_ref().and_then(|v| v.dv_compat),
     };
     let plan = decide(&facts, &caps);
     // T22: the remux, if any, and what it does with the sound.
@@ -1242,8 +1263,9 @@ async fn plan_playback(
         // told why, and nothing is started.
         (parlour_core::PlaybackAction::Transcode, _) => {
             return Err(AppError::Unplayable(parlour_playback::video_refusal(
-                facts.video_codec.as_deref(),
-                facts.hdr_format.as_deref(),
+                &facts,
+                &caps,
+                plan.reason,
                 client,
             )));
         }
@@ -1292,12 +1314,13 @@ async fn plan_playback(
                 decided_from: Some(decided_from),
                 container: facts.container.clone(),
                 bitrate_kbps,
-                video: video_facts.map(|(codec, width, height, hdr_format)| VideoPlan {
-                    hdr_shown: shows_hdr(&caps, hdr_format.as_deref()),
-                    codec,
-                    width,
-                    height,
-                    hdr_format,
+                video: video_facts.map(|v| VideoPlan {
+                    hdr_shown: shows_hdr(&caps, v.hdr_format.as_deref()),
+                    hdr_shown_as: hdr_shown_as(&caps, &facts),
+                    codec: v.codec,
+                    width: v.width,
+                    height: v.height,
+                    hdr_format: v.hdr_format,
                     mode: video_mode,
                 }),
                 audio: audio_facts.map(|(codec, language, channels, is_default)| AudioPlan {

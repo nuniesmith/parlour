@@ -79,8 +79,8 @@ open questions (DECISIONS.md D36(b), D46–D60), among them:
    Both are done (2026-12-12).
 2. Stage B (software transcoding). T25 (the new image), T1's
    software part (the test of what can encode) and T10 (the ladder
-   table) are done (2026-12-13). Next:
-   - T29 (the probe's new facts);
+   table) are done (2026-12-13), and T29 (the probe's new facts,
+   2026-12-14). Next:
    - T30 (the stall watchdog, proposed);
    - T2 (the plan), then T3 (software transcoding at 1–2 rungs);
    - T13 (the segment cache), then T12 (the ahead window).
@@ -877,7 +877,8 @@ enough to start from, and their PRs add the rest. A value marked
       are. Only headless Chromium was measured.
     - A WebM file plays as it is rather than through a remux.
   - **Not done:** bit depth and the Dolby Vision profile aren't in
-    the catalog (T29). An app's report waits for the apps (Phase 3).
+    the catalog (T29, done 2026-12-14). An app's report waits for the
+    apps (Phase 3).
   - **Tests.**
     - Unit tests: the tables as the fallback (every T22 row
       unchanged); 13 files against four browsers' reports; the
@@ -1139,10 +1140,65 @@ enough to start from, and their PRs add the rest. A value marked
   - **Web:** the scrubber shows the frame under the pointer.
   - **Tests:** the index's times; a flow on a generated clip.
   - **Docs:** DECISIONS for the interval, size and format.
-- [ ] T29 (S–M) **Stage B: the scan records bit depth and the
+- [x] T29 (S–M) **Stage B: the scan records bit depth and the
   Dolby Vision profile, and the frame rate and rotation.** Found by
   T23 (D64). The frame rate and rotation are D68's "left for T3", so
   one re-probe covers all four. Before T2, which plans from them.
+  *Done 2026-12-14 (D70).*
+  - **The probe** reads each video stream's bit depth (the raw depth,
+    else the pixel format's), its Dolby Vision record's profile and
+    base-layer compatibility id, its average frame rate (to 3 places)
+    and its display matrix's rotation. A value it can't read is null,
+    never a failed probe.
+  - **The migration** `20261217000000_t29_video_facts.sql` adds the
+    five `media_streams` columns, each with its range CHECK, and
+    `media_files.probe_version` (0 for every row before it).
+  - **The re-probe.** A scan probes an unchanged video file again
+    when an older probe read it (`PROBE_VERSION`, 1 now), once. It
+    replaces only the container, the duration and the streams: the
+    subtitle tracks keep their ids, and segment detection and the
+    fingerprint stand. A re-probe that fails leaves a file that read
+    well as it was, to be tried at the next scan. The scan's report
+    counts them as `reprobed_files`.
+  - **R8.** Every ffprobe, and the cover extraction, runs through
+    `tokio::process` with stdin closed, `kill_on_drop` and a 60 s
+    limit (`PROBE_LIMIT`): the video and audiobook scans, the
+    podcast download's check and the chapters route. One that runs
+    out of time is a probe error. `PARLOUR_FFPROBE` and
+    `PARLOUR_FFMPEG` name the tools for all of them.
+  - **Planning.** Video of more than 8 bits needs its codec in the
+    report's `ten_bit`; an unknown depth keeps D64's HDR rule. Dolby
+    Vision whose base layer is 0 (profile 5) needs `dolby_vision` in
+    `hdr`, and a client that sends no report is refused it. The
+    refusal names the rule. The web tests Dolby Vision as profile 5
+    (`dvh1.05.06`).
+  - **Now Playing** names the base layer a client shows of Dolby
+    Vision it doesn't show (`hdr_shown_as`): "DOLBY VISION (shown as
+    HDR10)" for profile 8.1 on an HDR10 screen, where T23 said "shown
+    as SDR".
+  - **Checked:**
+    - unit tests: the eight fixtures (real ffprobe 6.1 output, made
+      by `make.sh` beside them, which gives the same bytes again);
+      pixel formats, frame rates, rotations and out-of-range records;
+      a probe that hangs is stopped; `decide()` for each fixture
+      against five reports and both tables; the refusals' words;
+    - the same clips read by Debian 13's ffprobe 7.1.6, the image's:
+      the same value in every field the probe reads;
+    - `video_facts_flow` with a stand-in ffprobe: the scan stores
+      the facts; a second scan probes nothing; version 0 re-probes
+      once and keeps the subtitle id, segments and fingerprint; a
+      failed re-probe keeps the file and is retried; a hang is
+      stopped at 3 s, its process killed, and isn't retried; the
+      10-bit H.264 and profile 5 refusals and plays; what the session
+      says profile 8.1 is shown as on HDR10, SDR and Dolby Vision
+      screens;
+    - mutations: without the re-probe, without the kill, without
+      the depth rule or the Dolby Vision rule, or with the base layer
+      ignored or left out of the session, the tests fail.
+  - **Left for the owner:** the other half of "Done when", a re-scan
+    on the test instance. It waits for the deploy after merge, which
+    isn't an agent's to do (AGENTS.md). The scan then reports
+    `reprobed_files` in its activity entry.
   - `media_streams` gains the video stream's bit depth (ffprobe's
     `bits_per_raw_sample`, else its pixel format: `yuv420p10le` is
     10) and its Dolby Vision profile (the `DOVI configuration
