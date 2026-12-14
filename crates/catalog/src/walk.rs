@@ -64,6 +64,12 @@ fn rel_string(root: &Path, path: &Path) -> String {
 
 /// Split a sidecar file name into (video stem, language, forced, sdh):
 /// `Movie (2019).en.forced.srt` -> (`Movie (2019)`, en, true, false).
+///
+/// Review M2 (D73): the language may be an ISO 639 code, a BCP 47 tag
+/// (`pt-BR`, `zh-Hans`) or an English name (`English`, stored as `en`):
+/// [`parlour_core::language::from_file_name`]. `hi` right after a
+/// language is Bazarr's hearing-impaired mark (`Movie.en.hi.srt`);
+/// alone it is Hindi.
 pub fn split_sidecar_name(file_name: &str) -> (String, Option<String>, bool, bool) {
     let stem = file_name
         .rsplit_once('.')
@@ -79,10 +85,16 @@ pub fn split_sidecar_name(file_name: &str) -> (String, Option<String>, bool, boo
             "forced" => forced = true,
             "sdh" | "cc" => sdh = true,
             "default" => {}
-            t if (t.len() == 2 || t.len() == 3) && t.chars().all(|c| c.is_ascii_alphabetic()) => {
-                language = Some(t.to_string());
+            "hi" if language.is_none()
+                && parts.len() > 2
+                && parlour_core::language::from_file_name(parts[parts.len() - 2]).is_some() =>
+            {
+                sdh = true
             }
-            _ => break,
+            _ => match parlour_core::language::from_file_name(&last) {
+                Some(l) if language.is_none() => language = Some(l),
+                _ => break,
+            },
         }
         parts.pop();
     }
@@ -225,6 +237,48 @@ mod tests {
         assert_eq!(lang, None);
     }
 
+    /// Review M2: REVIEW-2026-12-11 Appendix A's names, which weren't
+    /// attached to `Movie.mkv` before.
+    #[test]
+    fn sidecar_languages_in_every_naming_system() {
+        let split = |n: &str| {
+            let (stem, lang, forced, sdh) = split_sidecar_name(n);
+            (stem, lang, forced, sdh)
+        };
+        let movie = |lang: &str, forced: bool, sdh: bool| {
+            ("Movie".to_string(), Some(lang.to_string()), forced, sdh)
+        };
+        assert_eq!(split("Movie.en.srt"), movie("en", false, false));
+        assert_eq!(split("Movie.eng.srt"), movie("eng", false, false));
+        assert_eq!(split("Movie.pt-BR.srt"), movie("pt-BR", false, false));
+        assert_eq!(
+            split("Movie.zh-Hans.forced.srt"),
+            movie("zh-Hans", true, false)
+        );
+        assert_eq!(split("Movie.English.srt"), movie("en", false, false));
+        assert_eq!(split("Movie.es-419.sdh.srt"), movie("es-419", false, true));
+        // Bazarr's hearing-impaired mark, and Hindi alone.
+        assert_eq!(split("Movie.en.hi.srt"), movie("en", false, true));
+        assert_eq!(split("Movie.hi.srt"), movie("hi", false, false));
+        assert_eq!(split("Movie.hi.forced.srt"), movie("hi", true, false));
+        // One language only: the part before it belongs to the stem.
+        assert_eq!(
+            split("Some Film.Part.en.srt"),
+            (
+                "Some Film.Part".to_string(),
+                Some("en".to_string()),
+                false,
+                false
+            )
+        );
+        assert_eq!(
+            split("Film.1080p.x264.srt"),
+            ("Film.1080p.x264".to_string(), None, false, false)
+        );
+        // `und` names no language, so it stays in the stem.
+        assert_eq!(split("Movie.und.srt").1, None);
+    }
+
     #[test]
     fn walk_finds_videos_and_sidecars_and_skips_samples() {
         let dir = std::env::temp_dir().join(format!("parlour-walk-{}", std::process::id()));
@@ -233,20 +287,39 @@ mod tests {
         std::fs::create_dir_all(&sample_dir).unwrap();
         std::fs::write(movie_dir.join("Some Movie (2019).mkv"), b"x").unwrap();
         std::fs::write(movie_dir.join("Some Movie (2019).en.srt"), b"sub").unwrap();
+        // Review M2: a regional tag and an English name, attached too.
+        std::fs::write(movie_dir.join("Some Movie (2019).pt-BR.srt"), b"sub").unwrap();
+        std::fs::write(movie_dir.join("Some Movie (2019).English.sdh.srt"), b"sub").unwrap();
         std::fs::write(sample_dir.join("sample.mkv"), b"x").unwrap();
         std::fs::write(movie_dir.join("notes.txt"), b"x").unwrap();
 
         let result = walk_library(&dir);
         assert_eq!(result.videos.len(), 1, "{:?}", result.errors);
-        assert_eq!(result.sidecars.len(), 1);
+        assert_eq!(result.sidecars.len(), 3);
         assert_eq!(result.skipped_samples, 1);
         assert_eq!(
             result.videos[0].rel_path,
             "Some Movie (2019)/Some Movie (2019).mkv"
         );
+        for sidecar in &result.sidecars {
+            assert_eq!(
+                sidecar.video_stem_rel, "Some Movie (2019)/Some Movie (2019)",
+                "{}",
+                sidecar.rel_path
+            );
+        }
+        let langs: Vec<(Option<&str>, bool)> = result
+            .sidecars
+            .iter()
+            .map(|s| (s.language.as_deref(), s.is_sdh))
+            .collect();
         assert_eq!(
-            result.sidecars[0].video_stem_rel,
-            "Some Movie (2019)/Some Movie (2019)"
+            langs,
+            [
+                (Some("en"), true),
+                (Some("en"), false),
+                (Some("pt-BR"), false)
+            ]
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }

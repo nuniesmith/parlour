@@ -5654,7 +5654,11 @@ them. Those tracked elsewhere:
     copy's stamp.
   - **Where:** T2 proposes to take it.
   - **Test:** `decide()` rows, and a flow with a two-track file.
-- [ ] Review M2 (S): **subtitle languages across naming systems.**
+- [x] Review M2 (S): **subtitle languages across naming systems.**
+  *Done 2026-12-14 (D73).* `parlour_core::language` reduces ISO 639-1,
+  both forms of 639-2, BCP 47 tags and English names to one key. The
+  subtitle and audio picks match by it, and the sidecar parser reads
+  every form (`.en.hi` is SDH). Stored values are unchanged.
   - **Now:** `split_sidecar_name` (`catalog/src/walk.rs:67`) takes
     only two- and three-letter codes. So `Movie.pt-BR.srt`,
     `Movie.zh-Hans.forced.srt` and `Movie.English.srt` are never

@@ -472,6 +472,13 @@ The owner uses subtitles on most playback.
   surfaced as the transcode reason.
 - Forced-track logic: foreign-dialogue track when audio is in the
   user's language; full track otherwise.
+- Languages match across naming systems (review M2, D73):
+  `parlour_core::language::key` maps ISO 639-1 (`en`), both forms of
+  ISO 639-2 (`deu`, Matroska's `ger`), BCP 47 tags (`pt-BR` is `pt`)
+  and English names (`English`) to one key. The subtitle and audio
+  picks compare keys; stored values stay as written. A sidecar's
+  language may be any of these (`Movie.zh-Hans.forced.srt`), and `hi`
+  after a language is Bazarr's hearing-impaired mark.
 - OpenSubtitles download is a background job, never in the play path.
 
 ## 7. Catalog and scanning
