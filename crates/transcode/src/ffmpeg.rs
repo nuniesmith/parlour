@@ -57,6 +57,198 @@ pub async fn run(bin: &str, args: &[String], limit: Duration) -> Result<Output, 
     }
 }
 
+/// The arguments that make FFmpeg report its progress on stdout as
+/// `key=value` blocks, and stop its stats line on stderr (T30). They
+/// are global options, so they go first.
+pub const PROGRESS_ARGS: [&str; 3] = ["-progress", "pipe:1", "-nostats"];
+
+/// One block of FFmpeg's `-progress` report. A value FFmpeg gives as
+/// `N/A`, or doesn't give, is `None`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Progress {
+    /// How far the output has got, in microseconds.
+    pub out_time_us: Option<i64>,
+    /// The bytes written so far.
+    pub total_size: Option<u64>,
+    /// How fast it goes against real time (`1.5x` is 1.5).
+    pub speed: Option<f64>,
+    /// `progress=end`: FFmpeg's last block.
+    pub end: bool,
+}
+
+/// Reads `-progress` output line by line. FFmpeg ends each block with
+/// `progress=continue`, or `progress=end` for the last.
+#[derive(Debug, Default)]
+pub struct ProgressReader {
+    block: Progress,
+}
+
+impl ProgressReader {
+    /// Take one line; a whole block once its `progress=` line arrives.
+    pub fn line(&mut self, line: &str) -> Option<Progress> {
+        let (key, value) = line.trim().split_once('=')?;
+        let value = value.trim();
+        match key {
+            "out_time_us" => self.block.out_time_us = value.parse().ok(),
+            "total_size" => self.block.total_size = value.parse().ok(),
+            "speed" => self.block.speed = value.trim_end_matches('x').trim().parse().ok(),
+            "progress" => {
+                let mut block = std::mem::take(&mut self.block);
+                block.end = value == "end";
+                return Some(block);
+            }
+            _ => {}
+        }
+        None
+    }
+}
+
+/// The stall rule (T30): FFmpeg is stalled once no block has moved
+/// `out_time_us` or `total_size` past where they have been for the
+/// limit. The clock starts when FFmpeg starts, so one that never
+/// reports, such as one whose input never opens, stalls too.
+#[derive(Debug)]
+pub struct StallWatch {
+    moved: tokio::time::Instant,
+    time: Option<i64>,
+    size: Option<u64>,
+}
+
+impl StallWatch {
+    pub fn new(start: tokio::time::Instant) -> Self {
+        Self {
+            moved: start,
+            time: None,
+            size: None,
+        }
+    }
+
+    /// Take a block that arrived at `at`. The last block counts as
+    /// movement: FFmpeg is finishing.
+    pub fn note(&mut self, p: &Progress, at: tokio::time::Instant) {
+        let time = p
+            .out_time_us
+            .filter(|t| self.time.is_none_or(|was| *t > was));
+        let size = p
+            .total_size
+            .filter(|s| self.size.is_none_or(|was| *s > was));
+        if time.is_some() || size.is_some() || p.end {
+            self.moved = at;
+        }
+        self.time = time.or(self.time);
+        self.size = size.or(self.size);
+    }
+
+    /// When FFmpeg counts as stalled if nothing moves before then.
+    pub fn deadline(&self, limit: Duration) -> tokio::time::Instant {
+        self.moved + limit
+    }
+
+    pub fn stalled(&self, now: tokio::time::Instant, limit: Duration) -> bool {
+        now >= self.deadline(limit)
+    }
+}
+
+/// How a watched run ended.
+#[derive(Debug)]
+pub enum Watched {
+    /// FFmpeg exited by itself.
+    Exited(std::process::ExitStatus),
+    /// No progress for the limit; FFmpeg was killed.
+    Stalled(Duration),
+}
+
+/// What a watched run left: how it ended, and the last three
+/// non-empty lines of stderr, joined as [`stderr_head`] joins them.
+#[derive(Debug)]
+pub struct WatchedRun {
+    pub end: Watched,
+    pub stderr_tail: String,
+}
+
+/// T30: run `bin` with `args` in `dir`, reading the progress it reports
+/// on stdout (`args` start with [`PROGRESS_ARGS`]), and kill it once it
+/// stalls for `stall` ([`StallWatch`]). Its stdin is closed, and it is
+/// killed if the wait ends early, as [`run`] does.
+pub async fn run_watched(
+    bin: &str,
+    args: &[String],
+    dir: &std::path::Path,
+    stall: Duration,
+) -> Result<WatchedRun, RunError> {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let mut child = tokio::process::Command::new(bin)
+        .current_dir(dir)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(RunError::Spawn)?;
+    let mut stdout = BufReader::new(child.stdout.take().expect("piped")).lines();
+    let tail = std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
+    let stderr = {
+        let tail = tail.clone();
+        let mut lines = BufReader::new(child.stderr.take().expect("piped")).lines();
+        tokio::spawn(async move {
+            while let Ok(Some(line)) = lines.next_line().await {
+                let line = line.trim();
+                if line.is_empty() {
+                    continue;
+                }
+                let mut tail = tail.lock().unwrap();
+                if tail.len() == 3 {
+                    tail.pop_front();
+                }
+                tail.push_back(line.chars().take(300).collect::<String>());
+            }
+        })
+    };
+    let mut reader = ProgressReader::default();
+    let mut watch = StallWatch::new(tokio::time::Instant::now());
+    let mut reading = true;
+    let end = loop {
+        tokio::select! {
+            line = stdout.next_line(), if reading => match line {
+                Ok(Some(line)) => {
+                    if let Some(p) = reader.line(&line) {
+                        watch.note(&p, tokio::time::Instant::now());
+                    }
+                }
+                _ => reading = false,
+            },
+            status = child.wait() => match status {
+                Ok(status) => break Watched::Exited(status),
+                Err(e) => return Err(RunError::Spawn(e)),
+            },
+            () = tokio::time::sleep_until(watch.deadline(stall)) => {
+                // Not waited for: a read stuck on a dead mount may hold
+                // the process a while yet, and the slot is freed now.
+                // `kill_on_drop` stands behind this.
+                let _ = child.start_kill();
+                break Watched::Stalled(stall);
+            }
+        }
+    };
+    // Its last words, if they come soon. A stalled FFmpeg's child, if it
+    // had one, may hold stderr open.
+    let _ = tokio::time::timeout(Duration::from_secs(2), stderr).await;
+    let stderr_tail = tail
+        .lock()
+        .unwrap()
+        .iter()
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(" / ");
+    Ok(WatchedRun { end, stderr_tail })
+}
+
+/// `no progress for 120 s`, as a stalled run's failure begins.
+pub fn stall_message(limit: Duration) -> String {
+    format!("no progress for {}", duration(limit))
+}
+
 /// The version from `ffmpeg -version`'s first line,
 /// `ffmpeg version 7.1.6-0+deb13u1 Copyright (c) …`: here
 /// `7.1.6-0+deb13u1`. A build from git says something like
@@ -271,6 +463,141 @@ mod tests {
             RunError::Timeout(Duration::from_millis(300)).to_string(),
             "took more than 300 ms and was stopped"
         );
+    }
+
+    /// Two blocks as FFmpeg 7.1 writes them for a remux to HLS: the
+    /// first of a run slowed with `-re`, then a last one. The HLS muxer
+    /// gives no size, and a fast copy's speed comes as `1.1e+03x`.
+    const PROGRESS: &str = "frame=25\nfps=0.00\nstream_0_0_q=-1.0\nbitrate=N/A\n\
+        total_size=N/A\nout_time_us=975034\nout_time_ms=975034\nout_time=00:00:00.975034\n\
+        dup_frames=0\ndrop_frames=0\nspeed=1.95x\nprogress=continue\n\
+        frame=350\nfps=0.00\nstream_0_0_q=-1.0\nbitrate=N/A\n\
+        total_size=N/A\nout_time_us=14023000\nout_time_ms=14023000\nout_time=00:00:14.023000\n\
+        dup_frames=0\ndrop_frames=0\nspeed=1.1e+03x\nprogress=end\n";
+
+    fn blocks(reader: &mut ProgressReader, text: &str) -> Vec<Progress> {
+        text.lines().filter_map(|l| reader.line(l)).collect()
+    }
+
+    #[test]
+    fn progress_blocks_whole_and_cut_in_two() {
+        let mut reader = ProgressReader::default();
+        let all = blocks(&mut reader, PROGRESS);
+        assert_eq!(
+            all,
+            [
+                Progress {
+                    out_time_us: Some(975_034),
+                    total_size: None,
+                    speed: Some(1.95),
+                    end: false
+                },
+                Progress {
+                    out_time_us: Some(14_023_000),
+                    total_size: None,
+                    speed: Some(1100.0),
+                    end: true
+                },
+            ]
+        );
+        // The second block arrives in two reads: nothing until its end,
+        // and nothing of the first block's values carried into it.
+        let (first, second) = PROGRESS.split_at(PROGRESS.find("frame=350").unwrap());
+        let mut reader = ProgressReader::default();
+        assert_eq!(blocks(&mut reader, first).len(), 1);
+        let (a, b) = second.split_at(second.find("speed=1.1e").unwrap());
+        assert!(blocks(&mut reader, a).is_empty());
+        assert_eq!(blocks(&mut reader, b), all[1..]);
+        // At the start FFmpeg says N/A, and speed may be N/A too.
+        let mut reader = ProgressReader::default();
+        let start = blocks(
+            &mut reader,
+            "out_time_us=N/A\nspeed=N/A\nprogress=continue\n",
+        );
+        assert_eq!(start, [Progress::default()]);
+        // A file output's size, as the MP4 muxer reports it.
+        let sized = blocks(&mut reader, "total_size=1048576\nprogress=continue\n");
+        assert_eq!(sized[0].total_size, Some(1_048_576));
+    }
+
+    #[test]
+    fn the_stall_rule() {
+        let limit = Duration::from_secs(120);
+        let t0 = tokio::time::Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let block = |time: Option<i64>, size: Option<u64>| Progress {
+            out_time_us: time,
+            total_size: size,
+            ..Progress::default()
+        };
+        // Never a block: stalled once the limit has passed since start.
+        let watch = StallWatch::new(t0);
+        assert!(!watch.stalled(at(119), limit));
+        assert!(watch.stalled(at(120), limit));
+
+        let mut watch = StallWatch::new(t0);
+        watch.note(&block(Some(1_000), None), at(100));
+        assert!(!watch.stalled(at(219), limit));
+        // The same time again, or N/A, isn't movement…
+        watch.note(&block(Some(1_000), None), at(150));
+        watch.note(&block(None, None), at(160));
+        assert!(watch.stalled(at(220), limit));
+        // …and nor is a time that goes back.
+        watch.note(&block(Some(500), None), at(200));
+        assert!(watch.stalled(at(220), limit));
+        // The size alone moving is: the muxer still writes.
+        watch.note(&block(Some(1_000), Some(10)), at(210));
+        assert!(!watch.stalled(at(329), limit));
+        assert!(watch.stalled(at(330), limit));
+        // The last block counts, though nothing in it moved.
+        watch.note(
+            &Progress {
+                end: true,
+                ..block(Some(1_000), Some(10))
+            },
+            at(300),
+        );
+        assert!(!watch.stalled(at(419), limit));
+    }
+
+    /// A stand-in FFmpeg, as `sh -c`: no file to write, run or leave.
+    async fn watched(script: &str, stall: Duration) -> WatchedRun {
+        let args = ["-c".to_string(), script.to_string()];
+        run_watched("sh", &args, &std::env::temp_dir(), stall)
+            .await
+            .expect("sh runs")
+    }
+
+    #[tokio::test]
+    async fn a_run_that_stops_moving_is_killed_and_says_why() {
+        let started = std::time::Instant::now();
+        let run = watched(
+            "echo 'Opening input' >&2; echo 'out_time_us=1000'; echo 'progress=continue'; \
+             echo 'read stuck' >&2; exec sleep 30",
+            Duration::from_millis(400),
+        )
+        .await;
+        assert!(matches!(run.end, Watched::Stalled(_)), "{run:?}");
+        assert!(started.elapsed() < Duration::from_secs(5), "{run:?}");
+        assert_eq!(run.stderr_tail, "Opening input / read stuck");
+    }
+
+    #[tokio::test]
+    async fn a_run_that_keeps_moving_is_left_to_finish() {
+        // Each block lands well inside the limit; the whole run doesn't.
+        let run = watched(
+            "for t in 1 2 3 4 5 6; do echo \"out_time_us=$t\"; echo progress=continue; \
+             sleep 0.15; done; echo progress=end; \
+             for l in one two three four; do echo $l >&2; done; exit 2",
+            Duration::from_millis(400),
+        )
+        .await;
+        match run.end {
+            Watched::Exited(status) => assert_eq!(status.code(), Some(2)),
+            other => panic!("{other:?}"),
+        }
+        // The last three lines: FFmpeg's reason comes at the end.
+        assert_eq!(run.stderr_tail, "two / three / four");
     }
 
     #[test]

@@ -79,9 +79,8 @@ open questions (DECISIONS.md D36(b), D46–D60), among them:
    Both are done (2026-12-12).
 2. Stage B (software transcoding). T25 (the new image), T1's
    software part (the test of what can encode) and T10 (the ladder
-   table) are done (2026-12-13), and T29 (the probe's new facts,
-   2026-12-14). Next:
-   - T30 (the stall watchdog, proposed);
+   table) are done (2026-12-13), and T29 (the probe's new facts)
+   and T30 (the stall watchdog) (2026-12-14). Next:
    - T2 (the plan), then T3 (software transcoding at 1–2 rungs);
    - T13 (the segment cache), then T12 (the ahead window).
 3. Stages C and D (NVENC, the other GPUs, the full ladder).
@@ -408,7 +407,7 @@ shares its uplink.
 |---|---|---|
 | 0 | T18, T19 | No |
 | A | T20, T21, T22, T23, T24 | No |
-| B | T25; T1 (software); T10; T29; T30 (proposed); T2; T3 (software, 1–2 rungs); T13; T12 | No |
+| B | T25; T1 (software); T10; T29; T30; T2; T3 (software, 1–2 rungs); T13; T12 | No |
 | C | T26 (NVENC, then VAAPI, then QSV: D48); T1 (hardware); T11; T6; T27 | Yes |
 | D | T3 (the full ladder); T15; T16; T7; T8 | Yes |
 | E (not yet placed) | T4; T5; T14; T17; T28 | Yes |
@@ -416,8 +415,8 @@ shares its uplink.
 T9 (public-listener hardening) isn't a streaming stage. It lands
 before any public listener, with T19 (done) and N10's PIN limit.
 
-T30 is proposed by the 2026-12-13 review (R1). It sits after T29
-until the owner places it.
+T30 was proposed by the 2026-12-13 review (R1), and built after
+T29 (2026-12-14, D71).
 
 **How each open item below is written (2026-12-13).** The Stage B
 items carry their steps, their tests, the docs they update, when
@@ -646,8 +645,9 @@ enough to start from, and their PRs add the rest. A value marked
     tried again, instead of ending playback with the browser's own
     error text (`pollOutcome`, `stuckMessage` in
     `web/src/lib/remux.ts`).
-  - **R1, open: T30.** A stalled FFmpeg holds its slot until a
-    restart.
+  - **R1, fixed by T30 (D71).** A stalled FFmpeg held its slot
+    until a restart; now it is stopped after 2 minutes without
+    progress.
 - [x] T21 (M) **Stage A: the cache budget.** D58; review H2;
   STREAMING.md §5 item 5.
   - One cache manager for what playback writes: remux output now,
@@ -1290,9 +1290,24 @@ enough to start from, and their PRs add the rest. A value marked
   - **Done when:** the flow passes, and a re-scan on the test
     instance fills the new columns for its video files.
   - **Depends on:** nothing.
-- [ ] T30 (S) **Stage B: a stall watchdog for the cache's FFmpeg
+- [x] T30 (S) **Stage B: a stall watchdog for the cache's FFmpeg
   jobs.** REVIEW-2026-12-13 R1. Proposed after T29; the owner may
-  move it.
+  move it. *Done 2026-12-14 (D71).*
+  - **Built:** `parlour_transcode::ffmpeg::run_watched`, with its
+    `ProgressReader` and `StallWatch`, runs every cache job's FFmpeg
+    (`ensure_job`). The limit is `REMUX_STALL`, 120 s; tests set it
+    with `PlaybackState::set_remux_stall`. A stalled run fails as
+    `no progress for 120 s: <stderr's last lines>`, and any failure
+    now carries stderr's last three lines.
+  - **Found while building:** the HLS muxer reports
+    `total_size=N/A`, so for a remux only `out_time_us` moves. Speed
+    can come as `1.1e+03x`. The parser's test uses FFmpeg 7.1's real
+    blocks.
+  - **Verified:** unit tests for the parser, the rule and the runner
+    (`sh -c` stand-ins, no files); `remux_flow`'s new case on
+    Postgres 17; with the stall arm taken out, the flow fails (the
+    stalled remux stays `remux_running`).
+  - *As written before it was built:*
   - **Why.** `ensure_job` waits on FFmpeg with no limit. A run that
     stops making progress stays `Running`, and keeps one of the three
     remux slots until a restart. The cause can be a network mount
