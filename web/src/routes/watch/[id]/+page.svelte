@@ -19,8 +19,10 @@
     playlistEnded,
     playlistErrorMessage,
     playlistSeconds,
+    pollOutcome,
     preparingLabel,
     readyToStart,
+    stuckMessage,
   } from '$lib/remux';
   import { formatSegmentTime, previewParam } from '$lib/segments';
   import {
@@ -513,34 +515,52 @@
    *  ended, saying meanwhile what is happening; true while it is still
    *  growing. Throws the server's message when the remux failed, and
    *  gives up when nothing has moved for a minute (a wait for a free
-   *  slot excepted: that one is shown, and ends). */
+   *  slot excepted: that one is shown, and ends). A look that doesn't
+   *  reach the server is tried again (`pollOutcome`), so a blip doesn't
+   *  end playback before it starts (review 2026-12-13). */
   async function waitForPlaylist(url: string, fromSecs: number): Promise<boolean> {
     let movedAt = Date.now();
     let listed = -1;
     while (!destroyed) {
-      const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
-      if (res.ok) {
-        const text = await res.text();
-        if (readyToStart(text, fromSecs)) return !playlistEnded(text);
-        const secs = playlistSeconds(text);
-        if (secs > listed) {
-          listed = secs;
-          movedAt = Date.now();
+      let status: number | null = null;
+      let text = '';
+      let body: { error?: { code?: unknown } } | null = null;
+      try {
+        const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
+        status = res.status;
+        if (res.ok) text = await res.text();
+        else body = await res.json().catch(() => null);
+      } catch {
+        // The request, or its answer, never arrived.
+        status = null;
+      }
+      const outcome = pollOutcome(status, body?.error?.code);
+      switch (outcome) {
+        case 'playlist': {
+          if (readyToStart(text, fromSecs)) return !playlistEnded(text);
+          const secs = playlistSeconds(text);
+          if (secs > listed) {
+            listed = secs;
+            movedAt = Date.now();
+          }
+          preparing = preparingLabel('growing', secs, fromSecs);
+          break;
         }
-        preparing = preparingLabel('growing', secs, fromSecs);
-      } else if (res.status === 503) {
-        const body = await res.json().catch(() => null);
-        if (body?.error?.code === 'remux_queued') {
+        case 'queued':
           movedAt = Date.now();
           preparing = preparingLabel('queued');
-        } else {
+          break;
+        case 'starting':
           preparing = preparingLabel('starting');
-        }
-      } else {
-        throw new Error(playlistErrorMessage(res.status, await res.json().catch(() => null)));
+          break;
+        case 'unreachable':
+          preparing ??= preparingLabel('starting');
+          break;
+        case 'refused':
+          throw new Error(playlistErrorMessage(status ?? 0, body));
       }
       if (Date.now() - movedAt > STUCK_MS) {
-        throw new Error('The stream is taking too long to start. Try again in a bit.');
+        throw new Error(stuckMessage(outcome === 'unreachable'));
       }
       await sleep(2000);
     }

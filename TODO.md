@@ -63,19 +63,35 @@ open questions (DECISIONS.md D36(b), D46–D60), among them:
 - Podcasting 2.0's order and payment model (D51–D55);
 - Kotlin Multiplatform for the phones (D56).
 
+**2026-12-13:** a review of the streaming work so far, PRs #81–#91
+(`docs/REVIEW-2026-12-13.md`), found it sound. It:
+- fixed two small things: FFmpeg's stdin and its stop with the
+  server (R2), and a network blip ending playback while a remux
+  starts (R3);
+- proposed T30, a watchdog for a stalled FFmpeg (R1);
+- wrote out the tasks ahead: T29, T30, T2, T3, T13, T12 and Stages
+  C–E;
+- gathered the 2026-12-11 review's open findings under "Open review
+  findings", beside Cross-cutting.
+
 **Next, in order (D49):**
 1. Phase 2's Stages 0 and A (T18–T24, under "Build order" below).
    Both are done (2026-12-12).
 2. Stage B (software transcoding). T25 (the new image), T1's
    software part (the test of what can encode) and T10 (the ladder
-   table) are done (2026-12-13). T29 (bit depth and the Dolby Vision
-   profile in the scan) is next.
+   table) are done (2026-12-13). Next:
+   - T29 (the probe's new facts);
+   - T30 (the stall watchdog, proposed);
+   - T2 (the plan), then T3 (software transcoding at 1–2 rungs);
+   - T13 (the segment cache), then T12 (the ahead window).
 3. Stages C and D (NVENC, the other GPUs, the full ladder).
 4. Recommendations (REC1–REC7) and the mobile app (KMP0, then
    Phase 3).
 
 Decided and unblocked, but not placed by D49: the D36(b) IP strip
-(Cross-cutting) and Podcasting 2.0 (Phase 11, P2.0-0 onward).
+(Cross-cutting) and Podcasting 2.0 (Phase 11, P2.0-0 onward). Not
+placed either: the open findings of the 2026-12-11 review ("Open
+review findings"). The owner places them.
 
 ---
 
@@ -392,13 +408,23 @@ shares its uplink.
 |---|---|---|
 | 0 | T18, T19 | No |
 | A | T20, T21, T22, T23, T24 | No |
-| B | T25; T1 (software); T10; T29; T2; T3 (software, 1–2 rungs); T13; T12 | No |
+| B | T25; T1 (software); T10; T29; T30 (proposed); T2; T3 (software, 1–2 rungs); T13; T12 | No |
 | C | T26 (NVENC, then VAAPI, then QSV: D48); T1 (hardware); T11; T6; T27 | Yes |
 | D | T3 (the full ladder); T15; T16; T7; T8 | Yes |
 | E (not yet placed) | T4; T5; T14; T17; T28 | Yes |
 
 T9 (public-listener hardening) isn't a streaming stage. It lands
 before any public listener, with T19 (done) and N10's PIN limit.
+
+T30 is proposed by the 2026-12-13 review (R1). It sits after T29
+until the owner places it.
+
+**How each open item below is written (2026-12-13).** The Stage B
+items carry their steps, their tests, the docs they update, when
+they're done and what they need first. The later stages carry
+enough to start from, and their PRs add the rest. A value marked
+*proposal* is the builder's call: the PR records it in DECISIONS
+(the next D number), and the owner can overrule it.
 
 - [x] T18 (S) **Stage 0: clean shutdown and interrupted jobs.**
   Review H3 (2026-12-03 H1); STREAMING.md §5 item 7.
@@ -609,6 +635,19 @@ before any public listener, with T19 (done) and N10's PIN limit.
       503, but the job makes it a moment later. It failed 3 runs in
       6 on the code before T20. It now waits up to 5 s for the
       folder.
+
+  *Review 2026-12-13 (`docs/REVIEW-2026-12-13.md`):*
+  - **R2, fixed.** The remux's FFmpeg and the subtitle extraction's
+    now close stdin and are killed when the task waiting on them is
+    dropped (`kill_on_drop`), as T1's runner is. Test:
+    `a_dropped_extraction_stops_its_program`.
+  - **R3, fixed (D69).** While a remux starts, a look at its
+    playlist that never reaches the server (no answer, 502, 504) is
+    tried again, instead of ending playback with the browser's own
+    error text (`pollOutcome`, `stuckMessage` in
+    `web/src/lib/remux.ts`).
+  - **R1, open: T30.** A stalled FFmpeg holds its slot until a
+    restart.
 - [x] T21 (M) **Stage A: the cache budget.** D58; review H2;
   STREAMING.md §5 item 5.
   - One cache manager for what playback writes: remux output now,
@@ -1039,6 +1078,30 @@ before any public listener, with T19 (done) and N10's PIN limit.
   Each implements `HwBackend` (`crates/transcode`) and passes T1's
   real test encode. Each handles mixed pipelines: hardware decode
   with software encode, and the reverse. Depends on: T1, T3, T25.
+  - **Each PR:**
+    - the backend's `kind`, `encoders`, `test_args` and T3's
+      `build_args`. It keeps the software ladder's keyframe, segment
+      and rate rules: 2 s GOP, forced keyframes, capped quality (§5
+      item 8);
+    - the decoder for each source codec and bit depth, from what
+      FFmpeg reports. A source the card can't decode (NVDEC has no
+      10-bit H.264, for example) is decoded in software and encoded
+      on the card. The plan says which, and Now Playing shows it;
+    - T1's hardware part for that vendor (see T1);
+    - the compose override T25 made for that vendor, checked on a
+      real card.
+  - **Tests:**
+    - golden argument lists for each plan and pipeline;
+    - T1's parsers, run on captured `nvidia-smi` and `vainfo` output;
+    - the choice of decoder, as a pure function.
+
+    CI has no GPU, so each PR also records a run on the owner's
+    hardware: the card, the driver, the test encode's result and a
+    real session's speed. It says plainly what wasn't run.
+  - **Docs:** ARCHITECTURE §5, STREAMING §3, and a DECISIONS entry
+    for each vendor's choices.
+  - **Needs the owner:** a host with the card. NVENC's is the
+    GeForce (D48). Intel and AMD need whichever host has one.
 - [ ] T27 (M) **Stage C: fallback chain and speed watchdog.** §5
   items 1–2.
   - Each session falls back NVENC → VAAPI or QSV → software. It
@@ -1049,12 +1112,37 @@ before any public listener, with T19 (done) and N10's PIN limit.
     segment durations, restart from the last complete segment.
 
   Depends on: T26, T11.
+  - **Progress:** T30's reader, which T30 builds for stalled copies.
+  - **Failover:** a spawn that fails, or a backend that errors
+    before its first segment, moves the session to the next backend
+    at the same segment.
+    - The reason stays on the session, for Now Playing and T8.
+    - *Proposal:* a backend that fails three sessions in a row counts
+      as failed until T1 tests it again.
+  - **Speed:** *proposal:* `speed` below 1.1× for 20 s restarts the
+    ladder at the next segment boundary, one rung fewer. A session
+    already at one rung stays, and Now Playing says it is behind.
+  - **Tests:**
+    - the rules as tables: progress samples in, action out;
+    - a flow with a stand-in FFmpeg that fails to start, then one
+      that runs slowly.
+  - **Docs:** STREAMING §5 items 1–2; ARCHITECTURE §5.
 - [ ] T28 (M) **Stage E: trickplay thumbnails.** §5 item 14. A
   background job makes scrub thumbnails per file, and the web
   scrubber shows them. Not placed yet (D49).
-- [ ] T29 (S) **Stage B: the scan records bit depth and the Dolby
-  Vision profile.** Found by T23 (D64). Before T2, which plans from
-  them.
+  - **Build:** a job kind that writes each file's frames as tiled
+    images, with an index of their times.
+    - *Proposal:* one 320 px frame every 10 s.
+    - The images go into the cache under a kind of their own, keyed
+      by the source stamp.
+    - It runs off-peak, within T11's budget when a card decodes.
+  - **Web:** the scrubber shows the frame under the pointer.
+  - **Tests:** the index's times; a flow on a generated clip.
+  - **Docs:** DECISIONS for the interval, size and format.
+- [ ] T29 (S–M) **Stage B: the scan records bit depth and the
+  Dolby Vision profile, and the frame rate and rotation.** Found by
+  T23 (D64). The frame rate and rotation are D68's "left for T3", so
+  one re-probe covers all four. Before T2, which plans from them.
   - `media_streams` gains the video stream's bit depth (ffprobe's
     `bits_per_raw_sample`, else its pixel format: `yuv420p10le` is
     10) and its Dolby Vision profile (the `DOVI configuration
@@ -1066,6 +1154,136 @@ before any public listener, with T19 (done) and N10's PIN limit.
     probe's comment assumes every Dolby Vision stream has one.
   - The scan skips unchanged files, so files already in the catalog
     need a one-time re-probe.
+
+  *Detailed 2026-12-13 (REVIEW-2026-12-13):*
+  1. **The probe** (`catalog/src/probe.rs`).
+     - `FfStream` gains `bits_per_raw_sample`, `pix_fmt` and
+       `avg_frame_rate`.
+     - From `side_data_list`, it reads the Dolby Vision record's
+       `dv_profile` and `dv_bl_signal_compatibility_id`, and the
+       display matrix's `rotation`.
+     - **Bit depth:** `bits_per_raw_sample` when above 0. Otherwise
+       the pixel format: `yuv420p10le` and `p010le` are 10,
+       `yuv420p12le` is 12, the plain 8-bit formats are 8. Otherwise
+       unknown.
+     - **The HDR comment is corrected.** It says every Dolby Vision
+       stream carries an HDR10 base layer, which isn't so:
+       | Dolby Vision profile | Base layer |
+       |---|---|
+       | 5 | None |
+       | 7 | HDR10 |
+       | 8.1 | HDR10 |
+       | 8.4 | HLG |
+  2. **The migration** `20261217000000_t29_video_facts.sql`, then
+     `touch crates/db/src/lib.rs`. It adds nullable columns to
+     `media_streams`, each with a range CHECK:
+     - `bit_depth`;
+     - `dv_profile` and `dv_compat`;
+     - `frame_rate` (frames per second, from the rational);
+     - `rotation` (degrees).
+  3. **Both inserts.** `catalog/src/scan.rs:606` writes the new
+     columns. `catalog/src/audiobooks.rs:1144` is audio and leaves
+     them NULL.
+  4. **The re-probe.** *Proposal:* `media_files.probe_version`, 0
+     for every row today.
+     - The scan probes a file again when its version is below the
+       current one, even if the file is unchanged, and writes the
+       current version.
+     - One scan of each library then re-probes it once.
+     - A later change to the probe bumps the number.
+  5. **R8: the probe stops blocking.**
+     - Every ffprobe and the cover extraction run through
+       `tokio::process`, as T1's runner does
+       (`transcode/src/ffmpeg.rs::run`): stdin closed,
+       `kill_on_drop`, and a time limit (*proposal:* 60 s for a
+       probe). `spawn_blocking` with a limit also works.
+     - A probe that runs out of time is a probe error, as a failed
+       one is today.
+     - This covers `scan.rs:547`, `audiobooks.rs:978` and `:1328`.
+  6. **Planning** (`crates/playback`).
+     - `FileFacts` gains `bit_depth`, `dv_profile` and `dv_compat`.
+     - `is_ten_bit` asks for `ten_bit` when the depth is above 8. When
+       the depth is unknown, today's HDR rule decides.
+     - Dolby Vision with no compatible base layer needs
+       `Dolby Vision` in the report's `hdr`. *Proposal:* a client
+       with no report is refused it too.
+     - `video_refusal` says which rule refused it, in plain words.
+     - `playback.rs:1181` reads the new columns.
+  - **Tests:**
+    - probe unit fixtures from real ffprobe JSON:
+      - 8-bit H.264 and 10-bit H.264 (High 10);
+      - HEVC Main 10 with HDR10;
+      - Dolby Vision 5, 7 and 8.1;
+      - HLG;
+      - a rotated phone clip;
+      - 23.976 and 59.94 fps;
+    - `decide()` rows for each;
+    - a flow with a stand-in ffprobe (`PARLOUR_FFPROBE`) that prints
+      those fixtures:
+      - the scan stores the facts;
+      - a second scan re-probes nothing;
+      - a raised `probe_version` re-probes once;
+      - a stand-in that hangs runs out of time and is a probe error;
+      - playback-info refuses the 10-bit H.264 to a report that lacks
+        H.264 in `ten_bit`.
+  - **Docs:**
+    - ARCHITECTURE §4 (what a device reports) and §7 (the probe);
+    - STREAMING §5 item 13;
+    - DECISIONS: the re-probe, the time limit, profile 5 with no
+      report.
+  - **Done when:** the flow passes, and a re-scan on the test
+    instance fills the new columns for its video files.
+  - **Depends on:** nothing.
+- [ ] T30 (S) **Stage B: a stall watchdog for the cache's FFmpeg
+  jobs.** REVIEW-2026-12-13 R1. Proposed after T29; the owner may
+  move it.
+  - **Why.** `ensure_job` waits on FFmpeg with no limit. A run that
+    stops making progress stays `Running`, and keeps one of the three
+    remux slots until a restart. The cause can be a network mount
+    that stopped answering, or a decoder hung on a damaged file. With
+    three stalled runs, every video remux waits in `Queued`.
+  - **Build:**
+    1. The remux, AAC remux and audio-copy jobs run FFmpeg with
+       `-progress pipe:1 -nostats` and stdout piped.
+       - A reader task reads its `key=value` blocks: `out_time_us`,
+         `total_size`, `speed` and `progress`.
+       - It keeps the time of the last block that moved
+         `out_time_us` or `total_size`.
+    2. **No movement for the stall limit** (*proposal:* 120 s):
+       - kill FFmpeg;
+       - mark the job `Failed("no progress for 2 minutes")` and write
+         `.failed`;
+       - free the slot, so the next queued job starts.
+
+       Tests set a shorter limit through a hook, as the cache's
+       `fake_disk` does.
+    3. **Say why.** Keep the last three lines of stderr (stderr piped,
+       as in T1's runner) and put them in the failure. Then the log
+       and `.failed` say why FFmpeg stopped, not only its exit
+       status.
+    4. **A failure sticks for its stamp,** as any failure does. "Try
+       again" gets the same answer until the file changes or the
+       server restarts (T20).
+  - **Not this task:**
+    - a remux nobody watches any more (T12 reaps those);
+    - a transcode that runs too slowly (T27).
+  - **Tests:**
+    - unit tests for the progress parser (whole blocks, a block cut
+      in two, `progress=end`) and the stall rule (samples in, verdict
+      out);
+    - a case in `remux_flow`: a stand-in FFmpeg writes one progress
+      block, then sleeps. With a short limit:
+      - the playlist answers 500 `conversion_failed`;
+      - a job queued behind it starts;
+    - a mutation check: without the kill, the flow fails.
+  - **Docs:** ARCHITECTURE §4 (the remux runner); STREAMING §5 item 2
+    (the stall half, for cached copies); DECISIONS (the limit).
+  - **Done when:** a remux whose FFmpeg stops making progress fails
+    within the limit, saying why, and the next queued remux starts
+    with no restart. The flow shows it, and fails with the kill taken
+    out.
+  - **Depends on:** nothing. T3 and T27 later use the same reader for
+    transcodes.
 
 ### The original Phase 2 list (2026-11-11)
 
@@ -1103,10 +1321,77 @@ before any public listener, with T19 (done) and N10's PIN limit.
     - Unit tests for the parsers, the probe's results, the time limit
       and two waiting requests sharing one test.
     - Web unit tests for the page's wording.
+  - **The hardware part** (Stage C, one vendor in each T26 PR):
+    - each backend's test encode, run as the software one is;
+    - the card's name and driver, each with T1's time limit, and
+      parsed from captured output in unit tests:
+      - NVIDIA: `nvidia-smi --query-gpu=name,driver_version
+        --format=csv,noheader`. The image sets
+        `NVIDIA_DRIVER_CAPABILITIES` to include `utility`, which
+        provides it;
+      - VAAPI and QSV: `vainfo`'s driver line;
+    - Server → Streaming shows the card and driver beside each
+      backend's result.
 - [ ] T2 (L) Decision engine v2: full plan matrix (client-reported
   capabilities (D60) × codec × network (decided by the server,
   T19) × the session's uplink share (D46) × subtitle choice) —
   pure function, table-driven tests for every row
+
+  *Detailed 2026-12-13 (REVIEW-2026-12-13).* Stage B's part plans a
+  video transcode where `decide()` refuses one today. The uplink share
+  joins in T6, and the GPU budget in T11.
+  - **Inputs** (`crates/playback`, pure):
+    - `FileFacts` with T29's facts, plus every audio stream with its
+      codec, language and default flag;
+    - the `DeviceCaps` (a report, or the table);
+    - which backends work: T1's `TranscodeState`, passed in as data;
+    - the profile's `audio_lang` and its subtitle choice;
+    - the network kind (T19). It stays a label until T6 gives each
+      remote session its share.
+  - **Output:** `PlaybackPlan` gains a video transcode:
+    - T10's `Ladder::plan` for the file, cut to what the backend may
+      run (software: 1–2 rungs, S-6 point 4);
+    - the start rung;
+    - the audio stream to carry.
+
+    Each reason has a plain sentence for Now Playing and the player,
+    never an enum name (review L10).
+  - **The rules, in order.** The PR writes them as a table in the
+    doc comment, as `decide()` has today:
+    1. Direct play, when the container, both codecs, the bit depth
+       and the HDR format all suit the client.
+    2. A remux, when only the container doesn't.
+    3. T22's sound conversion, when only the sound doesn't.
+    4. A video transcode, when the video doesn't and a backend works.
+       An HDR source, for a client that doesn't show HDR, waits for
+       T4's tone mapping. *Proposal:* until then it is refused in
+       plain words.
+    5. Otherwise refused, saying why.
+
+    Until T3 serves a video transcode, the server keeps refusing one,
+    as it does today.
+  - **The audio stream (review M1).** The profile's language, then
+    the default track, then the first.
+    - The remux and the transcode map that stream, so its index joins
+      the cached copy's stamp.
+    - It's proposed here because the plan already reads every stream.
+      The owner may keep M1 separate.
+  - **Picture subtitles** that a client can't show need burn-in,
+    which is T5's. Until then the video plays without them, and the
+    player says so.
+  - **Tests:** a table-driven test for each rule. The rows cover the
+    client (a report or the table), the video codec, the bit depth,
+    the HDR format, the sound, whether a backend works and the
+    subtitle kind. Each row names the plan and its sentence. This is
+    Cross-cutting's "decision-engine tables (T2)".
+  - **Docs:** ARCHITECTURE §4; DECISIONS for the HDR rule and the
+    audio-stream rule.
+  - **Done when:** each row of the table plans as its rule says, with
+    its sentence, and the server still refuses a video transcode, in
+    plain words, until T3 serves one. If M1 stays here, a remux
+    carries the profile's language when the file's first track is
+    another.
+  - **Depends on:** T29. Blocks T3.
 - [ ] T3 (L) Transcode sessions: **one FFmpeg process per
   session with multiple outputs** (decode once, `split` to the
   ladder rungs, `-var_stream_map` + master playlist), never one
@@ -1127,11 +1412,138 @@ before any public listener, with T19 (done) and N10's PIN limit.
   halve a 50 or 60 fps source, and sizes a phone video by its
   rotation flag. The scan records neither the frame rate nor the
   rotation yet.
+
+  *Detailed 2026-12-13 (REVIEW-2026-12-13).* Stage B builds the
+  software backend at 1–2 rungs; Stage D runs the full ladder on a
+  card.
+  - **A session** is one viewer's playback of one file, at one plan.
+    - It holds its id, the plan, the backend, the FFmpeg child, its
+      output folder, the start segment and the time of its last
+      request.
+    - It ends with the stopped report, a newer playback-info for the
+      same device and file, or T12's reaping.
+  - **How many at once.** Until T11 measures a budget, at most two
+    sessions run (*proposal*), a fixed number like `MAX_REMUXES`
+    (D61). A third waits, and the player says so, as for a queued
+    remux. The PR checks that two run faster than real time on oryx's
+    CPU, and lowers the number if they don't.
+  - **The command:** one FFmpeg per session, built by the backend's
+    `build_args` from the plan.
+    - Input seeking to the keyframe before the start segment.
+    - Decode once, `split` to each rung, and scale (`scale=W:-2`,
+      D68).
+    - libx264 High at the rung's level, `-preset veryfast`, capped
+      quality: `-crf 23 -maxrate R -bufsize 2R` (§5 item 8).
+    - Keyframes every 2 s at fixed times
+      (`-force_key_frames "expr:gte(t,n_forced*2)"`,
+      `-sc_threshold 0`), so every rung cuts at the same instants.
+    - One AAC-LC stereo track at 48 kHz and 128 kb/s (D68), as an
+      audio group every rung shares.
+    - HLS fMP4 with 6 s segments, `-var_stream_map` and temp-file
+      writes. The start number is the start segment.
+    - `-progress pipe:1` (T30's reader). Stderr's last lines are
+      kept, stdin is closed, `kill_on_drop` is set, and the full
+      command is logged (ARCHITECTURE §5).
+  - **The playlists are the server's, not FFmpeg's** (S-6 point 2,
+    REVIEW-2026-12-11 §7.4):
+    - a master playlist, with `BANDWIDTH`, `AVERAGE-BANDWIDTH`,
+      `RESOLUTION`, `FRAME-RATE` and `CODECS` for each rung
+      (`avc1.6400xx` from the level, `mp4a.40.2`), and the audio
+      group;
+    - a full VOD playlist for each rung, made from the duration:
+      - every segment 6 s, but the last;
+      - `EXT-X-INDEPENDENT-SEGMENTS`, `EXT-X-MAP` and
+        `EXT-X-ENDLIST`.
+
+      The whole film is listed from the start, so a seek can go
+      anywhere.
+  - **Segments:**
+    - a segment on disk is served;
+    - one not yet made, but within the window ahead of FFmpeg, is
+      waited for, up to two segment durations;
+    - one outside it (a seek) restarts FFmpeg at that segment.
+
+    A restarted segment N carries the same timestamps as a segment N
+    made in one run.
+  - **D68's leftovers:**
+    - the H.264 level and `CODECS`, from each rung's size and frame
+      rate;
+    - whether the low rungs halve a 50 or 60 fps source (*proposal:*
+      below 720p);
+    - a rotated phone video, sized by its rotation, which FFmpeg
+      applies as it decodes.
+  - **R9.** T1's test encode and the real one come from one recipe
+    (`HwBackend`), so the test proves what runs: sound at 128 kb/s,
+    not T22's 192.
+  - **Output** goes to a session folder in the cache.
+    - Before FFmpeg starts, `make_room` reserves the plan's total bit
+      rate × the duration.
+    - The folder is deleted when the session ends, until T13 makes it
+      the shared cache.
+  - **Web.** Playback-info answers with the master playlist's URL and
+    the plan's sentence. hls.js plays it, and T24's recovery ladder
+    applies. T15's buffer profile follows.
+  - **Tests:**
+    - golden argument lists for each plan;
+    - unit tests of the playlists: durations, the last segment,
+      `CODECS`, the level for each rung and frame rate;
+    - a flow with the host's real FFmpeg, on a generated 60 s 1080p
+      clip at 2 rungs:
+      - the master playlist parses;
+      - every segment starts on an IDR at N × 6 s (ffprobe);
+      - a cold request for segment 7 restarts FFmpeg there;
+      - the stopped report ends the session and deletes its folder;
+    - a third session waits while two run, and starts when one ends
+      (a stand-in FFmpeg);
+    - a browser smoke test (Playwright's Chromium) that plays, seeks
+      and switches rungs under throttling. The PR describes it; it
+      isn't committed.
+  - **Docs:**
+    - ARCHITECTURE §4–§5;
+    - STREAMING §2 and §5;
+    - DECISIONS: the level table, the frame-rate rule, and the HDR
+      refusal if T2 hasn't recorded it;
+    - FLOW-TESTS, for the new flow.
+  - **Done when:** on oryx's CPU, a file the browser can't decode
+    plays at 2 rungs. It starts in under 5 s cold (S-6 point 5), and
+    a seek anywhere plays in about 3 s.
+  - **Depends on:** T1, T2, T10, T29, and T30's progress reader.
 - [ ] T4 (M) HDR→SDR tone mapping order: libplacebo → vendor
   filters → CPU last resort; logged per session
+  - Until T4, T2 refuses an HDR source to a client that doesn't show
+    HDR (T2's proposal).
+  - **Build:**
+    - T1's probe also lists the image's tone-mapping filters:
+      `libplacebo` (Vulkan), `tonemap_cuda` or `tonemap_opencl`,
+      `tonemap_vaapi`, and `zscale` with `tonemap`;
+    - the plan takes the first that works for its backend;
+    - HDR10 and HLG map to BT.709, as does Dolby Vision with an
+      HDR10 or HLG base layer. Profile 5 has no base layer: it
+      stays refused unless the PR shows that libplacebo maps it
+      correctly. Check that, don't assume it.
+  - **Tests:**
+    - argument lists for each path;
+    - a flow on a generated PQ clip (colour marked with `setparams`,
+      as AGENTS.md says) checks the output is BT.709 and isn't washed
+      out (mean luma within a range).
+  - **Docs:** STREAMING §3; DECISIONS for the order and the profile 5
+    rule.
 - [ ] T5 (M) Subtitle burn-in path for picture subs on clients that
   can't render them (web first) — and the UI says that's *why*
   it's transcoding
+  - **Build:**
+    - the plan (T2) takes a chosen picture track (PGS, VobSub, DVB)
+      that the client can't show;
+    - the transcode overlays it: `overlay` in software;
+      `overlay_cuda`, `overlay_vaapi` or `overlay_qsv` on a card, or
+      a card's decode with a software overlay;
+    - a change of subtitle restarts the session at the playhead.
+  - **Tests:**
+    - argument lists;
+    - a flow on a clip with a PGS track checks one frame carries the
+      subtitle's pixels.
+  - **Docs:** ARCHITECTURE §6, and the player's reason line.
+  - **Depends on:** T2, T3.
 - [ ] T6 (M) Caps: max concurrent transcodes (GPU-bound) and the
   **uplink budget** (D46; STREAMING.md §5 item 3); queue/wait
   behaviour.
@@ -1144,16 +1556,94 @@ before any public listener, with T19 (done) and N10's PIN limit.
     to retire here: the `profiles` column, the profile API's field
     and the bundle field (a format change). Older bundles are still
     read.
+
+  *Detailed 2026-12-13 (REVIEW-2026-12-13):*
+  - **The budget.** *Proposal:* an admin setting for the total
+    upload, on Server → Streaming, off until set. Its hint shows the
+    highest bandwidth the QoE rows measured. Measuring the uplink
+    itself is left out, since it takes traffic to measure.
+  - **Who is remote:** a session whose network kind (T19) is tailnet
+    or public.
+    - **R4:** a request whose forwarded hop can't be read counts as
+      remote for the budget, whatever address it resolves to.
+    - **The tailnet caveat** (§5 item 3): a device at home on
+      Tailscale is charged too, and its address alone can't tell.
+      *Proposal:* a setting that counts the tailnet as home, off by
+      default, with the trade-off in its hint.
+  - **Shares:**
+    - the budget is divided equally among remote sessions, again
+      whenever one starts or ends;
+    - a session's master playlist (T3) lists only the rungs whose
+      `BANDWIDTH` fits its share, and starts at the highest of them;
+    - a direct play or remux above the share becomes a transcode (an
+      input to T2).
+  - **Transcode limits:** at most T11's budget of transcodes at
+    once. A session that has to wait gets a plain message.
+  - **The cap retires** (D46, confirmed 2026-12-13):
+    - drop `profiles.remote_bitrate_cap_kbps`, the profile API's field
+      and the bundle field;
+    - bundle format v4 leaves the field out. A v3 bundle that
+      carries it is still read, and the value ignored;
+    - IMPORT-EXPORT §5.3 and its format table say so.
+  - **Tests:**
+    - the shares as a table;
+    - playlist pruning;
+    - a flow with two remote sessions and one on the LAN;
+    - the migration;
+    - a v3 bundle with the field set imports cleanly.
+  - **Docs:**
+    - STREAMING §5 item 3;
+    - ARCHITECTURE §3 (who is remote);
+    - IMPORT-EXPORT;
+    - DECISIONS: the setting, R4's rule and the tailnet rule.
+  - **Depends on:** T3 (playlists to prune), T11.
 - [ ] T7 (S) Truck test: **web client** from the truck on the
   public route (the D12 test vehicle), bandwidth-limited stream
   starts < 5 s, ramps up without a manual quality choice.
   Targets: about 1 s warm (from the cache or a pre-warm), under
   5 s cold (S-6).
+  - **How:** the owner plays from the truck over the public route,
+    or a phone hotspot, and notes the start time, rung switches and
+    rebuffers. The QoE rows (T24) record the same, and the PR quotes
+    them. A throttled Chromium run stands in for it between trips.
+  - **Depends on:** T3, T13 (warm starts) and T15.
 - [ ] T8 (S) Admin playback dashboard: live sessions, backend in
   use, FFmpeg command per session (Jellyfin's good habit)
+  - **Build:**
+    - Server → Sessions gains each transcode session's plan, backend
+      (and why, T27), rungs and speed (the progress reader);
+    - its FFmpeg command, which an admin can copy;
+    - an admin can stop a session.
+  - **R6:** the QoE pager's cursor becomes the pair (`ended_at`,
+    `session_id`), to match its order (`qoe.rs:336-337`). Rows with
+    the same `ended_at` are then never skipped.
+  - **Tests:**
+    - the API's shape;
+    - the pager in a flow, over rows that share one `ended_at`;
+    - web unit tests for the wording.
+  - **Depends on:** T3; better after T27.
 - [ ] T9 (M) Public-listener hardening (with D2/D3): HTTPS only,
   auth rate limits already in A1, no admin routes without auth,
   security headers; tailnet/LAN unchanged
+  - **When:** before any public listener, with T19 (done) and N10's
+    PIN limit (review M10).
+  - **The checklist:**
+    - security headers on every answer:
+      - `Strict-Transport-Security`, on the public route only;
+      - `Content-Security-Policy`, including `frame-ancestors`;
+      - `X-Content-Type-Options`;
+      - `Referrer-Policy`;
+    - a test that walks the router: every `/api/v1/admin` route
+      refuses a non-admin, and every route that isn't open refuses a
+      request with no session;
+    - the login and PIN limits, keyed on the client's address (T19);
+    - shorter stream tokens, with refresh (review L12: they live
+      6 h);
+    - the invite race closed (review L15);
+    - the private-address guard for server-side fetches (review L3),
+      if it hasn't landed with P2.0-0.
+  - **Docs:** a "Going public" section in CUTOVER.md; DECISIONS for
+    the header values.
 
 ### Milestone 2.1 — ABR ladder + segment cache (D8/D9, research §1–§2)
 - [x] T10 (S) Ladder config in `core`: data-driven rendition
@@ -1189,12 +1679,63 @@ before any public listener, with T19 (done) and N10's PIN limit.
   would exceed budget − headroom, degrade it (fewer rungs,
   Remux, or DirectPlay) and say so in the UI — never spawn
   FFmpeg until it errors. Depends on: T1, T10.
+
+  *Detailed 2026-12-13:*
+  - **The budget, by backend:**
+    - NVENC on a GeForce: the driver's session limit (12 per system
+      today, on D48's card), with an admin override, since drivers
+      change it;
+    - VAAPI and QSV: throughput only;
+    - software: measured.
+  - **Measuring software:** a timed encode of the ladder's rungs,
+    using T1's machinery but longer than its 1 s test. It runs at
+    start and on Test, and is kept with T1's result. It says how many
+    rungs of each size run faster than real time.
+  - **Admission** (a pure function): the active sessions' rungs, plus
+    the new one's, against the budget less headroom. Over it, in
+    order:
+    1. fewer rungs;
+    2. a remux or direct play, if the client can take one;
+    3. a plain message.
+  - The budget replaces T3's fixed number of sessions.
+  - **Tests:** admission tables; the measurement's parser.
+  - **Docs:** STREAMING §5; DECISIONS for the headroom and the
+    override.
 - [ ] T12 (M) JIT ahead-window: transcode only **~120 s ahead**
   of the playhead (20 × 6 s segments), kill-and-resume at a
   segment offset when the window is full (a SIGSTOP-paused FFmpeg
   keeps its NVENC sessions, S-6), reap idle sessions.
   The server window is deliberately separate from the client's
   buffer target. Depends on: T3, T13.
+
+  *Detailed 2026-12-13:*
+  - **The window** (a pure function). It takes the furthest segment
+    any viewer of a ladder asked for, and the last segment made, and
+    decides one of:
+    - run on;
+    - stop, when more than 20 segments ahead;
+    - after a stop, restart at the first missing segment, when fewer
+      than 10 are left ahead.
+
+    Kill, never SIGSTOP (S-6 point 3).
+  - **Reaping.** *Proposal:* a session nothing has been asked of for
+    2 minutes is stopped. Its folder stays, for the cache (T13). The
+    stopped report ends a session at once.
+  - **Abandoned remuxes** (T20's note). *Proposal:* a remux nobody
+    has asked about for 10 minutes is stopped, but only when a queued
+    job wants its slot. Its folder is deleted, since an event
+    playlist can't resume.
+  - **Tests:**
+    - the window, as a table;
+    - a flow with a stand-in FFmpeg that counts its starts;
+    - a test clock for the reaping.
+  - **Docs:** STREAMING §5 item 7 (reaping), ARCHITECTURE §4,
+    DECISIONS (the numbers).
+  - **Done when:** watching a film from start to end, FFmpeg is never
+    more than 20 segments ahead of the viewer, and the viewer never
+    waits on it. A viewer who goes away has their FFmpeg stopped
+    within the reaping time, and a remux nobody watches gives its
+    slot to a queued one.
 - [ ] T13 (L) Filesystem segment cache (**the** cache — D9, no
   Redis): layout `cache/<file_id>/<rendition>/seg-*.m4s` +
   playlists; keyed by (file, source mtime/hash,
@@ -1211,11 +1752,69 @@ before any public listener, with T19 (done) and N10's PIN limit.
   resume encoding at the first missing segment, not from 0.
   Depends on: T3.
   Blocks T12, T14.
+
+  *Detailed 2026-12-13 (REVIEW-2026-12-13):*
+  - **Layout and key:** `cache/hls/<file_id>/<ladder key>/`, with a
+    folder per rung holding `init.mp4` and `seg-NNNNN.m4s`.
+    - The key hashes the source stamp (size and mtime), the ladder
+      table's version, the recipe's version and the backend.
+    - So a copy from another encoder is never mixed in.
+  - **The index:**
+    - a migration adds `segments` to `cache_entries`' kind CHECK
+      (`20261215000000_t21_cache.sql:23`);
+    - there is one entry per ladder folder, measured as a remux folder
+      is;
+    - `parse_key` takes the new kind, with canonical ids only.
+  - **Single-flight** per (file, ladder key, start segment), in an
+    in-memory map like the remux map:
+    - a second viewer within the window joins the running FFmpeg;
+    - one far from it starts its own, within T3's limit (T11's
+      budget, once built).
+  - **Cache-aware start:** asked for segment N, FFmpeg starts at the
+    first missing segment at or after N.
+  - **Pinning and expiry:**
+    - the segments from a partly watched item's resume point are
+      pinned, as T21 pins remux copies;
+    - a ladder nobody finished goes after a set time, unless pinned
+      (*proposal:* 7 days).
+  - **HTTP (§5 item 6, R7):**
+    - segments and init files stream from disk with `Range`, a
+      `Content-Length` and an immutable `Cache-Control`. It's
+      `private`, since the URL carries a token;
+    - playlists keep `no-cache`;
+    - the remux route serves the same way. A 4K remux's segment is
+      then no longer read whole into memory.
+  - **R5:** every job that writes into the cache takes the same claim
+    on its folder before it writes: remuxes, audio copies and
+    segments. The sweep then can't delete a folder that a job is
+    starting in.
+  - **Tests:**
+    - units: the key and layout; the plan with segment folders; the
+      single-flight map;
+    - a flow:
+      - two viewers share one FFmpeg (a stand-in counts its starts);
+      - a restart resumes at the first missing segment;
+      - a sweep never deletes a busy ladder;
+      - a `Range` request answers 206;
+      - an audio copy started during a sweep completes.
+  - **Docs:** STREAMING §5 items 5–6, ARCHITECTURE §4, DECISIONS
+    (the key, the expiry, pinning).
+  - **Done when:** a title played again, by the same viewer or
+    another, comes from the cache as far as its ladder was made, and
+    FFmpeg starts only at the first missing segment. The sweep keeps
+    the cache within its budget and never deletes a ladder in use.
+    Every segment, a remux's included, streams from disk with
+    `Range`.
 - [ ] T14 (M) Pre-transcode jobs: Postgres-queued background
   full-ladder encodes for popular / recently-added /
   partially-watched items, off-peak; output lands in the T13
   cache so playback is then pure file serving. Depends on:
   T11, T13.
+  - **Build:** a job kind, queued in an admin-set window, for items
+    recently added, partly watched or next up. It stays within T11's
+    budget and under the cache budget's high mark.
+  - **Tests:** the choice of items, as a pure function; a flow on a
+    generated clip.
 - [ ] T15 (M) Web player ABR profile — **the primary test
   vehicle (D12)**: hls.js `maxBufferLength 90`,
   `maxMaxBufferLength 120`, `maxBufferSize` **250 MB** (the
@@ -1237,6 +1836,11 @@ before any public listener, with T19 (done) and N10's PIN limit.
   retries are already the defaults. What is left for T15 is the
   buffer profile (90 s, 250 MB, 30 s behind), once T3 plays T10's
   ladder.
+  - **Tests:**
+    - web unit tests for the profile's numbers;
+    - a throttled Chromium run (Playwright, with CDP's network
+      conditions) that sees the start rung, a switch up, and a switch
+      down instead of a rebuffer. The PR reports it.
 - [ ] T16 (M) Web on the TV browser: spatial/D-pad navigation +
   visible focus in the SvelteKit UI, 10-foot layout/large type,
   small `backBufferLength` + byte caps for TV-class memory;
@@ -4929,6 +5533,116 @@ route for running the flow tests, and the LTV9/LTV10 discrepancies.
   checklist; no new public port without it
 - [ ] Docs: every merged feature updates `docs/` + this file in
   the same PR; DECISIONS.md gets an entry for every judgment call
+
+## Open review findings (REVIEW-2026-12-11; gathered 2026-12-13)
+
+The 2026-12-11 review's findings that no item tracked
+(REVIEW-2026-12-13 R12). Each was re-checked at `17da2c8`, and its
+lines are as of then. None is placed in D49's order: the owner places
+them. Those tracked elsewhere:
+- M6 and M8 (D36(b)): Cross-cutting;
+- M10: N10;
+- L3: P2.0-0;
+- H1–H3, M3–M5 and M9: built (T18–T23).
+
+- [ ] Review M1 (M): **the profile's audio language picks the
+  video's sound.**
+  - **Now:** the remux and the AAC remux map the first audio stream
+    (`playback.rs:1795`, `0:a:0?`). The profile's `audio_lang` only
+    keys forced subtitles (`:1341`).
+  - **Fix:** take the profile's language, then the default track,
+    then the first. Map that stream, and add its index to the cached
+    copy's stamp.
+  - **Where:** T2 proposes to take it.
+  - **Test:** `decide()` rows, and a flow with a two-track file.
+- [ ] Review M2 (S): **subtitle languages across naming systems.**
+  - **Now:** `split_sidecar_name` (`catalog/src/walk.rs:67`) takes
+    only two- and three-letter codes. So `Movie.pt-BR.srt`,
+    `Movie.zh-Hans.forced.srt` and `Movie.English.srt` are never
+    attached (REVIEW-2026-12-11 Appendix A).
+  - **Fix:** accept BCP 47 tags and English names, normalised to one
+    form, and match the profile's preference the same way.
+  - **Test:** Appendix A's names, as unit fixtures.
+- [ ] Review M7 (L): **editions, multi-part, anime and multi-episode
+  files.**
+  - **Now:** the parser drops `{edition-…}` and keeps `cd1`/`cd2` as
+    two items. It doesn't read anime's absolute numbers or dated
+    daily episodes, and reads `S01E01E02` as episode 1 alone
+    (Appendix A).
+  - **Next:** a design first, for how editions and parts are stored,
+    and a DECISIONS entry.
+- [ ] Review M11 (S): **grants can't be revoked.**
+  - **Now:** there is only `POST /api/v1/admin/libraries/{id}/access`
+    (`libraries.rs:592`).
+  - **Fix:** a `DELETE` beside it, and a remove button on the
+    library's access list. From then on, requests to that library are
+    refused.
+  - **Test:** a flow that grants, revokes, and is refused.
+- [ ] Review M12 (M): **export holds every carried row in memory.**
+  - **Next:** measure on a large library first, then stream the rows
+    into the bundle if it matters.
+- [ ] Review L2 (S): **a paid feed's address can reach the log.**
+  - **Now:** an import error path formats the feed URL into the
+    job's errors and the log (`import/apply.rs:1555`, `:1594`).
+  - **Fix:** name the show by its library and title.
+- [ ] Review L4 (M): **subtitle extraction runs inside the request.**
+  - **Now:** each concurrent request for the same uncached track
+    starts its own FFmpeg. No charset is given for a non-UTF-8 SRT.
+    A cached VTT goes stale when its sidecar changes in place, since
+    it is keyed by the track id.
+  - **Fix:**
+    - one extraction per track, waited on by the others (T13's claim
+      fits);
+    - a charset guess for non-UTF-8 SRT;
+    - the sidecar's size and mtime in the key.
+- [ ] Review L5 (S): **subtitle format classification.**
+  - **Now:** `.sub` counts as text, whether it's VobSub (pictures) or
+    MicroDVD (text). `.sbv` is scanned but hidden. `.idx` and `.sup`
+    aren't scanned.
+  - **Fix:** tell `.sub` by its content, or by an `.idx` beside it.
+- [ ] Review L6 (S): **jobs table hygiene.**
+  - **Now:** nothing deletes from `jobs`, `errors` grows without
+    bound, and four job kinds are never queued.
+  - **Fix:**
+    - delete finished jobs after a set time (*proposal:* 30 days);
+    - cap `errors`;
+    - drop the four kinds, or queue them.
+- [ ] Review L7 (S): **a first run without the admin variables is
+  silent.**
+  - **Now:** `bootstrap_admin` returns without a word when both
+    variables are unset (`auth.rs:272-279`).
+  - **Fix:** one `warn!` when `users` is empty.
+- [ ] Review L8 (S, docs): **placeholder crates, and ARCHITECTURE
+  §10–§11.**
+  - **Now:** `subtitles`, `integrations` and `discord` are still
+    unused by the server. T1 put `transcode` to use. The queries live
+    in `server` and `catalog`, not in `db`.
+  - **Fix:** write §10–§11 for the layering the code has, or plan the
+    move.
+- [ ] Review L9 (S): **CI gaps.**
+  - `npm run check` in `ci.yml` (clean today: 0 errors and 0
+    warnings over 286 files).
+  - A scheduled run of the DB flows on Postgres 17.
+  - `cargo audit`, also in Cross-cutting.
+  - A `HEALTHCHECK` on `/healthz` in the Dockerfile.
+- [ ] Review L10 (S): **web player polish (what T22 left).**
+  - Picture-in-picture.
+  - The keyboard page's live-player keys.
+  - Page titles for Live TV, podcasts, devices and listening, which
+    are missing from `web/src/routes/+layout.svelte`'s title maps.
+- [ ] Review L11 (M): **search scope.** Search finds top-level items
+  and people only (`discover.rs:220`). Add episodes, podcasts,
+  channels and stations.
+- [ ] Review L12 (S): **stream tokens live 6 h** (`playback.rs:98`).
+  Shorter, with refresh. Goes with T9.
+- [ ] Review L13 (S): **a watch-registration error is dropped**
+  (`catalog.rs:866`). Log it, and try again at the next scan.
+- [ ] Review L14 (M): **`list_items` is unpaginated**
+  (`catalog.rs:80`). Keyset pagination, which the mobile app needs.
+- [ ] Review L15 (S): **two people racing on one invite** can both
+  get an account. The loser's account stays
+  (`invites.rs:192`). Create the account and use the invite in one
+  transaction. Goes with T9.
 
 ## Research spikes (timeboxed, do before the milestone that needs them)
 - [ ] R1 (2 h) sqlx 0.9 vs 0.8 breaking changes → feeds F2/D6

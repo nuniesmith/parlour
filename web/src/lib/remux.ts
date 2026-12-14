@@ -75,6 +75,38 @@ export function playlistErrorMessage(status: number, body: unknown): string {
   return `The stream didn't start (the server answered ${status}).`;
 }
 
+/** What one look at a remux's playlist says, while the player waits for
+ *  it to start.
+ *
+ *  - `playlist`: the playlist (200).
+ *  - `queued` / `starting`: the remux is waiting for a slot, or hasn't
+ *    written its first segments (503, by its error code).
+ *  - `unreachable`: the request never reached the server, its answer
+ *    was cut off (`status` null), or a gateway in front of the server
+ *    couldn't reach it (502, 504). The player asks again, as it does
+ *    while the remux starts, so a blip doesn't end playback before it
+ *    begins (review 2026-12-13, D69).
+ *  - `refused`: anything else, such as a failed remux (500), a full
+ *    cache (507) or an expired token. The wait ends with the server's
+ *    message. */
+export type PollOutcome = 'playlist' | 'queued' | 'starting' | 'unreachable' | 'refused';
+
+export function pollOutcome(status: number | null, code?: unknown): PollOutcome {
+  if (status === null || status === 502 || status === 504) return 'unreachable';
+  if (status >= 200 && status < 300) return 'playlist';
+  if (status === 503) return code === 'remux_queued' ? 'queued' : 'starting';
+  return 'refused';
+}
+
+/** What the viewer reads when nothing has moved for `STUCK_MS`: the
+ *  server out of reach at the last look, or a stream that isn't
+ *  growing. */
+export function stuckMessage(unreachable: boolean): string {
+  return unreachable
+    ? "The server couldn't be reached while the stream was being prepared. Check the connection and try again."
+    : 'The stream is taking too long to start. Try again in a bit.';
+}
+
 /** The line under the title saying how the video reaches this browser,
  *  from playback-info's `action` and `reason`. T22 converts a sound
  *  the browser can't decode; a video it can't decode never gets here

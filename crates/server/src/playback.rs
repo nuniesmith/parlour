@@ -1649,9 +1649,14 @@ fn ensure_job(app: &AppState, job: CacheJob) {
         // Bare filenames + current_dir: the HLS muxer fails to
         // open the fMP4 init segment when given an absolute path
         // for -hls_fmp4_init_filename.
+        // As the T1 runner (review 2026-12-13, R2): ffmpeg never reads
+        // the server's terminal, and it stops with the server rather
+        // than writing on into a folder the next run starts afresh.
         let result = tokio::process::Command::new(ffmpeg)
             .current_dir(&dir)
             .args(&args)
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
             .status()
             .await;
         let mut status = match result {
@@ -3351,7 +3356,9 @@ async fn mark(
 /// temp file to `cache_file`. A run that fails, or a server stopped
 /// mid-run, never leaves a partial file at `cache_file` for the next
 /// request to serve as if it were whole, and a second request racing
-/// the first never reads a file still being written.
+/// the first never reads a file still being written. A request dropped
+/// mid-run (the viewer went away) stops the run with it; the cache scan
+/// removes the part file once it is stale (T21).
 async fn extract_to_cache(
     program: &str,
     args: &[String],
@@ -3363,6 +3370,8 @@ async fn extract_to_cache(
     let status = tokio::process::Command::new(program)
         .args(args)
         .arg(&part)
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
         .status()
         .await;
     let result = match status {
@@ -3584,6 +3593,53 @@ mod tests {
             .unwrap();
         assert_eq!(std::fs::read_to_string(&cache_file).unwrap(), "WEBVTT\n");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Review 2026-12-13 (R2): a request dropped mid-run (the viewer went
+    /// away) takes its program with it; nothing writes on afterwards.
+    #[tokio::test]
+    async fn a_dropped_extraction_stops_its_program() {
+        use std::time::{Duration, Instant};
+        let dir = std::env::temp_dir().join(format!("parlour-vtt-{}", Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache_file = dir.join("track.vtt");
+        let written = |dir: &std::path::Path| -> u64 {
+            std::fs::read_dir(dir)
+                .unwrap()
+                .flatten()
+                .map(|e| e.metadata().map(|m| m.len()).unwrap_or(0))
+                .sum()
+        };
+
+        // A long run, writing as it goes. Bounded (about 15 s), so that if
+        // the guard is ever lost the stray program ends by itself and
+        // doesn't hold the test's output open for ever.
+        let args =
+            sh("i=0; while [ $i -lt 300 ]; do printf x >> \"$0\"; i=$((i+1)); sleep 0.05; done");
+        let mut run = Box::pin(extract_to_cache("sh", &args, &cache_file));
+        let started = Instant::now();
+        while written(&dir) == 0 {
+            tokio::select! {
+                _ = &mut run => panic!("the run ended before the request went away"),
+                _ = tokio::time::sleep(Duration::from_millis(20)) => {}
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "it never wrote"
+            );
+        }
+
+        drop(run);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let stopped_at = written(&dir);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(
+            written(&dir),
+            stopped_at,
+            "nothing writes once the request is gone"
+        );
+        assert!(!cache_file.exists(), "a part file is never served");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

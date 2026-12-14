@@ -175,14 +175,26 @@ Phase 13.
    tasks are done (2026-12-13): the new image (T25: Debian 13, FFmpeg
    7.1 and the GPU drivers, D66), T1's software part, the test of
    what can encode here (D67), and the ladder table (T10, D68).
+   - A review of the work so far (`docs/REVIEW-2026-12-13.md`, the
+     same day) found it sound. It fixed two small things, and wrote
+     out the rest of Stage B in TODO.md.
+   - Next, in order:
+     - T29: bit depth, Dolby Vision profile, frame rate and rotation
+       in the scan;
+     - T30: a stall watchdog, proposed by the review;
+     - T2: the plan;
+     - T3: software transcoding at 1–2 rungs;
+     - T13: the segment cache;
+     - T12: the ahead window.
 3. Stages C and D: NVENC first, then the other GPUs, admission
    control and the full ladder.
 4. Phase 4's recommendations (D50), and the mobile app (Phase 3 as
    D56 reshapes it).
 
 Podcasting 2.0 has its own order (D51) and no place yet among the
-streaming stages. See `docs/STREAMING.md` §6 and TODO.md, Phase 2,
-"Build order".
+streaming stages. Neither have the 2026-12-11 review's open findings,
+which TODO.md gathers under "Open review findings". See
+`docs/STREAMING.md` §6 and TODO.md, Phase 2, "Build order".
 
 ## Growth after that
 New library types (ebooks, music) as catalog + metadata
