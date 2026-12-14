@@ -445,8 +445,10 @@ trait HwBackend: Send + Sync {
   session and is shared by every viewer of the same plan. Two FFmpegs
   may run at once. A request up to two segments ahead of a run joins
   it and waits at most 12 s, then gets 503. Any other missing segment
-  starts a run at the first segment missing from there. See D74 for
-  timestamp handling.
+  starts a run at the first segment missing from there. A run stops
+  20 segments past the furthest one its viewers asked for, and starts
+  again at the first missing one when a viewer has fewer than 10 made
+  ahead (T12, D76). See D74 for timestamp handling.
 - Default preference: NVENC → QSV → VAAPI → software. Owner's main
   GPU is NVIDIA (a GeForce, D48: NVENC is built first, then VAAPI,
   then QSV, after software); the design must still work on

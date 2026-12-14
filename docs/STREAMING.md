@@ -362,6 +362,12 @@ device and the server's own load. Nothing here adds a menu.
      requests, `init: true`, and running jobs failed at boot
      (ARCHITECTURE.md §1). Reaping sessions whose heartbeat stops is
      T12's, in Stage B.
+   - *Done 2026-12-14 (T3, T12, D74, D76):* a transcode session with
+     no request for 120 s ends. A run stops once 20 segments past
+     what its viewers asked for, and restarts at the first missing
+     segment when a viewer has fewer than 10 made ahead. A video remux
+     nobody asks about for 10 minutes is stopped, and its folder
+     deleted, when another waits for its slot.
 8. **Capped-quality rate control:** constrained VBR or capped CRF,
    for example `-crf 23 -maxrate R -bufsize 2R` on x264 and `-cq`
    with `-maxrate` on NVENC.

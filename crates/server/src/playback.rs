@@ -406,6 +406,12 @@ pub struct PlaybackState {
     /// T30: how long a cache job's ffmpeg may go without progress before
     /// it is stopped (`REMUX_STALL`; tests shorten it).
     remux_stall: std::time::Duration,
+    /// T12: when each remux folder was last asked for (its playlist or a
+    /// segment), and how long a running remux may go unasked before it
+    /// gives its slot to a queued one (`REMUX_ABANDONED`; tests shorten
+    /// it).
+    remux_asked: Mutex<HashMap<PathBuf, std::time::Instant>>,
+    remux_abandoned: Mutex<std::time::Duration>,
     /// LTV6 (D44): the live runs, one per watched channel, apart from
     /// the remux cache above.
     pub live: crate::live_runner::LiveRuns,
@@ -428,6 +434,8 @@ impl PlaybackState {
             remux: std::sync::Arc::new(Mutex::new(HashMap::new())),
             remux_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_REMUXES)),
             remux_stall: REMUX_STALL,
+            remux_asked: Mutex::new(HashMap::new()),
+            remux_abandoned: Mutex::new(REMUX_ABANDONED),
             live: crate::live_runner::LiveRuns::new(std::path::Path::new("cache")),
             cache: crate::cache::CacheState::new(),
         }
@@ -445,6 +453,38 @@ impl PlaybackState {
 
     /// T30: how long a cache job's ffmpeg may go without progress
     /// (tests shorten it).
+    /// T12: how long a running remux may go unasked while another waits
+    /// for its slot (tests shorten it).
+    pub fn set_remux_abandoned(&self, after: std::time::Duration) {
+        *self.remux_abandoned.lock().unwrap() = after;
+    }
+
+    /// T12: a viewer asked for something of the remux in `dir`.
+    fn remux_asked(&self, dir: &std::path::Path) {
+        self.remux_asked
+            .lock()
+            .unwrap()
+            .insert(dir.to_path_buf(), std::time::Instant::now());
+    }
+
+    /// T12: whether the running remux in `dir` is abandoned: unasked for
+    /// the limit while a remux waits for a slot.
+    fn remux_abandoned(&self, dir: &std::path::Path) -> bool {
+        let unasked = self
+            .remux_asked
+            .lock()
+            .unwrap()
+            .get(dir)
+            .is_none_or(|t| t.elapsed() >= *self.remux_abandoned.lock().unwrap());
+        unasked
+            && self
+                .remux
+                .lock()
+                .unwrap()
+                .values()
+                .any(|(_, status)| *status == RemuxStatus::Queued)
+    }
+
     pub fn set_remux_stall(&mut self, stall: std::time::Duration) {
         self.remux_stall = stall;
     }
@@ -1715,6 +1755,7 @@ fn ensure_job(app: &AppState, job: CacheJob) {
     };
     // T13 (R5): no sweep deletes the folder from now until the job ends.
     let claim = crate::cache::claim(app, &job.dir);
+    app.playback.remux_asked(&job.dir);
     let map = app.playback.remux.clone();
     let ffmpeg = std::env::var("PARLOUR_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
     let app = app.clone();
@@ -1728,6 +1769,7 @@ fn ensure_job(app: &AppState, job: CacheJob) {
             fresh,
             reserve,
         } = job;
+        let slots_shared = slots.is_some();
         // Held until ffmpeg is done, so the next queued job starts then.
         let _slot = match (permit, slots) {
             (Some(permit), _) => Some(permit),
@@ -1776,7 +1818,33 @@ fn ensure_job(app: &AppState, job: CacheJob) {
             .map(|a| a.to_string())
             .chain(args)
             .collect();
-        let result = ff::run_watched(&ffmpeg, &args, &dir, app.playback.remux_stall).await;
+        // T12: a video remux nobody asks about any more gives its slot to
+        // a queued one. Its FFmpeg is killed as dropped, and its folder
+        // deleted: an event playlist can't be resumed.
+        let run = ff::run_watched(&ffmpeg, &args, &dir, app.playback.remux_stall);
+        let result = if slots_shared {
+            tokio::pin!(run);
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
+            loop {
+                tokio::select! {
+                    r = &mut run => break Some(r),
+                    _ = tick.tick() => {
+                        if app.playback.remux_abandoned(&dir) {
+                            break None;
+                        }
+                    }
+                }
+            }
+        } else {
+            Some(run.await)
+        };
+        let Some(result) = result else {
+            tracing::info!(dir = %dir.display(), "remux abandoned: nobody asked for it, and another waits");
+            let _ = tokio::fs::remove_dir_all(&dir).await;
+            map.lock().unwrap().remove(&dir);
+            app.playback.remux_asked.lock().unwrap().remove(&dir);
+            return;
+        };
         let mut status = match result {
             Ok(run) => {
                 // Why it stopped, in FFmpeg's own last words when it left any.
@@ -1810,6 +1878,7 @@ fn ensure_job(app: &AppState, job: CacheJob) {
             | RemuxStatus::Running
             | RemuxStatus::NoRoom => {}
         }
+        app.playback.remux_asked.lock().unwrap().remove(&dir);
         map.lock().unwrap().insert(dir, (stamp, status));
         // T21: the cache has grown; the sweeper checks it soon.
         crate::cache::wake(&app);
@@ -1882,6 +1951,11 @@ fn remux_dir(app: &AppState, file_id: Uuid, sound: RemuxSound) -> PathBuf {
 /// cache's), not the CPU's. A household watches a handful of streams
 /// at a time; a fourth remux started at once waits for a slot.
 pub const MAX_REMUXES: usize = 3;
+
+/// T12: a running video remux nobody has asked about for this long is
+/// stopped when another waits for its slot. A player asks for the
+/// next segment every few seconds, and buffers a few minutes at most.
+pub const REMUX_ABANDONED: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 /// T30 (D71): a cache job's ffmpeg that reports no progress for this
 /// long is stopped, and the job fails. FFmpeg reports twice a second; a
@@ -2112,6 +2186,7 @@ async fn serve_remux(
         // T21: a remux being watched is in use, segment by segment (the
         // player stops asking for a finished playlist).
         crate::cache::touch(&app, &dir);
+        app.playback.remux_asked(&dir);
         let content_type = if asset.ends_with(".m4s") {
             "video/iso.segment"
         } else {
@@ -2147,6 +2222,7 @@ async fn serve_remux(
     }
     let job = remux_job(&app, &file, sound, audio);
     let stamp = job.stamp.clone();
+    app.playback.remux_asked(&dir);
     ensure_job(&app, job);
     let text = match job_status(&app, &dir, &stamp) {
         RemuxStatus::Ready => remux_playlist(&dir).await,
