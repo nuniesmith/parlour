@@ -2580,3 +2580,27 @@ with a word.
     can't be resumed. Asked again, it starts afresh. Only as many give
     way as are waiting. Audio copies have no slots and never give way.
   - Reaping idle transcode sessions stays D74's 120 s.
+
+## 2026-12-15 — NVENC (T26, Stage C)
+
+- **D77 — The card first, the CPU as the fallback.**
+  - **Preference.** `backends()` lists NVENC, then software. A video
+    transcode uses the first whose test encode passed; NVENC gets two
+    rungs, as software does, until T11 measures the card and Stage D
+    runs the full ladder.
+  - **Encoder.** `h264_nvenc`, preset `p4`, tune `hq`, High, `-rc vbr
+    -cq 23 -b:v 0` under each rung's `-maxrate`/`-bufsize` and level:
+    the software ladder's capped quality, 2 s forced IDR keyframes and
+    segments. Scaled with `scale_cuda` to 8-bit NV12.
+  - **Decoder** (`card_decodes`, a pure function of the scan's facts).
+    NVDEC for 8-bit H.264, MPEG-2 and VC-1, and 8- or 10-bit HEVC and
+    VP9. Otherwise, and for an unknown depth, a rotated picture (turned
+    upright on the CPU) or AV1 (only RTX 30 and later), the CPU decodes
+    and `hwupload_cuda` moves each frame to the card once.
+  - **The test** uploads the generated picture, scales it on the card
+    and encodes it as runs do (R9). It doesn't exercise NVDEC.
+  - **The card's name and driver** come from `nvidia-smi`, within T1's
+    time limit, and show beside the result on Server → Streaming.
+  - **Unchecked on a card.** CI and the orb have no GPU: FFmpeg 7.1
+    parsed every option and stopped at loading CUDA. The owner's
+    GeForce run is owed before this is called done.

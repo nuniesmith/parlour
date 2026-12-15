@@ -136,8 +136,8 @@
   <h3 id="transcoding-h">Transcoding</h3>
   <p class="dim note">
     Each time the server starts, it encodes one second of 1080p video with each encoder it knows, and
-    throws the result away. If the software encoder passes, Parlour can convert SDR video to H.264
-    for players that need it. Graphics cards aren't tested yet.
+    throws the result away. Parlour converts SDR video to H.264 for players that need it, on an
+    NVIDIA card when its encoder passes, otherwise on the CPU when the software encoder passes.
   </p>
 
   {#if transcoding}
@@ -161,7 +161,7 @@
               <tr>
                 <td>{backendName(b.kind)}</td>
                 <td class={b.status}>{statusLabel(b.status)}</td>
-                <td>{b.encoders.join(', ')}</td>
+                <td>{b.encoders.join(', ')}{#if b.device}<br /><span class="dim">{b.device}</span>{/if}</td>
                 <td>{b.elapsed_ms === null ? '—' : seconds(b.elapsed_ms)}</td>
               </tr>
               <!-- FFmpeg's own error, already shown above, isn't repeated. -->
@@ -176,7 +176,7 @@
         <p class="dim note">
           This FFmpeg also lists hardware encoders: {families
             .map((f) => `${f.family} (${f.codecs.join(', ')})`)
-            .join('; ')}. They aren't tested yet.
+            .join('; ')}. Parlour tests NVIDIA NVENC so far; the others come later.
         </p>
       {:else if !last.ffmpeg.error}
         <p class="dim note">This FFmpeg lists no hardware encoders.</p>

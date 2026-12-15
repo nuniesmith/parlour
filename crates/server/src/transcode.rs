@@ -13,7 +13,8 @@
 //!   share one ladder. Each claims its ladder's folder, so no sweep
 //!   deletes it while it is watched.
 //! - **A run** is one FFmpeg writing a ladder from one segment on
-//!   (`parlour_transcode::Software::build_args`). A session asking for a
+//!   (the ladder's backend's `build_args`: NVENC when its test passed,
+//!   otherwise software, T26). A session asking for a
 //!   segment a run is heading to (up to [`AHEAD_SEGMENTS`] past its
 //!   next) joins that run. Any other missing segment starts a run at the
 //!   first segment missing from there: a segment on disk is never made
@@ -56,7 +57,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use parlour_transcode::hls::{self, Output};
-use parlour_transcode::{HwBackend, Job, Software};
+use parlour_transcode::{BackendKind, Job, SourceFacts};
 
 use crate::auth::Credential;
 use crate::error::AppError;
@@ -159,6 +160,9 @@ struct Session {
 struct Ladder {
     src: String,
     out: Output,
+    /// The backend that makes it (T26), and what it decodes from.
+    backend: BackendKind,
+    source: SourceFacts,
     runs: Vec<Run>,
 }
 
@@ -269,12 +273,12 @@ fn ffmpeg_command() -> String {
 /// source's `stamp` (its size and modification time), the recipe's
 /// version, the backend, and every rendition with the sound and length.
 /// The rung a player starts on isn't in it: it changes no segment.
-pub fn ladder_key(stamp: &str, out: &Output) -> String {
+pub fn ladder_key(stamp: &str, out: &Output, backend: BackendKind) -> String {
     let mut hash = Sha256::new();
     hash.update(format!(
         "{stamp}|recipe {}|{}|{:?}|{:?}|{}",
         parlour_transcode::RECIPE_VERSION,
-        Software.kind().name(),
+        backend.name(),
         out.rungs,
         out.audio,
         out.duration_ms
@@ -314,6 +318,8 @@ pub(crate) fn start(
     file_id: Uuid,
     src: String,
     stamp: &str,
+    backend: BackendKind,
+    source: SourceFacts,
     out: Output,
     start_ms: i64,
 ) -> Uuid {
@@ -328,7 +334,7 @@ pub(crate) fn start(
         .cache_dir
         .join(crate::cache::SEGMENTS_DIR)
         .join(file_id.to_string())
-        .join(ladder_key(stamp, &out));
+        .join(ladder_key(stamp, &out, backend));
     let claim = crate::cache::claim(app, &dir);
     {
         let mut reg = app.transcodes.registry.lock().unwrap();
@@ -336,6 +342,8 @@ pub(crate) fn start(
         reg.ladders.entry(dir.clone()).or_insert_with(|| Ladder {
             src,
             out,
+            backend,
+            source,
             runs: Vec::new(),
         });
         reg.sessions.insert(
@@ -454,6 +462,8 @@ fn spawn_run(app: &AppState, dir: &Path, ladder: &mut Ladder, at: u32) -> u64 {
         dir.to_path_buf(),
         ladder.src.clone(),
         ladder.out.clone(),
+        ladder.backend,
+        ladder.source.clone(),
         run_id,
         at,
         permit,
@@ -491,11 +501,14 @@ pub(crate) fn end_for(app: &AppState, device: Credential, file: Uuid, session: O
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_task(
     app: AppState,
     dir: PathBuf,
     src: String,
     out: Output,
+    backend: BackendKind,
+    source: SourceFacts,
     run_id: u64,
     start: u32,
     permit: Option<tokio::sync::OwnedSemaphorePermit>,
@@ -550,13 +563,18 @@ async fn run_task(
         out: &out,
         start_segment: start,
         run: run_id,
+        source: &source,
+    };
+    let Some(encoder) = parlour_transcode::backend(backend) else {
+        finish(&app, &dir, run_id, Some(Failure::Conversion));
+        return;
     };
     let mut args: Vec<String> = parlour_transcode::ffmpeg::PROGRESS_ARGS
         .iter()
         .map(|a| a.to_string())
         .collect();
-    args.extend(Software.build_args(&job));
-    tracing::info!(ladder = %dir.display(), run = run_id, segment = start, command = %args.join(" "), "transcode run");
+    args.extend(encoder.build_args(&job));
+    tracing::info!(ladder = %dir.display(), run = run_id, backend = backend.name(), segment = start, command = %args.join(" "), "transcode run");
     let stall = app.transcodes.timings.lock().unwrap().stall;
     use parlour_transcode::ffmpeg::{self as ff, Watched};
     let bin = ffmpeg_command();
@@ -1052,20 +1070,25 @@ mod tests {
     #[test]
     fn a_ladder_key_names_what_its_segments_are_made_from() {
         let out = output();
-        let key = ladder_key("100:5", &out);
+        let key = ladder_key("100:5", &out, BackendKind::Software);
         assert!(crate::cache::is_ladder_key(&key), "{key}");
-        assert_eq!(key, ladder_key("100:5", &out));
+        assert_eq!(key, ladder_key("100:5", &out, BackendKind::Software));
         // The rung a player starts on changes no segment.
         let mut other_start = out.clone();
         other_start.start = 1;
-        assert_eq!(key, ladder_key("100:5", &other_start));
+        assert_eq!(
+            key,
+            ladder_key("100:5", &other_start, BackendKind::Software)
+        );
         // A changed source, another sound track, or other rungs do.
-        assert_ne!(key, ladder_key("100:6", &out));
+        assert_ne!(key, ladder_key("100:6", &out, BackendKind::Software));
         let mut track = out.clone();
         track.audio = Some((H264_V1.audio, 1));
-        assert_ne!(key, ladder_key("100:5", &track));
+        assert_ne!(key, ladder_key("100:5", &track, BackendKind::Software));
         let mut one = out.clone();
         one.rungs.pop();
-        assert_ne!(key, ladder_key("100:5", &one));
+        assert_ne!(key, ladder_key("100:5", &one, BackendKind::Software));
+        // T26: the card's segments are never mixed with the CPU's.
+        assert_ne!(key, ladder_key("100:5", &out, BackendKind::Nvenc));
     }
 }

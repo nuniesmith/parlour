@@ -562,6 +562,8 @@ export interface TranscodeBackend {
   encoders: string[];
   /** How long a passing test encode took. */
   elapsed_ms: number | null;
+  /** T26: the card and its driver, for a backend that has one. */
+  device: string | null;
   /** Why it failed or is missing. */
   error: string | null;
 }

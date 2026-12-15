@@ -119,12 +119,15 @@ fn fake(path: &Path, log: &Path, encoders: &str, encode: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+/// The software row. T26: NVENC is tested first, then software.
 fn software(last: &Value) -> &Value {
     let backends = last["backends"].as_array().expect("backends");
-    assert_eq!(backends.len(), 1, "only software in Stage B: {last}");
-    assert_eq!(backends[0]["kind"], "software");
-    assert_eq!(backends[0]["encoders"], json!(["libx264", "aac"]));
-    &backends[0]
+    let kinds: Vec<&Value> = backends.iter().map(|b| &b["kind"]).collect();
+    assert_eq!(kinds, [&json!("nvenc"), &json!("software")], "{last}");
+    assert_eq!(backends[0]["encoders"], json!(["h264_nvenc", "aac"]));
+    assert_eq!(backends[1]["encoders"], json!(["libx264", "aac"]));
+    assert_eq!(backends[1]["device"], Value::Null, "no card for the CPU");
+    &backends[1]
 }
 
 #[tokio::test]
@@ -206,6 +209,14 @@ async fn transcode_probe_flow() {
     let sw = software(&last);
     assert_eq!(sw["status"], "works", "{last}");
     assert_eq!(sw["error"], Value::Null);
+    // T26: NVENC passes only on a host with a card; elsewhere it fails
+    // with FFmpeg's reason, or is missing from a build without it.
+    let card = &last["backends"][0];
+    match card["status"].as_str() {
+        Some("works") => assert!(card["device"].is_string(), "{card}"),
+        Some("failed" | "missing") => assert!(card["error"].is_string(), "{card}"),
+        other => panic!("{other:?}"),
+    }
     let ms = sw["elapsed_ms"].as_u64().expect("a time");
     assert!(ms > 0 && ms < 30_000, "{ms} ms");
     // The GET answers the same test.
@@ -231,6 +242,11 @@ async fn transcode_probe_flow() {
     let sw = software(&last);
     assert_eq!(sw["status"], "missing", "{last}");
     assert_eq!(sw["error"], "This FFmpeg build has no libx264 encoder");
+    assert_eq!(last["backends"][0]["status"], "missing");
+    assert_eq!(
+        last["backends"][0]["error"],
+        "This FFmpeg build has no h264_nvenc encoder"
+    );
     assert_eq!(sw["elapsed_ms"], Value::Null);
     let calls = std::fs::read_to_string(&log).unwrap();
     assert_eq!(

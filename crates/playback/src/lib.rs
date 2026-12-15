@@ -384,6 +384,13 @@ pub const SOFTWARE: Encoder = Encoder {
     rungs: 2,
 };
 
+/// NVIDIA's encoder (T26, D77): two rungs too, until T11 measures the
+/// card's budget and Stage D runs the full ladder.
+pub const NVENC: Encoder = Encoder {
+    name: "nvenc",
+    rungs: 2,
+};
+
 /// A video transcode that an encoder here can run: the ladder's rungs
 /// for this file, cut to what the encoder may run, and the rung a player
 /// starts on (`ladder.start`). The sound is the ladder's one AAC stereo
