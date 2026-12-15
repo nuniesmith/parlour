@@ -19,6 +19,13 @@
 //!   first segment missing from there: a segment on disk is never made
 //!   again. A run stops when nobody is attached to it, and when it
 //!   reaches the segments a later run of the same ladder is making.
+//! - **The ahead window (T12, D76)** ([`window`]): a run stops once it
+//!   is more than [`AHEAD_WINDOW`] segments past the furthest segment
+//!   its viewers last asked for, so FFmpeg never converts far beyond
+//!   them. A viewer asking for a segment with fewer than
+//!   [`RESUME_WITHIN`] made ahead of it starts a run at the first
+//!   segment missing, before it is needed. Stopped means killed, never
+//!   paused: a paused FFmpeg keeps its memory and its GPU sessions.
 //! - **The playlists are the server's** (`parlour_transcode::hls`): the
 //!   whole film, listed from its length, so a seek can go anywhere. A
 //!   served fragment is aligned to the film's timeline once, on disk
@@ -76,6 +83,44 @@ pub const IDLE: Duration = Duration::from_secs(120);
 /// A run with no progress for this long is stopped (T30's rule).
 pub const STALL: Duration = Duration::from_secs(60);
 
+/// T12: a run stops once its next segment is more than this many past
+/// the furthest one its viewers asked for: 2 minutes of video.
+pub const AHEAD_WINDOW: u32 = 20;
+
+/// T12: a viewer with fewer than this many segments made from the one
+/// it asked for (that one included) starts a run at the first one
+/// missing: a minute before it is needed.
+pub const RESUME_WITHIN: u32 = 10;
+
+/// What the ahead window decides for a ladder (T12).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Window {
+    /// A run carries on.
+    RunOn,
+    /// A run stops: it is far enough ahead.
+    Stop,
+    /// No run: start one at this segment, the first missing.
+    Restart(u32),
+    /// No run, and none needed yet.
+    Wait,
+}
+
+/// The ahead window. `asked` is the furthest segment the viewers asked
+/// for. `next` is the first segment from there not made: for a run, the
+/// one it writes next. `count` is the film's segments: once all are
+/// made, nothing starts or stops.
+pub fn window(asked: u32, next: u32, count: u32, running: bool, ahead: u32, resume: u32) -> Window {
+    if next >= count {
+        return if running { Window::RunOn } else { Window::Wait };
+    }
+    match running {
+        true if next > asked.saturating_add(ahead) => Window::Stop,
+        true => Window::RunOn,
+        false if next < asked.saturating_add(resume) => Window::Restart(next),
+        false => Window::Wait,
+    }
+}
+
 /// T3's per-session folders under the cache, from before T13: emptied
 /// at start.
 const OLD_DIR: &str = "transcode";
@@ -99,6 +144,8 @@ struct Session {
     /// The segment the viewer starts at: where they resume. The
     /// playlists name it as the start.
     first: u32,
+    /// The segment it last asked for (T12's window).
+    asked: u32,
     /// The run making what it asked for, if any.
     run: Option<u64>,
     /// Why its run failed, if it did: every later request is told.
@@ -164,6 +211,9 @@ pub struct Sessions {
 struct Timings {
     idle: Duration,
     stall: Duration,
+    /// T12's window: [`AHEAD_WINDOW`] and [`RESUME_WITHIN`].
+    ahead: u32,
+    resume: u32,
 }
 
 impl Sessions {
@@ -175,6 +225,8 @@ impl Sessions {
             timings: Mutex::new(Timings {
                 idle: IDLE,
                 stall: STALL,
+                ahead: AHEAD_WINDOW,
+                resume: RESUME_WITHIN,
             }),
         }
     }
@@ -182,7 +234,15 @@ impl Sessions {
     /// Tests: how long a session may go without a request, and a run
     /// without progress.
     pub fn set_timings(&self, idle: Duration, stall: Duration) {
-        *self.timings.lock().unwrap() = Timings { idle, stall };
+        let mut t = self.timings.lock().unwrap();
+        (t.idle, t.stall) = (idle, stall);
+    }
+
+    /// Tests: T12's window, in segments ([`AHEAD_WINDOW`],
+    /// [`RESUME_WITHIN`]).
+    pub fn set_window(&self, ahead: u32, resume: u32) {
+        let mut t = self.timings.lock().unwrap();
+        (t.ahead, t.resume) = (ahead, resume);
     }
 
     /// How many sessions there are.
@@ -287,6 +347,7 @@ pub(crate) fn start(
                 file_id,
                 ladder: dir.clone(),
                 first,
+                asked: first,
                 run: None,
                 failed: None,
                 last_request: Instant::now(),
@@ -503,23 +564,23 @@ async fn run_task(
     let mut tick = tokio::time::interval(RUN_TICK);
     let result = loop {
         tokio::select! {
-            r = &mut ffmpeg => break Some(r),
+            r = &mut ffmpeg => break Ok(r),
             _ = tick.tick() => {
                 publish_inits(&out, &dir, run_id, start);
-                if overtaken(&app, &dir, run_id) {
-                    break None;
+                if let Some(why) = should_stop(&app, &dir, run_id) {
+                    break Err(why);
                 }
             }
         }
     };
-    // A run overtaken is stopped here: its FFmpeg is killed as dropped.
+    // A run stopped is stopped here: its FFmpeg is killed as dropped.
     drop(ffmpeg);
     let why = match result {
-        None => {
-            tracing::info!(ladder = %dir.display(), run = run_id, "transcode run reached a later run's segments");
+        Err(stopped) => {
+            tracing::info!(ladder = %dir.display(), run = run_id, "transcode run stopped: {stopped}");
             None
         }
-        Some(Ok(run)) => {
+        Ok(Ok(run)) => {
             let said = |what: String| match run.stderr_tail.as_str() {
                 "" => what,
                 tail => format!("{what}: {tail}"),
@@ -530,7 +591,7 @@ async fn run_task(
                 Watched::Stalled(limit) => Some(said(ff::stall_message(limit))),
             }
         }
-        Some(Err(e)) => Some(format!("ffmpeg {e}")),
+        Ok(Err(e)) => Some(format!("ffmpeg {e}")),
     };
     if let Some(why) = &why {
         tracing::warn!(ladder = %dir.display(), %why, "transcode run failed");
@@ -580,23 +641,33 @@ fn publish_inits(out: &Output, dir: &Path, run: u64, start: u32) {
     }
 }
 
-/// Whether a later run of the ladder makes the segments this run would
-/// write next: it stops then, and its viewers join the later one.
-fn overtaken(app: &AppState, dir: &Path, run_id: u64) -> bool {
+/// Why the run should stop now, if it should: a later run of the ladder
+/// makes the segments it would write next (its viewers join that one),
+/// or it is past T12's window ahead of its viewers.
+fn should_stop(app: &AppState, dir: &Path, run_id: u64) -> Option<&'static str> {
+    let t = *app.transcodes.timings.lock().unwrap();
     let mut reg = app.transcodes.registry.lock().unwrap();
-    let Some(ladder) = reg.ladders.get_mut(dir) else {
-        return false;
-    };
-    let Some(i) = ladder.runs.iter().position(|r| r.id == run_id) else {
-        return false;
-    };
+    let Registry { sessions, ladders } = &mut *reg;
+    let ladder = ladders.get_mut(dir)?;
+    let i = ladder.runs.iter().position(|r| r.id == run_id)?;
     let next = next_segment(&ladder.out, dir, ladder.runs[i].next);
     ladder.runs[i].next = next;
     let start = ladder.runs[i].start;
-    ladder
+    if ladder
         .runs
         .iter()
         .any(|r| r.id != run_id && r.start > start && r.start <= next)
+    {
+        return Some("it reached a later run's segments");
+    }
+    let asked = sessions
+        .values()
+        .filter(|s| s.run == Some(run_id))
+        .map(|s| s.asked)
+        .max()?;
+    let count = hls::segment_count(ladder.out.duration_ms);
+    (window(asked, next, count, true, t.ahead, t.resume) == Window::Stop)
+        .then_some("it is far enough ahead of its viewers")
 }
 
 /// The run is over: its sessions are attached to nothing (told why, if
@@ -785,6 +856,7 @@ async fn serve(
         }
         Asset::Segment(place, n) => {
             let file = dir.join(folder_of(&out, place)).join(hls::segment_name(n));
+            ahead_of(&app, id, &out, &dir, n);
             if !file.exists() {
                 wait_for(&app, id, &file, n, false).await?;
             }
@@ -795,6 +867,29 @@ async fn serve(
             align_on_disk(&file, n).await?;
             serve_cached(&file, &headers, "video/iso.segment").await
         }
+    }
+}
+
+/// T12: the session asked for segment `n`. Without a run, it starts one
+/// at the first segment missing once fewer than the window's few are
+/// made ahead of it.
+fn ahead_of(app: &AppState, id: Uuid, out: &Output, dir: &Path, n: u32) {
+    let resume = app.transcodes.timings.lock().unwrap().resume;
+    let mut reg = app.transcodes.registry.lock().unwrap();
+    let Some(s) = reg.sessions.get_mut(&id) else {
+        return;
+    };
+    s.asked = n;
+    if s.run.is_some() {
+        return;
+    }
+    // Only as far as the window looks: no scan of the whole film.
+    let count = hls::segment_count(out.duration_ms);
+    let next = (n..count.min(n.saturating_add(resume)))
+        .find(|m| !folders(out).all(|f| dir.join(f).join(hls::segment_name(*m)).exists()))
+        .unwrap_or(n.saturating_add(resume));
+    if let Window::Restart(at) = window(n, next, count, false, u32::MAX, resume) {
+        attach(app, &mut reg, id, at, false);
     }
 }
 
@@ -926,6 +1021,32 @@ mod tests {
             audio: Some((H264_V1.audio, 0)),
             duration_ms: 60_000,
         }
+    }
+
+    #[test]
+    fn the_ahead_window() {
+        use Window::*;
+        let w = |asked, next, running| window(asked, next, 100, running, 20, 10);
+        // A run: on up to 20 ahead of the furthest asked, stopped past it.
+        assert_eq!(w(0, 0, true), RunOn);
+        assert_eq!(w(0, 20, true), RunOn);
+        assert_eq!(w(0, 21, true), Stop);
+        assert_eq!(w(30, 50, true), RunOn);
+        assert_eq!(w(30, 51, true), Stop);
+        // Behind the viewer (a seek forward): on.
+        assert_eq!(w(40, 12, true), RunOn);
+        // No run: one starts at the first missing once fewer than 10
+        // are made ahead, not before.
+        assert_eq!(w(30, 51, false), Wait);
+        assert_eq!(w(30, 40, false), Wait);
+        assert_eq!(w(30, 39, false), Restart(39));
+        assert_eq!(w(30, 30, false), Restart(30));
+        // The film all made: nothing to stop or start.
+        assert_eq!(w(0, 100, true), RunOn);
+        assert_eq!(w(95, 100, false), Wait);
+        // Near the end, the same rule (the last segment is 99).
+        assert_eq!(window(70, 99, 100, true, 20, 10), Stop);
+        assert_eq!(window(79, 99, 100, true, 20, 10), RunOn);
     }
 
     #[test]

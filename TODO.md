@@ -80,10 +80,9 @@ open questions (DECISIONS.md D36(b), D46–D60), among them:
 2. Stage B (software transcoding). T25 (the new image), T1's
    software part (the test of what can encode) and T10 (the ladder
    table) are done (2026-12-13), and T29 (the probe's new facts),
-   T30 (the stall watchdog), T2 (the plan), T3's CPU path and T13
-   (the segment cache) (2026-12-14). Next:
-   - verify T3's cold start, seek and concurrency limit on oryx;
-   - T12 (the ahead window).
+   T30 (the stall watchdog), T2 (the plan), T3's CPU path, T13
+   (the segment cache) and T12 (the ahead window) (2026-12-14). Next:
+   - verify T3's cold start, seek and concurrency limit on oryx.
 3. Stages C and D (NVENC, the other GPUs, the full ladder).
 4. Recommendations (REC1–REC7) and the mobile app (KMP0, then
    Phase 3).
@@ -1802,12 +1801,16 @@ enough to start from, and their PRs add the rest. A value marked
   - **Tests:** admission tables; the measurement's parser.
   - **Docs:** STREAMING §5; DECISIONS for the headroom and the
     override.
-- [ ] T12 (M) JIT ahead-window: transcode only **~120 s ahead**
+- [x] T12 (M, D76) JIT ahead-window: transcode only **~120 s ahead**
   of the playhead (20 × 6 s segments), kill-and-resume at a
   segment offset when the window is full (a SIGSTOP-paused FFmpeg
   keeps its NVENC sessions, S-6), reap idle sessions.
   The server window is deliberately separate from the client's
   buffer target. Depends on: T3, T13.
+
+  *Built 2026-12-14 (D76).* As detailed below. Reaping idle sessions
+  was already T3's (120 s, D74); T12 adds the window and the abandoned
+  remux.
 
   *Detailed 2026-12-13:*
   - **The window** (a pure function). It takes the furthest segment

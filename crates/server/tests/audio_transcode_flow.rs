@@ -15,6 +15,9 @@
 //!   served from there, FFmpeg starts only at the first missing segment,
 //!   two viewers of one segment share one run, and a segment answers a
 //!   `Range` request with 206;
+//! - T12: a run stops once past the window ahead of what its viewer
+//!   asked for, and starts again at the first missing segment once the
+//!   viewer comes within the window's few (both shortened here);
 //! - a file that only its container keeps out is still a plain copy at
 //!   `…/hls/`, its sound untouched;
 //! - one file's two remuxes are kept apart, each in its own folder and
@@ -601,6 +604,68 @@ async fn audio_transcode_flow() {
         404
     );
     assert!(probe_state.transcodes.is_empty());
+    // T12: a window of 2 ahead, restarted within 2, on an empty ladder.
+    let (mpeg_id,): (uuid::Uuid,) =
+        sqlx::query_as("SELECT id FROM media_files WHERE path LIKE '%Mpeg Two Movie%'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let _ = std::fs::remove_dir_all(cache.join("hls").join(mpeg_id.to_string()));
+    let _ = std::fs::remove_file(log.with_extension("log.hold"));
+    probe_state.transcodes.set_timings(
+        parlour_server::transcode::IDLE,
+        parlour_server::transcode::STALL,
+    );
+    probe_state.transcodes.set_window(2, 2);
+    let before = runs(&log, "Mpeg Two Movie").len();
+    let (_, windowed) = app.info(&mpeg_item, "web").await;
+    let url = windowed["stream_url"].as_str().unwrap();
+    let root = url.rsplit_once('/').unwrap().0;
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while app.get(url).await.status() != 200 {
+        assert!(Instant::now() < deadline);
+        sleep(Duration::from_millis(100)).await;
+    }
+    let get = |n: u32| {
+        let url = format!("{root}/540p/seg-{n:05}.m4s");
+        let app = &app;
+        async move { app.get(&url).await }
+    };
+    assert_eq!(get(0).await.status(), 200);
+    let ladder = std::fs::read_dir(cache.join("hls").join(mpeg_id.to_string()))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let made = || {
+        (0..10)
+            .filter(|n| ladder.join("540p").join(format!("seg-{n:05}.m4s")).exists())
+            .count()
+    };
+    // Stopped at the window's edge, not run to the end: 3 made (0, 1, 2),
+    // and maybe the one it was writing.
+    sleep(Duration::from_secs(5)).await;
+    let first = made();
+    assert!((3..=4).contains(&first), "{first} segments made");
+    sleep(Duration::from_secs(2)).await;
+    assert_eq!(made(), first, "the run stopped");
+    assert_eq!(runs(&log, "Mpeg Two Movie").len(), before + 1);
+    // Asked for the last made: with it, fewer than 2 made from there,
+    // so a run starts at the first missing, before the player needs it.
+    assert_eq!(get(first as u32 - 1).await.status(), 200);
+    wait_runs(&log, before + 2).await;
+    let restarted = runs(&log, "Mpeg Two Movie");
+    assert!(
+        restarted[before + 1].contains(&format!("-start_number {first} ")),
+        "{restarted:#?}"
+    );
+    probe_state.transcodes.set_window(
+        parlour_server::transcode::AHEAD_WINDOW,
+        parlour_server::transcode::RESUME_WITHIN,
+    );
+    let (_, done) = app.info(&mpeg_item, "web").await;
+    stop(&app, &done).await;
     let (mpeg_file,): (uuid::Uuid,) =
         sqlx::query_as("SELECT id FROM media_files WHERE path LIKE '%Mpeg Two Movie%'")
             .fetch_one(&pool)

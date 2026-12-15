@@ -13,13 +13,18 @@
 //! - at most `MAX_REMUXES` run at once: the next one waits, and says so;
 //! - T30: a remux whose ffmpeg stops making progress is stopped within
 //!   the stall limit (shortened here), fails saying why, and the remux
-//!   queued behind it starts.
+//!   queued behind it starts;
+//! - T12: running remuxes nobody asks about give their slots to a queued
+//!   one once unasked for the limit (shortened here); their folders go,
+//!   and asked again, they start afresh. Asked about, a remux keeps its
+//!   slot.
 //!
 //! The ffmpeg the server runs is a script (`PARLOUR_FFMPEG`, set once
 //! before the server starts) that picks by the file's name: the real
 //! ffmpeg, slowed to real time, for "Grow"; a failure that writes down
 //! its arguments for "Broken"; a slow failure that reports progress for
-//! "Queue"; one progress block and then a sleep, for "Stall". Anything
+//! "Queue"; one progress block and then a sleep, for "Stall"; progress
+//! twice a second for ever, for "Idle". Anything
 //! that isn't a remux goes to the real ffmpeg.
 //!
 //! Ignored by default; needs PARLOUR_TEST_DATABASE_URL (a fresh
@@ -84,13 +89,17 @@ case "$*" in
         echo 'stand-in: the source stopped answering' >&2
         echo $$ >> '{pids}'
         exec sleep 600 ;;
+      *Idle*)
+        echo $$ >> '{idle}'
+        t=0; while :; do t=$((t+500000)); printf 'out_time_us=%s\nprogress=continue\n' $t; sleep 0.5; done ;;
       *Grow*) exec ffmpeg -re "$@" ;;
     esac ;;
 esac
 exec ffmpeg "$@"
 "#,
         log = log.display(),
-        pids = log.with_extension("pids").display()
+        pids = log.with_extension("pids").display(),
+        idle = log.with_extension("idle").display()
     );
     std::fs::write(path, script).unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -192,6 +201,11 @@ impl App {
     }
 }
 
+/// The cache folder beside the log.
+fn fixtures_cache(log: &Path) -> std::path::PathBuf {
+    log.parent().unwrap().join("cache")
+}
+
 fn runs(log: &Path) -> Vec<String> {
     std::fs::read_to_string(log)
         .map(|s| s.lines().map(str::to_string).collect())
@@ -228,6 +242,15 @@ async fn remux_flow() {
         let name = format!("Stall {n} (2020)");
         make_mkv(&media.join(&name), &format!("{name}.mkv"), 2);
     }
+    for n in ["One", "Two", "Three"] {
+        let name = format!("Idle {n} (2020)");
+        make_mkv(&media.join(&name), &format!("{name}.mkv"), 2);
+    }
+    make_mkv(
+        &media.join("Later Movie (2020)"),
+        "Later Movie (2020).mkv",
+        2,
+    );
     make_mkv(
         &media.join("After Movie (2020)"),
         "After Movie (2020).mkv",
@@ -252,6 +275,7 @@ async fn remux_flow() {
     // T30: every remux here reports progress at least once a second, but
     // a "Stall" one.
     playback.set_remux_stall(STALL);
+    let state_ref = state.clone();
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
         .unwrap();
@@ -579,6 +603,84 @@ async fn remux_flow() {
     sleep(Duration::from_millis(300)).await;
     let pids = std::fs::read_to_string(log.with_extension("pids")).unwrap();
     assert_eq!(pids.lines().count(), 3, "run again: {pids}");
+
+    // --- T12: three remuxes run on with nobody asking about them,
+    // holding every slot. With a fourth queued, they give way once
+    // unasked for the limit; one still asked about keeps its slot.
+    state_ref
+        .playback
+        .set_remux_abandoned(Duration::from_secs(3));
+    let mut idle_urls = Vec::new();
+    for n in ["One", "Two", "Three"] {
+        let (url, _) = app.stream_url(&item(&format!("Idle {n}"))).await;
+        let (status, code, _, _) = app.playlist(&url).await;
+        assert_eq!((status, code.as_deref()), (503, Some("remux_running")));
+        idle_urls.push(url);
+    }
+    let (later_url, _) = app.stream_url(&item("Later Movie")).await;
+    let (status, code, _, _) = app.playlist(&later_url).await;
+    assert_eq!((status, code.as_deref()), (503, Some("remux_queued")));
+    // "Idle One" is watched: asked about every half second.
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(5) {
+        let (status, code, _, _) = app.playlist(&idle_urls[0]).await;
+        assert_eq!((status, code.as_deref()), (503, Some("remux_running")));
+        sleep(Duration::from_millis(500)).await;
+    }
+    // One unwatched remux gave way, and the queued one ran. Only one:
+    // once nothing waits, the other runs on.
+    app.until(&later_url, None, 15).await;
+    let cache = fixtures_cache(&log);
+    let folder = |title: String| {
+        let (pool, cache) = (pool.clone(), cache.clone());
+        async move {
+            let (id,): (uuid::Uuid,) =
+                sqlx::query_as("SELECT id FROM media_files WHERE path LIKE '%' || $1 || '%'")
+                    .bind(title)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            cache.join("remux").join(id.to_string())
+        }
+    };
+    assert!(folder("Idle One".into()).await.exists());
+    let mut gone = Vec::new();
+    for (i, n) in [(1, "Two"), (2, "Three")] {
+        if !folder(format!("Idle {n}")).await.exists() {
+            gone.push(i);
+        }
+    }
+    assert_eq!(gone.len(), 1, "{gone:?}");
+    // Its FFmpeg is gone.
+    sleep(Duration::from_millis(500)).await;
+    let idle_pids = std::fs::read_to_string(log.with_extension("idle")).unwrap();
+    let alive: Vec<&str> = idle_pids
+        .lines()
+        .filter(|pid| {
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+            !matches!(
+                stat.rsplit(") ").next().and_then(|s| s.chars().next()),
+                None | Some('Z')
+            )
+        })
+        .collect();
+    assert_eq!(alive.len(), 2, "{idle_pids}");
+    // Asked again, the abandoned one starts afresh (once a slot frees:
+    // the unwatched one left gives way to it if need be).
+    let (status, code, _, _) = app.playlist(&idle_urls[gone[0]]).await;
+    assert_eq!(status, 503, "{code:?}");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let started = std::fs::read_to_string(log.with_extension("idle"))
+            .unwrap()
+            .lines()
+            .count();
+        if started == 4 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{started} idle runs started");
+        sleep(Duration::from_millis(200)).await;
+    }
 
     let _ = std::fs::remove_dir_all(&fixtures);
 }

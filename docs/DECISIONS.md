@@ -2561,3 +2561,22 @@ with a word.
     address names fixed content and carries a token. Remux segments
     stream with `Range` too, but aren't marked immutable: a remux made
     again reuses their names.
+
+## 2026-12-14 — The ahead window (T12)
+
+- **D76 — Convert two minutes ahead, and give way when abandoned.**
+  - **The window** (`transcode::window`, a pure function). A run stops
+    once the segment it writes next is more than 20 past the furthest
+    one its viewers last asked for. A viewer whose segment has fewer
+    than 10 made from it (itself included) starts a run at the first
+    missing one, a minute before the player needs it. The server's
+    window is separate from the player's buffer.
+  - **Stopped means killed.** A paused FFmpeg keeps its memory and, on
+    a card, its encoder sessions (S-6). The cached segments (D75) make
+    a restart cheap: it starts where the ladder ends.
+  - **Abandoned remuxes.** A video remux nobody has asked about (its
+    playlist or a segment) for 10 minutes is stopped when another
+    remux waits for a slot, and its folder deleted: an event playlist
+    can't be resumed. Asked again, it starts afresh. Only as many give
+    way as are waiting. Audio copies have no slots and never give way.
+  - Reaping idle transcode sessions stays D74's 120 s.
