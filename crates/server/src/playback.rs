@@ -1311,11 +1311,18 @@ async fn plan_playback(
         rotation: video_facts.as_ref().and_then(|v| v.rotation),
         duration_ms: file.duration_ms,
     };
-    // T2: the software encoder, if its test encode passed (T1).
-    let encoder = app
-        .transcoding
-        .software_works()
-        .then_some(parlour_playback::SOFTWARE);
+    // T26: what a hardware backend decodes from.
+    let source = parlour_transcode::SourceFacts {
+        codec: video_facts.as_ref().and_then(|v| v.codec.clone()),
+        bit_depth: video_facts.as_ref().and_then(|v| v.bit_depth),
+        rotation: video_facts.as_ref().and_then(|v| v.rotation),
+    };
+    // T2, T26: the preferred encoder whose test encode passed (T1).
+    let backend = app.transcoding.preferred();
+    let encoder = backend.map(|k| match k {
+        parlour_transcode::BackendKind::Nvenc => parlour_playback::NVENC,
+        _ => parlour_playback::SOFTWARE,
+    });
     let decision = parlour_playback::plan(&facts, &caps, encoder);
     let plan = decision.plan;
     let mut video_sentence = None;
@@ -1507,6 +1514,8 @@ async fn plan_playback(
             file.path,
             // T13: a file changed in place gets a new ladder.
             &format!("{}:{}", file.size_bytes, file.mtime.timestamp_micros()),
+            backend.expect("a planned transcode has an encoder"),
+            source,
             out,
             resume_position_ms,
         )

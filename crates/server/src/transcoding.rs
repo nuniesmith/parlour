@@ -14,7 +14,8 @@
 //! - `POST /api/v1/admin/transcoding/probe` — test now and answer with
 //!   the result.
 //!
-//! Video sessions use the software backend only after it passes.
+//! Video sessions use NVENC when its test passed, otherwise the software
+//! backend when it passed (T26).
 
 use std::sync::Mutex;
 
@@ -52,11 +53,25 @@ impl TranscodeState {
     /// Whether the last test's software encode passed. False until a
     /// test has finished.
     pub fn software_works(&self) -> bool {
+        self.works(BackendKind::Software)
+    }
+
+    /// Whether the last test's encode through `kind` passed.
+    pub fn works(&self, kind: BackendKind) -> bool {
         self.last
             .lock()
             .unwrap()
             .as_ref()
-            .is_some_and(|v| v.report.works(BackendKind::Software))
+            .is_some_and(|v| v.report.works(kind))
+    }
+
+    /// The backend a video transcode uses (T26): the first in the
+    /// runtime preference whose test passed, NVENC before software.
+    pub fn preferred(&self) -> Option<BackendKind> {
+        parlour_transcode::backends()
+            .iter()
+            .map(|b| b.kind())
+            .find(|k| self.works(*k))
     }
 
     fn probing(&self) -> bool {
@@ -209,6 +224,7 @@ mod tests {
                     encoders: vec!["libx264".into(), "aac".into()],
                     elapsed_ms: (status == Status::Works).then_some(310),
                     error: None,
+                    device: None,
                 }],
             },
         }
@@ -222,6 +238,24 @@ mod tests {
         assert!(!state.software_works());
         *state.last.lock().unwrap() = Some(view(Status::Works));
         assert!(state.software_works());
+        assert_eq!(state.preferred(), Some(BackendKind::Software));
+    }
+
+    /// T26: the card first when its test passed, the CPU otherwise.
+    #[test]
+    fn nvenc_is_preferred_when_its_test_passed() {
+        let state = TranscodeState::new();
+        assert_eq!(state.preferred(), None);
+        let mut v = view(Status::Works);
+        let mut card = v.report.backends[0].clone();
+        card.kind = BackendKind::Nvenc;
+        card.status = Status::Failed;
+        v.report.backends.insert(0, card);
+        *state.last.lock().unwrap() = Some(v.clone());
+        assert_eq!(state.preferred(), Some(BackendKind::Software));
+        v.report.backends[0].status = Status::Works;
+        *state.last.lock().unwrap() = Some(v);
+        assert_eq!(state.preferred(), Some(BackendKind::Nvenc));
     }
 
     #[test]

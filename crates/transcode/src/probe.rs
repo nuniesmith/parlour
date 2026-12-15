@@ -87,6 +87,43 @@ pub struct BackendReport {
     pub elapsed_ms: Option<u64>,
     /// Why it failed or is missing.
     pub error: Option<String>,
+    /// The card it ran on and its driver (`NVIDIA GeForce RTX 3060,
+    /// driver 550.120`), when the backend has a card and its tool
+    /// answered (T26); `None` for software.
+    pub device: Option<String>,
+}
+
+/// `nvidia-smi --query-gpu=name,driver_version --format=csv,noheader`'s
+/// answer, one line per card, as "<name>, driver <version>"; several
+/// cards joined with "; ". `None` when it names none.
+pub fn parse_nvidia_smi(stdout: &str) -> Option<String> {
+    let cards: Vec<String> = stdout
+        .lines()
+        .filter_map(|l| {
+            let (name, driver) = l.trim().rsplit_once(',')?;
+            let (name, driver) = (name.trim(), driver.trim());
+            (!name.is_empty() && !driver.is_empty()).then(|| format!("{name}, driver {driver}"))
+        })
+        .collect();
+    (!cards.is_empty()).then(|| cards.join("; "))
+}
+
+/// The card and driver for `kind`, asked of the vendor's tool, within
+/// `limit`. `None` for a backend without a card, or when the tool
+/// doesn't answer.
+async fn device(kind: BackendKind, limit: Duration) -> Option<String> {
+    let (tool, args) = match kind {
+        BackendKind::Nvenc => (
+            "nvidia-smi",
+            ["--query-gpu=name,driver_version", "--format=csv,noheader"],
+        ),
+        _ => return None,
+    };
+    let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    match ffmpeg::run(tool, &args, limit).await {
+        Ok(out) if out.status.success() => parse_nvidia_smi(&String::from_utf8_lossy(&out.stdout)),
+        _ => None,
+    }
 }
 
 /// Ask FFmpeg at `command` what it is and can do, then run each
@@ -161,7 +198,9 @@ pub async fn probe(
             None => Vec::new(),
         };
         let result = if missing.is_empty() {
-            test_encode(command, backend, limits.test).await
+            let mut result = test_encode(command, backend, limits.test).await;
+            result.device = device(backend.kind(), limits.info).await;
+            result
         } else {
             let reason = format!("This FFmpeg build has no {} encoder", missing.join(" or "));
             row(backend, Status::Missing, None, Some(reason))
@@ -215,6 +254,7 @@ fn row(
         encoders: backend.encoders().iter().map(|e| e.to_string()).collect(),
         elapsed_ms,
         error,
+        device: None,
     }
 }
 
@@ -302,20 +342,30 @@ mod tests {
         assert_eq!(report.ffmpeg.error, None);
         assert_eq!(report.ffmpeg.hw_encoders, ["h264_nvenc"]);
         assert_eq!(report.ffmpeg.hwaccels, ["cuda", "vaapi"]);
-        let software = &report.backends[0];
+        // The fake encodes whatever it is asked to, the card too.
+        assert_eq!(report.backends[0].kind, BackendKind::Nvenc);
+        assert_eq!(report.backends[0].status, Status::Works);
+        let software = &report.backends[1];
         assert_eq!(software.kind, BackendKind::Software);
         assert_eq!(software.status, Status::Works);
+        assert_eq!(software.device, None);
         assert_eq!(software.encoders, ["libx264", "aac"]);
         assert!(software.elapsed_ms.is_some());
         assert_eq!(software.error, None);
         assert!(report.works(BackendKind::Software));
-        assert!(!report.works(BackendKind::Nvenc));
+        assert!(report.works(BackendKind::Nvenc));
+        assert!(!report.works(BackendKind::Vaapi));
     }
 
     #[tokio::test]
     async fn a_build_without_the_encoder_is_missing_and_not_tried() {
         let report = run_fake("no-x264", quick()).await;
-        let software = &report.backends[0];
+        assert_eq!(report.backends[0].status, Status::Missing);
+        assert_eq!(
+            report.backends[0].error.as_deref(),
+            Some("This FFmpeg build has no h264_nvenc encoder")
+        );
+        let software = &report.backends[1];
         assert_eq!(software.status, Status::Missing);
         assert_eq!(
             software.error.as_deref(),
@@ -328,7 +378,7 @@ mod tests {
     #[tokio::test]
     async fn a_failed_encode_keeps_ffmpegs_reason() {
         let report = run_fake("broken", quick()).await;
-        let software = &report.backends[0];
+        let software = &report.backends[1];
         assert_eq!(software.status, Status::Failed);
         assert_eq!(
             software.error.as_deref(),
@@ -342,7 +392,7 @@ mod tests {
         // Nothing on stderr: how it ended is the reason.
         let report = run_fake("silent", quick()).await;
         assert_eq!(
-            report.backends[0].error.as_deref(),
+            report.backends[1].error.as_deref(),
             Some("The test encode failed: it ended with exit status: 3")
         );
     }
@@ -359,7 +409,7 @@ mod tests {
         )
         .await;
         assert!(started.elapsed() < Duration::from_secs(5), "not stopped");
-        let software = &report.backends[0];
+        let software = &report.backends[1];
         assert_eq!(software.status, Status::Failed);
         assert_eq!(
             software.error.as_deref(),
@@ -379,9 +429,11 @@ mod tests {
         );
         assert_eq!(report.ffmpeg.version, None);
         assert!(report.ffmpeg.hw_encoders.is_empty());
-        assert_eq!(report.backends.len(), 1);
-        assert_eq!(report.backends[0].status, Status::Failed);
-        assert_eq!(report.backends[0].error.as_deref(), Some(reason.as_str()));
+        assert_eq!(report.backends.len(), 2);
+        for b in &report.backends {
+            assert_eq!(b.status, Status::Failed);
+            assert_eq!(b.error.as_deref(), Some(reason.as_str()));
+        }
     }
 
     #[tokio::test]
@@ -403,6 +455,26 @@ mod tests {
             "{error}"
         );
         assert_eq!(report.backends[0].status, Status::Works);
+    }
+
+    /// T1's hardware part: `nvidia-smi`'s answer, as captured.
+    #[test]
+    fn nvidia_smi_names_each_card_and_its_driver() {
+        assert_eq!(
+            parse_nvidia_smi("NVIDIA GeForce RTX 3060, 550.120\n").as_deref(),
+            Some("NVIDIA GeForce RTX 3060, driver 550.120")
+        );
+        assert_eq!(
+            parse_nvidia_smi("NVIDIA GeForce GTX 1660 SUPER, 535.183.01\nTesla T4, 535.183.01\n")
+                .as_deref(),
+            Some("NVIDIA GeForce GTX 1660 SUPER, driver 535.183.01; Tesla T4, driver 535.183.01")
+        );
+        assert_eq!(parse_nvidia_smi(""), None);
+        assert_eq!(
+            parse_nvidia_smi("No devices were found\n"),
+            None,
+            "not a card line"
+        );
     }
 
     #[test]

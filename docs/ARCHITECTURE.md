@@ -449,6 +449,14 @@ trait HwBackend: Send + Sync {
   20 segments past the furthest one its viewers asked for, and starts
   again at the first missing one when a viewer has fewer than 10 made
   ahead (T12, D76). See D74 for timestamp handling.
+- **NVENC (T26, D77).** The same runs, ladders and window, with
+  `h264_nvenc` (p4, tuned for quality, constant quality 23 under each
+  rung's cap) and `scale_cuda` to 8-bit NV12. NVDEC decodes when the
+  scan's facts say the card can (`card_decodes`); otherwise the CPU
+  decodes and the frames are uploaded once, before the split. The sound
+  stays on the CPU. A ladder's key names its backend, so the card's
+  segments never mix with the CPU's. Used when its test encode passes,
+  before software.
 - Default preference: NVENC → QSV → VAAPI → software. Owner's main
   GPU is NVIDIA (a GeForce, D48: NVENC is built first, then VAAPI,
   then QSV, after software); the design must still work on
