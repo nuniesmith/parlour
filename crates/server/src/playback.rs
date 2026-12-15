@@ -3294,6 +3294,9 @@ struct SessionDto {
     client: ClientInfo,
     remote: RemoteInfo,
     plan: Option<StreamPlan>,
+    /// T27: a video transcode's backend, and why it isn't the preferred
+    /// one if it fell back; null for every other session.
+    transcode: Option<crate::transcode::Converter>,
 }
 
 #[derive(FromRow)]
@@ -3414,7 +3417,9 @@ async fn list_sessions(
         .await
         .map_err(AppError::from)?;
         if let Some(row) = row {
-            out.push(session_dto(session_id, s, row));
+            let mut dto = session_dto(session_id, s, row);
+            dto.transcode = crate::transcode::converter(&app, session_id);
+            out.push(dto);
         }
     }
     Ok(Json(out))
@@ -3452,6 +3457,7 @@ fn session_dto(session_id: Uuid, s: SessionInfo, row: SessionRow) -> SessionDto 
         client: s.client,
         remote: s.remote,
         plan: s.plan,
+        transcode: None,
     }
 }
 

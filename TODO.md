@@ -1108,6 +1108,11 @@ enough to start from, and their PRs add the rest. A value marked
     GeForce (D48). Intel and AMD need whichever host has one.
 - [ ] T27 (M) **Stage C: fallback chain and speed watchdog.** §5
   items 1–2.
+  *Failover half done 2026-12-15 (D78): a run failing before its first
+  segment moves its unserved sessions to the next backend; Now Playing
+  shows the encoder and the reason; three failed sessions in a row put
+  a backend aside until the next test. The speed watchdog waits for
+  T11.*
   - Each session falls back NVENC → VAAPI or QSV → software. It
     fails over on spawn errors, such as the NVENC session cap, and
     Now Playing shows the reason.

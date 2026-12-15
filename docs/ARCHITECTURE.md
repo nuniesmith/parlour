@@ -457,6 +457,11 @@ trait HwBackend: Send + Sync {
   stays on the CPU. A ladder's key names its backend, so the card's
   segments never mix with the CPU's. Used when its test encode passes,
   before software.
+- **Failover (T27, D78).** A run that fails before it writes a segment
+  moves the viewers it hasn't served yet to the next backend whose
+  test passed, at the same segment and under the same address. Now
+  Playing shows the encoder and why it fell back. A backend that fails
+  three sessions in a row isn't used until the next test.
 - Default preference: NVENC → QSV → VAAPI → software. Owner's main
   GPU is NVIDIA (a GeForce, D48: NVENC is built first, then VAAPI,
   then QSV, after software); the design must still work on

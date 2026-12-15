@@ -20,7 +20,7 @@ pub mod probe;
 use serde::{Serialize, Serializer};
 
 /// A hardware (or software) encoding backend.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BackendKind {
     Nvenc,
     QuickSync,

@@ -2604,3 +2604,28 @@ with a word.
   - **Unchecked on a card.** CI and the orb have no GPU: FFmpeg 7.1
     parsed every option and stopped at loading CUDA. The owner's
     GeForce run is owed before this is called done.
+
+## 2026-12-15 — Failover between backends (T27, first half)
+
+- **D78 — A run that fails before its first segment moves its viewers
+  to the next backend.**
+  - **When.** A run ends in an error (FFmpeg failed to start, exited
+    with an error, or stalled) before it wrote a segment. Errors after
+    a segment are told to the player as before (500): its stream has
+    one backend's segments, and another's init doesn't fit them.
+  - **Who moves.** The run's sessions that haven't been served an init
+    segment or segment. A session already served stays and fails.
+  - **Where.** The next backend after the failed one in `backends()`
+    whose test passed: its own ladder (the key names the backend,
+    D75), at the run's segment, under the same session address, so the
+    player's polls carry on. The rungs stay as planned; today every
+    backend has two.
+  - **Why is kept** on the session: `nvenc failed before its first
+    segment:` and FFmpeg's last line, cut to 240 characters. Now
+    Playing shows the encoder and, in red, the reason.
+  - **Strikes.** A backend that fails three sessions in a row, each
+    moved on, counts as failed until the next test (start or Server →
+    Streaming). A run of it that makes a segment clears its count.
+    Kept in memory, beside the test's result.
+  - **Not yet.** The speed watchdog (§5 item 2) waits for T11's
+    budget. VAAPI and QSV join the chain when they are built.

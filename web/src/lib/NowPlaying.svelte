@@ -118,6 +118,14 @@
     Live: "A live channel: its streams are copied as they are into Parlour's live HLS, shared by everyone watching it.",
   };
 
+  /** T27: the backends as an admin knows them. */
+  const BACKEND: Record<string, string> = {
+    nvenc: 'NVIDIA card (NVENC)',
+    vaapi: 'Intel/AMD card (VAAPI)',
+    qsv: 'Intel Quick Sync',
+    software: 'CPU',
+  };
+
   /** AB10: a book's fallback copy really is converted (or repackaged),
    *  so its reason reads differently from video's Phase 1 remux. */
   function reasonText(p: StreamPlan): string {
@@ -303,6 +311,12 @@
                 </dd>
               </div>
             {/if}
+            {#if s.transcode}
+              <div>
+                <dt>Encoder</dt>
+                <dd>{BACKEND[s.transcode.backend] ?? s.transcode.backend}</dd>
+              </div>
+            {/if}
             {#if s.plan.audio}
               <div>
                 <dt>Audio</dt>
@@ -314,6 +328,9 @@
             {/if}
           </dl>
           <p class="why dim">{reasonText(s.plan)} {decidedFrom(s.plan)}</p>
+          {#if s.transcode?.fallback}
+            <p class="why fallback">Fell back: {s.transcode.fallback}</p>
+          {/if}
         {:else if s.item_kind === 'audiobook'}
           <p class="why dim">The book's audio files are sent as they are, track by track.</p>
         {:else if s.item_kind === 'podcast_episode'}
@@ -473,6 +490,9 @@
   }
   .why {
     font-size: 0.85rem;
+  }
+  .fallback {
+    color: var(--danger);
   }
   .foot {
     display: flex;

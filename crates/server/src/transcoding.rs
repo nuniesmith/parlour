@@ -16,7 +16,12 @@
 //!
 //! Video sessions use NVENC when its test passed, otherwise the software
 //! backend when it passed (T26).
+//!
+//! T27 (D78): a backend that failed [`STRIKES`] sessions in a row, each
+//! of which the next backend then converted, counts as failed until the
+//! next test. A session it makes clears its count.
 
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 use axum::extract::State;
@@ -31,10 +36,16 @@ use parlour_transcode::BackendKind;
 use crate::auth::AdminUser;
 use crate::http::AppState;
 
+/// T27: how many sessions in a row a backend fails before it counts
+/// as failed until the next test.
+pub const STRIKES: u32 = 3;
+
 /// The last test's result, and one test at a time.
 pub struct TranscodeState {
     probing: tokio::sync::Mutex<()>,
     last: Mutex<Option<ProbeView>>,
+    /// T27: each backend's sessions failed in a row since the last test.
+    strikes: Mutex<HashMap<BackendKind, u32>>,
 }
 
 impl TranscodeState {
@@ -42,6 +53,7 @@ impl TranscodeState {
         Self {
             probing: tokio::sync::Mutex::new(()),
             last: Mutex::new(None),
+            strikes: Mutex::new(HashMap::new()),
         }
     }
 
@@ -56,13 +68,52 @@ impl TranscodeState {
         self.works(BackendKind::Software)
     }
 
-    /// Whether the last test's encode through `kind` passed.
+    /// Whether the last test's encode through `kind` passed, and it
+    /// hasn't failed [`STRIKES`] sessions in a row since (T27).
     pub fn works(&self, kind: BackendKind) -> bool {
         self.last
             .lock()
             .unwrap()
             .as_ref()
             .is_some_and(|v| v.report.works(kind))
+            && self
+                .strikes
+                .lock()
+                .unwrap()
+                .get(&kind)
+                .copied()
+                .unwrap_or(0)
+                < STRIKES
+    }
+
+    /// T27: a session `kind` failed was converted by the next backend.
+    pub fn strike(&self, kind: BackendKind) {
+        let mut strikes = self.strikes.lock().unwrap();
+        let n = strikes.entry(kind).or_insert(0);
+        *n += 1;
+        if *n == STRIKES {
+            tracing::warn!(
+                backend = kind.name(),
+                "failed {STRIKES} sessions in a row; not used until the next test"
+            );
+        }
+    }
+
+    /// T27: `kind` made a session's first segment.
+    pub fn made(&self, kind: BackendKind) {
+        self.strikes.lock().unwrap().remove(&kind);
+    }
+
+    /// Tests: count `kind`'s test encode as passed, as on a host with
+    /// its card.
+    pub fn fake_works(&self, kind: BackendKind) {
+        if let Some(view) = self.last.lock().unwrap().as_mut() {
+            let backends = &mut view.report.backends;
+            match backends.iter_mut().find(|b| b.kind == kind) {
+                Some(b) => b.status = Status::Works,
+                None => tracing::warn!(backend = kind.name(), "no test to fake"),
+            }
+        }
     }
 
     /// The backend a video transcode uses (T26): the first in the
@@ -97,6 +148,7 @@ impl TranscodeState {
         log(&report, reason);
         let view = ProbeView { at, reason, report };
         *self.last.lock().unwrap() = Some(view.clone());
+        self.strikes.lock().unwrap().clear();
         view
     }
 }
@@ -256,6 +308,32 @@ mod tests {
         v.report.backends[0].status = Status::Works;
         *state.last.lock().unwrap() = Some(v);
         assert_eq!(state.preferred(), Some(BackendKind::Nvenc));
+    }
+
+    /// T27: three sessions failed in a row put the card aside until the
+    /// next test; one it makes in between starts the count again.
+    #[tokio::test]
+    async fn a_backend_failing_three_sessions_in_a_row_is_put_aside() {
+        let state = TranscodeState::new();
+        let mut v = view(Status::Works);
+        let mut card = v.report.backends[0].clone();
+        card.kind = BackendKind::Nvenc;
+        v.report.backends.insert(0, card);
+        *state.last.lock().unwrap() = Some(v);
+        state.strike(BackendKind::Nvenc);
+        state.strike(BackendKind::Nvenc);
+        state.made(BackendKind::Nvenc);
+        state.strike(BackendKind::Nvenc);
+        state.strike(BackendKind::Nvenc);
+        assert_eq!(state.preferred(), Some(BackendKind::Nvenc));
+        state.strike(BackendKind::Nvenc);
+        assert_eq!(state.preferred(), Some(BackendKind::Software));
+        assert!(state.software_works());
+        // The next test starts every count again.
+        state
+            .probe("/nonexistent/parlour-t27/ffmpeg", "admin")
+            .await;
+        assert!(state.strikes.lock().unwrap().is_empty());
     }
 
     #[test]
