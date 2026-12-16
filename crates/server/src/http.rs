@@ -160,7 +160,63 @@ pub fn router(state: AppState) -> Router {
         .layer(PropagateRequestIdLayer::x_request_id())
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
         .layer(TraceLayer::new_for_http())
+        // T9 (D86): security headers on every answer, outermost so
+        // rewritten rejections get them too.
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            security_headers,
+        ))
         .with_state(state)
+}
+
+/// T9 (D86): the page's policy. Scripts: the bundle, plus inline
+/// ones; the built `index.html` carries its own meta policy that pins
+/// its one inline script by hash (`web/svelte.config.js`), and a
+/// script must pass both. Images may be remote (TMDB posters and
+/// Apple's directory artwork in admin pages); media may be too (a
+/// podcast episode that isn't downloaded redirects to its enclosure).
+/// hls.js plays through `blob:` sources and a `blob:` worker.
+pub const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; \
+script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; \
+img-src 'self' data: blob: https:; media-src 'self' blob: https: http:; \
+worker-src 'self' blob:; connect-src 'self'; font-src 'self' data:; \
+object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+
+/// T9 (D86): one year, this host only (no `includeSubDomains`: the
+/// domain's other hosts aren't Parlour's to commit).
+pub const STRICT_TRANSPORT_SECURITY: &str = "max-age=31536000";
+
+/// T9 (D86): CSP (with `frame-ancestors`), `nosniff` and
+/// `Referrer-Policy: same-origin` on every answer; HSTS only when the
+/// client came over the public route (T19's network kind), so LAN and
+/// tailnet use are unchanged. A header a route set itself (the
+/// enclosure redirect's `no-referrer`) is kept.
+async fn security_headers(
+    State(state): State<AppState>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let client = req
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|c| {
+            crate::client_addr::client_address(c.0.ip(), req.headers(), &state.trusted_proxies)
+        });
+    let public = crate::client_addr::network_of(client) == parlour_core::NetworkKind::Public;
+    let mut res = next.run(req).await;
+    let headers = res.headers_mut();
+    let mut set = |name, value| {
+        headers
+            .entry(name)
+            .or_insert(header::HeaderValue::from_static(value));
+    };
+    set(header::CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY);
+    set(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    set(header::REFERRER_POLICY, "same-origin");
+    if public {
+        set(header::STRICT_TRANSPORT_SECURITY, STRICT_TRANSPORT_SECURITY);
+    }
+    res
 }
 
 /// Liveness + database truth. 200 `{status:"ok"}` only when a real
@@ -272,6 +328,63 @@ mod tests {
         let (status, body) = get(test_router(), "/healthz").await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert!(body.contains("\"unreachable\""), "{body}");
+    }
+
+    /// T9 (D86): every answer, an error included, carries CSP, nosniff
+    /// and the referrer policy; HSTS goes only to a public client,
+    /// judged by the forwarded address when the peer is a trusted
+    /// proxy.
+    #[tokio::test]
+    async fn security_headers_and_hsts_on_the_public_route_only() {
+        let pool = parlour_db::connect_lazy("postgres://parlour:parlour@127.0.0.1:1/parlour")
+            .expect("lazy pool builds without connecting");
+        let mut state = AppState::new(pool, None, false);
+        state.trusted_proxies =
+            std::sync::Arc::new(crate::client_addr::TrustedProxies::parse("10.0.0.2").unwrap());
+        let app = router(state);
+        let ask = |peer: &str, forwarded: Option<&str>| {
+            let mut req = Request::get("/api/v1/nope").body(Body::empty()).unwrap();
+            req.extensions_mut()
+                .insert(axum::extract::ConnectInfo(std::net::SocketAddr::new(
+                    peer.parse().unwrap(),
+                    4000,
+                )));
+            if let Some(f) = forwarded {
+                req.headers_mut()
+                    .insert("x-forwarded-for", f.parse().unwrap());
+            }
+            app.clone().oneshot(req)
+        };
+        let hsts = |res: &Response| {
+            res.headers()
+                .contains_key(header::STRICT_TRANSPORT_SECURITY)
+        };
+
+        let lan = ask("192.168.1.20", None).await.unwrap();
+        assert_eq!(lan.status(), StatusCode::NOT_FOUND);
+        let h = lan.headers();
+        assert_eq!(h[header::CONTENT_SECURITY_POLICY], CONTENT_SECURITY_POLICY);
+        assert!(CONTENT_SECURITY_POLICY.contains("frame-ancestors 'none'"));
+        assert_eq!(h[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        assert_eq!(h[header::REFERRER_POLICY], "same-origin");
+        assert!(!hsts(&lan), "LAN: no HSTS");
+        assert!(
+            !hsts(&ask("100.101.1.2", None).await.unwrap()),
+            "tailnet: no HSTS"
+        );
+
+        let public = ask("203.0.113.9", None).await.unwrap();
+        assert_eq!(
+            public.headers()[header::STRICT_TRANSPORT_SECURITY],
+            STRICT_TRANSPORT_SECURITY
+        );
+        // Through the trusted proxy: the forwarded client decides.
+        assert!(hsts(&ask("10.0.0.2", Some("198.51.100.7")).await.unwrap()));
+        assert!(!hsts(&ask("10.0.0.2", Some("192.168.1.30")).await.unwrap()));
+        // An untrusted peer's forwarded header is ignored.
+        assert!(!hsts(
+            &ask("192.168.1.20", Some("198.51.100.7")).await.unwrap()
+        ));
     }
 
     #[tokio::test]

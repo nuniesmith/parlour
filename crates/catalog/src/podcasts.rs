@@ -41,16 +41,33 @@ pub const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
 /// The longest `last_error` kept.
 const MAX_ERROR_CHARS: usize = 500;
 
-/// The HTTP client feed checks and episode downloads use: Parlour's
-/// User-Agent (no contact address), 15 s to connect, redirects
-/// followed. A feed fetch is limited to 60 s (`FETCH_TIMEOUT`, set on
-/// the request); a download has its own limits (`podcast_download`).
+/// The HTTP client for sources an admin chose and may keep on the LAN
+/// (Live TV playlists and guides), and for tests against local stubs:
+/// Parlour's User-Agent (no contact address), 15 s to connect,
+/// redirects followed. A feed fetch is limited to 60 s
+/// (`FETCH_TIMEOUT`, set on the request); a download has its own
+/// limits (`podcast_download`).
 pub fn http_client() -> reqwest::Client {
+    builder().build().unwrap_or_else(|_| reqwest::Client::new())
+}
+
+/// T9 (review L3): [`http_client`] with the private-address guard
+/// ([`crate::fetch_guard`]), for URLs a publisher chooses: feed
+/// checks, episode downloads, chapters and artwork. The server uses
+/// it in production; it refuses to connect anywhere but a public
+/// address, after every redirect.
+pub fn public_http_client() -> reqwest::Client {
+    builder()
+        .connector_layer(crate::fetch_guard::GuardLayer)
+        .build()
+        // Never fall back to an unguarded client.
+        .expect("the guarded HTTP client builds")
+}
+
+fn builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .user_agent(parlour_metadata::books::user_agent())
         .connect_timeout(Duration::from_secs(15))
-        .build()
-        .unwrap_or_else(|_| reqwest::Client::new())
 }
 
 /// What a fetch brought back.

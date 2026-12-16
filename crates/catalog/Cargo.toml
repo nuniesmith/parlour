@@ -19,6 +19,11 @@ chrono.workspace = true
 uuid.workspace = true
 tracing.workspace = true
 reqwest.workspace = true
+# T9 (review L3): the private-address guard is a connector layer on
+# reqwest's client; all three are already in the build through it.
+tower = "0.5"
+hyper-util = { version = "0.1", features = ["client-legacy"] }
+http = "1"
 tokio.workspace = true
 sha2.workspace = true
 thiserror.workspace = true

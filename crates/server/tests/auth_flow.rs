@@ -84,7 +84,7 @@ async fn full_auth_flow() {
         .await
         .expect("bootstrap");
 
-    let state = AppState::new(pool, None, false);
+    let state = AppState::new(pool.clone(), None, false);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -351,4 +351,60 @@ async fn full_auth_flow() {
     }
     let (status, _, _) = client.login("locky", "locky-pass-12").await;
     assert_eq!(status, 429, "locked after repeated failures");
+
+    // T9 (review L15): a taken username leaves the invite unused;
+    // then of eight people racing on it, exactly one gets an account.
+    let (status, invite3, _) = client
+        .req(Method::POST, "/api/v1/admin/invites", Some(&admin), None)
+        .await;
+    assert_eq!(status, 201);
+    let token3 = invite3["token"].as_str().unwrap().to_string();
+    let (status, _, _) = client
+        .req(
+            Method::POST,
+            "/api/v1/invites/accept",
+            None,
+            Some(json!({"token": token3, "username": "SAM", "password": "racer-pass-123"})),
+        )
+        .await;
+    assert_eq!(status, 409, "username taken");
+    let mut racers = tokio::task::JoinSet::new();
+    for i in 0..8 {
+        let (http, url) = (
+            client.http.clone(),
+            format!("{}/api/v1/invites/accept", client.base),
+        );
+        let body =
+            json!({"token": token3, "username": format!("racer{i}"), "password": "racer-pass-123"});
+        racers.spawn(async move { http.post(url).json(&body).send().await.unwrap().status() });
+    }
+    let mut codes: Vec<u16> = racers.join_all().await.iter().map(|s| s.as_u16()).collect();
+    codes.sort_unstable();
+    assert_eq!(codes, [201, 400, 400, 400, 400, 400, 400, 400]);
+    let (racers,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM users WHERE username LIKE 'racer%'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(racers, 1, "the losers have no account");
+
+    // T9 (review M10): PINs are limited the same way. A request
+    // without a PIN guesses nothing and isn't counted; five wrong
+    // PINs lock the profile, and then even the right one is refused.
+    let kayla_select = format!("/api/v1/profiles/{kayla_id}/select");
+    let select = |pin: Option<&'static str>| {
+        let body = match pin {
+            Some(p) => json!({ "pin": p }),
+            None => json!({}),
+        };
+        client.req(Method::POST, &kayla_select, Some(&admin), Some(body))
+    };
+    for _ in 0..6 {
+        assert_eq!(select(None).await.0, 401, "no PIN: asked for one");
+    }
+    for _ in 0..5 {
+        assert_eq!(select(Some("0000")).await.0, 401, "wrong PIN");
+    }
+    let (status, body, _) = select(Some("1234")).await;
+    assert_eq!(status, 429, "PIN locked after repeated failures: {body}");
 }

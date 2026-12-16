@@ -14,8 +14,7 @@ use sqlx::FromRow;
 use uuid::Uuid;
 
 use crate::auth::{
-    create_user, hash_password, new_token, rename_user, token_hash, validate_password, AdminUser,
-    UserDto,
+    hash_password, new_token, rename_user, token_hash, validate_password, AdminUser, UserDto,
 };
 use crate::error::AppError;
 use crate::http::AppState;
@@ -163,12 +162,22 @@ async fn accept_invite(
     State(state): State<AppState>,
     Json(body): Json<AcceptInvite>,
 ) -> Result<(StatusCode, Json<AcceptResponse>), AppError> {
+    crate::auth::validate_username(&body.username)?;
+    crate::auth::validate_password(&body.password)?;
+    let hash = crate::auth::hash_password(&body.password)?;
+    // T9 (review L15): claim the invite and create the account in one
+    // transaction. The row lock makes a second acceptance of the same
+    // invite wait, then find it used; a taken username rolls back
+    // and leaves the invite unused, so the invitee can retry with
+    // another name.
+    let mut tx = state.pool.begin().await.map_err(AppError::from)?;
     let invite: Option<(Uuid,)> = sqlx::query_as(
         "SELECT id FROM invites
-         WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()",
+         WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()
+         FOR UPDATE",
     )
     .bind(token_hash(&body.token))
-    .fetch_optional(&state.pool)
+    .fetch_optional(&mut *tx)
     .await
     .map_err(AppError::from)?;
     let Some((invite_id,)) = invite else {
@@ -176,25 +185,14 @@ async fn accept_invite(
             "this invite is invalid, expired, or already used".into(),
         ));
     };
-    // Create the account first (a taken username must NOT consume
-    // the invite — the invitee retries with another name), then
-    // claim the invite with a conditional update.
-    let user_id = create_user(&state.pool, &body.username, &body.password, false).await?;
-    let done = sqlx::query(
-        "UPDATE invites SET used_at = now(), used_by = $2 WHERE id = $1 AND used_at IS NULL",
-    )
-    .bind(invite_id)
-    .bind(user_id)
-    .execute(&state.pool)
-    .await
-    .map_err(AppError::from)?;
-    if done.rows_affected() == 0 {
-        // Lost a race: the invite was consumed between check and
-        // create. The account exists now; say so plainly.
-        return Err(AppError::Conflict(
-            "this invite was just used by someone else".into(),
-        ));
-    }
+    let user_id = crate::auth::insert_user(&mut tx, &body.username, &hash, false).await?;
+    sqlx::query("UPDATE invites SET used_at = now(), used_by = $2 WHERE id = $1")
+        .bind(invite_id)
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(AppError::from)?;
+    tx.commit().await.map_err(AppError::from)?;
     let user: (String, bool) = sqlx::query_as("SELECT username, is_admin FROM users WHERE id = $1")
         .bind(user_id)
         .fetch_one(&state.pool)

@@ -134,6 +134,10 @@ async fn main() {
         );
     }
     state.trusted_proxies = std::sync::Arc::new(config.trusted_proxies.clone());
+    // T9 (review L3): an admin's add-by-URL, OPML import and chapter
+    // fetches reach public addresses only. (`AppState::new` keeps the
+    // unguarded client so tests can serve feeds from loopback.)
+    state.podcast_http = parlour_catalog::podcasts::public_http_client();
     state.metadata = metadata;
     state.emby = emby;
     state.server = parlour_server::dashboard::ServerSettings::from_config(&config);

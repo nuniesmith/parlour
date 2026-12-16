@@ -220,7 +220,9 @@ pub fn spawn(pool: parlour_db::PgPool, artwork_dir: PathBuf) {
     {
         let pool = pool.clone();
         tokio::spawn(async move {
-            let http = parlour_catalog::podcasts::http_client();
+            // T9 (review L3): publisher-chosen URLs reach public
+            // addresses only.
+            let http = parlour_catalog::podcasts::public_http_client();
             loop {
                 match parlour_jobs::claim_next(&pool, parlour_jobs::JobKind::RefreshPodcasts).await
                 {

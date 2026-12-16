@@ -2762,3 +2762,44 @@ with a word.
   buffer short silently. 30 s behind keeps a short jump back instant
   and frees the rest, which T16's TV browsers will need. The ABR rules
   (EWMA 3/9, retries) stay 1.7.4's defaults, as T24 found them.
+- **D86 — What a public listener sends and refuses (T9).**
+  - **Headers on every answer:** `Content-Security-Policy:
+    default-src 'self'; script-src 'self' 'unsafe-inline';
+    style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:
+    https:; media-src 'self' blob: https: http:; worker-src 'self'
+    blob:; connect-src 'self'; font-src 'self' data:; object-src
+    'none'; base-uri 'self'; form-action 'self'; frame-ancestors
+    'none'`, plus `X-Content-Type-Options: nosniff` and
+    `Referrer-Policy: same-origin`. The built `index.html` also
+    carries SvelteKit's meta policy, which pins its one inline
+    script by hash. A browser enforces both, so only that script
+    runs inline. Remote images cover TMDB posters and directory
+    artwork in admin pages. Remote media covers an episode that
+    isn't downloaded, which redirects to its enclosure. hls.js needs
+    `blob:` media and a `blob:` worker. A header a route sets itself
+    (the enclosure redirect's `no-referrer`) is kept.
+  - **HSTS** (`max-age=31536000`, no `includeSubDomains`) goes only to
+    a client on the public route, judged by T19's network kind. LAN
+    and tailnet use over plain HTTP is unchanged.
+  - **PINs** use A1's limiter, keyed on the profile and on the
+    client's address: four free tries, then a lock of a minute that
+    doubles. A request with no PIN isn't counted.
+  - **Stream tokens (review L12)** still live 6 h. Each request
+    re-checks the profile's account (it exists and isn't disabled)
+    and the profile's access: the library grant and rating, D41, or
+    the channel's grant. So a token never outlives the access it was
+    minted for. This costs one or two small queries per playlist or
+    segment request, and players need no refresh. A shorter life
+    with refresh can follow if 6 h itself proves a problem.
+  - **Invites (review L15):** claiming the invite (`FOR UPDATE`)
+    and creating the account happen in one transaction. A taken name
+    rolls back and leaves the invite unused.
+  - **Server-side fetches (review L3):** publisher-chosen URLs (feed
+    checks, episode downloads, chapters and artwork) go through a
+    connector that refuses any connection whose remote address isn't
+    public: loopback, RFC 1918, 100.64/10 (CGNAT and the tailnet),
+    link-local, unique-local, multicast, documentation and reserved
+    ranges, and IPv4 inside IPv6. It checks the address actually
+    connected, so it covers redirects and DNS rebinding. Live TV
+    sources and guides stay unguarded, because an admin points them
+    at a tuner on the LAN on purpose.

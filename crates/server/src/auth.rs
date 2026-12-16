@@ -197,11 +197,26 @@ pub async fn create_user(
     validate_password(password)?;
     let hash = hash_password(password)?;
     let mut tx = pool.begin().await.map_err(AppError::from)?;
+    let id = insert_user(&mut tx, username, &hash, is_admin).await?;
+    tx.commit().await.map_err(AppError::from)?;
+    Ok(id)
+}
+
+/// [`create_user`]'s rows, inside the caller's transaction, from a
+/// name and password the caller has already validated and hashed.
+/// T9 (review L15): invite acceptance creates the account and claims
+/// the invite in one transaction.
+pub(crate) async fn insert_user(
+    tx: &mut sqlx::PgConnection,
+    username: &str,
+    hash: &str,
+    is_admin: bool,
+) -> Result<Uuid, AppError> {
     let row: (Uuid,) = sqlx::query_as(
         "INSERT INTO users (username, password_hash, is_admin) VALUES ($1, $2, $3) RETURNING id",
     )
     .bind(username)
-    .bind(&hash)
+    .bind(hash)
     .bind(is_admin)
     .fetch_one(&mut *tx)
     .await
@@ -217,7 +232,6 @@ pub async fn create_user(
         .execute(&mut *tx)
         .await
         .map_err(AppError::from)?;
-    tx.commit().await.map_err(AppError::from)?;
     Ok(row.0)
 }
 
