@@ -150,6 +150,25 @@ impl TranscodeState {
         }
     }
 
+    /// T4 (D88): the first tone mapper whose test passed, if any.
+    pub fn tonemapper(&self) -> Option<parlour_transcode::Mapper> {
+        self.last.lock().unwrap().as_ref()?.report.tonemapper()
+    }
+
+    /// Tests: only `mappers` count as passed, as on a host where only
+    /// they work.
+    pub fn fake_tonemappers(&self, mappers: &[parlour_transcode::Mapper]) {
+        if let Some(view) = self.last.lock().unwrap().as_mut() {
+            for t in &mut view.report.tonemappers {
+                t.status = if mappers.contains(&t.mapper) {
+                    Status::Works
+                } else {
+                    Status::Failed
+                };
+            }
+        }
+    }
+
     /// The backend a video transcode uses (T26): the first in the
     /// runtime preference whose test passed: NVENC, QSV, VA-API, software.
     pub fn preferred(&self) -> Option<BackendKind> {
@@ -248,6 +267,19 @@ fn log(report: &ProbeReport, reason: &'static str) {
             ),
         }
     }
+    for t in &report.tonemappers {
+        match t.status {
+            Status::Works => {
+                tracing::info!(mapper = t.mapper.name(), reason, "tone map test passed")
+            }
+            _ => tracing::info!(
+                mapper = t.mapper.name(),
+                error = t.error.as_deref().unwrap_or(""),
+                reason,
+                "tone map test did not pass; this tone mapper won't be used"
+            ),
+        }
+    }
     if !ffmpeg.hw_encoders.is_empty() {
         tracing::info!(
             encoders = %ffmpeg.hw_encoders.join(", "),
@@ -313,6 +345,7 @@ mod tests {
                     device: None,
                     pixels_per_sec: None,
                 }],
+                tonemappers: Vec::new(),
             },
         }
     }

@@ -2830,3 +2830,42 @@ with a word.
     the device's session, as any new plan does.
   - **Not yet:** sidecar picture tracks, which would need a second
     input. The auto-pick (P6) still picks text tracks only.
+- **D88 — Mapping HDR to SDR (T4).** A video that is converted
+  (T2) and is HDR is mapped to 8-bit SDR BT.709 before the split, on
+  the CPU, on every backend. Without a working tone mapper, HDR stays
+  refused, and the refusal says so.
+  - **The order.** T1's probe tests each mapper on a second of a
+    generated picture marked as PQ: `libplacebo` on a Vulkan device
+    of its own (`-init_hw_device vulkan=pl`), then `zscale` with
+    `tonemap` on the CPU. The plan takes the first that passed.
+    Beside a VA-API or QSV device the graph uses zscale, so the two
+    devices don't meet in one graph. The cards' own filters
+    (`tonemap_cuda`, `tonemap_opencl`, `tonemap_vaapi`) aren't used:
+    like D87's overlay, each needs a test on a real card, and this
+    path works the same on every backend. They can follow with R4.
+  - **The filter.** The source's colour is marked on the frames first
+    (`setparams`: BT.2020, the source's transfer, limited range),
+    because a file that doesn't tag it is otherwise read as BT.709.
+    zscale goes through linear light (`npl=100`) and maps with
+    `mobius`, which keeps SDR-range colours as they are and rolls off
+    the highlights. On a 203-nit PQ copy of a test picture whose SDR
+    mean luma is 128, mobius gives about 120, hable 97 (too dark),
+    and reading the PQ unmapped 112 with flat contrast. libplacebo,
+    on this orb's software Vulkan (lavapipe), gave 155–164, brighter
+    than the source. It is first because TODO's order says so, but
+    that brightness is unchecked on a real GPU.
+  - **What maps.** HDR10 and HLG; Dolby Vision whose base layer is
+    HDR10 (compatibility ids 1 and 6) or HLG (4), mapped from that
+    layer. Profile 5, and Dolby Vision whose base layer is SDR or
+    unknown, stay refused: "it has no HDR10 or HLG picture to map
+    from". No profile 5 sample was at hand to check whether
+    libplacebo maps it correctly, so it isn't assumed to.
+  - **The card's decoder** isn't used while mapping, as with a burn
+    (D87): the frames must be on the CPU.
+  - **The cache.** The tone map is in the ladder key only when there
+    is one, so existing ladders keep their keys.
+  - **Logged** per session ("tonemap = zscale from smpte2084") and
+    per probe (each mapper's result). The sentence says "Parlour is
+    converting it to H.264 and mapping its HDR to SDR."
+  - **Not changed:** a client that shows the HDR and decodes the
+    codec plays it as before, without mapping.

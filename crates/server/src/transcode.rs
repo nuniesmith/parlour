@@ -343,6 +343,10 @@ pub fn ladder_key(stamp: &str, out: &Output, backend: BackendKind) -> String {
     if let Some(burn) = out.burn {
         hash.update(format!("|burn {burn:?}"));
     }
+    // T4: so is a tone map, by the same rule.
+    if let Some(tonemap) = out.tonemap {
+        hash.update(format!("|tonemap {tonemap:?}"));
+    }
     hash.finalize()[..crate::cache::LADDER_KEY_LEN / 2]
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -390,6 +394,7 @@ pub(crate) fn start(
     let first = u32::try_from(start_ms.max(0) / seg_ms)
         .unwrap_or(0)
         .min(last);
+    let tonemap = out.tonemap;
     let dir = ladder_dir(app, file_id, stamp, &out, backend);
     let claim = crate::cache::claim(app, &dir);
     {
@@ -427,7 +432,15 @@ pub(crate) fn start(
         attach(app, &mut reg, id, first, false);
     }
     crate::cache::touch(app, &dir);
-    tracing::info!(session = %id, file = %file_id, segment = first, ladder = %dir.display(), "transcode session started");
+    tracing::info!(
+        session = %id,
+        file = %file_id,
+        segment = first,
+        ladder = %dir.display(),
+        // T4: logged per session.
+        tonemap = tonemap.map(|t| format!("{} from {}", t.mapper.name(), t.transfer)),
+        "transcode session started"
+    );
     id
 }
 
@@ -1528,6 +1541,7 @@ mod tests {
             audio: Some((H264_V1.audio, 0)),
             duration_ms: 60_000,
             burn: None,
+            tonemap: None,
         }
     }
 

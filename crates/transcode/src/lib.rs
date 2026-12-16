@@ -383,7 +383,9 @@ impl HwBackend for Nvenc {
         transcode_args(
             job,
             Pipeline::Nvenc {
-                card_decodes: card_decodes(job.source) && job.out.burn.is_none(),
+                card_decodes: card_decodes(job.source)
+                    && job.out.burn.is_none()
+                    && job.out.tonemap.is_none(),
             },
         )
     }
@@ -443,7 +445,9 @@ impl HwBackend for Vaapi {
             job,
             Pipeline::Vaapi {
                 device: &self.device,
-                card_decodes: vaapi_decodes(job.source) && job.out.burn.is_none(),
+                card_decodes: vaapi_decodes(job.source)
+                    && job.out.burn.is_none()
+                    && job.out.tonemap.is_none(),
             },
         )
     }
@@ -504,10 +508,92 @@ impl HwBackend for Qsv {
             job,
             Pipeline::Qsv {
                 device: &self.device,
-                card_decodes: vaapi_decodes(job.source) && job.out.burn.is_none(),
+                card_decodes: vaapi_decodes(job.source)
+                    && job.out.burn.is_none()
+                    && job.out.tonemap.is_none(),
             },
         )
     }
+}
+
+/// T4 (D88): what maps an HDR picture to SDR, in the order tried:
+/// libplacebo on a Vulkan device, then zscale and `tonemap` on the CPU.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Mapper {
+    Placebo,
+    Zscale,
+}
+
+impl Mapper {
+    pub const ALL: [Mapper; 2] = [Mapper::Placebo, Mapper::Zscale];
+
+    pub fn name(&self) -> &'static str {
+        match self {
+            Mapper::Placebo => "libplacebo",
+            Mapper::Zscale => "zscale",
+        }
+    }
+
+    /// Its test (T1): one second of a generated picture marked as PQ,
+    /// mapped and thrown away.
+    pub fn test_args(&self) -> Vec<String> {
+        let mut args: Vec<String> = ["-hide_banner", "-nostdin", "-nostats", "-v", "error"]
+            .map(String::from)
+            .to_vec();
+        if *self == Mapper::Placebo {
+            args.extend(PLACEBO_DEVICE.map(String::from));
+        }
+        let map = tonemap_filter(&hls::ToneMap {
+            transfer: "smpte2084",
+            mapper: *self,
+        });
+        args.extend([
+            "-f".into(),
+            "lavfi".into(),
+            "-i".into(),
+            format!("testsrc2=size=1280x720:rate={TEST_FPS}:duration=1"),
+            "-vf".into(),
+            format!("format=yuv420p10le,{map}"),
+            "-f".into(),
+            "null".into(),
+            "-".into(),
+        ]);
+        args
+    }
+}
+
+impl Serialize for Mapper {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.name())
+    }
+}
+
+/// libplacebo's Vulkan device, named so a card's own device stays the
+/// one its filters use.
+const PLACEBO_DEVICE: [&str; 2] = ["-init_hw_device", "vulkan=pl"];
+
+/// T4 (D88): the filters mapping `t`'s picture to 8-bit SDR BT.709. The
+/// source's colour is marked on the frames first (`setparams`): a file
+/// that doesn't tag it would otherwise be read as BT.709. zscale goes
+/// through linear light, maps with `mobius` (which keeps SDR-range
+/// colours as they are and rolls off the highlights), and converts the
+/// primaries and matrix.
+pub fn tonemap_filter(t: &hls::ToneMap) -> String {
+    let marked = format!(
+        "setparams=color_primaries=bt2020:color_trc={}:colorspace=bt2020nc:range=tv",
+        t.transfer
+    );
+    let map = match t.mapper {
+        Mapper::Placebo => {
+            "libplacebo=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv:\
+             format=yuv420p"
+        }
+        Mapper::Zscale => {
+            "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,\
+             tonemap=tonemap=mobius:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
+        }
+    };
+    format!("{marked},{map}")
 }
 
 /// CPU frames to QSV: NV12, uploaded with room for the encoder's
@@ -605,17 +691,41 @@ fn transcode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
         }
         _ => {}
     }
+    if matches!(pipe, Pipeline::Cpu | Pipeline::Nvenc { .. })
+        && out.tonemap.is_some_and(|t| t.mapper == Mapper::Placebo)
+    {
+        args.extend(PLACEBO_DEVICE.map(String::from));
+    }
     args.extend(["-i".into(), job.src.to_string()]);
     let n = out.rungs.len();
     // T5 (D87): a picture subtitle is drawn in on the CPU, its canvas
     // scaled to the video's size, before any upload to a card (whose
     // decoder isn't used then: the frames must be on the CPU).
-    let video_in = match out.burn {
-        Some(b) => format!(
-            "[0:{}]scale={}:{}[sub];[0:v:0][sub]overlay=eof_action=pass",
-            b.stream, b.width, b.height
-        ),
+    // T4 (D88): an HDR picture is mapped to SDR first, on the CPU too.
+    // libplacebo isn't used beside a VA-API or QSV filter device.
+    let tonemap = out.tonemap.map(|t| match pipe {
+        Pipeline::Vaapi { .. } | Pipeline::Qsv { .. } => hls::ToneMap {
+            mapper: Mapper::Zscale,
+            ..t
+        },
+        _ => t,
+    });
+    let video = match tonemap {
+        Some(t) => format!("[0:v:0]{}", tonemap_filter(&t)),
         None => "[0:v:0]".to_string(),
+    };
+    let video_in = match out.burn {
+        Some(b) => {
+            let video = match tonemap {
+                Some(_) => format!("{video}[tm];[tm]"),
+                None => video,
+            };
+            format!(
+                "[0:{}]scale={}:{}[sub];{video}[sub]overlay=eof_action=pass",
+                b.stream, b.width, b.height
+            )
+        }
+        None => video,
     };
     // Decoded on the CPU for a card: to the card once, before the split.
     let upload = match pipe {
@@ -825,6 +935,7 @@ mod tests {
             audio: Some((H264_V1.audio, 1)),
             duration_ms: 60_000,
             burn: None,
+            tonemap: None,
         }
     }
 
@@ -1277,5 +1388,70 @@ mod tests {
             .build_args(&job(&out, &source))
             .iter()
             .any(|a| a == "-hwaccel"));
+    }
+
+    /// T4 (D88): an HDR picture is mapped before the split, on the CPU
+    /// (a card's decoder isn't used); libplacebo gets its Vulkan device,
+    /// except beside VA-API, which maps with zscale. With a burn, the
+    /// subtitle is drawn on the mapped picture.
+    #[test]
+    fn an_hdr_picture_is_mapped_before_the_split() {
+        let source = facts("hevc", Some(10), None);
+        fn job<'a>(out: &'a hls::Output, source: &'a SourceFacts) -> Job<'a> {
+            Job {
+                src: "/m.mkv",
+                out,
+                start_segment: 0,
+                run: 1,
+                source,
+            }
+        }
+        let graph = |args: &[String]| {
+            args[args.iter().position(|a| a == "-filter_complex").unwrap() + 1].clone()
+        };
+        let mut out = two_rungs(24.0);
+        out.rungs.truncate(1);
+        out.tonemap = Some(hls::ToneMap {
+            transfer: "arib-std-b67",
+            mapper: Mapper::Zscale,
+        });
+        let zs = "setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc:\
+                  range=tv,zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,\
+                  tonemap=tonemap=mobius:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p";
+        let sw = Software.build_args(&job(&out, &source));
+        assert_eq!(graph(&sw), format!("[0:v:0]{zs},scale=960:540[o0]"));
+        assert!(!sw.iter().any(|a| a == "-init_hw_device"));
+        let nv = Nvenc.build_args(&job(&out, &source));
+        assert!(!nv.iter().any(|a| a == "-hwaccel"), "{nv:?}");
+        assert_eq!(
+            graph(&nv),
+            format!("[0:v:0]{zs},format=nv12,hwupload_cuda,scale_cuda=960:540:format=nv12[o0]")
+        );
+
+        out.tonemap = Some(hls::ToneMap {
+            transfer: "smpte2084",
+            mapper: Mapper::Placebo,
+        });
+        out.burn = Some(hls::Burn {
+            stream: 2,
+            width: 1920,
+            height: 1080,
+        });
+        let pl = Software.build_args(&job(&out, &source));
+        let at = pl.iter().position(|a| a == "-init_hw_device").unwrap();
+        assert_eq!(pl[at + 1], "vulkan=pl");
+        assert!(at < pl.iter().position(|a| a == "-i").unwrap());
+        assert_eq!(
+            graph(&pl),
+            "[0:2]scale=1920:1080[sub];[0:v:0]setparams=color_primaries=bt2020:\
+             color_trc=smpte2084:colorspace=bt2020nc:range=tv,libplacebo=colorspace=bt709:\
+             color_primaries=bt709:color_trc=bt709:range=tv:format=yuv420p[tm];\
+             [tm][sub]overlay=eof_action=pass,scale=960:540[o0]"
+        );
+        // VA-API keeps its own filter device: zscale there.
+        let va = vaapi().build_args(&job(&out, &source));
+        assert!(!va.iter().any(|a| a == "vulkan=pl"));
+        assert!(graph(&va).contains("tonemap=tonemap=mobius"), "{va:?}");
+        assert!(!va.iter().any(|a| a == "-hwaccel"));
     }
 }

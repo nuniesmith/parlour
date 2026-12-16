@@ -166,8 +166,9 @@ pub struct FileFormat {
 /// - `hdr`: the HDR formats it shows as HDR (`hdr10`, `hlg`,
 ///   `dolby_vision`). The plan uses it for one thing (T29): Dolby Vision
 ///   whose base layer is for Dolby Vision screens only (profile 5) plays
-///   only where `dolby_vision` is listed. Otherwise there is no tone
-///   mapping until T4. Now Playing shows it ([`shows_hdr`]).
+///   only where `dolby_vision` is listed. Other HDR a client can't play
+///   as it is converts, mapped to SDR (T4). Now Playing shows it
+///   ([`shows_hdr`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceCaps {
     pub direct: Vec<FileFormat>,
@@ -273,7 +274,7 @@ fn shows_dolby_vision(caps: &DeviceCaps) -> bool {
 /// Whether the client shows the file's HDR as HDR: `None` for an SDR
 /// file, and for a client that sent no report, because the tables don't
 /// say (T23). Now Playing shows it. The plan depends on it only for
-/// Dolby Vision profile 5 ([`decide`]) until T4 maps HDR to SDR.
+/// Dolby Vision profile 5 ([`decide`]).
 pub fn shows_hdr(caps: &DeviceCaps, hdr_format: Option<&str>) -> Option<bool> {
     let key = hdr_key(hdr_format?);
     if caps.source == CapsSource::Table {
@@ -452,6 +453,9 @@ pub struct Decision {
 /// | the video doesn't suit, and the scan has no length | Transcode, refused: [`Blocker::NoLength`] |
 /// | the video doesn't suit | Transcode: the ladder for the file, cut to the encoder's rungs ([`cut_ladder`]) |
 ///
+/// `tonemap` (T4): a tone mapper passed its test, so an HDR video with
+/// an HDR base layer ([`hdr_transfer`]) converts to SDR; without one,
+/// or for Dolby Vision without such a layer, it is refused.
 /// `encoder` is the first that passed its test, if any. `burn` (T5): a
 /// picture subtitle was chosen that the client can't show itself
 /// ([`burns_picture_subtitles`]). Drawing it in converts the video, so
@@ -463,6 +467,7 @@ pub fn plan(
     encoder: Option<Encoder>,
     share: Option<u32>,
     burn: bool,
+    tonemap: bool,
 ) -> Decision {
     let mut plan = decide(facts, caps);
     let converts_video = plan.action == PlaybackAction::Transcode
@@ -485,7 +490,7 @@ pub fn plan(
         };
     }
     let size = |v: Option<i32>| v.and_then(|v| u32::try_from(v).ok());
-    let video = if facts.hdr_format.is_some() {
+    let video = if facts.hdr_format.is_some() && !(tonemap && hdr_transfer(facts).is_some()) {
         Err(Blocker::ToneMapping)
     } else if let Some(encoder) = encoder {
         // FFmpeg turns a rotated picture upright as it decodes (T3).
@@ -535,6 +540,24 @@ pub fn plan(
     Decision {
         plan,
         video: Some(video),
+    }
+}
+
+/// T4 (D88): the transfer of the HDR picture a tone mapper reads, as
+/// FFmpeg names it: `smpte2084` (PQ) for HDR10, and for Dolby Vision
+/// whose base layer is HDR10 (compatibility ids 1 and 6); `arib-std-b67`
+/// for HLG, and Dolby Vision over HLG (4). `None` for SDR, and for Dolby
+/// Vision without such a layer (profile 5's id 0, an SDR base or an id
+/// the probe couldn't read), which stays refused.
+pub fn hdr_transfer(facts: &FileFacts) -> Option<&'static str> {
+    match hdr_key(facts.hdr_format.as_deref()?).as_str() {
+        "dolbyvision" => match facts.dv_compat {
+            Some(1 | 6) => Some("smpte2084"),
+            Some(4) => Some("arib-std-b67"),
+            _ => None,
+        },
+        "hlg" => Some("arib-std-b67"),
+        _ => Some("smpte2084"),
     }
 }
 
@@ -693,11 +716,20 @@ pub fn video_sentence(
         (_, None) => format!("isn't in a format {player} can decode"),
     };
     let Some(blocker) = blocker.into() else {
-        return format!("This file's video {video}. Parlour is converting it to H.264.");
+        let mapped = if facts.hdr_format.is_some() {
+            " and mapping its HDR to SDR"
+        } else {
+            ""
+        };
+        return format!("This file's video {video}. Parlour is converting it to H.264{mapped}.");
     };
     let why = match blocker {
+        Blocker::ToneMapping if hdr_transfer(facts).is_none() => {
+            "Its colours can't be mapped to SDR: it has no HDR10 or HLG picture to map from."
+        }
         Blocker::ToneMapping => {
-            "Converting it means mapping its HDR to SDR, which Parlour can't do yet."
+            "Converting it means mapping its HDR to SDR, and no tone mapper here passed its \
+             test (Server → Streaming says why)."
         }
         Blocker::NoEncoder => {
             "Parlour can't convert it: the server's test encode hasn't passed (Server → \
@@ -1223,7 +1255,7 @@ mod tests {
                 Blocker::ToneMapping
             ),
             "This file's video is HEVC (H.265) in HDR10, which the web player can't decode. \
-             Converting it means mapping its HDR to SDR, which Parlour can't do yet."
+             Converting it means mapping its HDR to SDR, and no tone mapper here passed its test (Server → Streaming says why)."
         );
         let mut dv = facts("matroska", "hevc", "aac");
         dv.hdr_format = Some("Dolby Vision".into());
@@ -1284,8 +1316,8 @@ mod tests {
                 Blocker::ToneMapping
             ),
             "This file's video is 10-bit HEVC (H.265) in HDR10, which the web player decodes \
-             only at 8 bits. Converting it means mapping its HDR to SDR, which Parlour can't \
-             do yet."
+             only at 8 bits. Converting it means mapping its HDR to SDR, and no tone mapper \
+             here passed its test (Server → Streaming says why)."
         );
         hdr10.bit_depth = Some(12);
         let plan = decide(&hdr10, &caps);
@@ -1325,8 +1357,8 @@ mod tests {
                 Blocker::ToneMapping
             ),
             "This file's video is Dolby Vision profile 5, which only a Dolby Vision screen \
-             shows in its true colours, and the web player didn't report one. Converting it \
-             means mapping its HDR to SDR, which Parlour can't do yet."
+             shows in its true colours, and the web player didn't report one. Its colours \
+             can't be mapped to SDR: it has no HDR10 or HLG picture to map from."
         );
         let app = table(ClientKind::AndroidTv);
         let why = video_sentence(
@@ -1336,7 +1368,13 @@ mod tests {
             ClientKind::AndroidTv,
             Blocker::ToneMapping,
         );
-        assert!(why.ends_with("and this app didn't report one. Converting it means mapping its HDR to SDR, which Parlour can't do yet."), "{why}");
+        assert!(
+            why.ends_with(
+                "and this app didn't report one. Its colours can't be mapped to SDR: it has no \
+                 HDR10 or HLG picture to map from."
+            ),
+            "{why}"
+        );
     }
 
     /// A Dolby Vision MP4 with HEVC video of 10 bits: its profile, its
@@ -2337,8 +2375,11 @@ mod tests {
                 container: Some(container.into()),
                 ..video("h264", Some(8), None, audio, hd, Some(8000))
             };
-            assert_eq!(plan(&file, &web, sw, Some(8000), false).plan.reason, normal);
-            let limited = plan(&file, &web, sw, Some(1500), false);
+            assert_eq!(
+                plan(&file, &web, sw, Some(8000), false, false).plan.reason,
+                normal
+            );
+            let limited = plan(&file, &web, sw, Some(1500), false, false);
             assert_eq!(limited.plan.reason, PlaybackReason::UplinkShare);
             let ladder = limited.video.unwrap().unwrap().ladder;
             assert!(ladder.rungs[0].max_kbps + ladder.audio.kbps <= 1500);
@@ -2390,7 +2431,7 @@ mod tests {
              web.clone(), sw, Transcode, Video, Some(Ok((&["540p", "1080p"], 0)))),
         ];
         for (name, file, caps, encoder, action, reason, want) in rows {
-            let got = plan(&file, &caps, encoder, None, false);
+            let got = plan(&file, &caps, encoder, None, false, false);
             assert_eq!(got.plan, PlaybackPlan { action, reason }, "{name}");
             let got_video = got.video.as_ref().map(|v| {
                 v.as_ref()
@@ -2411,7 +2452,7 @@ mod tests {
             rotation: Some(90),
             ..video("vc1", Some(8), None, "aac", hd, None)
         };
-        let Some(Ok(t)) = plan(&phone, &web, sw, None, false).video else {
+        let Some(Ok(t)) = plan(&phone, &web, sw, None, false, false).video else {
             panic!()
         };
         let sizes: Vec<(u32, u32)> = t.ladder.rungs.iter().map(|r| (r.width, r.height)).collect();
@@ -2423,6 +2464,7 @@ mod tests {
             sw,
             None,
             false,
+            false,
         );
         let Some(Ok(t)) = thin.video else {
             panic!("{thin:?}")
@@ -2431,7 +2473,7 @@ mod tests {
         assert_eq!(t.ladder.rungs[0].max_kbps, 2000);
         // The sentence for each refusal.
         let say = |file: &FileFacts, caps: &DeviceCaps, encoder| {
-            let d = plan(file, caps, encoder, None, false);
+            let d = plan(file, caps, encoder, None, false, false);
             let blocker = d.video.unwrap().err();
             video_sentence(file, caps, d.plan.reason, ClientKind::Web, blocker)
         };
@@ -2458,7 +2500,7 @@ mod tests {
                 sw
             ),
             "This file's video is HEVC (H.265) in HDR10, which the web player can't decode. \
-             Converting it means mapping its HDR to SDR, which Parlour can't do yet."
+             Converting it means mapping its HDR to SDR, and no tone mapper here passed its test (Server → Streaming says why)."
         );
     }
 
@@ -2585,8 +2627,8 @@ mod tests {
             (file("matroska", "h264", "aac"), Remux),
             (file("matroska", "h264", "truehd"), Transcode),
         ] {
-            assert_eq!(plan(&f, &web, sw, None, false).plan.action, before);
-            let burned = plan(&f, &web, sw, None, true);
+            assert_eq!(plan(&f, &web, sw, None, false, false).plan.action, before);
+            let burned = plan(&f, &web, sw, None, true, false);
             assert_eq!(
                 burned.plan,
                 PlaybackPlan {
@@ -2598,10 +2640,17 @@ mod tests {
         }
         // The burn wins over the upload share's reason; the share still
         // limits the ladder.
-        let shared = plan(&file("mp4", "h264", "aac"), &web, sw, Some(1500), true);
+        let shared = plan(
+            &file("mp4", "h264", "aac"),
+            &web,
+            sw,
+            Some(1500),
+            true,
+            false,
+        );
         assert_eq!(shared.plan.reason, PlaybackReason::SubtitleBurnIn);
         // Already converted: the reason that converts it stays.
-        let vc1 = plan(&file("matroska", "vc1", "aac"), &web, sw, None, true);
+        let vc1 = plan(&file("matroska", "vc1", "aac"), &web, sw, None, true, false);
         assert_eq!(vc1.plan.reason, PlaybackReason::VideoCodecUnsupported);
         // HDR: still refused, so the server plays it without the burn.
         let hdr = FileFacts {
@@ -2609,7 +2658,7 @@ mod tests {
             ..file("mp4", "hevc", "aac")
         };
         assert_eq!(
-            plan(&hdr, &web, sw, None, true).video,
+            plan(&hdr, &web, sw, None, true, false).video,
             Some(Err(Blocker::ToneMapping))
         );
         assert_eq!(
@@ -2628,5 +2677,59 @@ mod tests {
         assert!(burns_picture_subtitles(ClientKind::Web, DirectPlay));
         assert!(burns_picture_subtitles(ClientKind::Ios, Remux));
         assert!(!burns_picture_subtitles(ClientKind::AndroidTv, DirectPlay));
+    }
+
+    /// T4 (D88): with a tone mapper, HDR10, HLG and Dolby Vision over
+    /// either convert; Dolby Vision without such a base layer doesn't;
+    /// without one, all HDR is refused. The sentence says it maps.
+    #[test]
+    fn hdr_converts_when_a_tone_mapper_works() {
+        let caps = DeviceCaps {
+            direct: Vec::new(),
+            hls_video: vec!["h264".into()],
+            hls_audio: vec!["aac".into()],
+            ten_bit: Vec::new(),
+            hdr: Vec::new(),
+            source: CapsSource::Report,
+        };
+        let sw = Some(SOFTWARE);
+        let hd = Some((1920, 1080));
+        let hdr = |format: &str, compat: Option<i32>| FileFacts {
+            dv_compat: compat,
+            ..video("hevc", Some(10), Some(format), "aac", hd, Some(8000))
+        };
+        for (f, transfer) in [
+            (hdr("HDR10", None), Some("smpte2084")),
+            (hdr("HLG", None), Some("arib-std-b67")),
+            (hdr("Dolby Vision", Some(1)), Some("smpte2084")),
+            (hdr("Dolby Vision", Some(4)), Some("arib-std-b67")),
+            (hdr("Dolby Vision", Some(2)), None),
+            (hdr("Dolby Vision", None), None),
+        ] {
+            assert_eq!(hdr_transfer(&f), transfer, "{f:?}");
+            let mapped = plan(&f, &caps, sw, None, false, true).video;
+            assert_eq!(matches!(mapped, Some(Ok(_))), transfer.is_some(), "{f:?}");
+            assert_eq!(
+                plan(&f, &caps, sw, None, false, false).video,
+                Some(Err(Blocker::ToneMapping)),
+                "{f:?}"
+            );
+        }
+        assert_eq!(
+            hdr_transfer(&video("hevc", Some(10), None, "aac", hd, None)),
+            None
+        );
+        let f = hdr("HDR10", None);
+        assert_eq!(
+            video_sentence(
+                &f,
+                &caps,
+                PlaybackReason::VideoCodecUnsupported,
+                ClientKind::Web,
+                None
+            ),
+            "This file's video is HEVC (H.265) in HDR10, which the web player can't decode. \
+             Parlour is converting it to H.264 and mapping its HDR to SDR."
+        );
     }
 }

@@ -1386,16 +1386,26 @@ async fn plan_playback(
                 )
         })
         .map(|(id, stream, _)| (id, stream));
+    // T4 (D88): the first tone mapper whose test passed.
+    let tonemapper = app.transcoding.tonemapper();
     let route = crate::uplink::Route(network, unreadable);
     let settings = crate::uplink::uplink(&app.pool).await?;
     let share =
         crate::transcode::upload_share(&app, settings, route, Some((user.credential, file.id)));
-    let mut decision = parlour_playback::plan(&facts, &caps, encoder, share, burn.is_some());
+    let mut decision = parlour_playback::plan(
+        &facts,
+        &caps,
+        encoder,
+        share,
+        burn.is_some(),
+        tonemapper.is_some(),
+    );
     let mut burn_note = None;
     // A burn that can't be converted (HDR, no encoder, …) plays as it
     // would have without it, and says so.
     if burn.is_some() && matches!(decision.video, Some(Err(_))) {
-        let without = parlour_playback::plan(&facts, &caps, encoder, share, false);
+        let without =
+            parlour_playback::plan(&facts, &caps, encoder, share, false, tonemapper.is_some());
         if decision.plan.reason == parlour_core::PlaybackReason::SubtitleBurnIn
             || !matches!(without.video, Some(Err(_)))
         {
@@ -1450,6 +1460,10 @@ async fn plan_playback(
                     width: w,
                     height: h,
                 }),
+                // T4 (D88): a plan converts HDR only with a mapper.
+                tonemap: parlour_playback::hdr_transfer(&facts)
+                    .zip(tonemapper)
+                    .map(|(transfer, mapper)| hls::ToneMap { transfer, mapper }),
             };
             if share.is_some_and(|k| hls::within_share(&out, k).is_none()) {
                 return Err(crate::uplink::no_share());

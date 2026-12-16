@@ -119,6 +119,17 @@ pub struct Output {
     pub duration_ms: u64,
     /// T5: a picture subtitle drawn into every rung, if one was chosen.
     pub burn: Option<Burn>,
+    /// T4: an HDR picture mapped to SDR, and how.
+    pub tonemap: Option<ToneMap>,
+}
+
+/// T4 (D88): an HDR picture mapped to SDR BT.709.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ToneMap {
+    /// The source's transfer as FFmpeg names it: `smpte2084` (PQ) or
+    /// `arib-std-b67` (HLG).
+    pub transfer: &'static str,
+    pub mapper: crate::Mapper,
 }
 
 /// T5 (D87): a picture subtitle (PGS, VobSub, DVB) drawn into the video.
@@ -455,6 +466,7 @@ mod tests {
             audio: Some((H264_V1.audio, 0)),
             duration_ms: 62_500,
             burn: None,
+            tonemap: None,
         }
     }
 
@@ -469,6 +481,7 @@ mod tests {
             audio: Some((H264_V1.audio, 0)),
             duration_ms: 62_500,
             burn: None,
+            tonemap: None,
         };
         let names = |o: &Output| o.rungs.iter().map(|r| r.name).collect::<Vec<_>>();
         // Peaks: 540p 2128, 720p 4628, 1080p 8128 kb/s.
