@@ -2690,3 +2690,32 @@ with a word.
     `vainfo`'s driver line shows beside it, as for VA-API.
   - **Unchecked on a GPU.** FFmpeg 7.1 stopped at opening the device.
     A run on an Intel host (Tiger Lake or newer) is owed.
+
+## 2026-12-16 — The converting budget (T11, Stage C)
+
+- **D81 — Admit a session only within its backend's budget.**
+  - **NVENC:** encoder sessions, one per rung of each running run. 12
+    per system (the GeForce driver's limit today), overridden with
+    `PARLOUR_NVENC_SESSIONS` because drivers change it. Headroom: one
+    session.
+  - **QSV, VA-API and software:** throughput. After a backend's 1 s
+    test passes, a 5 s timed encode of the same picture gives the
+    pixels a second it converts, kept with T1's result and shown on
+    Server → Streaming as times real time at 1080p. A rung costs its
+    width × height × frame rate (30 when unknown). Headroom: 20% of
+    the measurement. Not measured (the timed encode failed): no limit
+    but T3's slots.
+  - **Admission** (`budget::admit`, a pure function): the running
+    runs of that backend, less any the starting device's own session
+    of the same file uses (it is replaced), plus the new ladder's
+    rungs smallest first. Whole if it fits; otherwise as many of the
+    smallest rungs as fit, and the video sentence says so; otherwise
+    503 `unavailable` with a plain message. A ladder another viewer's
+    run is already making costs nothing.
+  - **Remux or direct play instead** (TODO's step 2) isn't taken: a
+    session reaches admission only when the client can't play the
+    file as it is or repackaged.
+  - **T3's two slots** stay for the CPU only, as a backstop until T3's
+    timing check on the owner's host; hardware runs take none.
+  - **Unchecked:** the NVENC limit on a card, and the measurement on
+    the owner's CPU and GPUs.

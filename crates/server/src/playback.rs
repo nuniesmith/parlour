@@ -1317,6 +1317,8 @@ async fn plan_playback(
         bit_depth: video_facts.as_ref().and_then(|v| v.bit_depth),
         rotation: video_facts.as_ref().and_then(|v| v.rotation),
     };
+    // T13: a file changed in place gets a new ladder.
+    let stamp = format!("{}:{}", file.size_bytes, file.mtime.timestamp_micros());
     // T2, T26: the preferred encoder whose test encode passed (T1).
     let backend = app.transcoding.preferred();
     let encoder = backend.map(|k| match k {
@@ -1350,13 +1352,47 @@ async fn plan_playback(
             let Ok(video) = video else {
                 return Err(AppError::Unplayable(sentence));
             };
-            video_sentence = Some(sentence);
-            output = Some(hls::Output {
+            let mut out = hls::Output {
                 rungs: hls::rungs_out(&video.ladder, facts.frame_rate),
                 start: video.ladder.start,
                 audio: audio_place.map(|i| (video.ladder.audio, i)),
                 duration_ms: file.duration_ms.expect("planned length") as u64,
-            });
+            };
+            // T11 (D81): within the backend's budget, beside the runs
+            // converting now: fewer rungs, or none.
+            let kind = backend.expect("a planned transcode has an encoder");
+            let mut sentence = sentence;
+            if let Some(budget) = app.transcoding.budget(kind) {
+                use parlour_transcode::budget::Admission;
+                match crate::transcode::admission(
+                    &app,
+                    user.credential,
+                    file.id,
+                    &stamp,
+                    kind,
+                    budget,
+                    &out,
+                ) {
+                    Admission::Whole => {}
+                    Admission::Fewer(n) => {
+                        out.rungs.truncate(n);
+                        out.start = out.start.min(n - 1);
+                        sentence.push_str(
+                            " The server is busy converting other videos, so this one is \
+                             sent at fewer sizes than usual.",
+                        );
+                    }
+                    Admission::Full => {
+                        return Err(AppError::Unavailable(
+                            "The server is converting as many videos as it can. Try again \
+                             when one of them ends."
+                                .into(),
+                        ))
+                    }
+                }
+            }
+            video_sentence = Some(sentence);
+            output = Some(out);
             None
         }
     };
@@ -1514,8 +1550,7 @@ async fn plan_playback(
             profile_id,
             file.id,
             file.path,
-            // T13: a file changed in place gets a new ladder.
-            &format!("{}:{}", file.size_bytes, file.mtime.timestamp_micros()),
+            &stamp,
             backend.expect("a planned transcode has an encoder"),
             source,
             out,

@@ -13,6 +13,7 @@
 //! (T26), NVENC first, then VA-API, then Quick Sync (D48); each
 //! implements the same trait and passes the same test.
 
+pub mod budget;
 pub mod ffmpeg;
 pub mod hls;
 pub mod probe;
@@ -63,7 +64,17 @@ pub trait HwBackend: Send + Sync {
     /// The test encode's arguments: one second of a generated 1080p
     /// picture and tone, encoded as a stream would be and thrown away.
     /// Arguments only, never a shell string.
-    fn test_args(&self) -> Vec<String>;
+    fn test_args(&self) -> Vec<String> {
+        self.timed_args(1)
+    }
+    /// The same encode, `secs` long (T11): timed, it says how fast this
+    /// backend converts ([`budget::pixel_rate`]).
+    fn timed_args(&self, secs: u32) -> Vec<String>;
+    /// The picture its test writes, at [`TEST_FPS`]: what a timed
+    /// encode's speed is counted in.
+    fn test_size(&self) -> (u32, u32) {
+        (1280, 720)
+    }
     /// A transcode's arguments (T3), after [`ffmpeg::PROGRESS_ARGS`]:
     /// one FFmpeg that decodes once and writes every rung, and the
     /// sound, as fMP4 HLS into the current folder. Arguments only.
@@ -306,25 +317,30 @@ fn qsv_device_args(device: &str) -> Vec<String> {
 
 /// The test encodes' input: 24 frames of `testsrc2` at 1920×1080 and a
 /// 440 Hz tone.
-const TEST_INPUT: [&str; 17] = [
-    "-hide_banner",
-    "-nostdin",
-    "-nostats",
-    "-v",
-    "error",
-    "-f",
-    "lavfi",
-    "-i",
-    "testsrc2=size=1920x1080:rate=24:duration=1",
-    "-f",
-    "lavfi",
-    "-i",
-    "sine=frequency=440:sample_rate=48000:duration=1",
-    "-map",
-    "0:v",
-    "-map",
-    "1:a",
-];
+fn test_input(secs: u32) -> Vec<String> {
+    vec![
+        "-hide_banner".into(),
+        "-nostdin".into(),
+        "-nostats".into(),
+        "-v".into(),
+        "error".into(),
+        "-f".into(),
+        "lavfi".into(),
+        "-i".into(),
+        format!("testsrc2=size=1920x1080:rate={TEST_FPS}:duration={secs}"),
+        "-f".into(),
+        "lavfi".into(),
+        "-i".into(),
+        format!("sine=frequency=440:sample_rate=48000:duration={secs}"),
+        "-map".into(),
+        "0:v".into(),
+        "-map".into(),
+        "1:a".into(),
+    ]
+}
+
+/// The test picture's frame rate.
+pub const TEST_FPS: u32 = 24;
 
 /// NVIDIA's encoder on the card (T26, D77): H.264 through `h264_nvenc`,
 /// scaled with `scale_cuda`, decoded with NVDEC when [`card_decodes`].
@@ -346,8 +362,8 @@ impl HwBackend for Nvenc {
     /// sound as [`Nvenc::build_args`] (R9). It tests the driver, the
     /// upload, `scale_cuda` and the encoder; not NVDEC, which a real
     /// run tries first.
-    fn test_args(&self) -> Vec<String> {
-        let mut args: Vec<String> = TEST_INPUT.iter().map(|s| s.to_string()).collect();
+    fn timed_args(&self, secs: u32) -> Vec<String> {
+        let mut args = test_input(secs);
         args.extend([
             "-vf".into(),
             "format=nv12,hwupload_cuda,scale_cuda=1280:720:format=nv12".into(),
@@ -396,9 +412,9 @@ impl HwBackend for Vaapi {
     /// sound as [`Vaapi::build_args`] (R9). It tests the device, the
     /// driver, the upload, `scale_vaapi` and the encoder; not the GPU's
     /// decoder, which a real run tries first.
-    fn test_args(&self) -> Vec<String> {
+    fn timed_args(&self, secs: u32) -> Vec<String> {
         let mut args = vaapi_device_args(&self.device);
-        args.extend(TEST_INPUT.iter().map(|s| s.to_string()));
+        args.extend(test_input(secs));
         args.extend([
             "-vf".into(),
             "format=nv12,hwupload,scale_vaapi=1280:720:format=nv12".into(),
@@ -457,9 +473,9 @@ impl HwBackend for Qsv {
     /// 720p, and encoded with the same QSV settings, keyframes and sound
     /// as [`Qsv::build_args`] (R9). Not the decoder, which a real run
     /// tries first.
-    fn test_args(&self) -> Vec<String> {
+    fn timed_args(&self, secs: u32) -> Vec<String> {
         let mut args = qsv_device_args(&self.device);
-        args.extend(TEST_INPUT.iter().map(|s| s.to_string()));
+        args.extend(test_input(secs));
         args.extend([
             "-vf".into(),
             format!("{QSV_UPLOAD},scale_qsv=1280:720:format=nv12"),
@@ -508,6 +524,11 @@ impl HwBackend for Software {
         BackendKind::Software
     }
 
+    /// The CPU encodes the 1080p test picture as it is.
+    fn test_size(&self) -> (u32, u32) {
+        (1920, 1080)
+    }
+
     fn encoders(&self) -> &'static [&'static str] {
         &["libx264", "aac"]
     }
@@ -515,8 +536,8 @@ impl HwBackend for Software {
     /// 24 frames of `testsrc2` at 1920×1080 and a 440 Hz tone, encoded
     /// as T3 does: the same x264 settings, keyframes and sound as
     /// [`Software::build_args`] (R9).
-    fn test_args(&self) -> Vec<String> {
-        let mut args: Vec<String> = TEST_INPUT.iter().map(|s| s.to_string()).collect();
+    fn timed_args(&self, secs: u32) -> Vec<String> {
+        let mut args = test_input(secs);
         args.extend(X264.iter().map(|s| s.to_string()));
         args.extend(keyframe_args(Some("-forced-idr")));
         args.extend(sound_args(&parlour_core::ladder::H264_V1.audio));

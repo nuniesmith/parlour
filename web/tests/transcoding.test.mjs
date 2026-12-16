@@ -8,8 +8,15 @@ import {
   reasonText,
   resultLine,
   seconds,
+  speed,
   statusLabel,
 } from '../src/lib/transcoding.ts';
+
+test('a timed encode reads as times real time at 1080p (T11)', () => {
+  assert.equal(speed(1920 * 1080 * 24 * 4.3), 'about 4.3× real time at 1080p');
+  assert.equal(speed(1920 * 1080 * 12), 'about 0.5× real time at 1080p');
+  assert.equal(speed(1920 * 1080 * 24 * 12.4), 'about 12× real time at 1080p');
+});
 
 test('backends have names for people, and unknown ones keep theirs', () => {
   assert.equal(backendName('software'), 'Software (the CPU)');

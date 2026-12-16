@@ -272,7 +272,9 @@ Severity is for a single-household install like sullivan.
      `libx264` ladder is unlikely to run in real time on a home
      server CPU (not measured here). Admission control (T11) must
      give the software backend fewer rungs, and measure rather than
-     assume (§5 item 2).
+     assume (§5 item 2). *Built 2026-12-16 (T11, D81): a timed encode
+     measures each backend without a session cap, and a session gets
+     only the rungs that fit.*
   5. **The two start-time targets disagree.** T7 says under 5 s;
      Milestone 2.1's done-when says about 1 s. With 6 s segments, a
      cold JIT start must encode the first segment before playback.

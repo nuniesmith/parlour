@@ -1783,7 +1783,7 @@ enough to start from, and their PRs add the rest. A value marked
     FFmpeg 6.1's own rounding.
   - **Left for T3:** the H.264 level and `CODECS`, the rungs' frame
     rate, and a phone video's rotation (see T3).
-- [ ] T11 (M) GPU session budget + admission control: probe the
+- [x] T11 (M) GPU session budget + admission control: probe the
   backend's real budget (GeForce NVENC cap is **12 sessions per
   system** — a 5-rung ladder × 3 viewers = 15 and *fails*;
   QSV/VAAPI have no session cap, only throughput). Count
@@ -1791,6 +1791,13 @@ enough to start from, and their PRs add the rest. A value marked
   would exceed budget − headroom, degrade it (fewer rungs,
   Remux, or DirectPlay) and say so in the UI — never spawn
   FFmpeg until it errors. Depends on: T1, T10.
+
+  *Built 2026-12-16 (D81).* NVENC counts sessions (12, or
+  `PARLOUR_NVENC_SESSIONS`); the others a 5 s timed encode's pixels a
+  second, less 20%. Over it: fewer rungs, else 503. Not taken: falling
+  back to a remux or direct play (a session reaching admission can't
+  play either). Owed: the NVENC limit checked on the GeForce, and the
+  measurement on the owner's hosts.
 
   *Detailed 2026-12-13:*
   - **The budget, by backend:**

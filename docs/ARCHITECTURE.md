@@ -442,8 +442,10 @@ trait HwBackend: Send + Sync {
   AAC-LC stereo group when there is sound. The server asks `make_room`
   for the caps × the rest of the film before each run. Runs write into
   the file's ladder in the cache (T13, D75), which outlives the
-  session and is shared by every viewer of the same plan. Two FFmpegs
-  may run at once. A request up to two segments ahead of a run joins
+  session and is shared by every viewer of the same plan. Two software
+  FFmpegs may run at once; T11's budget (D81) decides how many rungs a
+  new session gets on any backend: NVENC by encoder sessions, the
+  others by a timed encode's pixels a second, each less headroom. A request up to two segments ahead of a run joins
   it and waits at most 12 s, then gets 503. Any other missing segment
   starts a run at the first segment missing from there. A run stops
   20 segments past the furthest one its viewers asked for, and starts
