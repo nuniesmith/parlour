@@ -36,6 +36,14 @@
 //!   (`transcode_queued`), as a queued remux's does.
 //! - **A session ends** with the stopped report, a newer playback-info
 //!   for the same device and file, or [`IDLE`] without a request.
+//! - **Failover (T27, D78)** ([`fail_over`]): a run that ends in an
+//!   error before it writes its first segment, its FFmpeg failing to
+//!   start included, moves its viewers who haven't been served a byte of
+//!   the ladder to the next backend whose test passed: that backend's
+//!   ladder, at the same segment, under the same session address. Why
+//!   stays on the session, and Now Playing shows it. A backend failing
+//!   [`STRIKES`](crate::transcoding::STRIKES) sessions in a row is put
+//!   aside until the next test (`transcoding.rs`).
 //! - FFmpeg runs as T30's cache jobs do (`run_watched`): stdin closed,
 //!   `kill_on_drop`, stopped after [`STALL`] without progress, and its
 //!   last stderr lines kept.
@@ -151,6 +159,11 @@ struct Session {
     run: Option<u64>,
     /// Why its run failed, if it did: every later request is told.
     failed: Option<Failure>,
+    /// T27: why it left the preferred backend's ladder, if it did.
+    fallback: Option<String>,
+    /// Whether an init segment or segment has been served to it: a
+    /// session that has one stays on its backend (T27).
+    served: bool,
     last_request: Instant,
     /// No sweep deletes the ladder while this is held.
     _claim: crate::cache::Claim,
@@ -159,6 +172,8 @@ struct Session {
 /// One ladder, while a session or a run uses it.
 struct Ladder {
     src: String,
+    /// The source's stamp, for another backend's key (T27).
+    stamp: String,
     out: Output,
     /// The backend that makes it (T26), and what it decodes from.
     backend: BackendKind,
@@ -341,6 +356,7 @@ pub(crate) fn start(
         end_matching(&mut reg, |_, s| s.device == device && s.file_id == file_id);
         reg.ladders.entry(dir.clone()).or_insert_with(|| Ladder {
             src,
+            stamp: stamp.to_string(),
             out,
             backend,
             source,
@@ -358,6 +374,8 @@ pub(crate) fn start(
                 asked: first,
                 run: None,
                 failed: None,
+                fallback: None,
+                served: false,
                 last_request: Instant::now(),
                 _claim: claim,
             },
@@ -578,6 +596,9 @@ async fn run_task(
     let stall = app.transcodes.timings.lock().unwrap().stall;
     use parlour_transcode::ffmpeg::{self as ff, Watched};
     let bin = ffmpeg_command();
+    // T27: what was there before, to tell when this run makes a segment.
+    let had = next_segment(&out, &dir, start);
+    let mut made = false;
     let mut ffmpeg = Box::pin(ff::run_watched(&bin, &args, &dir, stall));
     let mut tick = tokio::time::interval(RUN_TICK);
     let result = loop {
@@ -585,6 +606,10 @@ async fn run_task(
             r = &mut ffmpeg => break Ok(r),
             _ = tick.tick() => {
                 publish_inits(&out, &dir, run_id, start);
+                if !made && next_segment(&out, &dir, had) > had {
+                    made = true;
+                    app.transcoding.made(backend);
+                }
                 if let Some(why) = should_stop(&app, &dir, run_id) {
                     break Err(why);
                 }
@@ -613,6 +638,10 @@ async fn run_task(
     };
     if let Some(why) = &why {
         tracing::warn!(ladder = %dir.display(), %why, "transcode run failed");
+        made = made || next_segment(&out, &dir, had) > had;
+        if !made {
+            fail_over(&app, &dir, run_id, start, why);
+        }
     }
     // The whole film made: a finished ladder, which never expires.
     if next_segment(&out, &dir, 0) >= hls::segment_count(out.duration_ms)
@@ -623,6 +652,103 @@ async fn run_task(
     finish(&app, &dir, run_id, why.map(|_| Failure::Conversion));
     crate::cache::touch(&app, &dir);
     crate::cache::wake(&app);
+}
+
+/// The backend after `failed` in the runtime preference whose test
+/// passed, if any (T27).
+fn next_backend(app: &AppState, failed: BackendKind) -> Option<BackendKind> {
+    parlour_transcode::backends()
+        .iter()
+        .map(|b| b.kind())
+        .skip_while(|k| *k != failed)
+        .skip(1)
+        .find(|k| app.transcoding.works(*k))
+}
+
+/// T27: run `run_id` of the ladder in `dir` failed before its first
+/// segment, saying `why`. Its sessions not yet served anything move to
+/// the next backend's ladder, attached there at `start`; the others are
+/// told it failed ([`finish`]).
+fn fail_over(app: &AppState, dir: &Path, run_id: u64, start: u32, why: &str) {
+    let mut reg = app.transcodes.registry.lock().unwrap();
+    let Some(ladder) = reg.ladders.get(dir) else {
+        return;
+    };
+    let failed = ladder.backend;
+    let Some(next) = next_backend(app, failed) else {
+        return;
+    };
+    let moving: Vec<Uuid> = reg
+        .sessions
+        .iter()
+        .filter(|(_, s)| s.run == Some(run_id) && !s.served)
+        .map(|(id, _)| *id)
+        .collect();
+    if moving.is_empty() {
+        return;
+    }
+    let (src, stamp, out, source) = (
+        ladder.src.clone(),
+        ladder.stamp.clone(),
+        ladder.out.clone(),
+        ladder.source.clone(),
+    );
+    let Some(to) = dir.parent().map(|p| p.join(ladder_key(&stamp, &out, next))) else {
+        return;
+    };
+    app.transcoding.strike(failed);
+    // The last line FFmpeg wrote says most; the log has the rest.
+    let said = why.lines().last().unwrap_or(why);
+    let said: String = said.chars().take(240).collect();
+    let reason = format!("{} failed before its first segment: {said}", failed.name());
+    tracing::warn!(from = %dir.display(), to = %to.display(), sessions = moving.len(), backend = next.name(), "transcode failing over");
+    reg.ladders.entry(to.clone()).or_insert_with(|| Ladder {
+        src,
+        stamp,
+        out,
+        backend: next,
+        source,
+        runs: Vec::new(),
+    });
+    for id in moving {
+        let claim = crate::cache::claim(app, &to);
+        if let Some(s) = reg.sessions.get_mut(&id) {
+            s.ladder = to.clone();
+            s._claim = claim;
+            s.run = None;
+            s.fallback = Some(reason.clone());
+        }
+        attach(app, &mut reg, id, start, false);
+    }
+    // Gone before `prune`, which would otherwise stop this very run.
+    if let Some(ladder) = reg.ladders.get_mut(dir) {
+        ladder.runs.retain(|r| r.id != run_id);
+    }
+    prune(&mut reg, dir);
+    drop(reg);
+    crate::cache::touch(app, &to);
+}
+
+/// Now Playing (T27): the backend converting a session's video, and
+/// why it isn't the preferred one, if it isn't.
+#[derive(Clone, Debug, serde::Serialize, PartialEq, Eq)]
+pub struct Converter {
+    pub backend: &'static str,
+    pub fallback: Option<String>,
+}
+
+/// The converter of the transcode session Now Playing knows as
+/// `playback_id`, if it has one.
+pub(crate) fn converter(app: &AppState, playback_id: Uuid) -> Option<Converter> {
+    let reg = app.transcodes.registry.lock().unwrap();
+    let s = reg
+        .sessions
+        .values()
+        .find(|s| s.playback_id == Some(playback_id))?;
+    Some(Converter {
+        backend: reg.ladders.get(&s.ladder)?.backend.name(),
+        fallback: s.fallback.clone(),
+    })
 }
 
 /// A run's own init segments, published and removed when it ends.
@@ -870,6 +996,7 @@ async fn serve(
             if !file.exists() {
                 wait_for(&app, id, &file, first, true).await?;
             }
+            served(&app, id, &file);
             serve_cached(&file, &headers, "video/mp4").await
         }
         Asset::Segment(place, n) => {
@@ -883,6 +1010,7 @@ async fn serve(
                 return Ok(not_yet(false));
             }
             align_on_disk(&file, n).await?;
+            served(&app, id, &file);
             serve_cached(&file, &headers, "video/iso.segment").await
         }
     }
@@ -908,6 +1036,22 @@ fn ahead_of(app: &AppState, id: Uuid, out: &Output, dir: &Path, n: u32) {
         .unwrap_or(n.saturating_add(resume));
     if let Window::Restart(at) = window(n, next, count, false, u32::MAX, resume) {
         attach(app, &mut reg, id, at, false);
+    }
+}
+
+/// T27: the session is served `file`, so it stays on its backend.
+fn served(app: &AppState, id: Uuid, file: &Path) {
+    if file.exists() {
+        if let Some(s) = app
+            .transcodes
+            .registry
+            .lock()
+            .unwrap()
+            .sessions
+            .get_mut(&id)
+        {
+            s.served = true;
+        }
     }
 }
 

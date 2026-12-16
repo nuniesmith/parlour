@@ -18,6 +18,9 @@
 //! - T12: a run stops once past the window ahead of what its viewer
 //!   asked for, and starts again at the first missing segment once the
 //!   viewer comes within the window's few (both shortened here);
+//! - T27: with NVENC counted as passing (this host has no card, so its
+//!   FFmpeg fails at once), the session moves to the CPU's ladder at the
+//!   same segment, under the same address, and Now Playing says why;
 //! - a file that only its container keeps out is still a plain copy at
 //!   `…/hls/`, its sound untouched;
 //! - one file's two remuxes are kept apart, each in its own folder and
@@ -663,6 +666,85 @@ async fn audio_transcode_flow() {
     probe_state.transcodes.set_window(
         parlour_server::transcode::AHEAD_WINDOW,
         parlour_server::transcode::RESUME_WITHIN,
+    );
+    // T27: NVENC counted as passing on this host, which has no card. Its
+    // FFmpeg fails before a segment, and the session goes on from the
+    // CPU's ladder under the same address; Now Playing says why.
+    use parlour_transcode::BackendKind;
+    probe_state.transcoding.fake_works(BackendKind::Nvenc);
+    assert_eq!(
+        probe_state.transcoding.preferred(),
+        Some(BackendKind::Nvenc)
+    );
+    let nvenc_runs = || {
+        runs(&log, "Mpeg Two Movie")
+            .iter()
+            .filter(|r| r.contains("h264_nvenc"))
+            .count()
+    };
+    let (status, carded) = app.info(&mpeg_item, "web").await;
+    assert_eq!(status, 200, "{carded}");
+    let url = carded["stream_url"].as_str().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let r = app.get(url).await;
+        if r.status() == 200 {
+            break;
+        }
+        assert!(
+            r.status() == 503 && Instant::now() < deadline,
+            "{}",
+            r.text().await.unwrap()
+        );
+        sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(nvenc_runs(), 1, "the card was tried first");
+    let root = url.rsplit_once('/').unwrap().0;
+    assert_eq!(
+        app.get(&format!("{root}/540p/init.mp4")).await.status(),
+        200
+    );
+    assert_eq!(
+        app.get(&format!("{root}/540p/seg-00000.m4s"))
+            .await
+            .status(),
+        200
+    );
+    let (status, started) = app
+        .json(
+            reqwest::Method::POST,
+            "/api/v1/playback/start",
+            Some(json!({
+                "item_id": carded["item_id"], "file_id": carded["file_id"],
+                "transcode_id": carded["transcode_id"], "position_ms": 0
+            })),
+        )
+        .await;
+    assert_eq!(status, 200, "{started}");
+    let (_, sessions) = app
+        .json(reqwest::Method::GET, "/api/v1/admin/sessions", None)
+        .await;
+    let s = sessions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["session_id"] == started["session_id"])
+        .unwrap_or_else(|| panic!("the session in {sessions}"));
+    assert_eq!(s["transcode"]["backend"], "software", "{s}");
+    let why = s["transcode"]["fallback"].as_str().unwrap_or_default();
+    assert!(
+        why.starts_with("nvenc failed before its first segment: "),
+        "{s}"
+    );
+    // One failed session is not three: the card is still tried.
+    assert_eq!(
+        probe_state.transcoding.preferred(),
+        Some(BackendKind::Nvenc)
+    );
+    parlour_server::transcoding::probe_now(&probe_state, "admin").await;
+    assert_eq!(
+        probe_state.transcoding.preferred(),
+        Some(BackendKind::Software)
     );
     let (_, done) = app.info(&mpeg_item, "web").await;
     stop(&app, &done).await;

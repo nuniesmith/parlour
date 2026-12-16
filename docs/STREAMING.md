@@ -306,6 +306,10 @@ device and the server's own load. Nothing here adds a menu.
    - NVENC → VAAPI or QSV → software.
    - It includes failover on spawn errors, such as hitting the NVENC
      session cap.
+   - *Built 2026-12-15 (T27, D78): a run that fails before its first
+     segment moves its unserved viewers to the next backend's ladder
+     at the same segment. Three sessions failed in a row put a backend
+     aside until the next test.*
 2. **Encoder speed watchdog.**
    - Read FFmpeg's `-progress` output.
    - When `speed` stays below about 1.1×, drop the top rung(s).
