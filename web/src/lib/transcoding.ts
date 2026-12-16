@@ -99,3 +99,18 @@ export function hardwareFamilies(encoders: string[]): { family: string; codecs: 
   }
   return families;
 }
+
+/** T8: a running conversion's speed from FFmpeg, as Now Playing shows
+ *  it: `1.8× real time`, or a warning below real time. Null before its
+ *  first report. */
+export function encodeSpeed(x: number | null): string {
+  if (x === null) return 'Starting…';
+  const shown = x >= 10 ? `${Math.round(x)}` : x.toFixed(1);
+  return x < 1 ? `${shown}× real time, slower than playback` : `${shown}× real time`;
+}
+
+/** T8: the sizes a conversion makes, smallest first: `540p and 1080p`. */
+export function sizesLine(rungs: string[]): string {
+  if (rungs.length <= 1) return rungs[0] ?? '';
+  return `${rungs.slice(0, -1).join(', ')} and ${rungs[rungs.length - 1]}`;
+}

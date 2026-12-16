@@ -102,10 +102,12 @@ pub const STALL: Duration = Duration::from_secs(60);
 
 /// Only consecutive, measured slow samples count. The file clock is
 /// independent: FFmpeg can report progress without publishing a segment.
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 struct Speed {
     since: Option<Instant>,
     behind: bool,
+    /// The latest sample, for Now Playing (T8).
+    last: Option<f64>,
 }
 
 impl Speed {
@@ -116,6 +118,7 @@ impl Speed {
         } else {
             *self = Self::default();
         }
+        self.last = speed;
     }
 }
 
@@ -223,6 +226,9 @@ struct Run {
     /// Holds a slot; false while it waits for one.
     running: bool,
     behind: bool,
+    /// T8: FFmpeg's latest `speed`, and the command, for Now Playing.
+    speed: Option<f64>,
+    command: Option<String>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -627,6 +633,8 @@ fn spawn_run(app: &AppState, dir: &Path, ladder: &mut Ladder, at: u32) -> u64 {
         next: at,
         running,
         behind: false,
+        speed: None,
+        command: None,
         task,
     });
     run_id
@@ -734,6 +742,18 @@ async fn run_task(
     let stall = app.transcodes.timings.lock().unwrap().stall;
     use parlour_transcode::ffmpeg::{self as ff, Watched};
     let bin = ffmpeg_command();
+    // T8: what an admin copies to run this conversion by hand.
+    if let Some(run) = app
+        .transcodes
+        .registry
+        .lock()
+        .unwrap()
+        .ladders
+        .get_mut(&dir)
+        .and_then(|l| l.runs.iter_mut().find(|r| r.id == run_id))
+    {
+        run.command = Some(shell_command(&dir, &bin, &args));
+    }
     // T27: what was there before, to tell when this run makes a segment.
     let had = next_segment(&out, &dir, start);
     let mut made = false;
@@ -751,8 +771,9 @@ async fn run_task(
             _ = tick.tick() => {
                 publish_inits(&out, &dir, run_id, start);
                 let boundary = next_segment(&out, &dir, next);
-                let slow = speed.lock().unwrap().behind;
-                if let Some(why) = should_stop(&app, &dir, run_id, boundary, slow) {
+                let now = *speed.lock().unwrap();
+                let slow = now.behind;
+                if let Some(why) = should_stop(&app, &dir, run_id, boundary, now) {
                     break Err(why);
                 }
                 if boundary > next {
@@ -957,13 +978,21 @@ fn fail_over(app: &AppState, dir: &Path, run_id: u64, start: u32, why: &str) {
     crate::cache::touch(app, &to);
 }
 
-/// Now Playing (T27): the backend converting a session's video, and
-/// why it isn't the preferred one, if it isn't.
-#[derive(Clone, Debug, serde::Serialize, PartialEq, Eq)]
+/// Now Playing (T27, T8): the backend converting a session's video,
+/// why it isn't the preferred one if it isn't, the sizes it makes, and
+/// its FFmpeg run now: how fast it goes and its command.
+#[derive(Clone, Debug, serde::Serialize, PartialEq)]
 pub struct Converter {
     pub backend: &'static str,
     pub fallback: Option<String>,
     pub behind: bool,
+    /// The rungs' names, smallest first (`540p`).
+    pub rungs: Vec<&'static str>,
+    /// FFmpeg's latest `speed` (1.0 is real time); null between runs or
+    /// before its first report.
+    pub speed: Option<f64>,
+    /// The run's command line, quoted for a POSIX shell; null between runs.
+    pub command: Option<String>,
 }
 
 /// The converter of the transcode session Now Playing knows as
@@ -975,11 +1004,37 @@ pub(crate) fn converter(app: &AppState, playback_id: Uuid) -> Option<Converter> 
         .values()
         .find(|s| s.playback_id == Some(playback_id))?;
     let ladder = reg.ladders.get(&s.ladder)?;
+    let run = ladder.runs.iter().find(|r| Some(r.id) == s.run);
     Some(Converter {
         backend: ladder.backend.name(),
         fallback: s.fallback.clone(),
-        behind: ladder.runs.iter().any(|r| Some(r.id) == s.run && r.behind),
+        behind: run.is_some_and(|r| r.behind),
+        rungs: ladder.out.rungs.iter().map(|r| r.name).collect(),
+        speed: run.and_then(|r| r.speed),
+        command: run.and_then(|r| r.command.clone()),
     })
+}
+
+/// T8: `bin args…` run in `dir`, each word quoted for a POSIX shell
+/// where it needs it, so an admin can paste it.
+fn shell_command(dir: &Path, bin: &str, args: &[String]) -> String {
+    fn quote(word: &str) -> String {
+        let plain = !word.is_empty()
+            && word
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_./:=+,%@".contains(c));
+        if plain {
+            word.to_string()
+        } else {
+            format!("'{}'", word.replace('\'', "'\\''"))
+        }
+    }
+    let mut line = format!("cd {} && {}", quote(&dir.to_string_lossy()), quote(bin));
+    for arg in args {
+        line.push(' ');
+        line.push_str(&quote(arg));
+    }
+    line
 }
 
 /// A run's own init segments, published and removed when it ends.
@@ -1024,14 +1079,15 @@ fn should_stop(
     dir: &Path,
     run_id: u64,
     next: u32,
-    slow: bool,
+    speed: Speed,
 ) -> Option<&'static str> {
     let t = *app.transcodes.timings.lock().unwrap();
     let mut reg = app.transcodes.registry.lock().unwrap();
     let Registry { sessions, ladders } = &mut *reg;
     let ladder = ladders.get_mut(dir)?;
     let i = ladder.runs.iter().position(|r| r.id == run_id)?;
-    ladder.runs[i].behind = slow && ladder.out.rungs.len() == 1;
+    ladder.runs[i].behind = speed.behind && ladder.out.rungs.len() == 1;
+    ladder.runs[i].speed = speed.last;
     ladder.runs[i].next = next;
     let start = ladder.runs[i].start;
     if ladder
@@ -1467,6 +1523,17 @@ mod tests {
             audio: Some((H264_V1.audio, 0)),
             duration_ms: 60_000,
         }
+    }
+
+    /// T8: the command an admin pastes runs the same words, whatever a
+    /// title puts in a path.
+    #[test]
+    fn a_command_line_quotes_what_a_shell_would_split() {
+        let args = ["-i", "Movie (2020).mkv", "it's", "-map", "0:v", ""].map(String::from);
+        assert_eq!(
+            shell_command(Path::new("/cache/a b"), "ffmpeg", &args),
+            r#"cd '/cache/a b' && ffmpeg -i 'Movie (2020).mkv' 'it'\''s' -map 0:v ''"#
+        );
     }
 
     #[test]

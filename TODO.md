@@ -1721,8 +1721,12 @@ enough to start from, and their PRs add the rest. A value marked
     rebuffers. The QoE rows (T24) record the same, and the PR quotes
     them. A throttled Chromium run stands in for it between trips.
   - **Depends on:** T3, T13 (warm starts) and T15.
-- [ ] T8 (S) Admin playback dashboard: live sessions, backend in
+- [x] T8 (S) Admin playback dashboard: live sessions, backend in
   use, FFmpeg command per session (Jellyfin's good habit)
+  *Done 2026-12-16 (D84): Now Playing shows each conversion's sizes,
+  FFmpeg's latest speed and its command to copy; the plan, the
+  backend and why, and Stop were there already. The quality pager
+  pages on (`ended_at`, `session_id`).*
   - **Build:**
     - Server → Sessions gains each transcode session's plan, backend
       (and why, T27), rungs and speed (the progress reader);

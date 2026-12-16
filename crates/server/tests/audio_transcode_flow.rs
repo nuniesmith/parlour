@@ -1274,6 +1274,17 @@ async fn slow_run(app: &App, item: &str, log: &Path) {
             .find(|s| s["session_id"] == started["session_id"])
             .unwrap();
         if session["transcode"]["behind"] == true {
+            // T8: what the run is doing now, as the admin sees it.
+            let t = &session["transcode"];
+            assert_eq!(t["rungs"], json!(["540p"]), "{t}");
+            assert_eq!(t["speed"], 0.9, "{t}");
+            let command = t["command"].as_str().expect("a run's command");
+            assert!(
+                command.starts_with("cd ")
+                    && command.contains("-progress pipe:1")
+                    && command.contains("-start_number 4 "),
+                "{command}"
+            );
             break;
         }
         assert!(Instant::now() < deadline, "one rung never fell behind");
