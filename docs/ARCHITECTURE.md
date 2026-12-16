@@ -469,8 +469,12 @@ trait HwBackend: Send + Sync {
   test passed, at the same segment and under the same address. Now
   Playing shows the encoder and why it fell back. A backend that fails
   three sessions in a row isn't used until the next test.
-- Default preference: NVENC → QSV → VAAPI → software (QSV, not built
-  yet, takes its place when it is). Owner's main
+- **Quick Sync (T26, D80).** The same runs, ladders and window, for
+  Intel GPUs from Tiger Lake on, through oneVPL over the VA-API device:
+  `h264_qsv` at a variable bitrate under each rung's cap, `scale_qsv`
+  to 8-bit NV12, VA-API decoding mapped to QSV. Tried before VA-API;
+  an older Intel or an AMD GPU fails its test, and VA-API is used.
+- Default preference: NVENC → QSV → VAAPI → software. Owner's main
   GPU is NVIDIA (a GeForce, D48: NVENC is built first, then VAAPI,
   then QSV, after software); the design must still work on
   Intel/AMD/CPU-only hosts. The image is Debian 13's FFmpeg plus the

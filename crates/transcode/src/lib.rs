@@ -160,6 +160,10 @@ enum Pipeline<'a> {
     /// `card_decodes`; otherwise the CPU decodes and `hwupload` moves
     /// the frames, once, before the split.
     Vaapi { device: &'a str, card_decodes: bool },
+    /// Quick Sync on the render node `device`: VA-API decodes when
+    /// `card_decodes` and the frames are mapped to QSV; otherwise the
+    /// CPU decodes and they are uploaded, once, before the split.
+    Qsv { device: &'a str, card_decodes: bool },
 }
 
 /// The version of [`Software::build_args`]'s recipe. T13's ladder key
@@ -187,15 +191,17 @@ const X264: [&str; 10] = [
 /// scene cut, each an IDR: so every rung, and every run, cuts at the
 /// same instants.
 ///
-/// `forced_idr` for x264 and NVENC, which have the option. VA-API has
-/// none: every keyframe it is asked for is an IDR (`idr_interval` 0).
-fn keyframe_args(forced_idr: bool) -> Vec<String> {
+/// `idr` names the encoder's option making each forced keyframe an
+/// IDR: `-forced-idr` for x264 and NVENC, `-forced_idr` for QSV. VA-API
+/// has none: every keyframe it is asked for is an IDR (`idr_interval`
+/// 0).
+fn keyframe_args(idr: Option<&str>) -> Vec<String> {
     let mut args = vec![
         "-force_key_frames".into(),
         format!("expr:gte(t,n_forced*{})", hls::KEYFRAME_SECS),
     ];
-    if forced_idr {
-        args.extend(["-forced-idr".into(), "1".into()]);
+    if let Some(idr) = idr {
+        args.extend([idr.into(), "1".into()]);
     }
     args.extend(["-sc_threshold".into(), "0".into()]);
     args
@@ -267,6 +273,37 @@ fn vaapi_device_args(device: &str) -> Vec<String> {
     ]
 }
 
+/// Quick Sync's settings for every rung, the test encode's included
+/// (R9): High, the default speed (`medium`), variable bitrate under each
+/// rung's `-maxrate` at three quarters of it, as for VA-API (D80), and
+/// no look-ahead, which delays every segment. The frames arrive on the
+/// GPU as 8-bit NV12.
+const QSV: [&str; 8] = [
+    "-c:v",
+    "h264_qsv",
+    "-preset",
+    "medium",
+    "-profile:v",
+    "high",
+    "-look_ahead",
+    "0",
+];
+
+/// The arguments naming the GPU at `device` for Quick Sync: a VA-API
+/// device `va` (for the decoder) and the QSV device `qs` made from it
+/// (for the upload, the scaler and the encoder). On Linux, oneVPL runs
+/// over VA-API, so both are the one GPU.
+fn qsv_device_args(device: &str) -> Vec<String> {
+    vec![
+        "-init_hw_device".into(),
+        format!("vaapi=va:{device}"),
+        "-init_hw_device".into(),
+        "qsv=qs@va".into(),
+        "-filter_hw_device".into(),
+        "qs".into(),
+    ]
+}
+
 /// The test encodes' input: 24 frames of `testsrc2` at 1920×1080 and a
 /// 440 Hz tone.
 const TEST_INPUT: [&str; 17] = [
@@ -316,7 +353,7 @@ impl HwBackend for Nvenc {
             "format=nv12,hwupload_cuda,scale_cuda=1280:720:format=nv12".into(),
         ]);
         args.extend(NVENC.iter().map(|s| s.to_string()));
-        args.extend(keyframe_args(true));
+        args.extend(keyframe_args(Some("-forced-idr")));
         args.extend(sound_args(&parlour_core::ladder::H264_V1.audio));
         args.extend(["-f", "null", "-"].map(String::from));
         args
@@ -375,7 +412,7 @@ impl HwBackend for Vaapi {
             "-bufsize".into(),
             "8000k".into(),
         ]);
-        args.extend(keyframe_args(false));
+        args.extend(keyframe_args(None));
         args.extend(sound_args(&parlour_core::ladder::H264_V1.audio));
         args.extend(["-f", "null", "-"].map(String::from));
         args
@@ -395,6 +432,71 @@ impl HwBackend for Vaapi {
         )
     }
 }
+
+/// Intel Quick Sync through oneVPL (T26, D80): H.264 through
+/// `h264_qsv`, scaled with `scale_qsv`. The GPU decodes through VA-API
+/// when [`vaapi_decodes`], and the frames are mapped to QSV. The sound
+/// is encoded on the CPU as for software. oneVPL needs Tiger Lake or
+/// newer: an older Intel GPU fails the test, and VA-API is used.
+#[derive(Debug, Clone, Default)]
+pub struct Qsv {
+    /// The render node, as for VA-API ([`vaapi_device`]).
+    pub device: String,
+}
+
+impl HwBackend for Qsv {
+    fn kind(&self) -> BackendKind {
+        BackendKind::QuickSync
+    }
+
+    fn encoders(&self) -> &'static [&'static str] {
+        &["h264_qsv", "aac"]
+    }
+
+    /// The software test's input, uploaded to the GPU, scaled there to
+    /// 720p, and encoded with the same QSV settings, keyframes and sound
+    /// as [`Qsv::build_args`] (R9). Not the decoder, which a real run
+    /// tries first.
+    fn test_args(&self) -> Vec<String> {
+        let mut args = qsv_device_args(&self.device);
+        args.extend(TEST_INPUT.iter().map(|s| s.to_string()));
+        args.extend([
+            "-vf".into(),
+            format!("{QSV_UPLOAD},scale_qsv=1280:720:format=nv12"),
+        ]);
+        args.extend(QSV.iter().map(|s| s.to_string()));
+        args.extend([
+            "-b:v".into(),
+            format!("{}k", vaapi_average(4000)),
+            "-maxrate".into(),
+            "4000k".into(),
+            "-bufsize".into(),
+            "8000k".into(),
+        ]);
+        args.extend(keyframe_args(Some("-forced_idr")));
+        args.extend(sound_args(&parlour_core::ladder::H264_V1.audio));
+        args.extend(["-f", "null", "-"].map(String::from));
+        args
+    }
+
+    /// As [`Software::build_args`], on the GPU: VA-API decodes when it
+    /// can and `hwmap` hands the frames to QSV without a copy; otherwise
+    /// the CPU decodes and they are uploaded once, before the split.
+    /// `scale_qsv` sizes each rung as 8-bit NV12.
+    fn build_args(&self, job: &Job) -> Vec<String> {
+        transcode_args(
+            job,
+            Pipeline::Qsv {
+                device: &self.device,
+                card_decodes: vaapi_decodes(job.source),
+            },
+        )
+    }
+}
+
+/// CPU frames to QSV: NV12, uploaded with room for the encoder's
+/// lookahead of frames.
+const QSV_UPLOAD: &str = "format=nv12,hwupload=extra_hw_frames=64,format=qsv";
 
 /// Software encoding on the CPU: H.264 through libx264, and AAC
 /// through FFmpeg's own encoder. Every build Parlour supports has both.
@@ -416,7 +518,7 @@ impl HwBackend for Software {
     fn test_args(&self) -> Vec<String> {
         let mut args: Vec<String> = TEST_INPUT.iter().map(|s| s.to_string()).collect();
         args.extend(X264.iter().map(|s| s.to_string()));
-        args.extend(keyframe_args(true));
+        args.extend(keyframe_args(Some("-forced-idr")));
         args.extend(sound_args(&parlour_core::ladder::H264_V1.audio));
         args.extend(["-f", "null", "-"].map(String::from));
         args
@@ -456,8 +558,15 @@ fn transcode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
         Pipeline::Vaapi {
             device,
             card_decodes,
+        }
+        | Pipeline::Qsv {
+            device,
+            card_decodes,
         } => {
-            args.extend(vaapi_device_args(device));
+            args.extend(match pipe {
+                Pipeline::Qsv { .. } => qsv_device_args(device),
+                _ => vaapi_device_args(device),
+            });
             if card_decodes {
                 // The GPU's decoder, and the frames stay there.
                 args.extend(
@@ -478,6 +587,7 @@ fn transcode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
     args.extend(["-i".into(), job.src.to_string()]);
     let n = out.rungs.len();
     // Decoded on the CPU for NVENC: to the card once, before the split.
+    let qsv_upload = format!("[0:v:0]{QSV_UPLOAD}");
     let head = match pipe {
         Pipeline::Nvenc {
             card_decodes: false,
@@ -486,6 +596,11 @@ fn transcode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
             card_decodes: false,
             ..
         } => "[0:v:0]format=nv12,hwupload",
+        // Decoded by VA-API: mapped to QSV, not copied.
+        Pipeline::Qsv {
+            card_decodes: true, ..
+        } => "[0:v:0]hwmap=derive_device=qsv,format=qsv",
+        Pipeline::Qsv { .. } => &qsv_upload,
         _ => "[0:v:0]",
     };
     let mut graph = if n == 1 {
@@ -512,6 +627,7 @@ fn transcode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
             Pipeline::Vaapi { .. } => {
                 format!("scale_vaapi={}:{}:format=nv12", r.width, r.height)
             }
+            Pipeline::Qsv { .. } => format!("scale_qsv={}:{}:format=nv12", r.width, r.height),
         };
         graph.push_str(&format!("{scale}[o{i}]"));
         if i + 1 < n {
@@ -529,8 +645,10 @@ fn transcode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
         Pipeline::Cpu => &X264,
         Pipeline::Nvenc { .. } => &NVENC,
         Pipeline::Vaapi { .. } => &VAAPI,
+        Pipeline::Qsv { .. } => &QSV,
     };
     let vaapi = matches!(pipe, Pipeline::Vaapi { .. });
+    let qsv = matches!(pipe, Pipeline::Qsv { .. });
     args.extend(encoder.iter().map(|s| s.to_string()));
     for (i, r) in out.rungs.iter().enumerate() {
         if let Some(fps) = r.fps {
@@ -543,7 +661,7 @@ fn transcode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
                 gop,
             ]);
         }
-        if vaapi {
+        if vaapi || qsv {
             args.extend([
                 format!("-b:v:{i}"),
                 format!("{}k", vaapi_average(r.max_kbps)),
@@ -551,8 +669,10 @@ fn transcode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
         }
         // `h264_vaapi` names level 4 `4`, where the others take `4.0`;
         // `4.0` would be read there as level_idc 4.
+        // `h264_qsv` has no level names: it takes the level_idc (`40`).
         let level = match r.level_name() {
             l if vaapi => l.strip_suffix(".0").map_or(l.clone(), str::to_string),
+            _ if qsv => r.level.to_string(),
             l => l,
         };
         args.extend([
@@ -564,7 +684,11 @@ fn transcode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
             level,
         ]);
     }
-    args.extend(keyframe_args(!vaapi));
+    args.extend(keyframe_args(match pipe {
+        Pipeline::Vaapi { .. } => None,
+        Pipeline::Qsv { .. } => Some("-forced_idr"),
+        _ => Some("-forced-idr"),
+    }));
     if let Some((audio, _)) = &out.audio {
         args.extend(sound_args(audio));
     }
@@ -611,11 +735,15 @@ fn transcode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
 }
 
 /// The backends this build knows, in the order they are tried: the
-/// runtime preference (ARCHITECTURE §5). NVENC, then VA-API on the
-/// device [`vaapi_device`] names, then the CPU as the last resort.
+/// runtime preference (ARCHITECTURE §5). NVENC, then Quick Sync and
+/// VA-API on the device [`vaapi_device`] names, then the CPU as the last
+/// resort.
 pub fn backends() -> Vec<Box<dyn HwBackend>> {
     vec![
         Box::new(Nvenc),
+        Box::new(Qsv {
+            device: vaapi_device(),
+        }),
         Box::new(Vaapi {
             device: vaapi_device(),
         }),
@@ -768,15 +896,16 @@ mod tests {
             kinds,
             [
                 BackendKind::Nvenc,
+                BackendKind::QuickSync,
                 BackendKind::Vaapi,
                 BackendKind::Software
             ]
         );
         assert_eq!(
-            backend(BackendKind::Vaapi).unwrap().kind(),
-            BackendKind::Vaapi
+            backend(BackendKind::QuickSync).unwrap().kind(),
+            BackendKind::QuickSync
         );
-        assert!(backend(BackendKind::QuickSync).is_none());
+        assert!(backend(BackendKind::Amf).is_none());
     }
 
     fn facts(codec: &str, depth: Option<i32>, rotation: Option<i32>) -> SourceFacts {
@@ -982,6 +1111,73 @@ mod tests {
         );
         assert!(args.iter().any(|a| a.contains("hwupload,scale_vaapi")));
         assert!(!args.iter().any(|a| a == "-forced-idr"));
+        assert_eq!(args[args.len() - 3..], ["-f", "null", "-"]);
+    }
+
+    fn qsv() -> Qsv {
+        Qsv {
+            device: "/dev/dri/renderD129".into(),
+        }
+    }
+
+    /// T26: two rungs on the GPU, decoded by VA-API and mapped to QSV;
+    /// levels as level_idc, and QSV's own `-forced_idr`.
+    #[test]
+    fn qsv_decoding_on_the_gpu_maps_the_frames() {
+        let out = two_rungs(24.0);
+        let args = qsv().build_args(&Job {
+            src: "/m.mkv",
+            out: &out,
+            start_segment: 7,
+            run: 2,
+            source: &facts("h264", Some(8), None),
+        });
+        let golden = "-hide_banner -v error -ss 42 \
+            -init_hw_device vaapi=va:/dev/dri/renderD129 -init_hw_device qsv=qs@va -filter_hw_device qs \
+            -hwaccel vaapi -hwaccel_device va -hwaccel_output_format vaapi -i /m.mkv \
+            -filter_complex [0:v:0]hwmap=derive_device=qsv,format=qsv,split=2[s0][s1];\
+            [s0]scale_qsv=960:540:format=nv12[o0];[s1]scale_qsv=1920:1080:format=nv12[o1] \
+            -map [o0] -map [o1] -map 0:a:1 \
+            -c:v h264_qsv -preset medium -profile:v high -look_ahead 0 \
+            -g:v:0 48 -keyint_min:v:0 48 -b:v:0 1500k -maxrate:v:0 2000k -bufsize:v:0 4000k -level:v:0 31 \
+            -g:v:1 48 -keyint_min:v:1 48 -b:v:1 6000k -maxrate:v:1 8000k -bufsize:v:1 16000k -level:v:1 40 \
+            -force_key_frames expr:gte(t,n_forced*2) -forced_idr 1 -sc_threshold 0 \
+            -c:a aac -ac 2 -ar 48000 -b:a 128k \
+            -avoid_negative_ts disabled -f hls";
+        let want: Vec<&str> = golden.split_whitespace().collect();
+        assert_eq!(args[..want.len()], want[..]);
+    }
+
+    /// T26: decoded on the CPU, uploaded to QSV once before the split.
+    #[test]
+    fn qsv_with_a_cpu_decode_uploads_once() {
+        let mut one = two_rungs(60.0);
+        one.rungs.truncate(1);
+        let args = qsv().build_args(&Job {
+            src: "/m.mkv",
+            out: &one,
+            start_segment: 0,
+            run: 1,
+            source: &facts("vc1", Some(8), None),
+        });
+        let after = |flag: &str| args[args.iter().position(|a| a == flag).unwrap() + 1].as_str();
+        assert!(!args.iter().any(|a| a == "-hwaccel"));
+        assert_eq!(
+            after("-filter_complex"),
+            "[0:v:0]format=nv12,hwupload=extra_hw_frames=64,format=qsv,\
+             framestep=2,scale_qsv=960:540:format=nv12[o0]"
+        );
+    }
+
+    #[test]
+    fn the_qsv_test_runs_the_gpu_path_on_its_device() {
+        let args = qsv().test_args();
+        for encoder in qsv().encoders() {
+            assert!(args.iter().any(|a| a == encoder), "{encoder} not used");
+        }
+        assert_eq!(args[3], "qsv=qs@va");
+        assert!(args.iter().any(|a| a.contains("format=qsv,scale_qsv")));
+        assert!(args.iter().any(|a| a == "-forced_idr"));
         assert_eq!(args[args.len() - 3..], ["-f", "null", "-"]);
     }
 

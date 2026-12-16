@@ -2665,3 +2665,28 @@ with a word.
   - **Unchecked on a GPU.** The orb and CI have none: FFmpeg 7.1
     stopped at opening the device. A run on an Intel or AMD host is
     owed before this is called done.
+
+## 2026-12-16 — Quick Sync for Intel (T26, Stage C)
+
+- **D80 — Quick Sync before VA-API, on the same GPU.**
+  - **Preference.** `backends()` lists NVENC, Quick Sync, VA-API, then
+    software (ARCHITECTURE §5). QSV gets two rungs until T11 measures
+    the GPU. On an Intel GPU older than Tiger Lake, which Debian 13's
+    oneVPL can't drive, QSV fails its test and VA-API is used; on AMD
+    it fails and VA-API is used. T27's failover goes the same way.
+  - **Device.** The same render node as VA-API (`PARLOUR_VAAPI_DEVICE`,
+    default `/dev/dri/renderD128`): oneVPL runs over VA-API on Linux,
+    so FFmpeg opens `vaapi=va:<node>` and derives `qsv=qs@va` from it.
+  - **Encoder.** `h264_qsv`, preset `medium`, High, look-ahead off (it
+    delays every segment). Variable bitrate at three quarters of each
+    rung's cap under its `-maxrate`/`-bufsize`, as VA-API (D79).
+    2 s forced keyframes with `-forced_idr 1` (QSV's spelling), scene
+    cuts off. Levels as level_idc (`40`): `h264_qsv` has no level
+    names. Scaled with `scale_qsv` to 8-bit NV12.
+  - **Decoder.** VA-API's (`vaapi_decodes`, D79), its frames mapped to
+    QSV with `hwmap` rather than copied. Otherwise the CPU decodes and
+    `hwupload` moves each frame once, before the split.
+  - **The test** uploads, scales and encodes as runs do (R9), and
+    `vainfo`'s driver line shows beside it, as for VA-API.
+  - **Unchecked on a GPU.** FFmpeg 7.1 stopped at opening the device.
+    A run on an Intel host (Tiger Lake or newer) is owed.
