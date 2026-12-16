@@ -1947,7 +1947,7 @@ enough to start from, and their PRs add the rest. A value marked
     budget and under the cache budget's high mark.
   - **Tests:** the choice of items, as a pure function; a flow on a
     generated clip.
-- [ ] T15 (M) Web player ABR profile — **the primary test
+- [x] T15 (M) Web player ABR profile — **the primary test
   vehicle (D12)**: hls.js `maxBufferLength 90`,
   `maxMaxBufferLength 120`, `maxBufferSize` **250 MB** (the
   60 MB default silently caps a 90 s buffer at high rungs),
@@ -1967,7 +1967,9 @@ enough to start from, and their PRs add the rest. A value marked
   `capLevelOnFPSDrop`). Against 1.7.4, EWMA 3/9 and the segment's 6
   retries are already the defaults. What is left for T15 is the
   buffer profile (90 s, 250 MB, 30 s behind), once T3 plays T10's
-  ladder.
+  ladder. *Done 2026-12-16 (D85): `vodHlsConfig` sets it; a throttled
+  Chromium run started at 360p, rose to 720p at 8 Mbit/s and fell to
+  180p at 0.9 Mbit/s with no rebuffer.*
   - **Tests:**
     - web unit tests for the profile's numbers;
     - a throttled Chromium run (Playwright, with CDP's network
