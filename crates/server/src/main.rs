@@ -159,6 +159,7 @@ async fn main() {
     // T1 (D67): test what can encode here: FFmpeg's version and
     // encoders, and a real 1 s test encode per backend.
     parlour_server::transcoding::spawn(state.clone());
+    parlour_server::transcode::prewarm::spawn(state.clone());
     let app = parlour_server::http::router(state);
     let addr = config.bind_addr;
     tracing::info!(%addr, version = env!("CARGO_PKG_VERSION"), "parlour listening");

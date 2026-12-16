@@ -2869,3 +2869,15 @@ with a word.
     converting it to H.264 and mapping its HDR to SDR."
   - **Not changed:** a client that shows the HDR and decodes the
     codec plays it as before, without mapping.
+- **D89 — Off-peak conversions (T14).** Off by default. Set
+  `PARLOUR_PRETRANSCODE_UTC=23-05` and restart to run one Postgres
+  batch per window, from 23:00 UTC until 05:00 exclusive. Both hours
+  must be distinct and in 0–23. The worker considers up to 48 distinct
+  items: unfinished first, then next episodes, then additions from the
+  past week, newest first within each group.
+  - Prepare the full ladder for an 8-bit H.264 browser, default audio,
+    no burn. Other language choices or plans can need a different key.
+  - Only start on an idle converter with a measured budget that fits
+    every rung. Reserve the estimated full video below 90% of the cache
+    limit and keep the disk floor and headroom. Stop background work
+    when a viewer takes over or the window ends. Keep completed segments.
