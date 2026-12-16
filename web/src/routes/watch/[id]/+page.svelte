@@ -72,6 +72,7 @@
   // player's own playhead is back at 0 meanwhile. `recovering` says what
   // the player is trying, until the video plays again.
   let ladder = new Ladder();
+  let lastGone: string | undefined;
   let meter = new QoeMeter();
   let reloadingAt: number | null = null;
   let recovering = $state<string | null>(null);
@@ -676,7 +677,7 @@
    *  same position, playing if it was (unless the viewer paused
    *  meanwhile). The bandwidth hls.js measured so far is where the new
    *  estimate starts. */
-  async function reload(wasPlaying: boolean) {
+  async function reload(wasPlaying: boolean, sameSession = false) {
     if (!video || !info) return;
     const pauses = pauseEvents;
     const at = playheadMs();
@@ -690,10 +691,12 @@
     setCard(null);
     meter.jumped();
     const sentFor = info.item_id;
-    const p = await playbackInfo(sentFor).catch((e: unknown) => ({
-      data: null,
-      error: errorText(e),
-    }));
+    const p = sameSession
+      ? { data: info, error: null }
+      : await playbackInfo(sentFor).catch((e: unknown) => ({
+          data: null,
+          error: errorText(e),
+        }));
     // An administrator may have stopped the session meanwhile: its
     // stream stays stopped.
     if (destroyed || rolling || stoppedByAdmin || info?.item_id !== sentFor) return;
@@ -753,8 +756,18 @@
         const instance = new Hls(config);
         hls = instance;
         instance.on(Hls.Events.ERROR, (_event, data) => {
-          if (!data.fatal || hls !== instance) return;
+          if (hls !== instance) return;
           const status = data.response?.code;
+          // A removed rendition is gone for good. Fetch the reduced
+          // master without planning a fresh, full-size transcode.
+          if (status === 410 && info?.transcode_id && video && data.response?.url !== lastGone) {
+            // A stale master can point back at the same removed URL.
+            // Let normal bounded recovery handle a repeat.
+            lastGone = data.response?.url;
+            void reload(!video.paused, true);
+            return;
+          }
+          if (!data.fatal) return;
           recover(
             hlsFault(data.type, data.details, status),
             `${data.type}: ${data.details}${status ? ` (HTTP ${status})` : ''}`,

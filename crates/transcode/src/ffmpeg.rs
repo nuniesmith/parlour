@@ -175,6 +175,7 @@ pub async fn run_watched(
     args: &[String],
     dir: &std::path::Path,
     stall: Duration,
+    mut progress: impl FnMut(&Progress),
 ) -> Result<WatchedRun, RunError> {
     use tokio::io::{AsyncBufReadExt, BufReader};
     let mut child = tokio::process::Command::new(bin)
@@ -214,6 +215,7 @@ pub async fn run_watched(
                 Ok(Some(line)) => {
                     if let Some(p) = reader.line(&line) {
                         watch.note(&p, tokio::time::Instant::now());
+                        progress(&p);
                     }
                 }
                 _ => reading = false,
@@ -563,7 +565,7 @@ mod tests {
     /// A stand-in FFmpeg, as `sh -c`: no file to write, run or leave.
     async fn watched(script: &str, stall: Duration) -> WatchedRun {
         let args = ["-c".to_string(), script.to_string()];
-        run_watched("sh", &args, &std::env::temp_dir(), stall)
+        run_watched("sh", &args, &std::env::temp_dir(), stall, |_| {})
             .await
             .expect("sh runs")
     }

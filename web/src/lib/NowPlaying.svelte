@@ -328,6 +328,9 @@
             {/if}
           </dl>
           <p class="why dim">{reasonText(s.plan)} {decidedFrom(s.plan)}</p>
+          {#if s.transcode?.behind}
+            <p class="why fallback">The encoder is falling behind at the smallest size. Playback may pause.</p>
+          {/if}
           {#if s.transcode?.fallback}
             <p class="why fallback">Fell back: {s.transcode.fallback}</p>
           {/if}

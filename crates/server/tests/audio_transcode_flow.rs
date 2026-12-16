@@ -111,6 +111,27 @@ fn write_ffmpeg_script(path: &Path, log: &Path) {
 case "$*" in
   *ffmpeg.m3u8*)
     printf '%s\n' "$*" >> '{log}'
+    if [ -f '{log}.slow' ]; then
+      # Publish one complete set every seven seconds, then keep
+      # reporting progress without publishing anything on the last rung.
+      case "$*" in
+        *'-start_number 0 '*) n=0; folders='540p 1080p audio' ;;
+        *'-start_number 4 '*) n=4; folders='540p audio' ;;
+        *) exec sleep 20 ;;
+      esac
+      for f in $folders; do touch "$f/init.mp4"; done
+      i=0
+      while [ "$i" -lt 45 ]; do
+        printf 'out_time_us=%s000000\nspeed=0.9x\nprogress=continue\n' "$i"
+        if [ "$i" -le 21 ] && [ $((i % 7)) -eq 0 ]; then
+          for f in $folders; do touch "$f/$(printf 'seg-%05d.m4s' "$n")"; done
+          n=$((n+1))
+        fi
+        sleep 1
+        i=$((i+1))
+      done
+      exit 1
+    fi
     if [ -f '{log}.hold' ]; then exec sleep 45; fi ;;
   *playlist.m3u8*) printf '%s\n' "$*" >> '{log}' ;;
 esac
@@ -636,6 +657,11 @@ async fn audio_transcode_flow() {
         parlour_server::transcode::IDLE,
         parlour_server::transcode::STALL,
     );
+    let slow = log.with_extension("log.slow");
+    std::fs::write(&slow, b"").unwrap();
+    slow_run(&app, &mpeg_item, &log).await;
+    std::fs::remove_file(slow).unwrap();
+    std::fs::remove_dir_all(cache.join("hls").join(mpeg_id.to_string())).unwrap();
     probe_state.transcodes.set_window(2, 2);
     let before = runs(&log, "Mpeg Two Movie").len();
     let (_, windowed) = app.info(&mpeg_item, "web").await;
@@ -1209,6 +1235,59 @@ async fn video_sessions(app: &App, info: &Value, cache: &Path, log: &Path, pool:
         .execute(pool)
         .await
         .unwrap();
+}
+
+/// T27: actual progress blocks and file publication, on separate clocks.
+async fn slow_run(app: &App, item: &str, log: &Path) {
+    let count = || runs(log, "Mpeg Two Movie");
+    let before = count().len();
+    let (_, play) = app.info(item, "web").await;
+    let url = play["stream_url"].as_str().unwrap();
+    assert_eq!(listed(app, url).await, ["540p", "1080p"]);
+    let (status, started) = app.json(reqwest::Method::POST, "/api/v1/playback/start", Some(json!({
+        "item_id":item, "file_id":play["file_id"], "transcode_id":play["transcode_id"], "position_ms":0
+    }))).await;
+    assert_eq!(status, 200);
+    let deadline = Instant::now() + Duration::from_secs(75);
+    while count().len() < before + 2 {
+        assert!(Instant::now() < deadline, "no reduced run");
+        sleep(Duration::from_millis(250)).await;
+    }
+    let reduced = &count()[before + 1];
+    assert!(reduced.contains("-start_number 4 ") && !reduced.contains("name:1080p"));
+    assert_eq!(listed(app, url).await, ["540p"]);
+    let root = url.rsplit_once('/').unwrap().0;
+    assert_eq!(
+        app.get(&format!("{root}/1080p/playlist.m3u8"))
+            .await
+            .status(),
+        410
+    );
+    loop {
+        let (_, sessions) = app
+            .json(reqwest::Method::GET, "/api/v1/admin/sessions", None)
+            .await;
+        let session = sessions
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["session_id"] == started["session_id"])
+            .unwrap();
+        if session["transcode"]["behind"] == true {
+            break;
+        }
+        assert!(Instant::now() < deadline, "one rung never fell behind");
+        sleep(Duration::from_millis(500)).await;
+    }
+    while count().len() < before + 3 {
+        assert!(
+            Instant::now() < deadline,
+            "no restart after missing segment"
+        );
+        sleep(Duration::from_millis(250)).await;
+    }
+    assert!(count()[before + 2].contains("-start_number 8 "));
+    stop(app, &play).await;
 }
 
 /// Another login of the admin, on its first profile: another device.
