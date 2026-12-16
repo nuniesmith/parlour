@@ -2803,3 +2803,30 @@ with a word.
     connected, so it covers redirects and DNS rebinding. Live TV
     sources and guides stay unguarded, because an admin points them
     at a tuner on the LAN on purpose.
+- **D87 — Drawing picture subtitles into the video (T5).** The viewer
+  chooses an embedded PGS, VobSub or DVB track (`?subtitle=<id>` on
+  playback-info). The server draws it in when the client can't show
+  it itself: always for the web player, and for an app whenever it
+  doesn't play the file itself, because a remux carries no subtitles.
+  - **The plan.** It becomes Transcode, `SubtitleBurnIn`, unless the
+    video is converted anyway, in which case it keeps that reason. The
+    burn beats the upload share's reason; the share still limits the
+    ladder. An HDR video or a missing encoder still blocks the
+    conversion, so the video plays as it would without the burn, and
+    a warning says so.
+  - **The filter.** `[0:N]scale=W:H[sub];[0:v:0][sub]overlay=eof_action=pass`
+    runs on the CPU before the split. The canvas is scaled to the
+    video's upright size, because a cropped film's subtitles are often
+    drawn for the uncropped frame. On a card the CPU decodes, even a
+    source NVDEC or VA-API could decode, and uploads after the
+    overlay. `overlay_cuda`, `overlay_vaapi` and `overlay_qsv` would
+    each need a separately uploaded subtitle stream and a test on real
+    cards; this path works the same on every backend. A card's own
+    overlay can follow once R4 has a card to test on.
+  - **The cache.** The burned stream is in the ladder key only when
+    there is one, so existing ladders keep their keys.
+  - **Switching.** Choosing another track, or Off, asks for
+    playback-info again and goes on from the playhead. That replaces
+    the device's session, as any new plan does.
+  - **Not yet:** sidecar picture tracks, which would need a second
+    input. The auto-pick (P6) still picks text tracks only.

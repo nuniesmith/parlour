@@ -1640,9 +1640,14 @@ enough to start from, and their PRs add the rest. A value marked
       out (mean luma within a range).
   - **Docs:** STREAMING §3; DECISIONS for the order and the profile 5
     rule.
-- [ ] T5 (M) Subtitle burn-in path for picture subs on clients that
+- [x] T5 (M) Subtitle burn-in path for picture subs on clients that
   can't render them (web first) — and the UI says that's *why*
   it's transcoding
+  *Done 2026-12-16 (D87).* Embedded tracks, chosen on playback-info
+  (`?subtitle=`), drawn in on the CPU before the split on every
+  backend (not the cards' own overlays, D87). The web player's
+  "Picture subtitles" select. `burn_in_flow` checks the pixels.
+  Sidecar picture tracks aren't drawn in yet.
   - **Build:**
     - the plan (T2) takes a chosen picture track (PGS, VobSub, DVB)
       that the client can't show;

@@ -383,7 +383,7 @@ impl HwBackend for Nvenc {
         transcode_args(
             job,
             Pipeline::Nvenc {
-                card_decodes: card_decodes(job.source),
+                card_decodes: card_decodes(job.source) && job.out.burn.is_none(),
             },
         )
     }
@@ -443,7 +443,7 @@ impl HwBackend for Vaapi {
             job,
             Pipeline::Vaapi {
                 device: &self.device,
-                card_decodes: vaapi_decodes(job.source),
+                card_decodes: vaapi_decodes(job.source) && job.out.burn.is_none(),
             },
         )
     }
@@ -504,7 +504,7 @@ impl HwBackend for Qsv {
             job,
             Pipeline::Qsv {
                 device: &self.device,
-                card_decodes: vaapi_decodes(job.source),
+                card_decodes: vaapi_decodes(job.source) && job.out.burn.is_none(),
             },
         )
     }
@@ -607,22 +607,36 @@ fn transcode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
     }
     args.extend(["-i".into(), job.src.to_string()]);
     let n = out.rungs.len();
-    // Decoded on the CPU for NVENC: to the card once, before the split.
-    let qsv_upload = format!("[0:v:0]{QSV_UPLOAD}");
-    let head = match pipe {
+    // T5 (D87): a picture subtitle is drawn in on the CPU, its canvas
+    // scaled to the video's size, before any upload to a card (whose
+    // decoder isn't used then: the frames must be on the CPU).
+    let video_in = match out.burn {
+        Some(b) => format!(
+            "[0:{}]scale={}:{}[sub];[0:v:0][sub]overlay=eof_action=pass",
+            b.stream, b.width, b.height
+        ),
+        None => "[0:v:0]".to_string(),
+    };
+    // Decoded on the CPU for a card: to the card once, before the split.
+    let upload = match pipe {
         Pipeline::Nvenc {
             card_decodes: false,
-        } => "[0:v:0]format=nv12,hwupload_cuda",
+        } => Some("format=nv12,hwupload_cuda"),
         Pipeline::Vaapi {
             card_decodes: false,
             ..
-        } => "[0:v:0]format=nv12,hwupload",
+        } => Some("format=nv12,hwupload"),
         // Decoded by VA-API: mapped to QSV, not copied.
         Pipeline::Qsv {
             card_decodes: true, ..
-        } => "[0:v:0]hwmap=derive_device=qsv,format=qsv",
-        Pipeline::Qsv { .. } => &qsv_upload,
-        _ => "[0:v:0]",
+        } => Some("hwmap=derive_device=qsv,format=qsv"),
+        Pipeline::Qsv { .. } => Some(QSV_UPLOAD),
+        _ => None,
+    };
+    let head = match upload {
+        Some(u) if video_in.ends_with(']') => format!("{video_in}{u}"),
+        Some(u) => format!("{video_in},{u}"),
+        None => video_in,
     };
     let mut graph = if n == 1 {
         if head.ends_with(']') {
@@ -810,6 +824,7 @@ mod tests {
             start: 0,
             audio: Some((H264_V1.audio, 1)),
             duration_ms: 60_000,
+            burn: None,
         }
     }
 
@@ -1210,5 +1225,57 @@ mod tests {
         }
         assert!(args.iter().any(|a| a.contains("hwupload_cuda,scale_cuda")));
         assert_eq!(args[args.len() - 3..], ["-f", "null", "-"]);
+    }
+
+    /// T5 (D87): a burned subtitle is scaled to the video's size and
+    /// drawn in before the split, on the CPU. On a card, the CPU decodes
+    /// (even a source NVDEC could) and uploads after the overlay.
+    #[test]
+    fn a_burned_subtitle_is_drawn_in_before_the_split() {
+        let mut out = two_rungs(24.0);
+        out.burn = Some(hls::Burn {
+            stream: 3,
+            width: 1920,
+            height: 800,
+        });
+        let source = facts("h264", Some(8), None);
+        fn job<'a>(out: &'a hls::Output, source: &'a SourceFacts) -> Job<'a> {
+            Job {
+                src: "/m.mkv",
+                out,
+                start_segment: 0,
+                run: 1,
+                source,
+            }
+        }
+        let graph = |args: &[String]| {
+            args[args.iter().position(|a| a == "-filter_complex").unwrap() + 1].clone()
+        };
+        let sw = Software.build_args(&job(&out, &source));
+        assert_eq!(
+            graph(&sw),
+            "[0:3]scale=1920:800[sub];[0:v:0][sub]overlay=eof_action=pass,split=2[s0][s1];\
+             [s0]scale=960:540[o0];[s1]scale=1920:1080[o1]"
+        );
+        let nv = Nvenc.build_args(&job(&out, &source));
+        assert!(!nv.iter().any(|a| a == "-hwaccel"), "{nv:?}");
+        assert_eq!(
+            graph(&nv),
+            "[0:3]scale=1920:800[sub];[0:v:0][sub]overlay=eof_action=pass,\
+             format=nv12,hwupload_cuda,split=2[s0][s1];\
+             [s0]scale_cuda=960:540:format=nv12[o0];[s1]scale_cuda=1920:1080:format=nv12[o1]"
+        );
+        // One rung: the overlay feeds the scale straight.
+        out.rungs.truncate(1);
+        assert_eq!(
+            graph(&Software.build_args(&job(&out, &source))),
+            "[0:3]scale=1920:800[sub];[0:v:0][sub]overlay=eof_action=pass,scale=960:540[o0]"
+        );
+        // Without a burn the card still decodes what it can.
+        out.burn = None;
+        assert!(Nvenc
+            .build_args(&job(&out, &source))
+            .iter()
+            .any(|a| a == "-hwaccel"));
     }
 }

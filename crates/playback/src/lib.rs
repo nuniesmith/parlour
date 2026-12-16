@@ -452,28 +452,37 @@ pub struct Decision {
 /// | the video doesn't suit, and the scan has no length | Transcode, refused: [`Blocker::NoLength`] |
 /// | the video doesn't suit | Transcode: the ladder for the file, cut to the encoder's rungs ([`cut_ladder`]) |
 ///
-/// `encoder` is the first that passed its test, if any.
+/// `encoder` is the first that passed its test, if any. `burn` (T5): a
+/// picture subtitle was chosen that the client can't show itself
+/// ([`burns_picture_subtitles`]). Drawing it in converts the video, so
+/// any plan that wouldn't becomes Transcode, `SubtitleBurnIn`; one that
+/// already converts the video keeps its reason and draws it in too.
 pub fn plan(
     facts: &FileFacts,
     caps: &DeviceCaps,
     encoder: Option<Encoder>,
     share: Option<u32>,
+    burn: bool,
 ) -> Decision {
     let mut plan = decide(facts, caps);
     let converts_video = plan.action == PlaybackAction::Transcode
         && plan.reason != PlaybackReason::AudioCodecUnsupported;
-    if !converts_video
-        && facts
-            .bitrate_kbps
-            .zip(share)
-            .is_some_and(|(rate, limit)| rate > i64::from(limit))
-    {
+    let over_share = facts
+        .bitrate_kbps
+        .zip(share)
+        .is_some_and(|(rate, limit)| rate > i64::from(limit));
+    if !converts_video {
+        let reason = if burn {
+            PlaybackReason::SubtitleBurnIn
+        } else if over_share {
+            PlaybackReason::UplinkShare
+        } else {
+            return Decision { plan, video: None };
+        };
         plan = PlaybackPlan {
             action: PlaybackAction::Transcode,
-            reason: PlaybackReason::UplinkShare,
+            reason,
         };
-    } else if !converts_video {
-        return Decision { plan, video: None };
     }
     let size = |v: Option<i32>| v.and_then(|v| u32::try_from(v).ok());
     let video = if facts.hdr_format.is_some() {
@@ -577,18 +586,26 @@ pub fn pick_audio(streams: &[AudioStream], lang: Option<&str>) -> Option<usize> 
         .or((!streams.is_empty()).then_some(0))
 }
 
-/// What the player says when a file's picture subtitles (PGS, VobSub,
-/// DVB) won't be shown (T2). Parlour serves text subtitles only, as
-/// WebVTT, and burning a picture subtitle in is T5's. So they are lost
-/// in the web player, and in any remux, which carries no subtitles. An
-/// app that plays the file itself may show them, so it hears nothing.
-/// `formats` are the picture tracks' formats; `None` when there are none.
+/// T5: whether a chosen picture subtitle (PGS, VobSub, DVB) must be
+/// drawn into the video for `client` to see it. Parlour serves text
+/// subtitles only, as WebVTT, so the web player never shows a picture
+/// one, and nor does any remux, which carries no subtitles. An app that
+/// plays the file itself (`action`, from [`decide`]) shows its own.
+pub fn burns_picture_subtitles(client: ClientKind, action: PlaybackAction) -> bool {
+    client == ClientKind::Web || action != PlaybackAction::DirectPlay
+}
+
+/// What the player says about a file's picture subtitles (T2) when none
+/// is drawn in but the client couldn't show them itself
+/// ([`burns_picture_subtitles`]): choosing one draws it in (T5), which
+/// converts the video. `formats` are the picture tracks' formats; `None`
+/// when there are none.
 pub fn picture_subtitle_note(
     formats: &[&str],
     client: ClientKind,
     action: PlaybackAction,
 ) -> Option<String> {
-    if formats.is_empty() || (client != ClientKind::Web && action == PlaybackAction::DirectPlay) {
+    if formats.is_empty() || !burns_picture_subtitles(client, action) {
         return None;
     }
     let mut labels: Vec<String> = Vec::new();
@@ -608,8 +625,8 @@ pub fn picture_subtitle_note(
         _ => "this app",
     };
     Some(format!(
-        "This file's picture subtitles ({}) can't be shown in {player} yet, so it plays \
-         without them.",
+        "This file's picture subtitles ({}) aren't shown in {player} as they are. Choosing \
+         one draws it into the picture, which means converting the video.",
         labels.join(", ")
     ))
 }
@@ -641,6 +658,9 @@ pub fn video_sentence(
         (PlaybackReason::UplinkShare, _) => {
             "needs more than its share of the server's upload speed".to_owned()
         }
+        (PlaybackReason::SubtitleBurnIn, _) => format!(
+            "has to carry the picture subtitle you chose, which {player} can't show on its own"
+        ),
         (PlaybackReason::HdrToneMap, _) => {
             let dolby_vision = match facts.dv_profile {
                 Some(profile) => format!("Dolby Vision profile {profile}"),
@@ -2317,8 +2337,8 @@ mod tests {
                 container: Some(container.into()),
                 ..video("h264", Some(8), None, audio, hd, Some(8000))
             };
-            assert_eq!(plan(&file, &web, sw, Some(8000)).plan.reason, normal);
-            let limited = plan(&file, &web, sw, Some(1500));
+            assert_eq!(plan(&file, &web, sw, Some(8000), false).plan.reason, normal);
+            let limited = plan(&file, &web, sw, Some(1500), false);
             assert_eq!(limited.plan.reason, PlaybackReason::UplinkShare);
             let ladder = limited.video.unwrap().unwrap().ladder;
             assert!(ladder.rungs[0].max_kbps + ladder.audio.kbps <= 1500);
@@ -2370,7 +2390,7 @@ mod tests {
              web.clone(), sw, Transcode, Video, Some(Ok((&["540p", "1080p"], 0)))),
         ];
         for (name, file, caps, encoder, action, reason, want) in rows {
-            let got = plan(&file, &caps, encoder, None);
+            let got = plan(&file, &caps, encoder, None, false);
             assert_eq!(got.plan, PlaybackPlan { action, reason }, "{name}");
             let got_video = got.video.as_ref().map(|v| {
                 v.as_ref()
@@ -2391,7 +2411,7 @@ mod tests {
             rotation: Some(90),
             ..video("vc1", Some(8), None, "aac", hd, None)
         };
-        let Some(Ok(t)) = plan(&phone, &web, sw, None).video else {
+        let Some(Ok(t)) = plan(&phone, &web, sw, None, false).video else {
             panic!()
         };
         let sizes: Vec<(u32, u32)> = t.ladder.rungs.iter().map(|r| (r.width, r.height)).collect();
@@ -2402,6 +2422,7 @@ mod tests {
             &web,
             sw,
             None,
+            false,
         );
         let Some(Ok(t)) = thin.video else {
             panic!("{thin:?}")
@@ -2410,7 +2431,7 @@ mod tests {
         assert_eq!(t.ladder.rungs[0].max_kbps, 2000);
         // The sentence for each refusal.
         let say = |file: &FileFacts, caps: &DeviceCaps, encoder| {
-            let d = plan(file, caps, encoder, None);
+            let d = plan(file, caps, encoder, None, false);
             let blocker = d.video.unwrap().err();
             video_sentence(file, caps, d.plan.reason, ClientKind::Web, blocker)
         };
@@ -2518,8 +2539,8 @@ mod tests {
         assert_eq!(
             picture_subtitle_note(&pgs, ClientKind::Web, DirectPlay).as_deref(),
             Some(
-                "This file's picture subtitles (PGS) can't be shown in the web player yet, so \
-                 it plays without them."
+                "This file's picture subtitles (PGS) aren't shown in the web player as they \
+                 are. Choosing one draws it into the picture, which means converting the video."
             )
         );
         // A remux carries no subtitles, whoever plays it.
@@ -2531,8 +2552,8 @@ mod tests {
         assert_eq!(
             why.as_deref(),
             Some(
-                "This file's picture subtitles (VobSub, PGS) can't be shown in this app yet, so \
-                 it plays without them."
+                "This file's picture subtitles (VobSub, PGS) aren't shown in this app as they \
+                 are. Choosing one draws it into the picture, which means converting the video."
             )
         );
         assert!(picture_subtitle_note(&pgs, ClientKind::AndroidTv, Transcode).is_some());
@@ -2543,5 +2564,69 @@ mod tests {
         );
         // No picture tracks: nothing to say.
         assert_eq!(picture_subtitle_note(&[], ClientKind::Web, Remux), None);
+    }
+
+    /// T5 (D87): a chosen picture subtitle converts a video that would
+    /// play as it is, a remux, or one whose sound alone is converted;
+    /// a video already converted keeps its reason; HDR still can't be
+    /// converted; and the sentence says why.
+    #[test]
+    fn a_chosen_picture_subtitle_is_drawn_in() {
+        use PlaybackAction::{DirectPlay, Remux, Transcode};
+        let web = DeviceCaps::table(ClientKind::Web);
+        let sw = Some(SOFTWARE);
+        let hd = Some((1920, 1080));
+        let file = |container: &str, video_codec: &str, audio: &str| FileFacts {
+            container: Some(container.into()),
+            ..video(video_codec, Some(8), None, audio, hd, Some(8000))
+        };
+        for (f, before) in [
+            (file("mp4", "h264", "aac"), DirectPlay),
+            (file("matroska", "h264", "aac"), Remux),
+            (file("matroska", "h264", "truehd"), Transcode),
+        ] {
+            assert_eq!(plan(&f, &web, sw, None, false).plan.action, before);
+            let burned = plan(&f, &web, sw, None, true);
+            assert_eq!(
+                burned.plan,
+                PlaybackPlan {
+                    action: Transcode,
+                    reason: PlaybackReason::SubtitleBurnIn
+                }
+            );
+            assert!(matches!(burned.video, Some(Ok(_))), "{burned:?}");
+        }
+        // The burn wins over the upload share's reason; the share still
+        // limits the ladder.
+        let shared = plan(&file("mp4", "h264", "aac"), &web, sw, Some(1500), true);
+        assert_eq!(shared.plan.reason, PlaybackReason::SubtitleBurnIn);
+        // Already converted: the reason that converts it stays.
+        let vc1 = plan(&file("matroska", "vc1", "aac"), &web, sw, None, true);
+        assert_eq!(vc1.plan.reason, PlaybackReason::VideoCodecUnsupported);
+        // HDR: still refused, so the server plays it without the burn.
+        let hdr = FileFacts {
+            hdr_format: Some("HDR10".into()),
+            ..file("mp4", "hevc", "aac")
+        };
+        assert_eq!(
+            plan(&hdr, &web, sw, None, true).video,
+            Some(Err(Blocker::ToneMapping))
+        );
+        assert_eq!(
+            video_sentence(
+                &file("mp4", "h264", "aac"),
+                &web,
+                PlaybackReason::SubtitleBurnIn,
+                ClientKind::Web,
+                None
+            ),
+            "This file's video has to carry the picture subtitle you chose, which the web \
+             player can't show on its own. Parlour is converting it to H.264."
+        );
+        // Who burns: the web always; an app only when it doesn't play
+        // the file itself.
+        assert!(burns_picture_subtitles(ClientKind::Web, DirectPlay));
+        assert!(burns_picture_subtitles(ClientKind::Ios, Remux));
+        assert!(!burns_picture_subtitles(ClientKind::AndroidTv, DirectPlay));
     }
 }

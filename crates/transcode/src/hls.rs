@@ -117,6 +117,20 @@ pub struct Output {
     pub audio: Option<(AudioSpec, usize)>,
     /// The file's length, in milliseconds: what the playlists list.
     pub duration_ms: u64,
+    /// T5: a picture subtitle drawn into every rung, if one was chosen.
+    pub burn: Option<Burn>,
+}
+
+/// T5 (D87): a picture subtitle (PGS, VobSub, DVB) drawn into the video.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Burn {
+    /// Its stream index in the file, as ffprobe numbers them (`0:N`).
+    pub stream: u32,
+    /// The video's upright size, which the subtitle's canvas is scaled
+    /// to: a cropped film's subtitles are often drawn for the uncropped
+    /// frame.
+    pub width: u32,
+    pub height: u32,
 }
 
 /// H.264's levels, as (level × 10, frame size in macroblocks, macroblocks
@@ -440,6 +454,7 @@ mod tests {
             start: 0,
             audio: Some((H264_V1.audio, 0)),
             duration_ms: 62_500,
+            burn: None,
         }
     }
 
@@ -453,6 +468,7 @@ mod tests {
             start: 0,
             audio: Some((H264_V1.audio, 0)),
             duration_ms: 62_500,
+            burn: None,
         };
         let names = |o: &Output| o.rungs.iter().map(|r| r.name).collect::<Vec<_>>();
         // Peaks: 540p 2128, 720p 4628, 1080p 8128 kb/s.
