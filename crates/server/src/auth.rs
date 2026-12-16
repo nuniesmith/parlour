@@ -349,6 +349,33 @@ impl FromRequestParts<AppState> for ClientIp {
     }
 }
 
+/// T6, R4: the forwarded chain had a hop that couldn't be read before
+/// the client (`crate::client_addr::hop_unreadable`). False without
+/// connect-info.
+pub struct UnreadableHop(pub bool);
+
+impl FromRequestParts<AppState> for UnreadableHop {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        Ok(Self(
+            parts
+                .extensions
+                .get::<ConnectInfo<SocketAddr>>()
+                .is_some_and(|c| {
+                    crate::client_addr::hop_unreadable(
+                        c.0.ip(),
+                        &parts.headers,
+                        &state.trusted_proxies,
+                    )
+                }),
+        ))
+    }
+}
+
 /// What proved who is asking: a web session cookie, or a native app's
 /// device token (CL1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

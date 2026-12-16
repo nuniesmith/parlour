@@ -60,15 +60,17 @@ their own. So accounts are core, not polish:
   optional PINs, their own watch state, library access, rating limits.
 - `watch_state` is per profile + item: position, played, favourites.
 - Per-user defaults: audio language, subtitle language/mode. There
-  are no quality controls (D46). The remote bitrate cap's box, plan
-  input and warning went on 2026-12-12, and the server's uplink
-  budget (T6) will take its place. The cap's column is still
-  stored, and nothing reads it, until T6 drops it.
+  are no quality controls (D46). T6 replaces the profile cap with
+  one server upload budget (D82).
 - Roles: `admin` (owner) vs normal. Admin surfaces (settings, *arr
   keys, users, jobs) are never exposed to normal users, and never on
   the public listener's unauthenticated surface.
 
 ## 3. Remote access — three routes, one server entry
+
+For the upload budget (D82), public addresses and unreadable hops
+in the trusted proxy walk count as remote. LAN addresses do not.
+Tailnet addresses count unless the admin exempts the entire tailnet.
 
 Clients store several addresses for a server and try in order:
 

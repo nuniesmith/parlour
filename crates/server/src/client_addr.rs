@@ -93,24 +93,36 @@ impl TrustedProxies {
 /// no untrusted hop at all (a request made on the proxy's own
 /// network), the leftmost trusted hop is the answer.
 pub fn client_address(peer: IpAddr, headers: &HeaderMap, trusted: &TrustedProxies) -> IpAddr {
+    walk(peer, headers, trusted).0
+}
+
+fn walk(peer: IpAddr, headers: &HeaderMap, trusted: &TrustedProxies) -> (IpAddr, bool) {
     let mut client = peer.to_canonical();
     if !trusted.contains(client) {
-        return client;
+        return (client, false);
     }
     let lines: Vec<_> = headers.get_all("x-forwarded-for").iter().collect();
     for line in lines.into_iter().rev() {
         let Ok(line) = line.to_str() else {
-            return client;
+            return (client, true);
         };
         for hop in line.rsplit(',') {
             match parse_hop(hop.trim()) {
                 Some(addr) if trusted.contains(addr) => client = addr,
-                Some(addr) => return addr,
-                None => return client,
+                Some(addr) => return (addr, false),
+                None => return (client, true),
             }
         }
     }
-    client
+    (client, false)
+}
+
+/// T6, R4: whether [`client_address`]'s walk stopped at a hop it
+/// couldn't read before it reached the client. Such a request's address
+/// is only the nearest proxy's, so the uplink budget counts it as
+/// remote, whatever that address is.
+pub fn hop_unreadable(peer: IpAddr, headers: &HeaderMap, trusted: &TrustedProxies) -> bool {
+    walk(peer, headers, trusted).1
 }
 
 /// One `X-Forwarded-For` hop: a bare address, or one with a port as
@@ -196,6 +208,30 @@ mod tests {
             headers.append("x-forwarded-for", HeaderValue::from_str(line).unwrap());
         }
         headers
+    }
+
+    /// R4: an unreadable hop before the client is reported; a readable
+    /// walk, or a peer that isn't a proxy, is not.
+    #[test]
+    fn an_unreadable_hop_is_reported() {
+        let list = proxies("10.0.0.2");
+        let proxy = ip("10.0.0.2");
+        assert!(hop_unreadable(
+            proxy,
+            &xff(&["203.0.113.7, garbage"]),
+            &list
+        ));
+        assert!(!hop_unreadable(
+            proxy,
+            &xff(&["garbage, 203.0.113.7"]),
+            &list
+        ));
+        assert!(!hop_unreadable(proxy, &xff(&["10.0.0.2"]), &list));
+        assert!(!hop_unreadable(
+            ip("192.168.1.5"),
+            &xff(&["garbage"]),
+            &list
+        ));
     }
 
     #[test]

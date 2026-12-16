@@ -46,8 +46,8 @@ them beside the sidecars, is XFER6 (§13.13–§13.14).
 - **D36(a) (decided 2026-12-07, owner): format version 3.** Each
   profile's audiobook and podcast-episode progress (`book_progress`,
   AB11's `hidden` and `client_updated_at` included) travels in
-  `user_data.json` (§3, §5.6, §9). The server writes version 3 and
-  reads 1 to 3. Listening sessions, chapters and the Live TV / radio
+  `user_data.json` (§3, §5.6, §9). The server writes version 4 and
+  reads 1 to 4. Listening sessions, chapters and the Live TV / radio
   tables (§17) are still not carried. D36(b), sign-in IPs in the
   Activity feed, is still open.
 - **Readings this spec made inside D14/D25:** listed in §10 for the
@@ -153,8 +153,11 @@ with `-` between words.
 ## 3. Versioning
 
 - **Identity:** `manifest.json` says `"format": "parlour-export"` and
-  `"format_version": 3`. That is the version this server writes.
-- **Versions read: 1 to 3** (D40, 2026-12-02; D36(a), 2026-12-07).
+  `"format_version": 4`. That is the version this server writes.
+- **Versions read: 1 to 4** (D40, D36(a), D82).
+  - **Version 4** drops `preferences.remote_bitrate_cap_kbps`.
+    Older bundles still import. The reader ignores the cap and notes
+    any set value. Version 4 rejects the field even when null.
   - **Version 2** is version 1 plus three optional fields:
     - `profiles[].allow_explicit` (§5.3);
     - an audiobooks library's `metadata_precedence` (§5.4);
@@ -174,7 +177,7 @@ with `-` between words.
     even empty, is inconsistent (§4), as for D40's fields.
 - **Version check first:** the reader checks those two before it
   parses anything else. So a newer bundle gets "the bundle is format
-  version 4; this server reads versions 1 to 3", not an error about
+  version 5; this server reads versions 1 to 4", not an error about
   some field.
 - **Strict:** an unknown field in any document is an error. This
   version never drops data it doesn't understand: an older server
@@ -235,8 +238,8 @@ rule and isn't checked.
 
 The complete example is `crates/server/tests/fixtures/bundle-v1/`: a
 consistent bundle, byte for byte what the writer produces. The
-current format's example is `crates/server/tests/fixtures/bundle-v3/`:
-the same bundle as version 3, with version 2's profile flags and
+current format's example is `crates/server/tests/fixtures/bundle-v4/`:
+the same bundle without the cap, with version 2's profile flags and
 audiobooks precedence, a podcasts library, and book and episode
 progress in `user_data.json` (no book match: the v2 tests build
 theirs in code). It uses
@@ -252,7 +255,7 @@ text that no password produces.
 ```json
 {
   "format": "parlour-export",
-  "format_version": 3,
+  "format_version": 4,
   "server_version": "0.1.0",
   "exported_at": "2026-11-24T16:05:42.318406Z",
   "hashes_included": true,
@@ -262,7 +265,7 @@ text that no password produces.
 
 | field | meaning |
 |---|---|
-| `format`, `format_version` | always `parlour-export`; the version (§3), `3` from this server |
+| `format`, `format_version` | always `parlour-export`; the version (§3), `4` from this server |
 | `server_version` | the exporting server's version, as `/api/v1/version` reports it |
 | `exported_at` | when the export ran |
 | `hashes_included` | whether `users.json` carries password and PIN hashes (§6) |
@@ -290,7 +293,7 @@ every hash in the bundle in this one file.
 | `created_at` | `profiles.created_at` (orders Who's watching) |
 | `has_pin` | whether `profiles.pin_hash` is set. Always carried; the hash itself is §6's |
 | `avatar_color` | `profiles.avatar_color` |
-| `preferences.audio_lang`, `.subtitle_lang`, `.subtitle_mode`, `.remote_bitrate_cap_kbps` | the A5 defaults. Nothing reads `.remote_bitrate_cap_kbps` since D46 (2026-12-12); it still travels as it is until TODO T6 retires it |
+| `preferences.audio_lang`, `.subtitle_lang`, `.subtitle_mode` | the A5 defaults. Versions 1–3 may also carry `.remote_bitrate_cap_kbps`, ignored on import (D82) |
 | `preferences.home_rail_order`, `.home_rails_hidden` | UI7's Home Screen, **as stored**: the order may be partial, and the server fills in the rest when it reads them |
 | `preferences.segment_skip`, `.autoplay_next` | UI7's Playback choices (SEG5/SEG6) |
 | `recent_searches[]` | `{query, searched_at}`, newest first, at most what the server keeps (10) — D25 |
@@ -549,6 +552,7 @@ the Activity feed. The rest of the schema stays on the old host:
 | `livetv_channels`, `livetv_channel_streams` | a Live TV library's channels (numbers, names, groups, hidden flags, guide links and whether a link was set by hand, LTV5) and each channel's streams in failover order: an admin's work. **Proposed** (§17), like D40's match; not in format v1 to v3 — these wait on their own decision |
 | `livetv_guide_sources`, `livetv_guide_channels`, `livetv_programmes` | a Live TV library's XMLTV guides, the channels they list and the programmes in the kept window (LTV1, LTV5). Guide addresses may carry credentials; the rest is re-fetched from the guide on the new host (§17) |
 | `cache_settings` | this host's streaming cache size (T21, D58): a server setting sized to its own disk. The new host keeps its own, 50 GB until an admin saves one |
+| `uplink_settings` | this host's upload budget and tailnet policy (T6, D82). The new host keeps its own connection settings |
 | `cache_entries` | the index of this host's streaming cache (T21, D9): the remuxes, audio copies and subtitles it made from its own files, kept on its own disk. The new host makes its own copies as titles are played |
 | `playback_qoe` | what each video playback on this host measured (T24, D65): its startup, stalls, frames and bandwidth, and where a device's next bandwidth estimate starts. It measures this host's network and players, so the new host measures its own. Kept 90 days in any case |
 

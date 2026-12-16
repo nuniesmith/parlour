@@ -2719,3 +2719,15 @@ with a word.
     timing check on the owner's host; hardware runs take none.
   - **Unchecked:** the NVENC limit on a card, and the measurement on
     the owner's CPU and GPUs.
+- **D82 — Share one upload budget across remote videos (T6).**
+  Server → Streaming accepts a total in kb/s, off until set. Show the
+  highest off-LAN player measurement as a hint, never as a speed test.
+  Public and unreadable forwarded hops always count. Tailnet counts
+  unless the admin exempts the whole tailnet, including devices away.
+  Count video conversions from planning and copies from their start
+  report. Divide equally at planning and on every master request.
+  Convert copies above their share. Start at the highest listed peak
+  that fits, including sound. Return 503 if none fits rather than
+  advertise a rate the connection cannot sustain. Existing file
+  transfers and cached playlists do not change until the player asks
+  again. Bundle v4 drops the profile cap; read and ignore older caps.

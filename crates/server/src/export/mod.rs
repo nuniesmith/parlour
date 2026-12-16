@@ -101,7 +101,6 @@ struct ProfileRow {
     audio_lang: Option<String>,
     subtitle_lang: Option<String>,
     subtitle_mode: String,
-    remote_bitrate_cap_kbps: Option<i32>,
     created_at: DateTime<Utc>,
     home_rail_order: Vec<String>,
     home_rails_hidden: Vec<String>,
@@ -317,7 +316,7 @@ async fn read_snapshot(pool: &parlour_db::PgPool) -> Result<Snapshot, sqlx::Erro
     .await?;
     let profiles = sqlx::query_as::<_, ProfileRow>(
         "SELECT id, user_id, name, pin_hash, avatar_color, audio_lang, subtitle_lang,
-                subtitle_mode, remote_bitrate_cap_kbps, created_at, home_rail_order,
+                subtitle_mode, created_at, home_rail_order,
                 home_rails_hidden, segment_skip, autoplay_next, allow_explicit
          FROM profiles",
     )
@@ -624,7 +623,7 @@ fn build(
                 audio_lang: p.audio_lang.clone(),
                 subtitle_lang: p.subtitle_lang.clone(),
                 subtitle_mode: closed(SubtitleMode::parse, "subtitle_mode", &p.subtitle_mode)?,
-                remote_bitrate_cap_kbps: p.remote_bitrate_cap_kbps,
+                remote_bitrate_cap_kbps: None,
                 home_rail_order: p.home_rail_order.clone(),
                 home_rails_hidden: p.home_rails_hidden.clone(),
                 segment_skip: closed(SegmentSkip::parse, "segment_skip", &p.segment_skip)?,

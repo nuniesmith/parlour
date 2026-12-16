@@ -1656,9 +1656,11 @@ enough to start from, and their PRs add the rest. A value marked
       subtitle's pixels.
   - **Docs:** ARCHITECTURE §6, and the player's reason line.
   - **Depends on:** T2, T3.
-- [ ] T6 (M) Caps: max concurrent transcodes (GPU-bound) and the
+- [x] T6 (M) Caps: max concurrent transcodes (GPU-bound) and the
   **uplink budget** (D46; STREAMING.md §5 item 3); queue/wait
   behaviour.
+  *Built with T11 and D82. Shares apply at planning and on each
+  master request. Players holding a playlist keep it until reload.*
   - The budget is one total, from an admin setting or measured.
     The build proposes which.
   - It is divided among remote sessions. Each session's master

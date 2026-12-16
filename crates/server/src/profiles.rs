@@ -29,7 +29,6 @@ pub struct ProfileRow {
     pub audio_lang: Option<String>,
     pub subtitle_lang: Option<String>,
     pub subtitle_mode: String,
-    pub remote_bitrate_cap_kbps: Option<i32>,
     pub home_rail_order: Vec<String>,
     pub home_rails_hidden: Vec<String>,
     pub segment_skip: String,
@@ -146,9 +145,6 @@ pub struct ProfileDto {
     pub audio_lang: Option<String>,
     pub subtitle_lang: Option<String>,
     pub subtitle_mode: String,
-    /// Retired by D46: still stored, set and carried in bundles, but
-    /// nothing reads it. T6 removes it with its column.
-    pub remote_bitrate_cap_kbps: Option<i32>,
     /// Home Screen rails in display order, each with visibility.
     pub home_rails: Vec<HomeRail>,
     /// Inside an intro/credits segment: `button`, `auto` or `off`.
@@ -173,7 +169,6 @@ impl From<ProfileRow> for ProfileDto {
             audio_lang: p.audio_lang,
             subtitle_lang: p.subtitle_lang,
             subtitle_mode: p.subtitle_mode,
-            remote_bitrate_cap_kbps: p.remote_bitrate_cap_kbps,
             home_rails: home_rails(&p.home_rail_order, &p.home_rails_hidden),
             segment_skip: p.segment_skip,
             autoplay_next: p.autoplay_next,
@@ -186,7 +181,7 @@ pub async fn list_profiles_for(
     user_id: Uuid,
 ) -> Result<Vec<ProfileDto>, AppError> {
     let rows = sqlx::query_as::<_, ProfileRow>(
-        "SELECT id, user_id, name, pin_hash, avatar_color, audio_lang, subtitle_lang, subtitle_mode, remote_bitrate_cap_kbps, home_rail_order, home_rails_hidden, segment_skip, autoplay_next FROM profiles WHERE user_id = $1 ORDER BY created_at",
+        "SELECT id, user_id, name, pin_hash, avatar_color, audio_lang, subtitle_lang, subtitle_mode, home_rail_order, home_rails_hidden, segment_skip, autoplay_next FROM profiles WHERE user_id = $1 ORDER BY created_at",
     )
     .bind(user_id)
     .fetch_all(pool)
@@ -201,7 +196,7 @@ pub async fn get_profile_for(
     profile_id: Uuid,
 ) -> Result<Option<ProfileDto>, AppError> {
     let row = sqlx::query_as::<_, ProfileRow>(
-        "SELECT id, user_id, name, pin_hash, avatar_color, audio_lang, subtitle_lang, subtitle_mode, remote_bitrate_cap_kbps, home_rail_order, home_rails_hidden, segment_skip, autoplay_next FROM profiles WHERE id = $1 AND user_id = $2",
+        "SELECT id, user_id, name, pin_hash, avatar_color, audio_lang, subtitle_lang, subtitle_mode, home_rail_order, home_rails_hidden, segment_skip, autoplay_next FROM profiles WHERE id = $1 AND user_id = $2",
     )
     .bind(profile_id)
     .bind(user_id)
@@ -217,7 +212,7 @@ pub(crate) async fn fetch_row(
     profile_id: Uuid,
 ) -> Result<ProfileRow, AppError> {
     sqlx::query_as::<_, ProfileRow>(
-        "SELECT id, user_id, name, pin_hash, avatar_color, audio_lang, subtitle_lang, subtitle_mode, remote_bitrate_cap_kbps, home_rail_order, home_rails_hidden, segment_skip, autoplay_next FROM profiles WHERE id = $1 AND user_id = $2",
+        "SELECT id, user_id, name, pin_hash, avatar_color, audio_lang, subtitle_lang, subtitle_mode, home_rail_order, home_rails_hidden, segment_skip, autoplay_next FROM profiles WHERE id = $1 AND user_id = $2",
     )
     .bind(profile_id)
     .bind(user_id)
@@ -289,7 +284,6 @@ struct CreateProfile {
     audio_lang: Option<String>,
     subtitle_lang: Option<String>,
     subtitle_mode: Option<String>,
-    remote_bitrate_cap_kbps: Option<i32>,
 }
 
 async fn list_profiles(
@@ -319,7 +313,7 @@ async fn create_profile(
         None => None,
     };
     let row = sqlx::query_as::<_, ProfileRow>(
-        "INSERT INTO profiles (user_id, name, pin_hash, avatar_color, audio_lang, subtitle_lang, subtitle_mode, remote_bitrate_cap_kbps) VALUES ($1, $2, $3, COALESCE($4, '#7c5cbf'), $5, $6, COALESCE($7, 'auto'), $8) RETURNING id, user_id, name, pin_hash, avatar_color, audio_lang, subtitle_lang, subtitle_mode, remote_bitrate_cap_kbps, home_rail_order, home_rails_hidden, segment_skip, autoplay_next",
+        "INSERT INTO profiles (user_id, name, pin_hash, avatar_color, audio_lang, subtitle_lang, subtitle_mode) VALUES ($1, $2, $3, COALESCE($4, '#7c5cbf'), $5, $6, COALESCE($7, 'auto')) RETURNING id, user_id, name, pin_hash, avatar_color, audio_lang, subtitle_lang, subtitle_mode, home_rail_order, home_rails_hidden, segment_skip, autoplay_next",
     )
     .bind(user.user_id)
     .bind(body.name.trim())
@@ -328,7 +322,6 @@ async fn create_profile(
     .bind(&body.audio_lang)
     .bind(&body.subtitle_lang)
     .bind(&body.subtitle_mode)
-    .bind(body.remote_bitrate_cap_kbps)
     .fetch_one(&state.pool)
     .await
     .map_err(|e| match &e {
@@ -350,9 +343,6 @@ struct UpdateProfile {
     audio_lang: Option<String>,
     subtitle_lang: Option<String>,
     subtitle_mode: Option<String>,
-    remote_bitrate_cap_kbps: Option<i32>,
-    #[serde(default)]
-    clear_bitrate_cap: bool,
     /// Back to "no preference" — `null` alone can't say that,
     /// since an absent field means "leave it".
     #[serde(default)]
@@ -400,13 +390,8 @@ async fn update_profile(
     } else {
         None
     };
-    let cap: Option<Option<i32>> = if body.clear_bitrate_cap {
-        Some(None)
-    } else {
-        body.remote_bitrate_cap_kbps.map(Some)
-    };
     let row = sqlx::query_as::<_, ProfileRow>(
-        "UPDATE profiles SET name = COALESCE($3, name), pin_hash = CASE WHEN $4 THEN $5 ELSE pin_hash END, avatar_color = COALESCE($6, avatar_color), audio_lang = CASE WHEN $16 THEN NULL ELSE COALESCE($7, audio_lang) END, subtitle_lang = CASE WHEN $17 THEN NULL ELSE COALESCE($8, subtitle_lang) END, subtitle_mode = COALESCE($9, subtitle_mode), remote_bitrate_cap_kbps = CASE WHEN $10 THEN $11 ELSE remote_bitrate_cap_kbps END, home_rail_order = COALESCE($12, home_rail_order), home_rails_hidden = COALESCE($13, home_rails_hidden), segment_skip = COALESCE($14, segment_skip), autoplay_next = COALESCE($15, autoplay_next) WHERE id = $1 AND user_id = $2 RETURNING id, user_id, name, pin_hash, avatar_color, audio_lang, subtitle_lang, subtitle_mode, remote_bitrate_cap_kbps, home_rail_order, home_rails_hidden, segment_skip, autoplay_next",
+        "UPDATE profiles SET name = COALESCE($3, name), pin_hash = CASE WHEN $4 THEN $5 ELSE pin_hash END, avatar_color = COALESCE($6, avatar_color), audio_lang = CASE WHEN $14 THEN NULL ELSE COALESCE($7, audio_lang) END, subtitle_lang = CASE WHEN $15 THEN NULL ELSE COALESCE($8, subtitle_lang) END, subtitle_mode = COALESCE($9, subtitle_mode), home_rail_order = COALESCE($10, home_rail_order), home_rails_hidden = COALESCE($11, home_rails_hidden), segment_skip = COALESCE($12, segment_skip), autoplay_next = COALESCE($13, autoplay_next) WHERE id = $1 AND user_id = $2 RETURNING id, user_id, name, pin_hash, avatar_color, audio_lang, subtitle_lang, subtitle_mode, home_rail_order, home_rails_hidden, segment_skip, autoplay_next",
     )
     .bind(id)
     .bind(user.user_id)
@@ -417,8 +402,6 @@ async fn update_profile(
     .bind(&body.audio_lang)
     .bind(&body.subtitle_lang)
     .bind(&body.subtitle_mode)
-    .bind(cap.is_some())
-    .bind(cap.flatten())
     .bind(rail_order)
     .bind(rails_hidden)
     .bind(&body.segment_skip)

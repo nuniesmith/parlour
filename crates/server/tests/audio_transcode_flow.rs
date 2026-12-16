@@ -23,6 +23,11 @@
 //!   same segment, under the same address, and Now Playing says why;
 //! - T11: over the CPU's measured budget a session gets only the rungs
 //!   that fit, and says so; with none left it is refused with 503;
+//! - T6: with an upload total of 12 Mb/s, one remote viewer gets both
+//!   rungs; a second (whose forwarded chain can't be read, R4) halves
+//!   the share, and both masters list only 540p; a LAN viewer isn't
+//!   charged and gets both; when the second stops, the first gets both
+//!   again;
 //! - a file that only its container keeps out is still a plain copy at
 //!   `…/hls/`, its sound untouched;
 //! - one file's two remuxes are kept apart, each in its own folder and
@@ -338,6 +343,11 @@ async fn audio_transcode_flow() {
         .expect("bootstrap");
 
     let mut state = parlour_server::http::AppState::new(pool.clone(), None, false);
+    // T6: this host is the proxy, so a test can say where a viewer is
+    // with X-Forwarded-For; without it, a request is from the LAN.
+    state.trusted_proxies = std::sync::Arc::new(
+        parlour_server::client_addr::TrustedProxies::parse("127.0.0.1").unwrap(),
+    );
     std::sync::Arc::get_mut(&mut state.playback)
         .expect("fresh playback state")
         .configure(cache.clone(), None);
@@ -796,6 +806,7 @@ async fn audio_transcode_flow() {
     probe_state
         .transcoding
         .fake_rate(BackendKind::Software, None);
+    uplink_shares(&app, &mpeg_item).await;
     let (_, done) = app.info(&mpeg_item, "web").await;
     stop(&app, &done).await;
     let (mpeg_file,): (uuid::Uuid,) =
@@ -1155,37 +1166,7 @@ async fn video_sessions(app: &App, info: &Value, cache: &Path, log: &Path, pool:
         .execute(pool)
         .await
         .unwrap();
-        let resp = app
-            .http
-            .post(format!("{}/api/v1/auth/login", app.base))
-            .json(&json!({"username": ADMIN, "password": PASSWORD}))
-            .send()
-            .await
-            .unwrap();
-        let cookie = resp.headers()[SET_COOKIE]
-            .to_str()
-            .unwrap()
-            .split(';')
-            .next()
-            .unwrap()
-            .to_owned();
-        let viewer = App {
-            base: app.base.clone(),
-            http: app.http.clone(),
-            cookie,
-        };
-        let profiles = viewer
-            .json(reqwest::Method::GET, "/api/v1/profiles", None)
-            .await
-            .1;
-        let profile = profiles[0]["id"].as_str().unwrap();
-        viewer
-            .json(
-                reqwest::Method::POST,
-                &format!("/api/v1/profiles/{profile}/select"),
-                Some(json!({})),
-            )
-            .await;
+        let viewer = login(app).await;
         let (status, play) = viewer.info(item, "web").await;
         assert_eq!(status, 200);
         assert_eq!(play["resume_position_ms"], at_ms, "{play}");
@@ -1228,6 +1209,128 @@ async fn video_sessions(app: &App, info: &Value, cache: &Path, log: &Path, pool:
         .execute(pool)
         .await
         .unwrap();
+}
+
+/// Another login of the admin, on its first profile: another device.
+async fn login(app: &App) -> App {
+    let resp = app
+        .http
+        .post(format!("{}/api/v1/auth/login", app.base))
+        .json(&json!({"username": ADMIN, "password": PASSWORD}))
+        .send()
+        .await
+        .unwrap();
+    let cookie = resp.headers()[SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    let viewer = App {
+        base: app.base.clone(),
+        http: app.http.clone(),
+        cookie,
+    };
+    let profiles = viewer
+        .json(reqwest::Method::GET, "/api/v1/profiles", None)
+        .await
+        .1;
+    let profile = profiles[0]["id"].as_str().unwrap();
+    viewer
+        .json(
+            reqwest::Method::POST,
+            &format!("/api/v1/profiles/{profile}/select"),
+            Some(json!({})),
+        )
+        .await;
+    viewer
+}
+
+/// GET `path` as a viewer the proxy says is at `from`.
+async fn get_from(app: &App, path: &str, from: Option<&str>) -> reqwest::Response {
+    let mut req = app
+        .http
+        .get(format!("{}{path}", app.base))
+        .header(COOKIE, &app.cookie);
+    if let Some(from) = from {
+        req = req.header("x-forwarded-for", from);
+    }
+    req.send().await.expect("request")
+}
+
+/// The rungs a master playlist lists, once it is ready.
+async fn listed(app: &App, master: &str) -> Vec<String> {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let r = get_from(app, master, None).await;
+        if r.status() == 200 {
+            let text = r.text().await.unwrap();
+            return text
+                .lines()
+                .filter(|l| !l.starts_with('#'))
+                .map(|l| l.trim_end_matches("/playlist.m3u8").to_string())
+                .collect();
+        }
+        assert!(r.status() == 503 && Instant::now() < deadline);
+        sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// T6 (D82): the uplink budget, shared by the remote transcodes.
+async fn uplink_shares(admin: &App, item: &str) {
+    let put = |total: Option<i64>| {
+        admin.json(
+            reqwest::Method::PUT,
+            "/api/v1/admin/uplink",
+            Some(json!({"total_kbps": total, "tailnet_home": false})),
+        )
+    };
+    let (status, body) = put(Some(100)).await;
+    assert_eq!(status, 400, "{body}");
+    let (status, body) = put(Some(12_000)).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["total_kbps"], 12_000, "{body}");
+    let info_from = |app: &App, from: Option<&'static str>| {
+        let path = format!("/api/v1/items/{item}/playback-info?client=web");
+        let app = App {
+            base: app.base.clone(),
+            http: app.http.clone(),
+            cookie: app.cookie.clone(),
+        };
+        async move {
+            let r = get_from(&app, &path, from).await;
+            assert_eq!(r.status(), 200);
+            r.json::<Value>().await.unwrap()
+        }
+    };
+    let (a, b) = (login(admin).await, login(admin).await);
+    // Alone: 12 Mb/s holds both rungs (peaks 2.1 and 8.1 Mb/s).
+    let a_play = info_from(&a, Some("203.0.113.7")).await;
+    let a_url = a_play["stream_url"].as_str().unwrap();
+    assert_eq!(listed(&a, a_url).await, ["1080p", "540p"]);
+    // R4: a hop the proxy chain can't read is remote too. Two share
+    // 6 Mb/s each: only 540p fits, for both.
+    let b_play = info_from(&b, Some("203.0.113.9, not-an-address")).await;
+    assert_eq!(
+        listed(&b, b_play["stream_url"].as_str().unwrap()).await,
+        ["540p"]
+    );
+    assert_eq!(listed(&a, a_url).await, ["540p"]);
+    // The LAN isn't charged.
+    let lan_play = info_from(admin, None).await;
+    assert_eq!(
+        listed(admin, lan_play["stream_url"].as_str().unwrap()).await,
+        ["540p", "1080p"]
+    );
+    assert_eq!(listed(&a, a_url).await, ["540p"]);
+    // One remote again: the whole total.
+    stop(&b, &b_play).await;
+    assert_eq!(listed(&a, a_url).await, ["1080p", "540p"]);
+    stop(&a, &a_play).await;
+    stop(admin, &lan_play).await;
+    let (status, body) = put(None).await;
+    assert_eq!((status, &body["total_kbps"]), (200, &Value::Null), "{body}");
 }
 
 async fn wait_failure(app: &App, info: &Value, status: u16) {
