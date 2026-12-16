@@ -951,12 +951,18 @@ fn fail_over(app: &AppState, dir: &Path, run_id: u64, start: u32, why: &str) {
     if moving.is_empty() {
         return;
     }
-    let (src, stamp, out, source) = (
+    let (src, stamp, mut out, source) = (
         ladder.src.clone(),
         ladder.stamp.clone(),
         ladder.out.clone(),
         ladder.source.clone(),
     );
+    if let Some(map) = &mut out.tonemap {
+        let Some(mapper) = app.transcoding.tonemapper(next) else {
+            return;
+        };
+        map.mapper = mapper;
+    }
     let Some(to) = dir.parent().map(|p| p.join(ladder_key(&stamp, &out, next))) else {
         return;
     };

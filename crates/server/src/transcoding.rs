@@ -151,8 +151,19 @@ impl TranscodeState {
     }
 
     /// T4 (D88): the first tone mapper whose test passed, if any.
-    pub fn tonemapper(&self) -> Option<parlour_transcode::Mapper> {
-        self.last.lock().unwrap().as_ref()?.report.tonemapper()
+    pub fn tonemapper(&self, backend: BackendKind) -> Option<parlour_transcode::Mapper> {
+        let last = self.last.lock().unwrap();
+        let report = &last.as_ref()?.report;
+        if matches!(backend, BackendKind::Vaapi | BackendKind::QuickSync) {
+            return report
+                .tonemappers
+                .iter()
+                .find(|t| {
+                    t.mapper == parlour_transcode::Mapper::Zscale && t.status == Status::Works
+                })
+                .map(|t| t.mapper);
+        }
+        report.tonemapper()
     }
 
     /// Tests: only `mappers` count as passed, as on a host where only

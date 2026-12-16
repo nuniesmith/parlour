@@ -1387,7 +1387,7 @@ async fn plan_playback(
         })
         .map(|(id, stream, _)| (id, stream));
     // T4 (D88): the first tone mapper whose test passed.
-    let tonemapper = app.transcoding.tonemapper();
+    let tonemapper = backend.and_then(|kind| app.transcoding.tonemapper(kind));
     let route = crate::uplink::Route(network, unreadable);
     let settings = crate::uplink::uplink(&app.pool).await?;
     let share =
