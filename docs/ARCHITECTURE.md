@@ -457,12 +457,20 @@ trait HwBackend: Send + Sync {
   stays on the CPU. A ladder's key names its backend, so the card's
   segments never mix with the CPU's. Used when its test encode passes,
   before software.
+- **VA-API (T26, D79).** The same runs, ladders and window, for Intel
+  and AMD GPUs, on the render node `PARLOUR_VAAPI_DEVICE` (default
+  `/dev/dri/renderD128`): `h264_vaapi` at a variable bitrate under
+  each rung's cap, and `scale_vaapi` to 8-bit NV12. The GPU decodes
+  what every VA-API GPU can (`vaapi_decodes`); otherwise the CPU
+  decodes and the frames are uploaded once. Tried after NVENC and
+  before software.
 - **Failover (T27, D78).** A run that fails before it writes a segment
   moves the viewers it hasn't served yet to the next backend whose
   test passed, at the same segment and under the same address. Now
   Playing shows the encoder and why it fell back. A backend that fails
   three sessions in a row isn't used until the next test.
-- Default preference: NVENC → QSV → VAAPI → software. Owner's main
+- Default preference: NVENC → QSV → VAAPI → software (QSV, not built
+  yet, takes its place when it is). Owner's main
   GPU is NVIDIA (a GeForce, D48: NVENC is built first, then VAAPI,
   then QSV, after software); the design must still work on
   Intel/AMD/CPU-only hosts. The image is Debian 13's FFmpeg plus the

@@ -18,6 +18,10 @@ services:
   parlour:
     devices:
       - /dev/dri:/dev/dri
+    # Parlour's VA-API backend uses the first GPU's render node; for
+    # another, set PARLOUR_VAAPI_DEVICE (T26, D79):
+    # environment:
+    #   PARLOUR_VAAPI_DEVICE: /dev/dri/renderD129
     # The image runs as root, which may open the devices. A container
     # run as another user also needs the host's render group:
     # group_add: ["<the gid of the host's render group>"]

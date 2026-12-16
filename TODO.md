@@ -1076,7 +1076,10 @@ enough to start from, and their PRs add the rest. A value marked
   1. NVENC: `h264_nvenc`, NVDEC, `scale_cuda`. *Built 2026-12-15
      (D77); the run on the owner's GeForce is still owed: the card,
      the driver, the test encode's result and a real session's speed.*
-  2. VAAPI for Intel and AMD: `h264_vaapi`, `scale_vaapi`.
+  2. VAAPI for Intel and AMD: `h264_vaapi`, `scale_vaapi`. *Built
+     2026-12-16 (D79); a run on an Intel or AMD host is still owed:
+     the GPU, the driver, the test encode's result and a real
+     session's speed.*
   3. QSV through oneVPL.
 
   Each implements `HwBackend` (`crates/transcode`) and passes T1's

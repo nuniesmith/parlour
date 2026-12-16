@@ -108,20 +108,42 @@ pub fn parse_nvidia_smi(stdout: &str) -> Option<String> {
     (!cards.is_empty()).then(|| cards.join("; "))
 }
 
+/// `vainfo --display drm --device <node>`'s driver line (T26, D79), and
+/// the node: `Intel iHD driver for Intel(R) Gen Graphics - 24.1.0
+/// (/dev/dri/renderD128)`. `None` when it names no driver.
+pub fn parse_vainfo(stdout: &str, node: &str) -> Option<String> {
+    let driver = stdout
+        .lines()
+        .find_map(|l| l.split_once("Driver version:"))?
+        .1
+        .trim();
+    // iHD ends its line with an empty build note: `24.1.0 ()`.
+    let driver = driver.strip_suffix("()").unwrap_or(driver).trim();
+    (!driver.is_empty()).then(|| format!("{driver} ({node})"))
+}
+
 /// The card and driver for `kind`, asked of the vendor's tool, within
 /// `limit`. `None` for a backend without a card, or when the tool
 /// doesn't answer.
 async fn device(kind: BackendKind, limit: Duration) -> Option<String> {
-    let (tool, args) = match kind {
+    let node = crate::vaapi_device();
+    let (tool, args): (&str, Vec<&str>) = match kind {
         BackendKind::Nvenc => (
             "nvidia-smi",
-            ["--query-gpu=name,driver_version", "--format=csv,noheader"],
+            vec!["--query-gpu=name,driver_version", "--format=csv,noheader"],
         ),
+        BackendKind::Vaapi => ("vainfo", vec!["--display", "drm", "--device", &node]),
         _ => return None,
     };
     let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
     match ffmpeg::run(tool, &args, limit).await {
-        Ok(out) if out.status.success() => parse_nvidia_smi(&String::from_utf8_lossy(&out.stdout)),
+        Ok(out) if out.status.success() => {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            match kind {
+                BackendKind::Vaapi => parse_vainfo(&stdout, &node),
+                _ => parse_nvidia_smi(&stdout),
+            }
+        }
         _ => None,
     }
 }
@@ -287,7 +309,11 @@ mod tests {
             std::fs::create_dir_all(&dir).unwrap();
             for (name, encoders, encode) in [
                 ("good", FULL_LIST, "exit 0"),
-                ("no-x264", NO_X264_LIST, "echo 'should not have run' >&2; exit 1"),
+                (
+                    "no-x264",
+                    NO_X264_LIST,
+                    "echo 'Device creation failed: -5.' >&2; exit 1",
+                ),
                 (
                     "broken",
                     FULL_LIST,
@@ -345,7 +371,7 @@ mod tests {
         // The fake encodes whatever it is asked to, the card too.
         assert_eq!(report.backends[0].kind, BackendKind::Nvenc);
         assert_eq!(report.backends[0].status, Status::Works);
-        let software = &report.backends[1];
+        let software = &report.backends[2];
         assert_eq!(software.kind, BackendKind::Software);
         assert_eq!(software.status, Status::Works);
         assert_eq!(software.device, None);
@@ -365,7 +391,7 @@ mod tests {
             report.backends[0].error.as_deref(),
             Some("This FFmpeg build has no h264_nvenc encoder")
         );
-        let software = &report.backends[1];
+        let software = &report.backends[2];
         assert_eq!(software.status, Status::Missing);
         assert_eq!(
             software.error.as_deref(),
@@ -373,12 +399,19 @@ mod tests {
         );
         assert_eq!(report.ffmpeg.hw_encoders, ["h264_vaapi"]);
         assert!(!report.works(BackendKind::Software));
+        // T26: the build has VA-API's encoder, so its test ran.
+        assert_eq!(report.backends[1].kind, BackendKind::Vaapi);
+        assert_eq!(report.backends[1].status, Status::Failed);
+        assert_eq!(
+            report.backends[1].error.as_deref(),
+            Some("The test encode failed: Device creation failed: -5.")
+        );
     }
 
     #[tokio::test]
     async fn a_failed_encode_keeps_ffmpegs_reason() {
         let report = run_fake("broken", quick()).await;
-        let software = &report.backends[1];
+        let software = &report.backends[2];
         assert_eq!(software.status, Status::Failed);
         assert_eq!(
             software.error.as_deref(),
@@ -392,7 +425,7 @@ mod tests {
         // Nothing on stderr: how it ended is the reason.
         let report = run_fake("silent", quick()).await;
         assert_eq!(
-            report.backends[1].error.as_deref(),
+            report.backends[2].error.as_deref(),
             Some("The test encode failed: it ended with exit status: 3")
         );
     }
@@ -409,7 +442,7 @@ mod tests {
         )
         .await;
         assert!(started.elapsed() < Duration::from_secs(5), "not stopped");
-        let software = &report.backends[1];
+        let software = &report.backends[2];
         assert_eq!(software.status, Status::Failed);
         assert_eq!(
             software.error.as_deref(),
@@ -429,7 +462,7 @@ mod tests {
         );
         assert_eq!(report.ffmpeg.version, None);
         assert!(report.ffmpeg.hw_encoders.is_empty());
-        assert_eq!(report.backends.len(), 2);
+        assert_eq!(report.backends.len(), 3);
         for b in &report.backends {
             assert_eq!(b.status, Status::Failed);
             assert_eq!(b.error.as_deref(), Some(reason.as_str()));
@@ -455,6 +488,33 @@ mod tests {
             "{error}"
         );
         assert_eq!(report.backends[0].status, Status::Works);
+    }
+
+    /// T26: `vainfo`'s driver line, for Intel's and AMD's drivers.
+    #[test]
+    fn vainfo_names_the_driver_and_the_node() {
+        let intel = "Trying display: drm\n\
+            vainfo: VA-API version: 1.22 (libva 2.22.0)\n\
+            vainfo: Driver version: Intel iHD driver for Intel(R) Gen Graphics - 25.2.3 ()\n\
+            vainfo: Supported profile and entrypoints\n";
+        assert_eq!(
+            parse_vainfo(intel, "/dev/dri/renderD128").as_deref(),
+            Some("Intel iHD driver for Intel(R) Gen Graphics - 25.2.3 (/dev/dri/renderD128)")
+        );
+        let amd = "vainfo: Driver version: Mesa Gallium driver 25.0.7-2 for AMD Radeon RX 6600 \
+            (radeonsi, navi23, LLVM 19.1.7, DRM 3.61, 6.12.33)\n";
+        assert_eq!(
+            parse_vainfo(amd, "/dev/dri/renderD129").as_deref(),
+            Some(
+                "Mesa Gallium driver 25.0.7-2 for AMD Radeon RX 6600 \
+                 (radeonsi, navi23, LLVM 19.1.7, DRM 3.61, 6.12.33) (/dev/dri/renderD129)"
+            )
+        );
+        assert_eq!(parse_vainfo("vainfo: Driver version: \n", "/d"), None);
+        assert_eq!(
+            parse_vainfo("error: can't connect to X server!\n", "/d"),
+            None
+        );
     }
 
     /// T1's hardware part: `nvidia-smi`'s answer, as captured.
