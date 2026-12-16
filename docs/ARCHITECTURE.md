@@ -297,8 +297,9 @@ session's uplink share, D46).
   stamp (`:a<place>`) name it when it isn't the first. Playback-info
   reports it as `audio_stream_index`.
 - **Picture subtitles.** Playback-info's `warnings` says when PGS,
-  VobSub or DVB tracks won't be shown: in the web player, and in any
-  remux. Burning them in is T5's.
+  VobSub or DVB tracks won't be shown as they are: in the web player,
+  and in any remux. Choosing one (`?subtitle=<track id>`, a track
+  marked `burnable`) draws it in (T5, D87; §6).
 - **Limits.**
   - A name is 1 to 32 of `a`–`z`, `0`–`9`, `_`, `.` and `-`.
   - A list has at most 64 names, and `direct` at most 16 formats.
@@ -526,7 +527,21 @@ The owner uses subtitles on most playback.
 - Picture (PGS/VobSub/DVB): clients that can render them (the native
   Android app via Media3) get them as-is; the web player cannot, so
   selecting one there means burn-in — which forces a transcode and is
-  surfaced as the transcode reason.
+  surfaced as the transcode reason. *Built in T5 (D87):* playback-info
+  takes `?subtitle=<track id>`. For an embedded picture track that the
+  client can't show itself (the web player always, an app whenever it
+  doesn't play the file itself), the plan becomes Transcode,
+  `SubtitleBurnIn`, unless the video is converted anyway, in which case
+  it keeps that reason. The transcode scales the subtitle's canvas to
+  the video's upright size and overlays it on the CPU before the split
+  (`overlay`, then any upload to a card, whose decoder isn't used
+  then). The burn is in the ladder's key. Answers carry
+  `burned_subtitle_id` and mark each such track `burnable`. The web
+  player's "Picture subtitles" select asks again with the choice and
+  goes on from the playhead, which replaces the device's session. A
+  video that can't be converted (HDR, no encoder) plays without the
+  subtitle and says so. Sidecar picture tracks (`.sup`, `.idx/.sub`)
+  aren't drawn in yet.
 - Forced-track logic: foreign-dialogue track when audio is in the
   user's language; full track otherwise.
 - Languages match across naming systems (review M2, D73):

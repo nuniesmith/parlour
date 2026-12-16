@@ -803,6 +803,9 @@ pub(crate) fn content_type_for(container: Option<&str>, path: &str) -> &'static 
 #[derive(Deserialize)]
 struct PlaybackInfoQuery {
     client: Option<String>,
+    /// T5 (D87): a picture subtitle track the viewer chose. One this
+    /// client can't show itself is drawn into the video.
+    subtitle: Option<Uuid>,
     // No `network`: the server decides it from the client's address
     // (T19); a `network=` the client sends is ignored.
 }
@@ -955,6 +958,9 @@ struct SubtitleDto {
     source: String,
     text: bool,
     url: Option<String>,
+    /// T5 (D87): a picture track inside the file, which choosing
+    /// (`?subtitle=<id>`) draws into the video.
+    burnable: bool,
 }
 
 #[derive(Serialize, FromRow)]
@@ -1047,6 +1053,8 @@ struct PlaybackInfo {
     /// like `segment_skip`.
     autoplay_next: bool,
     warnings: Vec<String>,
+    /// T5 (D87): the picture subtitle drawn into this stream, if any.
+    burned_subtitle_id: Option<Uuid>,
 }
 
 /// What playback-info reads from the active profile on every call, so
@@ -1354,11 +1362,51 @@ async fn plan_playback(
         parlour_transcode::BackendKind::Vaapi => parlour_playback::VAAPI,
         _ => parlour_playback::SOFTWARE,
     });
+    // T5 (D87): the picture subtitle the viewer chose, if it is inside
+    // the file and this client can't show it itself. A sidecar picture
+    // track isn't drawn in yet.
+    let chosen: Option<(Uuid, i32, Option<String>)> = match q.subtitle {
+        Some(id) => sqlx::query_as(
+            "SELECT id, stream_index, format FROM subtitle_tracks
+             WHERE id = $1 AND file_id = $2 AND source = 'embedded' AND stream_index IS NOT NULL",
+        )
+        .bind(id)
+        .bind(file.id)
+        .fetch_optional(&app.pool)
+        .await
+        .map_err(AppError::from)?,
+        None => None,
+    };
+    let mut burn = chosen
+        .filter(|(_, _, format)| {
+            !is_text_sub(format.as_deref())
+                && parlour_playback::burns_picture_subtitles(
+                    client,
+                    parlour_playback::decide(&facts, &caps).action,
+                )
+        })
+        .map(|(id, stream, _)| (id, stream));
     let route = crate::uplink::Route(network, unreadable);
     let settings = crate::uplink::uplink(&app.pool).await?;
     let share =
         crate::transcode::upload_share(&app, settings, route, Some((user.credential, file.id)));
-    let decision = parlour_playback::plan(&facts, &caps, encoder, share);
+    let mut decision = parlour_playback::plan(&facts, &caps, encoder, share, burn.is_some());
+    let mut burn_note = None;
+    // A burn that can't be converted (HDR, no encoder, …) plays as it
+    // would have without it, and says so.
+    if burn.is_some() && matches!(decision.video, Some(Err(_))) {
+        let without = parlour_playback::plan(&facts, &caps, encoder, share, false);
+        if decision.plan.reason == parlour_core::PlaybackReason::SubtitleBurnIn
+            || !matches!(without.video, Some(Err(_)))
+        {
+            decision = without;
+        }
+        burn = None;
+        burn_note = Some(
+            "The subtitle you chose can't be drawn into this video here, so it plays without it."
+                .to_string(),
+        );
+    }
     let plan = decision.plan;
     let mut video_sentence = None;
     let mut output = None;
@@ -1383,11 +1431,25 @@ async fn plan_playback(
             let Ok(video) = video else {
                 return Err(AppError::Unplayable(sentence));
             };
+            // The upright picture the subtitle's canvas is scaled to.
+            let (w, h) = (
+                facts.width.unwrap_or(0) as u32,
+                facts.height.unwrap_or(0) as u32,
+            );
+            let (w, h) = match facts.rotation {
+                Some(90 | -90) => (h, w),
+                _ => (w, h),
+            };
             let mut out = hls::Output {
                 rungs: hls::rungs_out(&video.ladder, facts.frame_rate),
                 start: video.ladder.start,
                 audio: audio_place.map(|i| (video.ladder.audio, i)),
                 duration_ms: file.duration_ms.expect("planned length") as u64,
+                burn: burn.map(|(_, stream)| hls::Burn {
+                    stream: stream as u32,
+                    width: w,
+                    height: h,
+                }),
             };
             if share.is_some_and(|k| hls::within_share(&out, k).is_none()) {
                 return Err(crate::uplink::no_share());
@@ -1537,10 +1599,14 @@ async fn plan_playback(
         .filter(|t| !is_text_sub(t.format.as_deref()))
         .filter_map(|t| t.format.as_deref())
         .collect();
-    let warnings: Vec<String> =
-        parlour_playback::picture_subtitle_note(&pictures, client, plan.action)
+    let warnings: Vec<String> = match burn {
+        // The sentence says why it converts.
+        Some(_) => Vec::new(),
+        None => parlour_playback::picture_subtitle_note(&pictures, client, plan.action)
             .into_iter()
-            .collect();
+            .chain(burn_note)
+            .collect(),
+    };
     let subtitles: Vec<SubtitleDto> = track_rows
         .iter()
         .map(|t| {
@@ -1555,6 +1621,7 @@ async fn plan_playback(
                 source: t.source.clone(),
                 text,
                 url: text.then(|| format!("/api/v1/subtitles/{}?token={token}", t.id)),
+                burnable: !text && t.source == "embedded" && t.stream_index.is_some(),
             }
         })
         .collect();
@@ -1625,6 +1692,7 @@ async fn plan_playback(
         next_episode,
         autoplay_next: profile.autoplay_next,
         warnings,
+        burned_subtitle_id: burn.map(|(id, _)| id),
     }))
 }
 

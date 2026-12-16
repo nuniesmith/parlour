@@ -338,6 +338,11 @@ pub fn ladder_key(stamp: &str, out: &Output, backend: BackendKind) -> String {
         out.audio,
         out.duration_ms
     ));
+    // T5: a burned subtitle makes other segments. Only then is it in the
+    // key, so ladders without one keep the keys they had.
+    if let Some(burn) = out.burn {
+        hash.update(format!("|burn {burn:?}"));
+    }
     hash.finalize()[..crate::cache::LADDER_KEY_LEN / 2]
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -1522,6 +1527,7 @@ mod tests {
             start: 0,
             audio: Some((H264_V1.audio, 0)),
             duration_ms: 60_000,
+            burn: None,
         }
     }
 

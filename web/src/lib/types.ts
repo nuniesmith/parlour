@@ -193,6 +193,9 @@ export interface SubtitleTrackInfo {
   source: string;
   text: boolean;
   url: string | null;
+  /** T5: a picture track inside the file; choosing it draws it into the
+   *  video (`?subtitle=<id>`). */
+  burnable: boolean;
 }
 
 export interface AudioStreamInfo {
@@ -244,6 +247,8 @@ export interface PlaybackInfo {
    *  playback. */
   autoplay_next: boolean;
   warnings: string[];
+  /** T5: the picture subtitle drawn into this stream, if any. */
+  burned_subtitle_id: string | null;
 }
 
 /** What the player does inside a segment (SEG5, D22): offer a Skip

@@ -45,6 +45,7 @@
     type PlaybackInfo,
     type RailItem,
     type SegmentKind,
+    type SubtitleTrackInfo,
   } from '$lib/types';
 
   let detail = $state<ItemDetail | null>(null);
@@ -56,6 +57,9 @@
   // T20: what the player says while a remux is being prepared, and why
   // playback stopped, if it did.
   let preparing = $state<string | null>(null);
+  /** T5: the picture subtitle the viewer chose for this item, drawn
+   *  into the video by the server; null for none. */
+  let burnChoice = $state<string | null>(null);
   let playError = $state<string | null>(null);
   // T20: the remux's playlist is still growing (no #EXT-X-ENDLIST yet).
   // Until it ends the browser measures only the part listed so far, so
@@ -412,6 +416,8 @@
     // its own next episode, and the profile's choices as they are now.
     // If that fails — the server refuses, or can't be reached — this
     // episode stays, paused, and the overlay says why.
+    // A picture subtitle chosen here was this episode's track.
+    burnChoice = null;
     const loaded = await Promise.all([
       api<ItemDetail>(`/api/v1/items/${next.id}`),
       playbackInfo(next.id),
@@ -810,6 +816,19 @@
     );
   }
 
+  /** T5: draw a picture subtitle in, or stop drawing one: the server
+   *  plans the stream again, and it goes on from the playhead. */
+  function chooseBurn(id: string | null) {
+    if (!video || !info || id === info.burned_subtitle_id) return;
+    burnChoice = id;
+    void reload(!video.paused);
+  }
+
+  function subtitleLabel(s: SubtitleTrackInfo): string {
+    const name = s.title ?? s.language ?? 'Subtitle';
+    return `${name}${s.is_forced ? ' (forced)' : ''}${s.is_sdh ? ' SDH' : ''}`;
+  }
+
   function applySubtitleDefault() {
     if (!video || !info) return;
     // textTracks line up 1:1 with the rendered <track> elements,
@@ -943,7 +962,8 @@
    *  of what it plays (T23, D60). Without a report, a GET: the server
    *  plans from its table for browsers. */
   async function playbackInfo(id: string) {
-    const path = `/api/v1/items/${id}/playback-info?client=web`;
+    const burn = burnChoice ? `&subtitle=${encodeURIComponent(burnChoice)}` : '';
+    const path = `/api/v1/items/${id}/playback-info?client=web${burn}`;
     const caps = await deviceCaps();
     return caps
       ? api<PlaybackInfo>(path, { method: 'POST', body: JSON.stringify({ caps }) })
@@ -1025,6 +1045,20 @@
     {info.video_sentence ?? planLine(info.action, info.reason)}
     {#each info.warnings as w (w)}<br /><span class="warn">{w}</span>{/each}
   </p>
+  {#if info.subtitles.some((s) => s.burnable)}
+    <label class="burn">
+      Picture subtitles
+      <select
+        value={info.burned_subtitle_id ?? ''}
+        onchange={(e) => chooseBurn(e.currentTarget.value || null)}
+      >
+        <option value="">Off</option>
+        {#each info.subtitles.filter((s) => s.burnable) as sub (sub.id)}
+          <option value={sub.id}>{subtitleLabel(sub)}</option>
+        {/each}
+      </select>
+    </label>
+  {/if}
 
   {#if stoppedByAdmin}
     <p class="error" role="alert">
@@ -1261,6 +1295,19 @@
     display: flex;
     gap: 0.7rem;
     justify-content: center;
+  }
+  .burn {
+    display: inline-flex;
+    gap: 0.5rem;
+    align-items: center;
+    margin: 0 0 0.75rem;
+    font-size: 0.9rem;
+  }
+  .burn select {
+    background: var(--bg-raise);
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+    padding: 0.35rem 0.6rem;
   }
   .warn {
     color: var(--accent);
