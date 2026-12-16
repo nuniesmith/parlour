@@ -4,7 +4,8 @@
 //!
 //! 1. **Export on v3.** A source server with a book's progress (hidden
 //!    from Continue Listening, with a client clock) and two episodes'
-//!    progress: the bundle says `format_version: 3`, and Jordan's group
+//!    progress: the bundle says `format_version: 4` (D82 keeps
+//!    version 3's lists), and Jordan's group
 //!    in `user_data.json` names the book by (library, `stable_key`) and
 //!    each episode by its show's (library, feed URL) and its `guid`.
 //! 2. **Import into a fresh install** (a database the test creates
@@ -523,7 +524,7 @@ async fn format_v3_flow() {
     // ------------------------------------------------ 1. export on v3
     let bytes = source.export().await;
     let (_, bundle) = BundleReader::open(Cursor::new(bytes.clone())).expect("reads back");
-    assert_eq!(bundle.manifest.format_version, 3);
+    assert_eq!(bundle.manifest.format_version, 4);
     let group = bundle
         .user_data
         .profiles
@@ -705,7 +706,21 @@ async fn format_v3_flow() {
         "{}",
         notes(&v1)
     );
+    // T6 (D82): its profiles set remote caps (4000, 2500 kb/s): read,
+    // ignored, and the note says so.
+    assert!(
+        notes(&v1).contains("Some profiles carry a remote bitrate cap"),
+        "{}",
+        notes(&v1)
+    );
     // This export as version 2: no lists, so it reads and imports.
+    let mut v3 = bundle.clone();
+    v3.manifest.format_version = 3;
+    v3.profiles.profiles[0].preferences.remote_bitrate_cap_kbps = Some(Some(4000));
+    let (_, report) = target.import(raw_zip(&v3)).await;
+    assert_eq!(report["manifest"]["format_version"], 3);
+    assert!(notes(&report).contains("Some profiles carry a remote bitrate cap"));
+
     let mut v2 = bundle.clone();
     v2.manifest.format_version = 2;
     for group in &mut v2.user_data.profiles {
@@ -728,15 +743,15 @@ async fn format_v3_flow() {
             .contains("books is a format-version-3 field, but the manifest says version 2"),
         "{refused}"
     );
-    // Version 4: refused, naming what this server reads.
+    // Version 5: refused, naming what this server reads.
     let mut newer = bundle.clone();
-    newer.manifest.format_version = 4;
+    newer.manifest.format_version = 5;
     let (s, refused) = target.upload(raw_zip(&newer)).await;
     assert_eq!(s, 400, "{refused}");
     assert!(
         refused
             .to_string()
-            .contains("the bundle is format version 4; this server reads versions 1 to 3"),
+            .contains("the bundle is format version 5; this server reads versions 1 to 4"),
         "{refused}"
     );
     assert_eq!(progress_rows(&target_pool).await, 2);

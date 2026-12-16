@@ -211,6 +211,21 @@ pub fn run_init_name(out: &Output, run: u64, folder: &str) -> String {
     run_init_pattern(out, run).replace("%v", folder)
 }
 
+/// A rung's peak, as the master playlist's `BANDWIDTH` names it, in
+/// kb/s: its cap and the shared sound.
+pub fn peak_kbps(out: &Output, rung: &RungOut) -> u32 {
+    rung.max_kbps + out.audio.map_or(0, |(a, _)| a.kbps)
+}
+
+/// T6 (D82): `out` cut to the rungs whose peak fits `share_kbps`, a
+/// remote session's share of the uplink budget, highest first.
+pub fn within_share(out: &Output, share_kbps: u32) -> Option<Output> {
+    let mut cut = out.clone();
+    cut.rungs.retain(|r| peak_kbps(out, r) <= share_kbps);
+    cut.start = cut.rungs.len().checked_sub(1)?;
+    Some(cut)
+}
+
 /// The master playlist: each rung with its bandwidth, size, frame rate
 /// and codecs, the sound as an audio group they share, and the rung to
 /// start on listed first, where players start.
@@ -426,6 +441,29 @@ mod tests {
             audio: Some((H264_V1.audio, 0)),
             duration_ms: 62_500,
         }
+    }
+
+    /// T6: a remote share keeps the rungs whose peak (cap + sound) fits,
+    /// starting at the highest kept.
+    #[test]
+    fn a_share_keeps_the_rungs_that_fit() {
+        let rungs = rungs_out(&plan(1920, 1080), Some(24.0));
+        let three = Output {
+            rungs: vec![rungs[2].clone(), rungs[3].clone(), rungs[4].clone()],
+            start: 0,
+            audio: Some((H264_V1.audio, 0)),
+            duration_ms: 62_500,
+        };
+        let names = |o: &Output| o.rungs.iter().map(|r| r.name).collect::<Vec<_>>();
+        // Peaks: 540p 2128, 720p 4628, 1080p 8128 kb/s.
+        let whole = within_share(&three, 8128).unwrap();
+        assert_eq!(names(&whole), ["540p", "720p", "1080p"]);
+        assert_eq!(whole.start, 2);
+        let cut = within_share(&three, 8127).unwrap();
+        assert_eq!(names(&cut), ["540p", "720p"]);
+        assert_eq!(cut.start, 1, "the highest left");
+        assert_eq!(names(&within_share(&three, 4627).unwrap()), ["540p"]);
+        assert!(within_share(&three, 2127).is_none());
     }
 
     #[test]

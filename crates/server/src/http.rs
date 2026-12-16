@@ -137,6 +137,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::cache::routes())
         .merge(crate::transcode::routes())
         .merge(crate::transcoding::routes())
+        .merge(crate::uplink::routes())
         .merge(crate::sidecars::routes())
         .merge(crate::podcast_admin::routes())
         .merge(crate::podcast_api::routes())

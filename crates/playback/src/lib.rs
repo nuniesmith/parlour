@@ -453,11 +453,26 @@ pub struct Decision {
 /// | the video doesn't suit | Transcode: the ladder for the file, cut to the encoder's rungs ([`cut_ladder`]) |
 ///
 /// `encoder` is the first that passed its test, if any.
-pub fn plan(facts: &FileFacts, caps: &DeviceCaps, encoder: Option<Encoder>) -> Decision {
-    let plan = decide(facts, caps);
+pub fn plan(
+    facts: &FileFacts,
+    caps: &DeviceCaps,
+    encoder: Option<Encoder>,
+    share: Option<u32>,
+) -> Decision {
+    let mut plan = decide(facts, caps);
     let converts_video = plan.action == PlaybackAction::Transcode
         && plan.reason != PlaybackReason::AudioCodecUnsupported;
-    if !converts_video {
+    if !converts_video
+        && facts
+            .bitrate_kbps
+            .zip(share)
+            .is_some_and(|(rate, limit)| rate > i64::from(limit))
+    {
+        plan = PlaybackPlan {
+            action: PlaybackAction::Transcode,
+            reason: PlaybackReason::UplinkShare,
+        };
+    } else if !converts_video {
         return Decision { plan, video: None };
     }
     let size = |v: Option<i32>| v.and_then(|v| u32::try_from(v).ok());
@@ -480,9 +495,25 @@ pub fn plan(facts: &FileFacts, caps: &DeviceCaps, encoder: Option<Encoder>) -> D
                 });
         source
             .and_then(|s| H264_V1.plan(&s))
-            .map(|ladder| VideoTranscode {
-                encoder: encoder.name,
-                ladder: cut_ladder(ladder, encoder.rungs),
+            .map(|mut ladder| {
+                // Keep a playable start even when the encoder can only
+                // make two sizes and the usual start is too expensive.
+                if let Some(limit) = share {
+                    let audio = if facts.audio_codec.is_some() {
+                        ladder.audio.kbps
+                    } else {
+                        0
+                    };
+                    let fits = ladder
+                        .rungs
+                        .iter()
+                        .rposition(|r| r.max_kbps + audio <= limit);
+                    ladder.start = ladder.start.min(fits.unwrap_or(0));
+                }
+                VideoTranscode {
+                    encoder: encoder.name,
+                    ladder: cut_ladder(ladder, encoder.rungs),
+                }
             })
             .ok_or(Blocker::NoPictureSize)
             .and_then(|t| match facts.duration_ms {
@@ -607,6 +638,9 @@ pub fn video_sentence(
         _ => "this app",
     };
     let video = match (reason, facts.video_codec.as_deref()) {
+        (PlaybackReason::UplinkShare, _) => {
+            "needs more than its share of the server's upload speed".to_owned()
+        }
         (PlaybackReason::HdrToneMap, _) => {
             let dolby_vision = match facts.dv_profile {
                 Some(profile) => format!("Dolby Vision profile {profile}"),
@@ -2274,6 +2308,21 @@ mod tests {
         let sw = Some(SOFTWARE);
         let web = table(ClientKind::Web);
         let app = table(ClientKind::AndroidTv);
+        for (container, audio, normal) in [
+            ("mp4", "aac", Direct),
+            ("matroska", "aac", Container),
+            ("matroska", "truehd", Sound),
+        ] {
+            let file = FileFacts {
+                container: Some(container.into()),
+                ..video("h264", Some(8), None, audio, hd, Some(8000))
+            };
+            assert_eq!(plan(&file, &web, sw, Some(8000)).plan.reason, normal);
+            let limited = plan(&file, &web, sw, Some(1500));
+            assert_eq!(limited.plan.reason, PlaybackReason::UplinkShare);
+            let ladder = limited.video.unwrap().unwrap().ladder;
+            assert!(ladder.rungs[0].max_kbps + ladder.audio.kbps <= 1500);
+        }
         #[rustfmt::skip]
         let rows: Vec<Row> = vec![
             // 1. Direct play: an MP4 of what the client plays.
@@ -2321,7 +2370,7 @@ mod tests {
              web.clone(), sw, Transcode, Video, Some(Ok((&["540p", "1080p"], 0)))),
         ];
         for (name, file, caps, encoder, action, reason, want) in rows {
-            let got = plan(&file, &caps, encoder);
+            let got = plan(&file, &caps, encoder, None);
             assert_eq!(got.plan, PlaybackPlan { action, reason }, "{name}");
             let got_video = got.video.as_ref().map(|v| {
                 v.as_ref()
@@ -2342,7 +2391,7 @@ mod tests {
             rotation: Some(90),
             ..video("vc1", Some(8), None, "aac", hd, None)
         };
-        let Some(Ok(t)) = plan(&phone, &web, sw).video else {
+        let Some(Ok(t)) = plan(&phone, &web, sw, None).video else {
             panic!()
         };
         let sizes: Vec<(u32, u32)> = t.ladder.rungs.iter().map(|r| (r.width, r.height)).collect();
@@ -2352,6 +2401,7 @@ mod tests {
             &video("vc1", Some(8), None, "aac", hd, Some(3500)),
             &web,
             sw,
+            None,
         );
         let Some(Ok(t)) = thin.video else {
             panic!("{thin:?}")
@@ -2360,7 +2410,7 @@ mod tests {
         assert_eq!(t.ladder.rungs[0].max_kbps, 2000);
         // The sentence for each refusal.
         let say = |file: &FileFacts, caps: &DeviceCaps, encoder| {
-            let d = plan(file, caps, encoder);
+            let d = plan(file, caps, encoder, None);
             let blocker = d.video.unwrap().err();
             video_sentence(file, caps, d.plan.reason, ClientKind::Web, blocker)
         };

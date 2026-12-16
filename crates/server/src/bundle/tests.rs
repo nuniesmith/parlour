@@ -38,6 +38,11 @@ const V3_LIBRARIES: &str = include_str!("../../tests/fixtures/bundle-v3/librarie
 const V3_CATALOG: &str = include_str!("../../tests/fixtures/bundle-v3/catalog.json");
 const V3_USER_DATA: &str = include_str!("../../tests/fixtures/bundle-v3/user_data.json");
 
+// T6 (D82): the current format's worked example — version 3's, without
+// the retired remote bitrate cap.
+const V4_MANIFEST: &str = include_str!("../../tests/fixtures/bundle-v4/manifest.json");
+const V4_PROFILES: &str = include_str!("../../tests/fixtures/bundle-v4/profiles.json");
+
 /// Parse a fixture and write it back: the JSON must come back equal
 /// (no field dropped or added, no value changed), and byte for byte
 /// what the writer stores — so the fixtures show exactly what an
@@ -71,6 +76,14 @@ fn fixture_v3() -> Bundle {
         libraries: round_trip(LIBRARIES_JSON, V3_LIBRARIES),
         catalog: round_trip(CATALOG_JSON, V3_CATALOG),
         user_data: round_trip(USER_DATA_JSON, V3_USER_DATA),
+    }
+}
+
+fn fixture_v4() -> Bundle {
+    Bundle {
+        manifest: round_trip(MANIFEST_JSON, V4_MANIFEST),
+        profiles: round_trip(PROFILES_JSON, V4_PROFILES),
+        ..fixture_v3()
     }
 }
 
@@ -420,13 +433,13 @@ fn a_newer_version_is_named_before_its_fields_are_read() {
     let newer = replace(
         fixture_documents(),
         MANIFEST_JSON,
-        br#"{"format": "parlour-export", "format_version": 4, "something_new": true}"#,
+        br#"{"format": "parlour-export", "format_version": 5, "something_new": true}"#,
     );
     let err = refusal(zip_of(&newer));
-    assert!(matches!(err, BundleError::UnsupportedVersion(4)), "{err}");
+    assert!(matches!(err, BundleError::UnsupportedVersion(5)), "{err}");
     assert_eq!(
         err.to_string(),
-        "the bundle is format version 4; this server reads versions 1 to 3"
+        "the bundle is format version 5; this server reads versions 1 to 4"
     );
     let older = replace(
         fixture_documents(),
@@ -466,7 +479,8 @@ fn a_version_1_bundle_still_reads() {
         reads_version(1)
             && reads_version(2)
             && reads_version(3)
-            && !reads_version(4)
+            && reads_version(4)
+            && !reads_version(5)
             && !reads_version(0)
     );
 }
@@ -603,7 +617,7 @@ fn version_2_fields_are_checked_where_they_sit() {
 #[test]
 fn the_v3_fixture_round_trips_is_consistent_and_goes_through_the_zip() {
     let bundle = fixture_v3();
-    assert_eq!(bundle.manifest.format_version, FORMAT_VERSION);
+    assert_eq!(bundle.manifest.format_version, 3);
     assert_eq!(bundle.problems(), Vec::<Problem>::new());
     let (_, read) = open(write(&bundle)).expect("a v3 bundle opens");
     assert_eq!(read, bundle);
@@ -1234,4 +1248,47 @@ fn the_coverage_list_names_each_table_and_column_once() {
         assert!(tables.contains(table), "{table}");
         assert!(!values.is_empty());
     }
+}
+
+// ------------------------------------------------------------ format v4 (D82)
+
+#[test]
+fn the_v4_fixture_is_the_current_format_and_carries_no_cap() {
+    let bundle = fixture_v4();
+    assert_eq!(bundle.manifest.format_version, FORMAT_VERSION);
+    assert_eq!(bundle.problems(), Vec::<Problem>::new());
+    let (_, read) = open(write(&bundle)).expect("a v4 bundle opens");
+    assert_eq!(read, bundle);
+    assert!(read
+        .profiles
+        .profiles
+        .iter()
+        .all(|p| p.preferences.remote_bitrate_cap_kbps.is_none()));
+    let text = entry_text(&write(&bundle), PROFILES_JSON);
+    assert_eq!(text, V4_PROFILES, "the writer writes the fixture");
+}
+
+/// D82: a version-3 bundle with caps set (4000 and 2500 kb/s) still
+/// reads, as written; version 4 carrying one is a problem.
+#[test]
+fn the_retired_cap_reads_under_version_3_and_not_4() {
+    let v3 = fixture_v3();
+    let caps: Vec<_> = v3
+        .profiles
+        .profiles
+        .iter()
+        .map(|p| p.preferences.remote_bitrate_cap_kbps)
+        .collect();
+    assert!(
+        caps.contains(&Some(Some(4000))) && caps.contains(&Some(None)),
+        "{caps:?}"
+    );
+    let (_, read) = open(write(&v3)).expect("a v3 bundle with caps opens");
+    assert_eq!(read, v3);
+    let mut v4 = fixture_v4();
+    v4.profiles.profiles[0].preferences.remote_bitrate_cap_kbps = Some(None);
+    assert_problem(
+        &v4,
+        "remote_bitrate_cap_kbps was retired in format version 4",
+    );
 }

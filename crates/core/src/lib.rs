@@ -78,6 +78,8 @@ pub enum PlaybackReason {
     /// T22: the client can't decode the video. That needs a video
     /// transcode, which the server refuses until Stage B builds one.
     VideoCodecUnsupported,
+    /// Copying the video would exceed this remote viewer's upload share.
+    UplinkShare,
     /// HDR source, SDR client: tone mapping required.
     HdrToneMap,
     /// A selected picture subtitle must be burned in for this client.

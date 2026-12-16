@@ -706,9 +706,9 @@ async fn profiles(
                 // becomes the bundle's.
                 sqlx::query(
                     "UPDATE profiles SET pin_hash = $2, avatar_color = $3, audio_lang = $4,
-                            subtitle_lang = $5, subtitle_mode = $6, remote_bitrate_cap_kbps = $7,
-                            created_at = $8, home_rail_order = $9, home_rails_hidden = $10,
-                            segment_skip = $11, autoplay_next = $12
+                            subtitle_lang = $5, subtitle_mode = $6,
+                            created_at = $7, home_rail_order = $8, home_rails_hidden = $9,
+                            segment_skip = $10, autoplay_next = $11
                      WHERE id = $1",
                 )
                 .bind(id)
@@ -717,7 +717,6 @@ async fn profiles(
                 .bind(&prefs.audio_lang)
                 .bind(&prefs.subtitle_lang)
                 .bind(prefs.subtitle_mode.as_str())
-                .bind(prefs.remote_bitrate_cap_kbps)
                 .bind(profile.created_at)
                 .bind(&prefs.home_rail_order)
                 .bind(&prefs.home_rails_hidden)
@@ -750,10 +749,10 @@ async fn profiles(
             None => {
                 let (id,): (Uuid,) = sqlx::query_as(
                     "INSERT INTO profiles (user_id, name, pin_hash, avatar_color, audio_lang,
-                                           subtitle_lang, subtitle_mode, remote_bitrate_cap_kbps,
+                                           subtitle_lang, subtitle_mode,
                                            created_at, home_rail_order, home_rails_hidden,
                                            segment_skip, autoplay_next)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
                      RETURNING id",
                 )
                 .bind(user_id)
@@ -763,7 +762,6 @@ async fn profiles(
                 .bind(&prefs.audio_lang)
                 .bind(&prefs.subtitle_lang)
                 .bind(prefs.subtitle_mode.as_str())
-                .bind(prefs.remote_bitrate_cap_kbps)
                 .bind(profile.created_at)
                 .bind(&prefs.home_rail_order)
                 .bind(&prefs.home_rails_hidden)
@@ -1806,6 +1804,19 @@ fn notes(bundle: &Bundle, report: &mut Report) {
     if bundle.manifest.format_version < 2 {
         report.notes.push(
             "This is a format version 1 bundle: it has no books' matches, no audiobooks libraries' metadata order and no profiles' explicit-content setting. New libraries get the default order, new profiles the default setting (on), and a book's match arrives only as a book.parlour.json beside it."
+                .into(),
+        );
+    }
+    // T6 (D82): the per-profile remote cap is gone; a bundle that set one
+    // is read, and the value ignored.
+    if bundle
+        .profiles
+        .profiles
+        .iter()
+        .any(|p| matches!(p.preferences.remote_bitrate_cap_kbps, Some(Some(_))))
+    {
+        report.notes.push(
+            "Some profiles carry a remote bitrate cap. Parlour no longer has one (D46): the server shares its upload among remote streams instead (Server → Streaming), so the caps are ignored."
                 .into(),
         );
     }

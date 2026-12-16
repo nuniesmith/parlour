@@ -55,7 +55,27 @@ pub(super) fn problems(bundle: &Bundle) -> Vec<Problem> {
     user_data(bundle, &users, &profiles, &items, &mut p);
     version_two(bundle, &mut p);
     version_three(bundle, &items, &mut p);
+    version_four(bundle, &mut p);
     p.0
+}
+
+/// D82: version 4 retired the remote bitrate cap. A version-4 bundle
+/// that still carries it was written wrong; older ones may.
+fn version_four(bundle: &Bundle, p: &mut Problems) {
+    if bundle.manifest.format_version < 4 {
+        return;
+    }
+    for profile in &bundle.profiles.profiles {
+        if profile.preferences.remote_bitrate_cap_kbps.is_some() {
+            p.add(
+                PROFILES_JSON,
+                format!(
+                    "profile '{}' of '{}': remote_bitrate_cap_kbps was retired in format version 4",
+                    profile.name, profile.username
+                ),
+            );
+        }
+    }
 }
 
 /// D36(a)'s format-v3 lists: absent from a version-1 or version-2

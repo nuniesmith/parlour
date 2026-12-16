@@ -293,8 +293,7 @@ Severity is for a single-household install like sullivan.
   per-profile remote bitrate cap, and the settings page shows it. The
   owner wants no quality options at all. D46 removes the cap and puts
   the uplink budget (§5 item 3) in its place. *The box, the plan input
-  and the warning went 2026-12-12 (PR #84). The column and the
-  budget are T6.*
+  and the warning went 2026-12-12 (PR #84). T6 dropped the column.*
 
 ## 5. Making it robust (no quality picker anywhere)
 
@@ -322,16 +321,20 @@ device and the server's own load. Nothing here adds a menu.
      R1. A copy with no progress for 2 minutes is stopped and fails,
      and its slot is freed. T30's progress reader
      (`parlour_transcode::ffmpeg`) is the one this watchdog reads.*
-3. **An uplink budget, shared fairly.**
+3. **An uplink budget, shared fairly (T6, D82).**
+   Server → Streaming sets a total in kb/s (blank means unlimited).
+   The hint uses the highest off-LAN QoE sample, not a speed test.
+   Each plan and master request divides the total among active remote
+   videos. A copy above its share needs a video encode. Each master
+   starts at the highest fitting peak, including sound, or returns
+   503 if none fits. A player keeping its master or file does not
+   change until it asks again. This is not traffic shaping.
    - The home upload link is the real limit; Netflix has a CDN and
      Parlour doesn't.
-   - One server setting (or a measurement) holds the total remote
-     bitrate.
-   - It is divided among remote sessions, and each session's master
-     playlist drops rungs above its share.
    - This replaces the per-user cap (D46), and needs S-4 fixed first
      (done: T19).
-   - A caveat for whoever builds it: a device at home that reaches
+   - By default Tailscale counts too. An admin can exempt the whole
+     tailnet because a device at home that reaches
      Parlour over Tailscale also has a tailnet address. So counting
      every tailnet session as remote would charge that device to the
      budget too, and the address alone can't tell the two apart

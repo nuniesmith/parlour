@@ -58,6 +58,10 @@ const REBUILT_BY_SCAN: &str = "rebuilt by the new host's scan from the media fil
 /// Every table of the current schema (`migrations/`), in migration
 /// order.
 pub const SCHEMA: &[Table] = &[
+    Table::LeftOut {
+        name: "uplink_settings",
+        why: "the upload speed belongs to this host's connection",
+    },
     Table::Carried {
         name: "users",
         columns: &[
@@ -97,10 +101,6 @@ pub const SCHEMA: &[Table] = &[
             (
                 "subtitle_mode",
                 Value("profiles.json profiles[].preferences.subtitle_mode"),
-            ),
-            (
-                "remote_bitrate_cap_kbps",
-                Value("profiles.json profiles[].preferences.remote_bitrate_cap_kbps"),
             ),
             ("created_at", Value("profiles.json profiles[].created_at")),
             (

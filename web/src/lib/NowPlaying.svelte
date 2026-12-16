@@ -111,8 +111,8 @@
     CodecUnsupported: 'A codec in this file is outside what the client supports.',
     AudioCodecUnsupported:
       "The client can't decode this file's sound, so the video is copied as it is and the sound is converted to stereo AAC.",
-    VideoCodecUnsupported:
-      "The client can't decode this file's video, which Parlour can't convert until video transcoding exists.",
+    VideoCodecUnsupported: "The client can't decode this file's video.",
+    UplinkShare: "The original video exceeds this player's share of the server's upload speed.",
     HdrToneMap: 'HDR source on an SDR client: tone mapping is needed.',
     SubtitleBurnIn: 'The chosen subtitle has to be drawn into the picture for this client.',
     Live: "A live channel: its streams are copied as they are into Parlour's live HLS, shared by everyone watching it.",

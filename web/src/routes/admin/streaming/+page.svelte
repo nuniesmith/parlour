@@ -30,6 +30,37 @@
   let busy = $state(false);
   let transcoding = $state<TranscodingView | null>(null);
   let testing = $state(false);
+  type Uplink = {
+    total_kbps: number | null;
+    tailnet_home: boolean;
+    highest_measured_kbps: number | null;
+    min_kbps: number;
+    max_kbps: number;
+  };
+  let uplink = $state<Uplink>();
+  let total = $state<number | undefined>();
+  let home = $state(false);
+  let saved = $state('');
+  let uploadError = $state('');
+
+  async function loadUpload(event?: SubmitEvent) {
+    event?.preventDefault();
+    saved = uploadError = '';
+    if (event) busy = true;
+    const { data, error: err } = await api<Uplink>('/api/v1/admin/uplink', event ? {
+      method: 'PUT',
+      body: JSON.stringify({ total_kbps: total ?? null, tailnet_home: home }),
+    } : {});
+    if (event) busy = false;
+    if (!data) {
+      uploadError = err ?? 'Could not reach the upload settings.';
+      return;
+    }
+    uplink = data;
+    total = data.total_kbps ?? undefined;
+    home = data.tailnet_home;
+    if (event) saved = total ? `Remote streams now share ${total.toLocaleString()} kb/s.` : 'Upload limit turned off.';
+  }
 
   const KINDS: Record<string, string> = {
     remux: 'Video, repackaged',
@@ -57,6 +88,7 @@
   }
 
   onMount(() => {
+    void loadUpload();
     let left = false;
     void (async () => {
       const { data, error: err } = await api<CacheView>('/api/v1/admin/cache');
@@ -204,6 +236,32 @@
   {:else if !error}
     <p class="dim">Loading…</p>
   {/if}
+</section>
+
+<section aria-labelledby="upload-h">
+  <h3 id="upload-h">Remote upload</h3>
+  <p class="dim note">Remote videos share this much of your home connection equally. Leave it blank for no limit.</p>
+  {#if uplink}
+    <form class="form" onsubmit={loadUpload}>
+      <div class="field">
+        <label for="upload-total">Total upload (kb/s)</label>
+        <input id="upload-total" type="number" placeholder="Unlimited" min={uplink.min_kbps}
+          max={uplink.max_kbps} step="1" bind:value={total} disabled={busy} />
+      </div>
+      <p class="dim note">
+        {#if uplink.highest_measured_kbps}
+          Highest speed a player reported outside the LAN: {uplink.highest_measured_kbps.toLocaleString()} kb/s.
+        {:else}
+          No player has reported a speed outside the LAN yet.
+        {/if}
+      </p>
+      <label><input type="checkbox" bind:checked={home} disabled={busy} /> Count Tailscale as home</label>
+      <p class="dim note">This exempts every Tailscale device, including those away from home.</p>
+      <div class="actions"><button class="btn small primary" disabled={busy}>Save upload settings</button></div>
+      {#if saved}<p class="notice" role="status">{saved}</p>{/if}
+    </form>
+  {/if}
+  {#if uploadError}<p class="error" role="alert">{uploadError}</p>{/if}
 </section>
 
 <section aria-labelledby="cache-h">

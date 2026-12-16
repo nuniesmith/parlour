@@ -172,6 +172,7 @@ struct Session {
     /// Whether an init segment or segment has been served to it: a
     /// session that has one stays on its backend (T27).
     served: bool,
+    route: crate::uplink::Route,
     last_request: Instant,
     /// No sweep deletes the ladder while this is held.
     _claim: crate::cache::Claim,
@@ -345,6 +346,7 @@ pub(crate) fn start(
     source: SourceFacts,
     out: Output,
     start_ms: i64,
+    route: crate::uplink::Route,
 ) -> Uuid {
     let id = Uuid::new_v4();
     let last = hls::segment_count(out.duration_ms).saturating_sub(1);
@@ -379,6 +381,7 @@ pub(crate) fn start(
                 failed: None,
                 fallback: None,
                 served: false,
+                route,
                 last_request: Instant::now(),
                 _claim: claim,
             },
@@ -388,6 +391,32 @@ pub(crate) fn start(
     crate::cache::touch(app, &dir);
     tracing::info!(session = %id, file = %file_id, segment = first, ladder = %dir.display(), "transcode session started");
     id
+}
+
+/// A new plan replaces the same device's transcode of this file. A
+/// master request already has a seat, so doesn't add another one.
+pub(crate) fn upload_share(
+    app: &AppState,
+    settings: crate::uplink::Uplink,
+    route: crate::uplink::Route,
+    replacing: Option<(Credential, Uuid)>,
+) -> Option<u32> {
+    let total = settings.total_kbps.filter(|_| settings.charges(route))?;
+    let copies = crate::playback::remote_copies(app, settings);
+    let reg = app.transcodes.registry.lock().unwrap();
+    let encodes = reg
+        .sessions
+        .values()
+        .filter(|s| {
+            s.failed.is_none()
+                && settings.charges(s.route)
+                && replacing != Some((s.device, s.file_id))
+        })
+        .count();
+    Some(crate::uplink::share(
+        total,
+        copies + encodes + usize::from(replacing.is_some()),
+    ))
 }
 
 /// The folder of `file_id`'s ladder made as `out` by `backend`.
@@ -1023,7 +1052,7 @@ async fn serve(
     let profile =
         crate::playback::authorise_media(&app, file_id, q.token.as_deref(), user.0.as_ref())
             .await?;
-    let (out, dir, first) = {
+    let (out, dir, first, route) = {
         let mut reg = app.transcodes.registry.lock().unwrap();
         let Registry { sessions, ladders } = &mut *reg;
         let s = sessions
@@ -1037,7 +1066,7 @@ async fn serve(
         let ladder = ladders
             .get(&s.ladder)
             .ok_or_else(|| AppError::NotFound("transcode session".into()))?;
-        (ladder.out.clone(), s.ladder.clone(), s.first)
+        (ladder.out.clone(), s.ladder.clone(), s.first, s.route)
     };
     crate::cache::touch(&app, &dir);
     let asset = parse_asset(&out, &path).ok_or_else(|| AppError::NotFound("not found".into()))?;
@@ -1053,7 +1082,14 @@ async fn serve(
                 .all(|r| dir.join(r.name).join(hls::segment_name(first)).exists())
                 && folders(&out).all(|f| dir.join(f).join(hls::INIT).exists());
             if ready {
-                return Ok(playlist(hls::master_playlist(&out)));
+                // T6 (D82): a remote session lists only the rungs that
+                // fit its share of the uplink budget, as it stands now.
+                let uplink = crate::uplink::uplink(&app.pool).await?;
+                let listed = match upload_share(&app, uplink, route, None) {
+                    Some(k) => hls::within_share(&out, k).ok_or_else(crate::uplink::no_share)?,
+                    _ => out,
+                };
+                return Ok(playlist(hls::master_playlist(&listed)));
             }
             let mut reg = app.transcodes.registry.lock().unwrap();
             if reg.sessions.get(&id).is_some_and(|s| s.run.is_none()) {

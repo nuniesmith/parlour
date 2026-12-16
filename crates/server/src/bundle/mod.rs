@@ -1,6 +1,6 @@
-//! The export bundle format, `parlour-export` version 3 (Phase 8,
+//! The export bundle format, `parlour-export` version 4 (Phase 8,
 //! XFER1; D14, D25; version 2 by D40, review/fix loop 2026-12-02;
-//! version 3 by D36(a), 2026-12-07). Spec: `docs/IMPORT-EXPORT.md`.
+//! version 3 by D36(a), version 4 by D82). Spec: `docs/IMPORT-EXPORT.md`.
 //!
 //! Version 2 adds three things to version 1, nothing else: a book's
 //! match (`catalog.json` `items[].match`, the server's copy of its
@@ -15,7 +15,7 @@
 //! episode, whose show and catalog row stay behind, by its show's
 //! library and feed URL and its own `guid`.
 //!
-//! This server writes version 3 and reads 1 to 3: an older bundle
+//! This server writes version 4 and reads 1 to 4: an older bundle
 //! simply lacks the newer fields, and carrying a field under a version
 //! older than the one that added it is a problem.
 //!
@@ -60,9 +60,10 @@ pub use check::Problem;
 /// `manifest.json`'s `format`: says "this zip is a Parlour bundle".
 pub const FORMAT_NAME: &str = "parlour-export";
 /// The format version this server writes, and the newest it reads.
-pub const FORMAT_VERSION: u32 = 3;
-/// The oldest format version this server still reads (version 1 and 2
-/// bundles import on a version-3 server: D40, D36(a)).
+/// Version 4 (T6, D82) drops `preferences.remote_bitrate_cap_kbps`.
+pub const FORMAT_VERSION: u32 = 4;
+/// The oldest format version this server still reads (version 1 to 4
+/// bundles import on a version-4 server: D40, D36(a), D82).
 pub const OLDEST_READABLE_VERSION: u32 = 1;
 
 /// Whether this server reads bundles of this format version.
@@ -376,15 +377,27 @@ pub struct Preferences {
     pub audio_lang: Option<String>,
     pub subtitle_lang: Option<String>,
     pub subtitle_mode: SubtitleMode,
-    /// Nothing reads it since D46 (2026-12-12). Still written and read
-    /// as it is; T6 retires it with its column.
-    pub remote_bitrate_cap_kbps: Option<i32>,
+    /// Retired by D46; its column is gone (T6, D82). A version 1 to 3
+    /// bundle carries it, set or `null`, and it is read and ignored;
+    /// version 4 leaves it out. `Some(None)` is a `null` written there,
+    /// so an old bundle still reads back as it was written.
+    #[serde(
+        default,
+        deserialize_with = "retired_value",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub remote_bitrate_cap_kbps: Option<Option<i32>>,
     /// Rail ids as stored: the profile's chosen order (may be partial).
     pub home_rail_order: Vec<String>,
     /// Rail ids as stored: the rails the profile turned off.
     pub home_rails_hidden: Vec<String>,
     pub segment_skip: SegmentSkip,
     pub autoplay_next: bool,
+}
+
+/// A retired field present in the JSON, `null` included.
+fn retired_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<i32>>, D::Error> {
+    Option::<i32>::deserialize(d).map(Some)
 }
 
 /// One recent search (`recent_searches`, UI9).

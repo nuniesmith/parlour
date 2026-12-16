@@ -72,7 +72,7 @@ use parlour_playback::{
     CapsSource, DeviceCaps, FileFacts, FileFormat, SubtitleChoice,
 };
 
-use crate::auth::{AdminUser, AuthUser, ClientIp};
+use crate::auth::{AdminUser, AuthUser, ClientIp, UnreadableHop};
 
 /// Optional-auth extractor: media URLs are authorised by stream
 /// token *or* session cookie, so a missing/invalid session must
@@ -105,6 +105,9 @@ const TEXT_SUBTITLE_FORMATS: &[&str] = &[
 
 #[derive(Clone)]
 pub struct SessionInfo {
+    /// Video copies start counting at the start report. Video encodes
+    /// already count in the transcode registry from playback-info.
+    copy_route: Option<crate::uplink::Route>,
     pub profile_id: Uuid,
     pub item_id: Uuid,
     pub file_id: Option<Uuid>,
@@ -1140,10 +1143,11 @@ async fn playback_info(
     State(app): State<AppState>,
     user: AuthUser,
     ClientIp(ip): ClientIp,
+    UnreadableHop(unreadable): UnreadableHop,
     Path(item_id): Path<Uuid>,
     Query(q): Query<PlaybackInfoQuery>,
 ) -> Result<Json<PlaybackInfo>, AppError> {
-    plan_playback(app, user, ip, item_id, q, None).await
+    plan_playback(app, user, ip, unreadable, item_id, q, None).await
 }
 
 /// T23 (D60): playback-info with the client's own report of what it
@@ -1155,6 +1159,7 @@ async fn playback_info_reported(
     State(app): State<AppState>,
     user: AuthUser,
     ClientIp(ip): ClientIp,
+    UnreadableHop(unreadable): UnreadableHop,
     Path(item_id): Path<Uuid>,
     Query(q): Query<PlaybackInfoQuery>,
     Json(body): Json<PlaybackInfoBody>,
@@ -1164,7 +1169,7 @@ async fn playback_info_reported(
             .map_err(|why| AppError::BadRequest(format!("capability report: {why}")))?,
         None => None,
     };
-    plan_playback(app, user, ip, item_id, q, caps).await
+    plan_playback(app, user, ip, unreadable, item_id, q, caps).await
 }
 
 /// Playback-info for either route: `caps` is the client's report, if it
@@ -1173,6 +1178,7 @@ async fn plan_playback(
     app: AppState,
     user: AuthUser,
     ip: Option<std::net::IpAddr>,
+    unreadable: bool,
     item_id: Uuid,
     q: PlaybackInfoQuery,
     caps: Option<DeviceCaps>,
@@ -1327,7 +1333,11 @@ async fn plan_playback(
         parlour_transcode::BackendKind::Vaapi => parlour_playback::VAAPI,
         _ => parlour_playback::SOFTWARE,
     });
-    let decision = parlour_playback::plan(&facts, &caps, encoder);
+    let route = crate::uplink::Route(network, unreadable);
+    let settings = crate::uplink::uplink(&app.pool).await?;
+    let share =
+        crate::transcode::upload_share(&app, settings, route, Some((user.credential, file.id)));
+    let decision = parlour_playback::plan(&facts, &caps, encoder, share);
     let plan = decision.plan;
     let mut video_sentence = None;
     let mut output = None;
@@ -1358,6 +1368,9 @@ async fn plan_playback(
                 audio: audio_place.map(|i| (video.ladder.audio, i)),
                 duration_ms: file.duration_ms.expect("planned length") as u64,
             };
+            if share.is_some_and(|k| hls::within_share(&out, k).is_none()) {
+                return Err(crate::uplink::no_share());
+            }
             // T11 (D81): within the backend's budget, beside the runs
             // converting now: fewer rungs, or none.
             let kind = backend.expect("a planned transcode has an encoder");
@@ -1543,6 +1556,9 @@ async fn plan_playback(
         .await
         .map_err(AppError::from)?;
 
+    if output.is_none() {
+        crate::transcode::end_for(&app, user.credential, file.id, None);
+    }
     let transcode_id = output.map(|out| {
         crate::transcode::start(
             &app,
@@ -1555,6 +1571,7 @@ async fn plan_playback(
             source,
             out,
             resume_position_ms,
+            route,
         )
     });
     let stream_url = match transcode_id {
@@ -2813,10 +2830,24 @@ fn client_and_remote(
     (client, remote)
 }
 
+pub(crate) fn remote_copies(app: &AppState, settings: crate::uplink::Uplink) -> usize {
+    let cutoff = Utc::now() - chrono::Duration::seconds(SESSION_LIVE_SECS);
+    app.playback
+        .sessions
+        .lock()
+        .unwrap()
+        .values()
+        .filter(|s| {
+            !s.stopped && s.last_seen >= cutoff && s.copy_route.is_some_and(|r| settings.charges(r))
+        })
+        .count()
+}
+
 async fn report_start(
     State(app): State<AppState>,
     user: AuthUser,
     ClientIp(ip): ClientIp,
+    UnreadableHop(unreadable): UnreadableHop,
     version: Version,
     headers: HeaderMap,
     Json(mut body): Json<ReportBody>,
@@ -2853,6 +2884,10 @@ async fn report_start(
         sessions.insert(
             session_id,
             SessionInfo {
+                copy_route: body.transcode_id.is_none().then_some(crate::uplink::Route(
+                    crate::client_addr::network_of(ip),
+                    unreadable,
+                )),
                 profile_id,
                 item_id: body.item_id,
                 file_id: body.file_id,
@@ -3098,6 +3133,7 @@ async fn listen_start(
             position_ms: beat.position_ms,
             duration_ms: beat.duration_ms,
             plan: book_plan(&app.playback, profile_id, body.item_id),
+            copy_route: None,
             client,
             remote,
             stopped: false,
@@ -3169,6 +3205,7 @@ async fn listen_progress(
         // After a restart the registry is empty: the session is the
         // database's, so it comes back into Now Playing here.
         let entry = sessions.entry(session.id).or_insert_with(|| SessionInfo {
+            copy_route: None,
             profile_id,
             item_id: body.item_id,
             file_id: None,
@@ -3245,6 +3282,7 @@ async fn live_start(
                 position_ms: 0,
                 duration_ms: None,
                 plan: book_plan(&app.playback, profile_id, channel_id),
+                copy_route: None,
                 client,
                 remote,
                 stopped: false,
