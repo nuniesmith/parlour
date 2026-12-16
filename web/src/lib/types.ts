@@ -370,7 +370,7 @@ export interface PlaybackSession {
   plan: StreamPlan | null;
   /** T27: a video transcode's backend (`nvenc`, `software`), and why it
    *  isn't the preferred one when it fell back. Null for other sessions. */
-  transcode: { backend: string; fallback: string | null } | null;
+  transcode: { backend: string; fallback: string | null; behind: boolean } | null;
 }
 
 export interface ActivityEntry {

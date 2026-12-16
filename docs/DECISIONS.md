@@ -2731,3 +2731,13 @@ with a word.
   advertise a rate the connection cannot sustain. Existing file
   transfers and cached playlists do not change until the player asks
   again. Bundle v4 drops the profile cap; read and ignore older caps.
+- **D83 — Watch both speed and complete segments (T27).** Below
+  1.1× for 20 seconds of measured samples, drop the highest rendition
+  at the next complete boundary. Missing speed or a sample at 1.1×
+  or above resets the clock. Keep a single remaining rendition and
+  tell Now Playing when it falls behind. Each replacement keeps the
+  session URL and uses the smaller ladder's cache key. The web player
+  reloads that master on HTTP 410 rather than requesting the original
+  plan again. Independently, 12 seconds without a complete set of
+  fragments triggers one retry at the first missing segment. A second
+  stall there follows normal failure handling to bound retries.

@@ -1884,7 +1884,7 @@ fn ensure_job(app: &AppState, job: CacheJob) {
         // T12: a video remux nobody asks about any more gives its slot to
         // a queued one. Its FFmpeg is killed as dropped, and its folder
         // deleted: an event playlist can't be resumed.
-        let run = ff::run_watched(&ffmpeg, &args, &dir, app.playback.remux_stall);
+        let run = ff::run_watched(&ffmpeg, &args, &dir, app.playback.remux_stall, |_| {});
         let result = if slots_shared {
             tokio::pin!(run);
             let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));

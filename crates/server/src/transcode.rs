@@ -100,6 +100,25 @@ pub const IDLE: Duration = Duration::from_secs(120);
 /// A run with no progress for this long is stopped (T30's rule).
 pub const STALL: Duration = Duration::from_secs(60);
 
+/// Only consecutive, measured slow samples count. The file clock is
+/// independent: FFmpeg can report progress without publishing a segment.
+#[derive(Default)]
+struct Speed {
+    since: Option<Instant>,
+    behind: bool,
+}
+
+impl Speed {
+    fn sample(&mut self, now: Instant, speed: Option<f64>) {
+        if speed.is_some_and(|s| s < 1.1) {
+            let start = *self.since.get_or_insert(now);
+            self.behind = now.duration_since(start) >= Duration::from_secs(20);
+        } else {
+            *self = Self::default();
+        }
+    }
+}
+
 /// T12: a run stops once its next segment is more than this many past
 /// the furthest one its viewers asked for: 2 minutes of video.
 pub const AHEAD_WINDOW: u32 = 20;
@@ -172,6 +191,11 @@ struct Session {
     /// Whether an init segment or segment has been served to it: a
     /// session that has one stays on its backend (T27).
     served: bool,
+    /// One retry per missing segment. Never loop on a dead encoder.
+    retried: Option<u32>,
+    /// Reduced runs use their own cache key. Keep the earlier segments
+    /// of the surviving renditions readable until the viewer leaves.
+    previous: Vec<(&'static str, PathBuf, crate::cache::Claim)>,
     route: crate::uplink::Route,
     last_request: Instant,
     /// No sweep deletes the ladder while this is held.
@@ -198,6 +222,7 @@ struct Run {
     next: u32,
     /// Holds a slot; false while it waits for one.
     running: bool,
+    behind: bool,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -381,6 +406,8 @@ pub(crate) fn start(
                 failed: None,
                 fallback: None,
                 served: false,
+                retried: None,
+                previous: Vec::new(),
                 route,
                 last_request: Instant::now(),
                 _claim: claim,
@@ -599,6 +626,7 @@ fn spawn_run(app: &AppState, dir: &Path, ladder: &mut Ladder, at: u32) -> u64 {
         start: at,
         next: at,
         running,
+        behind: false,
         task,
     });
     run_id
@@ -709,25 +737,56 @@ async fn run_task(
     // T27: what was there before, to tell when this run makes a segment.
     let had = next_segment(&out, &dir, start);
     let mut made = false;
-    let mut ffmpeg = Box::pin(ff::run_watched(&bin, &args, &dir, stall));
+    let mut next = had;
+    let mut published = Instant::now();
+    let speed = Mutex::new(Speed::default());
+    let mut ffmpeg = Box::pin(ff::run_watched(&bin, &args, &dir, stall, |p| {
+        speed.lock().unwrap().sample(Instant::now(), p.speed);
+    }));
+    let mut restart = None;
     let mut tick = tokio::time::interval(RUN_TICK);
     let result = loop {
         tokio::select! {
             r = &mut ffmpeg => break Ok(r),
             _ = tick.tick() => {
                 publish_inits(&out, &dir, run_id, start);
-                if !made && next_segment(&out, &dir, had) > had {
-                    made = true;
-                    app.transcoding.made(backend);
-                }
-                if let Some(why) = should_stop(&app, &dir, run_id) {
+                let boundary = next_segment(&out, &dir, next);
+                let slow = speed.lock().unwrap().behind;
+                if let Some(why) = should_stop(&app, &dir, run_id, boundary, slow) {
                     break Err(why);
+                }
+                if boundary > next {
+                    if !made {
+                        made = true;
+                        app.transcoding.made(backend);
+                    }
+                    next = boundary;
+                    published = Instant::now();
+                    if slow && out.rungs.len() > 1 && next < hls::segment_count(out.duration_ms) {
+                        restart = Some(true);
+                        break Err("dropping the highest rung");
+                    }
+                } else if published.elapsed() >= WAIT_AHEAD && next < hls::segment_count(out.duration_ms) {
+                    restart = Some(false);
+                    break Err("no complete segment for two segment durations");
                 }
             }
         }
     };
     // A run stopped is stopped here: its FFmpeg is killed as dropped.
     drop(ffmpeg);
+    if let Some(reduce) = restart {
+        drop(_files);
+        drop(_slot);
+        if restart_run(&app, &dir, run_id, next, reduce) {
+            return;
+        }
+        if !made {
+            fail_over(&app, &dir, run_id, start, "no segment after retry");
+        }
+        finish(&app, &dir, run_id, Some(Failure::Conversion));
+        return;
+    }
     let why = match result {
         Err(stopped) => {
             tracing::info!(ladder = %dir.display(), run = run_id, "transcode run stopped: {stopped}");
@@ -762,6 +821,62 @@ async fn run_task(
     finish(&app, &dir, run_id, why.map(|_| Failure::Conversion));
     crate::cache::touch(&app, &dir);
     crate::cache::wake(&app);
+}
+
+/// Replace just this run, preserving the session addresses and any
+/// other viewers encoding elsewhere in the film. A second stall at
+/// the same boundary goes through the ordinary failure path.
+fn restart_run(app: &AppState, dir: &Path, run: u64, at: u32, reduce: bool) -> bool {
+    let mut reg = app.transcodes.registry.lock().unwrap();
+    let mut viewers = Vec::new();
+    for (id, s) in reg.sessions.iter().filter(|(_, s)| s.run == Some(run)) {
+        if !reduce && s.retried == Some(at) {
+            return false;
+        }
+        viewers.push(*id);
+    }
+    if viewers.is_empty() {
+        return true;
+    }
+    let ladder = reg.ladders.get_mut(dir).expect("attached ladder");
+    ladder.runs.retain(|r| r.id != run);
+    if reduce {
+        let mut out = ladder.out.clone();
+        let removed = out.rungs.pop().expect("multiple rungs").name;
+        out.start = out.start.min(out.rungs.len() - 1);
+        let to = dir.with_file_name(ladder_key(&ladder.stamp, &out, ladder.backend));
+        let smaller = Ladder {
+            out,
+            stamp: ladder.stamp.clone(),
+            src: ladder.src.clone(),
+            backend: ladder.backend,
+            source: ladder.source.clone(),
+            runs: Vec::new(),
+        };
+        reg.ladders.entry(to.clone()).or_insert(smaller);
+        for id in &viewers {
+            let s = reg.sessions.get_mut(id).unwrap();
+            let claim = std::mem::replace(&mut s._claim, crate::cache::claim(app, &to));
+            s.previous.push((removed, s.ladder.clone(), claim));
+            s.ladder = to.clone();
+            s.first = at;
+        }
+        crate::cache::touch(app, &to);
+    }
+    for id in viewers {
+        let s = reg.sessions.get_mut(&id).unwrap();
+        s.run = None;
+        s.retried = (!reduce).then_some(at);
+        attach(app, &mut reg, id, at, false);
+    }
+    prune(&mut reg, dir);
+    tracing::info!(
+        run,
+        segment = at,
+        reduce,
+        "restarted transcode at segment boundary"
+    );
+    true
 }
 
 /// The backend after `failed` in the runtime preference whose test
@@ -827,6 +942,9 @@ fn fail_over(app: &AppState, dir: &Path, run_id: u64, start: u32, why: &str) {
             s._claim = claim;
             s.run = None;
             s.fallback = Some(reason.clone());
+            s.retried = None;
+            // Earlier fragments belong to the failed backend's init.
+            s.previous.clear();
         }
         attach(app, &mut reg, id, start, false);
     }
@@ -845,6 +963,7 @@ fn fail_over(app: &AppState, dir: &Path, run_id: u64, start: u32, why: &str) {
 pub struct Converter {
     pub backend: &'static str,
     pub fallback: Option<String>,
+    pub behind: bool,
 }
 
 /// The converter of the transcode session Now Playing knows as
@@ -855,9 +974,11 @@ pub(crate) fn converter(app: &AppState, playback_id: Uuid) -> Option<Converter> 
         .sessions
         .values()
         .find(|s| s.playback_id == Some(playback_id))?;
+    let ladder = reg.ladders.get(&s.ladder)?;
     Some(Converter {
-        backend: reg.ladders.get(&s.ladder)?.backend.name(),
+        backend: ladder.backend.name(),
         fallback: s.fallback.clone(),
+        behind: ladder.runs.iter().any(|r| Some(r.id) == s.run && r.behind),
     })
 }
 
@@ -898,13 +1019,19 @@ fn publish_inits(out: &Output, dir: &Path, run: u64, start: u32) {
 /// Why the run should stop now, if it should: a later run of the ladder
 /// makes the segments it would write next (its viewers join that one),
 /// or it is past T12's window ahead of its viewers.
-fn should_stop(app: &AppState, dir: &Path, run_id: u64) -> Option<&'static str> {
+fn should_stop(
+    app: &AppState,
+    dir: &Path,
+    run_id: u64,
+    next: u32,
+    slow: bool,
+) -> Option<&'static str> {
     let t = *app.transcodes.timings.lock().unwrap();
     let mut reg = app.transcodes.registry.lock().unwrap();
     let Registry { sessions, ladders } = &mut *reg;
     let ladder = ladders.get_mut(dir)?;
     let i = ladder.runs.iter().position(|r| r.id == run_id)?;
-    let next = next_segment(&ladder.out, dir, ladder.runs[i].next);
+    ladder.runs[i].behind = slow && ladder.out.rungs.len() == 1;
     ladder.runs[i].next = next;
     let start = ladder.runs[i].start;
     if ladder
@@ -1019,6 +1146,12 @@ fn not_yet(queued: bool) -> Response {
         .into_response()
 }
 
+/// A request in flight may name a surviving rendition. Never cache
+/// its 410: the same segment can be ready after the master reload.
+fn reload_master() -> Response {
+    (StatusCode::GONE, [(header::CACHE_CONTROL, "no-store")]).into_response()
+}
+
 fn playlist(text: String) -> Response {
     (
         [
@@ -1052,7 +1185,7 @@ async fn serve(
     let profile =
         crate::playback::authorise_media(&app, file_id, q.token.as_deref(), user.0.as_ref())
             .await?;
-    let (out, dir, first, route) = {
+    let (out, dir, first, route, previous) = {
         let mut reg = app.transcodes.registry.lock().unwrap();
         let Registry { sessions, ladders } = &mut *reg;
         let s = sessions
@@ -1066,7 +1199,25 @@ async fn serve(
         let ladder = ladders
             .get(&s.ladder)
             .ok_or_else(|| AppError::NotFound("transcode session".into()))?;
-        (ladder.out.clone(), s.ladder.clone(), s.first, s.route)
+        if path
+            .split_once('/')
+            .is_some_and(|(name, _)| s.previous.iter().any(|(removed, _, _)| name == *removed))
+        {
+            return Ok(reload_master());
+        }
+        let previous = s
+            .previous
+            .iter()
+            .rev()
+            .map(|(_, dir, _)| dir.clone())
+            .collect::<Vec<_>>();
+        (
+            ladder.out.clone(),
+            s.ladder.clone(),
+            s.first,
+            s.route,
+            previous,
+        )
     };
     crate::cache::touch(&app, &dir);
     let asset = parse_asset(&out, &path).ok_or_else(|| AppError::NotFound("not found".into()))?;
@@ -1110,17 +1261,27 @@ async fn serve(
         ))),
         Asset::Init(place) => {
             let file = dir.join(folder_of(&out, place)).join(hls::INIT);
-            if !file.exists() {
-                wait_for(&app, id, &file, first, true).await?;
+            if !file.exists() && !wait_for(&app, id, &file, first, true).await? {
+                return Ok(reload_master());
             }
             served(&app, id, &file);
             serve_cached(&file, &headers, "video/mp4").await
         }
         Asset::Segment(place, n) => {
-            let file = dir.join(folder_of(&out, place)).join(hls::segment_name(n));
+            let relative = Path::new(folder_of(&out, place)).join(hls::segment_name(n));
+            let mut file = dir.join(&relative);
+            if n < first && !file.exists() {
+                if let Some(old) = previous
+                    .iter()
+                    .map(|p| p.join(&relative))
+                    .find(|p| p.exists())
+                {
+                    file = old;
+                }
+            }
             ahead_of(&app, id, &out, &dir, n);
-            if !file.exists() {
-                wait_for(&app, id, &file, n, false).await?;
+            if !file.exists() && !wait_for(&app, id, &file, n, false).await? {
+                return Ok(reload_master());
             }
             if !file.exists() {
                 // Not there in time: the player asks again.
@@ -1177,18 +1338,23 @@ fn folder_of(out: &Output, place: usize) -> &str {
 }
 
 /// Wait for `file`, of segment `n`, up to [`WAIT_AHEAD`], attaching the
-/// session to a run that makes it (see [`attach`]).
+/// session to a run that makes it (see [`attach`]). False means the
+/// session changed ladders during the wait: reload its master now.
 async fn wait_for(
     app: &AppState,
     id: Uuid,
     file: &Path,
     n: u32,
     force: bool,
-) -> Result<(), AppError> {
+) -> Result<bool, AppError> {
     {
         let mut reg = app.transcodes.registry.lock().unwrap();
-        if !reg.sessions.contains_key(&id) {
-            return Err(AppError::NotFound("transcode session".into()));
+        let s = reg
+            .sessions
+            .get(&id)
+            .ok_or_else(|| AppError::NotFound("transcode session".into()))?;
+        if !file.starts_with(&s.ladder) {
+            return Ok(false);
         }
         if !file.exists() {
             attach(app, &mut reg, id, n, force);
@@ -1197,22 +1363,23 @@ async fn wait_for(
     let deadline = Instant::now() + WAIT_AHEAD;
     loop {
         if file.exists() {
-            return Ok(());
+            return Ok(true);
         }
-        let failed = app
-            .transcodes
-            .registry
-            .lock()
-            .unwrap()
-            .sessions
-            .get(&id)
-            .ok_or_else(|| AppError::NotFound("transcode session".into()))?
-            .failed;
-        if let Some(reason) = failed {
-            return Err(reason.into());
+        {
+            let reg = app.transcodes.registry.lock().unwrap();
+            let s = reg
+                .sessions
+                .get(&id)
+                .ok_or_else(|| AppError::NotFound("transcode session".into()))?;
+            if let Some(reason) = s.failed {
+                return Err(reason.into());
+            }
+            if !file.starts_with(&s.ladder) {
+                return Ok(false);
+            }
         }
         if Instant::now() >= deadline {
-            return Ok(());
+            return Ok(true);
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
@@ -1299,6 +1466,26 @@ mod tests {
             start: 0,
             audio: Some((H264_V1.audio, 0)),
             duration_ms: 60_000,
+        }
+    }
+
+    #[test]
+    fn only_sustained_slow_samples_count() {
+        let start = Instant::now();
+        let mut speed = Speed::default();
+        for (secs, value, behind) in [
+            (0, Some(1.09), false),
+            (19, Some(0.7), false),
+            (20, Some(1.1), false),
+            (21, Some(1.0), false),
+            (41, None, false),
+            (42, Some(0.9), false),
+            (61, Some(1.0), false),
+            (62, Some(1.09), true),
+            (63, Some(1.2), false),
+        ] {
+            speed.sample(start + Duration::from_secs(secs), value);
+            assert_eq!(speed.behind, behind, "at {secs}s");
         }
     }
 

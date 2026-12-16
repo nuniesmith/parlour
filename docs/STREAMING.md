@@ -311,11 +311,14 @@ device and the server's own load. Nothing here adds a menu.
      segment moves its unserved viewers to the next backend's ladder
      at the same segment. Three sessions failed in a row put a backend
      aside until the next test.*
-2. **Encoder speed watchdog.**
-   - Read FFmpeg's `-progress` output.
-   - When `speed` stays below about 1.1×, drop the top rung(s).
-   - When no new segment appears within two segment durations,
-     restart from the last complete segment.
+2. **Encoder speed watchdog (T27, D83).**
+   - After 20 s of FFmpeg `-progress` samples below 1.1×, drop the
+     top rung at the next complete segment. At one rung Now Playing
+     warns instead. A removed rendition returns HTTP 410 so hls.js
+     can load the smaller master under the same session URL.
+   - After two segment durations (12 s) without a complete segment,
+     restart at the first missing segment. Retry once there, then
+     use normal failure handling even if FFmpeg still reports progress.
    - *The stall half, for the cached copies (remuxes and audio
      copies), is T30, built 2026-12-14 (D71) for REVIEW-2026-12-13
      R1. A copy with no progress for 2 minutes is stopped and fails,

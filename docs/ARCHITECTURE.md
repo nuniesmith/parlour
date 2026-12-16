@@ -468,6 +468,13 @@ trait HwBackend: Send + Sync {
   what every VA-API GPU can (`vaapi_decodes`); otherwise the CPU
   decodes and the frames are uploaded once. Tried after NVENC and
   before software.
+- **Video watchdog (T27, D83).** FFmpeg reports speed on stdout.
+  After 20 s below 1.1×, the next complete set of audio and video
+  fragments moves the run's viewers to a smaller ladder on the same
+  backend. Their claims keep earlier fragments available for seeks.
+  With one size left, Now Playing warns instead. A separate 12 s
+  deadline retries the first missing segment once even if the encoder
+  keeps reporting progress.
 - **Failover (T27, D78).** A run that fails before it writes a segment
   moves the viewers it hasn't served yet to the next backend whose
   test passed, at the same segment and under the same address. Now
