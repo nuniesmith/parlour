@@ -20,7 +20,8 @@
   } from '$lib/types';
 
   let sessions = $state<PlaybackQuality[] | null>(null);
-  let nextBefore = $state<string | null>(null);
+  // R6: the cursor is the last row's end and session together.
+  let nextBefore = $state<{ at: string; session: string | null } | null>(null);
   let error = $state<string | null>(null);
   let loadingMore = $state(false);
 
@@ -36,7 +37,9 @@
     );
     if (data) {
       sessions = data.sessions;
-      nextBefore = data.next_before;
+      nextBefore = data.next_before
+        ? { at: data.next_before, session: data.next_before_session }
+        : null;
       error = null;
     } else {
       error = err ?? 'Could not load playback quality.';
@@ -47,12 +50,15 @@
     if (!nextBefore) return;
     loadingMore = true;
     const { data, error: err } = await api<PlaybackQualityPage>(
-      `/api/v1/admin/playback/quality?limit=25&before=${encodeURIComponent(nextBefore)}`,
+      `/api/v1/admin/playback/quality?limit=25&before=${encodeURIComponent(nextBefore.at)}` +
+        (nextBefore.session ? `&before_session=${nextBefore.session}` : ''),
     );
     loadingMore = false;
     if (data) {
       sessions = [...(sessions ?? []), ...data.sessions];
-      nextBefore = data.next_before;
+      nextBefore = data.next_before
+        ? { at: data.next_before, session: data.next_before_session }
+        : null;
     } else {
       error = err ?? 'Could not load older playbacks.';
     }

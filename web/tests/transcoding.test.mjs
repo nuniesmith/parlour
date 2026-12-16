@@ -4,10 +4,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   backendName,
+  encodeSpeed,
   hardwareFamilies,
   reasonText,
   resultLine,
   seconds,
+  sizesLine,
   speed,
   statusLabel,
 } from '../src/lib/transcoding.ts';
@@ -82,4 +84,17 @@ test('hardware encoders group by family, in a fixed order', () => {
   assert.deepEqual(hardwareFamilies([]), []);
   // A bare suffix, or a software encoder, is no family's.
   assert.deepEqual(hardwareFamilies(['_nvenc', 'libx264']), []);
+});
+
+test("Now Playing reads a conversion's speed and sizes (T8)", () => {
+  assert.equal(encodeSpeed(null), 'Starting…');
+  assert.equal(encodeSpeed(1.84), '1.8× real time');
+  // Just under real time warns, even where rounding would show 1.0.
+  assert.equal(encodeSpeed(0.96), '1.0× real time, slower than playback');
+  assert.equal(encodeSpeed(1), '1.0× real time');
+  assert.equal(encodeSpeed(12.4), '12× real time');
+  assert.equal(sizesLine([]), '');
+  assert.equal(sizesLine(['540p']), '540p');
+  assert.equal(sizesLine(['540p', '1080p']), '540p and 1080p');
+  assert.equal(sizesLine(['540p', '720p', '1080p']), '540p, 720p and 1080p');
 });

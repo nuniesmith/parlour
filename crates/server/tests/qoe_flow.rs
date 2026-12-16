@@ -662,6 +662,35 @@ async fn qoe_flow() {
         cursor = page["next_before"].as_str().map(str::to_string);
     }
     assert_eq!(seen as i64, rows(&pool).await, "every row, once");
+    // R6: rows that end at the same moment, paged two at a time: the
+    // cursor is the pair, so none is skipped at a page's edge.
+    sqlx::query("UPDATE playback_qoe SET ended_at = date_trunc('second', now())")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut ids = Vec::new();
+    let mut cursor = String::from("?limit=2");
+    loop {
+        let (status, page) = app.quality(laptop, &cursor).await;
+        assert_eq!(status, 200, "{page}");
+        for s in page["sessions"].as_array().unwrap() {
+            ids.push(s["session_id"].as_str().unwrap().to_string());
+        }
+        let Some(before) = page["next_before"].as_str() else {
+            break;
+        };
+        cursor = format!(
+            "?limit=2&before={}&before_session={}",
+            urlencode(before),
+            page["next_before_session"].as_str().expect("the pair")
+        );
+    }
+    let total = rows(&pool).await;
+    assert!(total > 2, "ties across a page edge");
+    assert_eq!(ids.len() as i64, total, "{ids:?}");
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len() as i64, total, "each once");
     // Not for an app, and not for nobody.
     assert_eq!(app.quality(tv, "").await.0, 401);
     let nobody = As {

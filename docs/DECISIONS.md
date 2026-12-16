@@ -2741,3 +2741,15 @@ with a word.
   plan again. Independently, 12 seconds without a complete set of
   fragments triggers one retry at the first missing segment. A second
   stall there follows normal failure handling to bound retries.
+- **D84 — Now Playing shows a conversion as it runs (T8).** Each
+  video conversion lists its sizes, FFmpeg's latest `speed` (below
+  1× it is marked slower than playback) and its command line. The
+  command is the run's own words, each quoted for a POSIX shell where
+  needed, after `cd` into the ladder's folder, since FFmpeg writes
+  relative names there; it carries file paths but no tokens. Between
+  runs (far enough ahead, or waiting for a CPU slot) speed and command
+  are null and the page says it isn't converting right now. R6: the
+  Playback quality pager's cursor is (`ended_at`, `session_id`), in
+  the list's order, so rows ending at the same moment are never
+  skipped. A `before` without `before_session` still works and skips
+  ties, as before.

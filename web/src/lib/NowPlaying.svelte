@@ -8,6 +8,7 @@
   import { onMount } from 'svelte';
   import { api } from '$lib/api';
   import { liveSessionHref, liveSessionLine } from '$lib/radio';
+  import { encodeSpeed, sizesLine } from '$lib/transcoding';
   import {
     containerLabel,
     episodeLabel,
@@ -117,6 +118,22 @@
     SubtitleBurnIn: 'The chosen subtitle has to be drawn into the picture for this client.',
     Live: "A live channel: its streams are copied as they are into Parlour's live HLS, shared by everyone watching it.",
   };
+
+  // T8: which session's command was just copied (`<id>:failed` when
+  // the browser refused: the clipboard needs a secure context).
+  let copied = $state<string | null>(null);
+  let copyTimer: ReturnType<typeof setTimeout> | null = null;
+
+  async function copyCommand(id: string, command: string) {
+    try {
+      await navigator.clipboard.writeText(command);
+      copied = id;
+    } catch {
+      copied = `${id}:failed`;
+    }
+    if (copyTimer) clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => (copied = null), 2000);
+  }
 
   /** T27: the backends as an admin knows them. */
   const BACKEND: Record<string, string> = {
@@ -316,6 +333,18 @@
                 <dt>Encoder</dt>
                 <dd>{BACKEND[s.transcode.backend] ?? s.transcode.backend}</dd>
               </div>
+              {#if s.transcode.rungs.length}
+                <div>
+                  <dt>Sizes</dt>
+                  <dd>{sizesLine(s.transcode.rungs)}</dd>
+                </div>
+              {/if}
+              <div>
+                <dt>Speed</dt>
+                <dd class:slow={s.transcode.speed !== null && s.transcode.speed < 1}>
+                  {s.transcode.command ? encodeSpeed(s.transcode.speed) : 'Not converting right now'}
+                </dd>
+              </div>
             {/if}
             {#if s.plan.audio}
               <div>
@@ -333,6 +362,24 @@
           {/if}
           {#if s.transcode?.fallback}
             <p class="why fallback">Fell back: {s.transcode.fallback}</p>
+          {/if}
+          {#if s.transcode?.command}
+            {@const command = s.transcode.command}
+            <details class="command">
+              <summary>FFmpeg command</summary>
+              <code>{command}</code>
+              <button
+                type="button"
+                class="btn small"
+                onclick={() => void copyCommand(s.session_id, command)}
+              >
+                {copied === s.session_id
+                  ? 'Copied'
+                  : copied === `${s.session_id}:failed`
+                    ? 'Select it to copy'
+                    : 'Copy'}
+              </button>
+            </details>
           {/if}
         {:else if s.item_kind === 'audiobook'}
           <p class="why dim">The book's audio files are sent as they are, track by track.</p>
@@ -493,6 +540,29 @@
   }
   .why {
     font-size: 0.85rem;
+  }
+  .slow {
+    color: var(--accent);
+  }
+  .command {
+    font-size: 0.85rem;
+    margin-top: 0.3rem;
+  }
+  .command summary {
+    cursor: pointer;
+    color: var(--text-dim);
+  }
+  .command code {
+    display: block;
+    margin: 0.4rem 0;
+    padding: 0.5rem;
+    max-height: 9rem;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-all;
+    user-select: all;
+    background: var(--bg-raise);
+    border-radius: 4px;
   }
   .fallback {
     color: var(--danger);

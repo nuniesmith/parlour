@@ -306,17 +306,24 @@ struct QualityDto {
 #[derive(Serialize)]
 struct QualityPage {
     sessions: Vec<QualityDto>,
-    /// Pass as `before` for the next page; null on the last page.
+    /// Pass as `before`, with `next_before_session` as
+    /// `before_session`, for the next page; null on the last page.
     next_before: Option<DateTime<Utc>>,
+    /// R6: the last row's session, so rows that end at the same moment
+    /// as it are neither skipped nor repeated on the next page.
+    next_before_session: Option<Uuid>,
 }
 
 #[derive(Deserialize)]
 struct QualityQuery {
     limit: Option<i64>,
     before: Option<DateTime<Utc>>,
+    before_session: Option<Uuid>,
 }
 
-/// `$1` `before` or NULL, `$2` limit.
+/// `$1` `before` or NULL, `$2` limit, `$3` `before_session` or NULL. The
+/// cursor is the pair in the page's order (R6): without a session, every
+/// row ending at `before` is past it.
 const QUALITY_SQL: &str = "
     SELECT q.session_id, q.profile_id, u.username, p.name AS profile_name, q.item_id,
            CASE WHEN i.kind = 'episode' AND sr.title IS NOT NULL
@@ -333,7 +340,8 @@ const QUALITY_SQL: &str = "
     JOIN media_items i ON i.id = q.item_id
     LEFT JOIN media_items se ON se.id = i.parent_id AND i.kind = 'episode'
     LEFT JOIN media_items sr ON sr.id = se.parent_id
-    WHERE ($1::timestamptz IS NULL OR q.ended_at < $1)
+    WHERE ($1::timestamptz IS NULL OR q.ended_at < $1
+           OR (q.ended_at = $1 AND q.session_id > $3::uuid))
     ORDER BY q.ended_at DESC, q.session_id
     LIMIT $2";
 
@@ -346,19 +354,17 @@ async fn quality(
     let mut sessions = sqlx::query_as::<_, QualityDto>(QUALITY_SQL)
         .bind(q.before)
         .bind(limit + 1)
+        .bind(q.before_session)
         .fetch_all(&app.pool)
         .await
         .map_err(AppError::from)?;
     let more = sessions.len() as i64 > limit;
     sessions.truncate(limit as usize);
-    let next_before = if more {
-        sessions.last().map(|s| s.ended_at)
-    } else {
-        None
-    };
+    let last = sessions.last().filter(|_| more);
     Ok(Json(QualityPage {
+        next_before: last.map(|s| s.ended_at),
+        next_before_session: last.map(|s| s.session_id),
         sessions,
-        next_before,
     }))
 }
 

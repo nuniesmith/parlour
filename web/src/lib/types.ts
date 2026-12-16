@@ -370,7 +370,17 @@ export interface PlaybackSession {
   plan: StreamPlan | null;
   /** T27: a video transcode's backend (`nvenc`, `software`), and why it
    *  isn't the preferred one when it fell back. Null for other sessions. */
-  transcode: { backend: string; fallback: string | null; behind: boolean } | null;
+  transcode: {
+    backend: string;
+    fallback: string | null;
+    behind: boolean;
+    /** T8: the sizes it makes, smallest first, e.g. `540p`. */
+    rungs: string[];
+    /** T8: FFmpeg's latest speed (1 is real time), null between runs. */
+    speed: number | null;
+    /** T8: the FFmpeg command line, quoted for a shell; null between runs. */
+    command: string | null;
+  } | null;
 }
 
 export interface ActivityEntry {
@@ -1177,6 +1187,8 @@ export interface PlaybackQuality {
 export interface PlaybackQualityPage {
   sessions: PlaybackQuality[];
   next_before: string | null;
+  /** R6: the cursor's second half, sent back as `before_session`. */
+  next_before_session: string | null;
 }
 
 export interface ListeningStats {
