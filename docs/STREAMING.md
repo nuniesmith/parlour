@@ -127,8 +127,8 @@ moved most of them (REVIEW-2026-12-13 R11).*
 
 ## 3. Hardware and software support
 
-Software (T3) and NVIDIA (T26, D77, untested on a card) are built;
-the others aren't yet. Each row lists what a working backend needs. Preference order stays NVENC → QSV → VAAPI → software
+Software (T3), NVIDIA (T26, D77) and VA-API (T26, D79) are built,
+the two GPU paths untested on a GPU; QSV and AMF aren't yet. Each row lists what a working backend needs. Preference order stays NVENC → QSV → VAAPI → software
 (`docs/ARCHITECTURE.md:120-121`), behind real startup probes (T1).
 
 | Path | Encoders | Decode | Scale / tone map / burn-in | What a Linux container needs |

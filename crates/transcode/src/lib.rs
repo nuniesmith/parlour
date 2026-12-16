@@ -104,10 +104,7 @@ pub struct SourceFacts {
 /// - AV1 only from the RTX 30 series on, which the card's name doesn't
 ///   reliably say: the CPU, until a test decode settles it.
 pub fn card_decodes(source: &SourceFacts) -> bool {
-    if source.rotation.is_some_and(|r| r.rem_euclid(360) != 0) {
-        return false;
-    }
-    let Some(depth) = source.bit_depth else {
+    let Some(depth) = upright_depth(source) else {
         return false;
     };
     match source.codec.as_deref() {
@@ -117,14 +114,52 @@ pub fn card_decodes(source: &SourceFacts) -> bool {
     }
 }
 
+/// Whether the VA-API device decodes `source` (T26, D79), a pure choice
+/// from the scan's facts, as [`card_decodes`] is for NVDEC. What every
+/// Intel GPU from Kaby Lake and every AMD one VA-API drives decodes:
+/// H.264 and MPEG-2 at 8 bits, HEVC and VP9 at 8 or 10. Not VC-1, which
+/// newer Intel GPUs dropped, nor AV1, which older ones lack. A file the
+/// GPU can't decode after all fails its run before the first segment,
+/// and the session moves to the CPU (T27).
+pub fn vaapi_decodes(source: &SourceFacts) -> bool {
+    let Some(depth) = upright_depth(source) else {
+        return false;
+    };
+    match source.codec.as_deref() {
+        Some("h264" | "mpeg2video") => depth == 8,
+        Some("hevc" | "vp9") => depth == 8 || depth == 10,
+        _ => false,
+    }
+}
+
+/// The source's bit depth, when it is known and the picture needs no
+/// turning: FFmpeg turns a rotated picture upright on the CPU, which
+/// can't take frames held on a card.
+fn upright_depth(source: &SourceFacts) -> Option<i32> {
+    if source.rotation.is_some_and(|r| r.rem_euclid(360) != 0) {
+        return None;
+    }
+    source.bit_depth
+}
+
+/// The VA-API device (T26, D79): `PARLOUR_VAAPI_DEVICE`, or the first
+/// GPU's render node.
+pub fn vaapi_device() -> String {
+    std::env::var("PARLOUR_VAAPI_DEVICE").unwrap_or_else(|_| "/dev/dri/renderD128".to_string())
+}
+
 /// How a run's picture is decoded, scaled and encoded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Pipeline {
+enum Pipeline<'a> {
     /// All on the CPU: libx264.
     Cpu,
     /// NVENC, with NVDEC decoding when `card_decodes`; otherwise the
     /// CPU decodes and the frames are uploaded once, before the split.
     Nvenc { card_decodes: bool },
+    /// VA-API on the render node `device`, decoding there when
+    /// `card_decodes`; otherwise the CPU decodes and `hwupload` moves
+    /// the frames, once, before the split.
+    Vaapi { device: &'a str, card_decodes: bool },
 }
 
 /// The version of [`Software::build_args`]'s recipe. T13's ladder key
@@ -151,15 +186,19 @@ const X264: [&str; 10] = [
 /// Keyframes every [`hls::KEYFRAME_SECS`] at fixed times, never at a
 /// scene cut, each an IDR: so every rung, and every run, cuts at the
 /// same instants.
-fn keyframe_args() -> Vec<String> {
-    vec![
+///
+/// `forced_idr` for x264 and NVENC, which have the option. VA-API has
+/// none: every keyframe it is asked for is an IDR (`idr_interval` 0).
+fn keyframe_args(forced_idr: bool) -> Vec<String> {
+    let mut args = vec![
         "-force_key_frames".into(),
         format!("expr:gte(t,n_forced*{})", hls::KEYFRAME_SECS),
-        "-forced-idr".into(),
-        "1".into(),
-        "-sc_threshold".into(),
-        "0".into(),
-    ]
+    ];
+    if forced_idr {
+        args.extend(["-forced-idr".into(), "1".into()]);
+    }
+    args.extend(["-sc_threshold".into(), "0".into()]);
+    args
 }
 
 /// The ladder's sound (D68): AAC-LC, stereo.
@@ -196,6 +235,37 @@ const NVENC: [&str; 14] = [
     "-b:v",
     "0",
 ];
+
+/// VA-API's settings for every rung, the test encode's included (R9):
+/// High, and variable bitrate under each rung's `-maxrate` (D79). The
+/// average asked for is set per rung ([`vaapi_average`]). Explicit
+/// rather than the driver's choice, which differs between Intel and AMD.
+/// The frames arrive on the GPU as 8-bit NV12.
+const VAAPI: [&str; 6] = [
+    "-c:v",
+    "h264_vaapi",
+    "-profile:v",
+    "high",
+    "-rc_mode",
+    "VBR",
+];
+
+/// The average bitrate VA-API aims at under a rung's cap: three
+/// quarters of it.
+fn vaapi_average(max_kbps: u32) -> u32 {
+    max_kbps / 4 * 3
+}
+
+/// The arguments naming the VA-API device `va` at `device`, for the
+/// filters (`hwupload`) and, with `-hwaccel_device va`, the decoder.
+fn vaapi_device_args(device: &str) -> Vec<String> {
+    vec![
+        "-init_hw_device".into(),
+        format!("vaapi=va:{device}"),
+        "-filter_hw_device".into(),
+        "va".into(),
+    ]
+}
 
 /// The test encodes' input: 24 frames of `testsrc2` at 1920×1080 and a
 /// 440 Hz tone.
@@ -246,7 +316,7 @@ impl HwBackend for Nvenc {
             "format=nv12,hwupload_cuda,scale_cuda=1280:720:format=nv12".into(),
         ]);
         args.extend(NVENC.iter().map(|s| s.to_string()));
-        args.extend(keyframe_args());
+        args.extend(keyframe_args(true));
         args.extend(sound_args(&parlour_core::ladder::H264_V1.audio));
         args.extend(["-f", "null", "-"].map(String::from));
         args
@@ -261,6 +331,66 @@ impl HwBackend for Nvenc {
             job,
             Pipeline::Nvenc {
                 card_decodes: card_decodes(job.source),
+            },
+        )
+    }
+}
+
+/// VA-API on an Intel or AMD GPU (T26, D79): H.264 through
+/// `h264_vaapi`, scaled with `scale_vaapi`, decoded on the GPU when
+/// [`vaapi_decodes`]. The sound is encoded on the CPU as for software.
+#[derive(Debug, Clone, Default)]
+pub struct Vaapi {
+    /// The render node, such as `/dev/dri/renderD128` ([`vaapi_device`]).
+    pub device: String,
+}
+
+impl HwBackend for Vaapi {
+    fn kind(&self) -> BackendKind {
+        BackendKind::Vaapi
+    }
+
+    fn encoders(&self) -> &'static [&'static str] {
+        &["h264_vaapi", "aac"]
+    }
+
+    /// The software test's input, uploaded to the GPU, scaled there to
+    /// 720p, and encoded with the same VA-API settings, keyframes and
+    /// sound as [`Vaapi::build_args`] (R9). It tests the device, the
+    /// driver, the upload, `scale_vaapi` and the encoder; not the GPU's
+    /// decoder, which a real run tries first.
+    fn test_args(&self) -> Vec<String> {
+        let mut args = vaapi_device_args(&self.device);
+        args.extend(TEST_INPUT.iter().map(|s| s.to_string()));
+        args.extend([
+            "-vf".into(),
+            "format=nv12,hwupload,scale_vaapi=1280:720:format=nv12".into(),
+        ]);
+        args.extend(VAAPI.iter().map(|s| s.to_string()));
+        args.extend([
+            "-b:v".into(),
+            format!("{}k", vaapi_average(4000)),
+            "-maxrate".into(),
+            "4000k".into(),
+            "-bufsize".into(),
+            "8000k".into(),
+        ]);
+        args.extend(keyframe_args(false));
+        args.extend(sound_args(&parlour_core::ladder::H264_V1.audio));
+        args.extend(["-f", "null", "-"].map(String::from));
+        args
+    }
+
+    /// As [`Software::build_args`], on the GPU: it decodes when it can
+    /// (`-hwaccel vaapi`, frames kept there); otherwise the CPU decodes
+    /// and `hwupload` moves each frame to the GPU once, before the split.
+    /// `scale_vaapi` sizes each rung as 8-bit NV12.
+    fn build_args(&self, job: &Job) -> Vec<String> {
+        transcode_args(
+            job,
+            Pipeline::Vaapi {
+                device: &self.device,
+                card_decodes: vaapi_decodes(job.source),
             },
         )
     }
@@ -286,7 +416,7 @@ impl HwBackend for Software {
     fn test_args(&self) -> Vec<String> {
         let mut args: Vec<String> = TEST_INPUT.iter().map(|s| s.to_string()).collect();
         args.extend(X264.iter().map(|s| s.to_string()));
-        args.extend(keyframe_args());
+        args.extend(keyframe_args(true));
         args.extend(sound_args(&parlour_core::ladder::H264_V1.audio));
         args.extend(["-f", "null", "-"].map(String::from));
         args
@@ -318,9 +448,32 @@ fn transcode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
     if start_secs > 0 {
         args.extend(["-ss".into(), start_secs.to_string()]);
     }
-    if pipe == (Pipeline::Nvenc { card_decodes: true }) {
-        // NVDEC, and the frames stay on the card.
-        args.extend(["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"].map(String::from));
+    match pipe {
+        Pipeline::Nvenc { card_decodes: true } => {
+            // NVDEC, and the frames stay on the card.
+            args.extend(["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"].map(String::from));
+        }
+        Pipeline::Vaapi {
+            device,
+            card_decodes,
+        } => {
+            args.extend(vaapi_device_args(device));
+            if card_decodes {
+                // The GPU's decoder, and the frames stay there.
+                args.extend(
+                    [
+                        "-hwaccel",
+                        "vaapi",
+                        "-hwaccel_device",
+                        "va",
+                        "-hwaccel_output_format",
+                        "vaapi",
+                    ]
+                    .map(String::from),
+                );
+            }
+        }
+        _ => {}
     }
     args.extend(["-i".into(), job.src.to_string()]);
     let n = out.rungs.len();
@@ -329,6 +482,10 @@ fn transcode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
         Pipeline::Nvenc {
             card_decodes: false,
         } => "[0:v:0]format=nv12,hwupload_cuda",
+        Pipeline::Vaapi {
+            card_decodes: false,
+            ..
+        } => "[0:v:0]format=nv12,hwupload",
         _ => "[0:v:0]",
     };
     let mut graph = if n == 1 {
@@ -352,6 +509,9 @@ fn transcode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
         let scale = match pipe {
             Pipeline::Cpu => format!("scale={}:{}", r.width, r.height),
             Pipeline::Nvenc { .. } => format!("scale_cuda={}:{}:format=nv12", r.width, r.height),
+            Pipeline::Vaapi { .. } => {
+                format!("scale_vaapi={}:{}:format=nv12", r.width, r.height)
+            }
         };
         graph.push_str(&format!("{scale}[o{i}]"));
         if i + 1 < n {
@@ -368,7 +528,9 @@ fn transcode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
     let encoder: &[&str] = match pipe {
         Pipeline::Cpu => &X264,
         Pipeline::Nvenc { .. } => &NVENC,
+        Pipeline::Vaapi { .. } => &VAAPI,
     };
+    let vaapi = matches!(pipe, Pipeline::Vaapi { .. });
     args.extend(encoder.iter().map(|s| s.to_string()));
     for (i, r) in out.rungs.iter().enumerate() {
         if let Some(fps) = r.fps {
@@ -381,16 +543,28 @@ fn transcode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
                 gop,
             ]);
         }
+        if vaapi {
+            args.extend([
+                format!("-b:v:{i}"),
+                format!("{}k", vaapi_average(r.max_kbps)),
+            ]);
+        }
+        // `h264_vaapi` names level 4 `4`, where the others take `4.0`;
+        // `4.0` would be read there as level_idc 4.
+        let level = match r.level_name() {
+            l if vaapi => l.strip_suffix(".0").map_or(l.clone(), str::to_string),
+            l => l,
+        };
         args.extend([
             format!("-maxrate:v:{i}"),
             format!("{}k", r.max_kbps),
             format!("-bufsize:v:{i}"),
             format!("{}k", r.max_kbps * 2),
             format!("-level:v:{i}"),
-            r.level_name(),
+            level,
         ]);
     }
-    args.extend(keyframe_args());
+    args.extend(keyframe_args(!vaapi));
     if let Some((audio, _)) = &out.audio {
         args.extend(sound_args(audio));
     }
@@ -436,11 +610,17 @@ fn transcode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
     args
 }
 
-/// The backends this build knows, in the order they are tried.
-/// NVENC first: the runtime preference (ARCHITECTURE §5) is the card,
-/// then the CPU as the last resort.
+/// The backends this build knows, in the order they are tried: the
+/// runtime preference (ARCHITECTURE §5). NVENC, then VA-API on the
+/// device [`vaapi_device`] names, then the CPU as the last resort.
 pub fn backends() -> Vec<Box<dyn HwBackend>> {
-    vec![Box::new(Nvenc), Box::new(Software)]
+    vec![
+        Box::new(Nvenc),
+        Box::new(Vaapi {
+            device: vaapi_device(),
+        }),
+        Box::new(Software),
+    ]
 }
 
 /// This build's backend of `kind`, if it has one.
@@ -584,12 +764,19 @@ mod tests {
     #[test]
     fn this_build_prefers_the_card_then_the_cpu() {
         let kinds: Vec<BackendKind> = backends().iter().map(|b| b.kind()).collect();
-        assert_eq!(kinds, [BackendKind::Nvenc, BackendKind::Software]);
         assert_eq!(
-            backend(BackendKind::Nvenc).unwrap().kind(),
-            BackendKind::Nvenc
+            kinds,
+            [
+                BackendKind::Nvenc,
+                BackendKind::Vaapi,
+                BackendKind::Software
+            ]
         );
-        assert!(backend(BackendKind::Vaapi).is_none());
+        assert_eq!(
+            backend(BackendKind::Vaapi).unwrap().kind(),
+            BackendKind::Vaapi
+        );
+        assert!(backend(BackendKind::QuickSync).is_none());
     }
 
     fn facts(codec: &str, depth: Option<i32>, rotation: Option<i32>) -> SourceFacts {
@@ -692,6 +879,110 @@ mod tests {
             after("-filter_complex"),
             "[0:v:0]format=nv12,hwupload_cuda,framestep=2,scale_cuda=960:540:format=nv12[o0]"
         );
+    }
+
+    /// T26: what VA-API decodes, from the scan's facts alone: less than
+    /// NVDEC (no VC-1).
+    #[test]
+    fn the_gpu_decodes_what_every_vaapi_gpu_can() {
+        for (codec, depth, rotation, want) in [
+            ("h264", Some(8), None, true),
+            ("h264", Some(10), None, false),
+            ("hevc", Some(10), None, true),
+            ("vp9", Some(8), None, true),
+            ("mpeg2video", Some(8), None, true),
+            ("vc1", Some(8), None, false),
+            ("av1", Some(8), None, false),
+            ("hevc", None, None, false),
+            ("hevc", Some(8), Some(270), false),
+        ] {
+            assert_eq!(
+                vaapi_decodes(&facts(codec, depth, rotation)),
+                want,
+                "{codec} {depth:?} {rotation:?}"
+            );
+        }
+    }
+
+    fn vaapi() -> Vaapi {
+        Vaapi {
+            device: "/dev/dri/renderD129".into(),
+        }
+    }
+
+    /// T26: two rungs on the GPU, decoded there; levels as h264_vaapi
+    /// names them, and no `-forced-idr`, which it lacks.
+    #[test]
+    fn vaapi_decoding_on_the_gpu_keeps_frames_there() {
+        let out = two_rungs(24.0);
+        let args = vaapi().build_args(&Job {
+            src: "/m.mkv",
+            out: &out,
+            start_segment: 7,
+            run: 2,
+            source: &facts("hevc", Some(10), None),
+        });
+        let golden = "-hide_banner -v error -ss 42 \
+            -init_hw_device vaapi=va:/dev/dri/renderD129 -filter_hw_device va \
+            -hwaccel vaapi -hwaccel_device va -hwaccel_output_format vaapi -i /m.mkv \
+            -filter_complex [0:v:0]split=2[s0][s1];[s0]scale_vaapi=960:540:format=nv12[o0];\
+            [s1]scale_vaapi=1920:1080:format=nv12[o1] \
+            -map [o0] -map [o1] -map 0:a:1 \
+            -c:v h264_vaapi -profile:v high -rc_mode VBR \
+            -g:v:0 48 -keyint_min:v:0 48 -b:v:0 1500k -maxrate:v:0 2000k -bufsize:v:0 4000k -level:v:0 3.1 \
+            -g:v:1 48 -keyint_min:v:1 48 -b:v:1 6000k -maxrate:v:1 8000k -bufsize:v:1 16000k -level:v:1 4 \
+            -force_key_frames expr:gte(t,n_forced*2) -sc_threshold 0 \
+            -c:a aac -ac 2 -ar 48000 -b:a 128k \
+            -avoid_negative_ts disabled -f hls";
+        let want: Vec<&str> = golden.split_whitespace().collect();
+        assert_eq!(args[..want.len()], want[..]);
+        assert!(
+            !args.iter().any(|a| a == "-forced-idr" || a == "-pix_fmt"),
+            "{args:?}"
+        );
+    }
+
+    /// T26: decoded on the CPU, uploaded once before the split.
+    #[test]
+    fn vaapi_with_a_cpu_decode_uploads_once() {
+        let out = two_rungs(24.0);
+        let args = vaapi().build_args(&Job {
+            src: "/m.mkv",
+            out: &out,
+            start_segment: 0,
+            run: 1,
+            source: &facts("vc1", Some(8), None),
+        });
+        let at = |flag: &str| args.iter().position(|a| a == flag);
+        let after = |flag: &str| args[at(flag).unwrap() + 1].as_str();
+        assert_eq!(at("-hwaccel"), None);
+        assert_eq!(after("-init_hw_device"), "vaapi=va:/dev/dri/renderD129");
+        assert!(at("-filter_hw_device").unwrap() < at("-i").unwrap());
+        assert_eq!(
+            after("-filter_complex"),
+            "[0:v:0]format=nv12,hwupload,split=2[s0][s1];\
+             [s0]scale_vaapi=960:540:format=nv12[o0];[s1]scale_vaapi=1920:1080:format=nv12[o1]"
+        );
+    }
+
+    #[test]
+    fn the_vaapi_test_runs_the_gpu_path_on_its_device() {
+        let args = vaapi().test_args();
+        for encoder in vaapi().encoders() {
+            assert!(args.iter().any(|a| a == encoder), "{encoder} not used");
+        }
+        assert_eq!(
+            args[..4],
+            [
+                "-init_hw_device",
+                "vaapi=va:/dev/dri/renderD129",
+                "-filter_hw_device",
+                "va"
+            ]
+        );
+        assert!(args.iter().any(|a| a.contains("hwupload,scale_vaapi")));
+        assert!(!args.iter().any(|a| a == "-forced-idr"));
+        assert_eq!(args[args.len() - 3..], ["-f", "null", "-"]);
     }
 
     #[test]

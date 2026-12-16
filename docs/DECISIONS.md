@@ -2629,3 +2629,39 @@ with a word.
     Kept in memory, beside the test's result.
   - **Not yet.** The speed watchdog (§5 item 2) waits for T11's
     budget. VAAPI and QSV join the chain when they are built.
+
+## 2026-12-16 — VA-API for Intel and AMD (T26, Stage C)
+
+- **D79 — VA-API between the NVIDIA card and the CPU.**
+  - **Preference.** `backends()` lists NVENC, VA-API, then software.
+    QSV, when built, goes before VA-API (ARCHITECTURE §5). VA-API gets
+    two rungs, as the others do, until T11 measures the GPU. T27's
+    failover takes a session that fails on NVENC to VA-API when its
+    test passed, and on to the CPU from there.
+  - **Device.** `PARLOUR_VAAPI_DEVICE`, default `/dev/dri/renderD128`
+    (the first GPU's render node). It is opened once per FFmpeg as
+    `-init_hw_device vaapi=va:<node>`; the upload, the scaler and the
+    decoder all use it.
+  - **Encoder.** `h264_vaapi`, High, `-rc_mode VBR`, aiming at three
+    quarters of each rung's cap (`-b:v`) under its `-maxrate` and
+    `-bufsize`. Explicit, because the driver's automatic choice differs
+    between Intel and AMD; constant quality (`ICQ`/`QVBR`) isn't
+    offered by every driver. 2 s forced keyframes, scene cuts off;
+    VA-API has no `-forced-idr`, and every keyframe it is asked for is
+    an IDR. Levels as `h264_vaapi` names them (`4`, not `4.0`).
+    Scaled with `scale_vaapi` to 8-bit NV12.
+  - **Decoder** (`vaapi_decodes`, a pure function of the scan's facts).
+    The GPU decodes 8-bit H.264 and MPEG-2, and 8- or 10-bit HEVC and
+    VP9: what every Intel GPU from Kaby Lake and every AMD GPU Mesa
+    drives can. Not VC-1 (newer Intel dropped it) nor AV1 (older GPUs
+    lack it); an unknown depth or a rotated picture, as for NVENC.
+    Otherwise the CPU decodes and `hwupload` moves each frame once,
+    before the split. A source the GPU can't decode after all fails
+    before its first segment, and T27 moves the session to the CPU.
+  - **The test** uploads the generated picture, scales it on the GPU
+    and encodes it as runs do (R9). It doesn't exercise the decoder.
+  - **The driver** comes from `vainfo --display drm --device <node>`'s
+    `Driver version:` line, with the node, within T1's time limit.
+  - **Unchecked on a GPU.** The orb and CI have none: FFmpeg 7.1
+    stopped at opening the device. A run on an Intel or AMD host is
+    owed before this is called done.

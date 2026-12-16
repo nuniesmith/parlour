@@ -13,8 +13,8 @@
 //!   share one ladder. Each claims its ladder's folder, so no sweep
 //!   deletes it while it is watched.
 //! - **A run** is one FFmpeg writing a ladder from one segment on
-//!   (the ladder's backend's `build_args`: NVENC when its test passed,
-//!   otherwise software, T26). A session asking for a
+//!   (the ladder's backend's `build_args`: the first of NVENC, VA-API
+//!   and software whose test passed, T26). A session asking for a
 //!   segment a run is heading to (up to [`AHEAD_SEGMENTS`] past its
 //!   next) joins that run. Any other missing segment starts a run at the
 //!   first segment missing from there: a segment on disk is never made

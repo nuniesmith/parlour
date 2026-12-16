@@ -119,15 +119,21 @@ fn fake(path: &Path, log: &Path, encoders: &str, encode: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// The software row. T26: NVENC is tested first, then software.
+/// The software row. T26: NVENC is tested first, then VA-API, then
+/// software.
 fn software(last: &Value) -> &Value {
     let backends = last["backends"].as_array().expect("backends");
     let kinds: Vec<&Value> = backends.iter().map(|b| &b["kind"]).collect();
-    assert_eq!(kinds, [&json!("nvenc"), &json!("software")], "{last}");
+    assert_eq!(
+        kinds,
+        [&json!("nvenc"), &json!("vaapi"), &json!("software")],
+        "{last}"
+    );
     assert_eq!(backends[0]["encoders"], json!(["h264_nvenc", "aac"]));
-    assert_eq!(backends[1]["encoders"], json!(["libx264", "aac"]));
-    assert_eq!(backends[1]["device"], Value::Null, "no card for the CPU");
-    &backends[1]
+    assert_eq!(backends[1]["encoders"], json!(["h264_vaapi", "aac"]));
+    assert_eq!(backends[2]["encoders"], json!(["libx264", "aac"]));
+    assert_eq!(backends[2]["device"], Value::Null, "no card for the CPU");
+    &backends[2]
 }
 
 #[tokio::test]
@@ -211,11 +217,13 @@ async fn transcode_probe_flow() {
     assert_eq!(sw["error"], Value::Null);
     // T26: NVENC passes only on a host with a card; elsewhere it fails
     // with FFmpeg's reason, or is missing from a build without it.
-    let card = &last["backends"][0];
-    match card["status"].as_str() {
-        Some("works") => assert!(card["device"].is_string(), "{card}"),
-        Some("failed" | "missing") => assert!(card["error"].is_string(), "{card}"),
-        other => panic!("{other:?}"),
+    // VA-API likewise, without a GPU.
+    for card in &last["backends"].as_array().unwrap()[..2] {
+        match card["status"].as_str() {
+            Some("works") => assert!(card["device"].is_string(), "{card}"),
+            Some("failed" | "missing") => assert!(card["error"].is_string(), "{card}"),
+            other => panic!("{other:?}"),
+        }
     }
     let ms = sw["elapsed_ms"].as_u64().expect("a time");
     assert!(ms > 0 && ms < 30_000, "{ms} ms");
@@ -224,7 +232,8 @@ async fn transcode_probe_flow() {
     assert_eq!(body["probing"], false);
     assert_eq!(body["last"], last);
 
-    // --- No libx264 in the build: missing, and not tried.
+    // --- No libx264 in the build: missing, and not tried. VA-API's
+    // encoder is listed, so its test runs, on its device, and fails.
     let log = dir.join("calls.log");
     let no_x264 = dir.join("ffmpeg-no-x264");
     fake(
@@ -248,11 +257,17 @@ async fn transcode_probe_flow() {
         "This FFmpeg build has no h264_nvenc encoder"
     );
     assert_eq!(sw["elapsed_ms"], Value::Null);
+    assert_eq!(last["backends"][1]["status"], "failed", "{last}");
     let calls = std::fs::read_to_string(&log).unwrap();
     assert_eq!(
         calls.lines().collect::<Vec<_>>(),
-        ["-version", "-encoders", "-hwaccels"],
-        "no test encode"
+        [
+            "-version",
+            "-encoders",
+            "-hwaccels",
+            "vaapi=va:/dev/dri/renderD128"
+        ],
+        "VA-API's test alone"
     );
 
     // --- A test encode that fails: the real FFmpeg, asked for a profile

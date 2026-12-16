@@ -391,6 +391,12 @@ pub const NVENC: Encoder = Encoder {
     rungs: 2,
 };
 
+/// VA-API on an Intel or AMD GPU (T26, D79): two rungs, as NVENC.
+pub const VAAPI: Encoder = Encoder {
+    name: "vaapi",
+    rungs: 2,
+};
+
 /// A video transcode that an encoder here can run: the ladder's rungs
 /// for this file, cut to what the encoder may run, and the rung a player
 /// starts on (`ladder.start`). The sound is the ladder's one AAC stereo

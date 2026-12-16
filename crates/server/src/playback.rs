@@ -1321,6 +1321,7 @@ async fn plan_playback(
     let backend = app.transcoding.preferred();
     let encoder = backend.map(|k| match k {
         parlour_transcode::BackendKind::Nvenc => parlour_playback::NVENC,
+        parlour_transcode::BackendKind::Vaapi => parlour_playback::VAAPI,
         _ => parlour_playback::SOFTWARE,
     });
     let decision = parlour_playback::plan(&facts, &caps, encoder);
