@@ -91,6 +91,10 @@ pub struct BackendReport {
     /// driver 550.120`), when the backend has a card and its tool
     /// answered (T26); `None` for software.
     pub device: Option<String>,
+    /// T11: the pixels a second its timed encode converted, after its
+    /// test passed; `None` for NVENC, whose budget is its sessions, and
+    /// when the timed encode didn't finish.
+    pub pixels_per_sec: Option<u64>,
 }
 
 /// `nvidia-smi --query-gpu=name,driver_version --format=csv,noheader`'s
@@ -225,6 +229,9 @@ pub async fn probe(
         let result = if missing.is_empty() {
             let mut result = test_encode(command, backend, limits.test).await;
             result.device = device(backend.kind(), limits.info).await;
+            if result.status == Status::Works && backend.kind() != BackendKind::Nvenc {
+                result.pixels_per_sec = timed_encode(command, backend, limits.test).await;
+            }
             result
         } else {
             let reason = format!("This FFmpeg build has no {} encoder", missing.join(" or "));
@@ -267,6 +274,20 @@ async fn test_encode(command: &str, backend: &dyn HwBackend, limit: Duration) ->
     row(backend, status, elapsed, error)
 }
 
+/// T11: how fast `backend` converts, from [`budget::TIMED_SECS`] of the
+/// test picture, encoded within `limit`.
+async fn timed_encode(command: &str, backend: &dyn HwBackend, limit: Duration) -> Option<u64> {
+    let secs = crate::budget::TIMED_SECS;
+    let started = Instant::now();
+    match ffmpeg::run(command, &backend.timed_args(secs), limit).await {
+        Ok(out) if out.status.success() => {
+            let (w, h) = backend.test_size();
+            crate::budget::pixel_rate(w, h, crate::TEST_FPS, secs, started.elapsed())
+        }
+        _ => None,
+    }
+}
+
 fn row(
     backend: &dyn HwBackend,
     status: Status,
@@ -280,6 +301,7 @@ fn row(
         elapsed_ms,
         error,
         device: None,
+        pixels_per_sec: None,
     }
 }
 
@@ -380,6 +402,9 @@ mod tests {
         assert_eq!(software.device, None);
         assert_eq!(software.encoders, ["libx264", "aac"]);
         assert!(software.elapsed_ms.is_some());
+        // T11: timed after it passed; NVENC's budget is its sessions.
+        assert!(software.pixels_per_sec.is_some_and(|p| p > 0));
+        assert_eq!(report.backends[0].pixels_per_sec, None);
         assert_eq!(software.error, None);
         assert!(report.works(BackendKind::Software));
         assert!(report.works(BackendKind::Nvenc));

@@ -31,9 +31,15 @@
 //!   whole film, listed from its length, so a seek can go anywhere. A
 //!   served fragment is aligned to the film's timeline once, on disk
 //!   (`hls::align_fragment`), then streamed with `Range`.
-//! - **At most [`MAX_RUNS`] run FFmpeg at once.** A run started while
-//!   both are taken waits, and its viewers' master playlist says so
-//!   (`transcode_queued`), as a queued remux's does.
+//! - **Admission (T11, D81)** ([`admission`]): a new session converts
+//!   only within its backend's budget (`parlour_transcode::budget`):
+//!   NVENC's encoder sessions, or the pixels a second the others
+//!   measured, each less its headroom. Over it, it gets fewer rungs, or
+//!   none and is told the server is busy. A session joining a ladder a
+//!   run is already making costs nothing.
+//! - **At most [`MAX_RUNS`] software runs FFmpeg at once.** A run started
+//!   while both are taken waits, and its viewers' master playlist says
+//!   so (`transcode_queued`), as a queued remux's does.
 //! - **A session ends** with the stopped report, a newer playback-info
 //!   for the same device and file, or [`IDLE`] without a request.
 //! - **Failover (T27, D78)** ([`fail_over`]): a run that ends in an
@@ -72,8 +78,10 @@ use crate::error::AppError;
 use crate::http::AppState;
 use crate::playback::MaybeUser;
 
-/// Provisional CPU limit (D74): FFmpeg runs at once. T11 measures the
-/// real budget.
+/// Provisional CPU limit (D74): software FFmpeg runs at once. T11's
+/// admission ([`admission`]) decides which sessions convert; this stays
+/// as the CPU's backstop until T3's timing check on the owner's host.
+/// Hardware runs take no slot: their budget is T11's alone.
 pub const MAX_RUNS: usize = 2;
 
 /// How long a request for a segment just ahead of FFmpeg waits for it:
@@ -344,12 +352,7 @@ pub(crate) fn start(
     let first = u32::try_from(start_ms.max(0) / seg_ms)
         .unwrap_or(0)
         .min(last);
-    let dir = app
-        .playback
-        .cache_dir
-        .join(crate::cache::SEGMENTS_DIR)
-        .join(file_id.to_string())
-        .join(ladder_key(stamp, &out, backend));
+    let dir = ladder_dir(app, file_id, stamp, &out, backend);
     let claim = crate::cache::claim(app, &dir);
     {
         let mut reg = app.transcodes.registry.lock().unwrap();
@@ -385,6 +388,78 @@ pub(crate) fn start(
     crate::cache::touch(app, &dir);
     tracing::info!(session = %id, file = %file_id, segment = first, ladder = %dir.display(), "transcode session started");
     id
+}
+
+/// The folder of `file_id`'s ladder made as `out` by `backend`.
+fn ladder_dir(
+    app: &AppState,
+    file_id: Uuid,
+    stamp: &str,
+    out: &Output,
+    backend: BackendKind,
+) -> PathBuf {
+    app.playback
+        .cache_dir
+        .join(crate::cache::SEGMENTS_DIR)
+        .join(file_id.to_string())
+        .join(ladder_key(stamp, out, backend))
+}
+
+/// A rendition's cost to the budget (T11).
+fn costs(out: &Output) -> Vec<parlour_transcode::budget::RungCost> {
+    out.rungs
+        .iter()
+        .map(|r| parlour_transcode::budget::RungCost {
+            width: r.width,
+            height: r.height,
+            fps: r.fps,
+        })
+        .collect()
+}
+
+/// T11 (D81): whether a new session of `device` playing `file_id` as
+/// `out` through `backend` fits `budget`, beside the runs converting
+/// now. Runs only this device's session of this file uses don't count:
+/// starting the new one ends it. A ladder a run is making already
+/// costs nothing more.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn admission(
+    app: &AppState,
+    device: Credential,
+    file_id: Uuid,
+    stamp: &str,
+    backend: BackendKind,
+    budget: parlour_transcode::budget::Budget,
+    out: &Output,
+) -> parlour_transcode::budget::Admission {
+    use parlour_transcode::budget::{admit, usage, Admission};
+    let dir = ladder_dir(app, file_id, stamp, out, backend);
+    let reg = app.transcodes.registry.lock().unwrap();
+    let replaced = |run: u64| {
+        let mut viewers = reg.sessions.values().filter(|s| s.run == Some(run));
+        viewers.all(|s| s.device == device && s.file_id == file_id)
+    };
+    if reg
+        .ladders
+        .get(&dir)
+        .is_some_and(|l| l.runs.iter().any(|r| r.running && !replaced(r.id)))
+    {
+        return Admission::Whole;
+    }
+    let used: u64 = reg
+        .ladders
+        .values()
+        .filter(|l| l.backend == backend)
+        .map(|l| {
+            let runs = l
+                .runs
+                .iter()
+                .filter(|r| r.running && !replaced(r.id))
+                .count() as u64;
+            runs * usage(budget, &costs(&l.out))
+        })
+        .sum();
+    admit(budget, used, &costs(out))
 }
 
 /// End the sessions `matches` picks. Their runs stop unless another
@@ -473,8 +548,12 @@ fn spawn_run(app: &AppState, dir: &Path, ladder: &mut Ladder, at: u32) -> u64 {
         .transcodes
         .next_run
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let permit = app.transcodes.slots.clone().try_acquire_owned().ok();
-    let running = permit.is_some();
+    // Only the CPU's runs take a slot (T11).
+    let permit = match ladder.backend {
+        BackendKind::Software => Some(app.transcodes.slots.clone().try_acquire_owned().ok()),
+        _ => None,
+    };
+    let running = !matches!(permit, Some(None));
     let task = tokio::spawn(run_task(
         app.clone(),
         dir.to_path_buf(),
@@ -529,12 +608,14 @@ async fn run_task(
     source: SourceFacts,
     run_id: u64,
     start: u32,
-    permit: Option<tokio::sync::OwnedSemaphorePermit>,
+    // `None`: no slot needed (a hardware run); `Some(None)`: wait for one.
+    permit: Option<Option<tokio::sync::OwnedSemaphorePermit>>,
 ) {
     // Held until FFmpeg is done; dropped too when the run is stopped.
     let _slot = match permit {
-        Some(permit) => permit,
-        None => {
+        None => None,
+        Some(Some(permit)) => Some(permit),
+        Some(None) => {
             let Ok(permit) = app.transcodes.slots.clone().acquire_owned().await else {
                 return;
             };
@@ -547,7 +628,7 @@ async fn run_task(
                 Some(run) => run.running = true,
                 None => return,
             }
-            permit
+            Some(permit)
         }
     };
     // T21: room for the rest of the film from here. What the ladder

@@ -21,6 +21,8 @@
 //! - T27: with NVENC counted as passing (this host has no card, so its
 //!   FFmpeg fails at once), the session moves to the CPU's ladder at the
 //!   same segment, under the same address, and Now Playing says why;
+//! - T11: over the CPU's measured budget a session gets only the rungs
+//!   that fit, and says so; with none left it is refused with 503;
 //! - a file that only its container keeps out is still a plain copy at
 //!   `…/hls/`, its sound untouched;
 //! - one file's two remuxes are kept apart, each in its own folder and
@@ -574,6 +576,11 @@ async fn audio_transcode_flow() {
     );
     let test = parlour_server::transcoding::probe_now(&probe_state, "admin").await;
     assert!(probe_state.transcoding.software_works(), "{test:?}");
+    // T11's budget is this runner's CPU speed: unlimited until the T11
+    // case below sets one, so a slow runner can't cut these ladders.
+    probe_state
+        .transcoding
+        .fake_rate(parlour_transcode::BackendKind::Software, None);
     let (status, body) = app.info(&mpeg_item, "web").await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(
@@ -746,6 +753,49 @@ async fn audio_transcode_flow() {
         probe_state.transcoding.preferred(),
         Some(BackendKind::Software)
     );
+    // T11: the test timed the CPU. Measured at 20 Mpx/s, 80% of it holds
+    // the 540p rung (about 13 Mpx/s) but not the 1080p one too.
+    assert!(
+        probe_state
+            .transcoding
+            .budget(BackendKind::Software)
+            .is_some(),
+        "the timed encode measured the CPU"
+    );
+    probe_state
+        .transcoding
+        .fake_rate(BackendKind::Software, Some(20_000_000));
+    let (status, fewer) = app.info(&mpeg_item, "web").await;
+    assert_eq!(status, 200, "{fewer}");
+    assert!(
+        fewer["video_sentence"]
+            .as_str()
+            .unwrap()
+            .ends_with("so this one is sent at fewer sizes than usual."),
+        "{fewer}"
+    );
+    let url = fewer["stream_url"].as_str().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let master = loop {
+        let r = app.get(url).await;
+        if r.status() == 200 {
+            break r.text().await.unwrap();
+        }
+        assert!(r.status() == 503 && Instant::now() < deadline);
+        sleep(Duration::from_millis(100)).await;
+    };
+    let variants: Vec<_> = master.lines().filter(|l| !l.starts_with('#')).collect();
+    assert_eq!(variants, ["540p/playlist.m3u8"], "{master}");
+    // Nothing fits: told plainly, and nothing is started.
+    probe_state
+        .transcoding
+        .fake_rate(BackendKind::Software, Some(1));
+    let (status, full) = app.info(&mpeg_item, "web").await;
+    assert_eq!(status, 503, "{full}");
+    assert_eq!(full["error"]["code"], "unavailable", "{full}");
+    probe_state
+        .transcoding
+        .fake_rate(BackendKind::Software, None);
     let (_, done) = app.info(&mpeg_item, "web").await;
     stop(&app, &done).await;
     let (mpeg_file,): (uuid::Uuid,) =

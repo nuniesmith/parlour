@@ -30,6 +30,7 @@ use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
+use parlour_transcode::budget::{self, Budget};
 use parlour_transcode::probe::{ProbeReport, Status, Timeouts};
 use parlour_transcode::BackendKind;
 
@@ -102,6 +103,39 @@ impl TranscodeState {
     /// T27: `kind` made a session's first segment.
     pub fn made(&self, kind: BackendKind) {
         self.strikes.lock().unwrap().remove(&kind);
+    }
+
+    /// T11 (D81): what `kind` can convert at once. NVENC's encoder
+    /// sessions (`PARLOUR_NVENC_SESSIONS`, else the GeForce's 12); the
+    /// others' measured pixels a second. `None` when not measured: no
+    /// limit but T3's run slots.
+    pub fn budget(&self, kind: BackendKind) -> Option<Budget> {
+        if kind == BackendKind::Nvenc {
+            let sessions = std::env::var("PARLOUR_NVENC_SESSIONS")
+                .ok()
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(budget::NVENC_SESSIONS);
+            return Some(Budget::Sessions(sessions));
+        }
+        self.last
+            .lock()
+            .unwrap()
+            .as_ref()?
+            .report
+            .backends
+            .iter()
+            .find(|b| b.kind == kind)?
+            .pixels_per_sec
+            .map(Budget::Pixels)
+    }
+
+    /// Tests: set `kind`'s measured speed, as a timed encode would.
+    pub fn fake_rate(&self, kind: BackendKind, pixels_per_sec: Option<u64>) {
+        if let Some(view) = self.last.lock().unwrap().as_mut() {
+            if let Some(b) = view.report.backends.iter_mut().find(|b| b.kind == kind) {
+                b.pixels_per_sec = pixels_per_sec;
+            }
+        }
     }
 
     /// Tests: count `kind`'s test encode as passed, as on a host with
@@ -277,6 +311,7 @@ mod tests {
                     elapsed_ms: (status == Status::Works).then_some(310),
                     error: None,
                     device: None,
+                    pixels_per_sec: None,
                 }],
             },
         }
@@ -308,6 +343,25 @@ mod tests {
         v.report.backends[0].status = Status::Works;
         *state.last.lock().unwrap() = Some(v);
         assert_eq!(state.preferred(), Some(BackendKind::Nvenc));
+    }
+
+    /// T11: NVENC's budget is its sessions; the CPU's, its measured
+    /// speed, once there is one.
+    #[test]
+    fn each_backend_has_its_budget() {
+        let state = TranscodeState::new();
+        assert_eq!(state.budget(BackendKind::Software), None);
+        *state.last.lock().unwrap() = Some(view(Status::Works));
+        assert_eq!(state.budget(BackendKind::Software), None);
+        state.fake_rate(BackendKind::Software, Some(50_000_000));
+        assert_eq!(
+            state.budget(BackendKind::Software),
+            Some(Budget::Pixels(50_000_000))
+        );
+        assert_eq!(
+            state.budget(BackendKind::Nvenc),
+            Some(Budget::Sessions(budget::NVENC_SESSIONS))
+        );
     }
 
     /// T27: three sessions failed in a row put the card aside until the

@@ -567,6 +567,9 @@ export interface TranscodeBackend {
   elapsed_ms: number | null;
   /** T26: the card and its driver, for a backend that has one. */
   device: string | null;
+  /** T11: the pixels a second its timed encode converted: its budget.
+   *  Null for NVENC (its budget is its sessions) and when not timed. */
+  pixels_per_sec: number | null;
   /** Why it failed or is missing. */
   error: string | null;
 }

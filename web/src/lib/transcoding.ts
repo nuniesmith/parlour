@@ -42,6 +42,16 @@ export function seconds(ms: number): string {
   return `${(ms / 1000).toFixed(1)} s`;
 }
 
+/** 1080p at 24 frames a second, in pixels a second. */
+const P1080 = 1920 * 1080 * 24;
+
+/** T11: a timed encode's speed, as times real time for one 1080p rung:
+ *  `about 4.3× real time at 1080p`. */
+export function speed(pixelsPerSec: number): string {
+  const x = pixelsPerSec / P1080;
+  return `about ${x >= 10 ? Math.round(x) : x.toFixed(1)}× real time at 1080p`;
+}
+
 const REASONS: Record<string, string> = {
   start: 'when the server started',
   admin: 'when asked here',

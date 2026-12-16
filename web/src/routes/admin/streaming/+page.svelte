@@ -19,6 +19,7 @@
     reasonText,
     resultLine,
     seconds,
+    speed,
     statusLabel,
   } from '$lib/transcoding';
 
@@ -136,8 +137,10 @@
   <h3 id="transcoding-h">Transcoding</h3>
   <p class="dim note">
     Each time the server starts, it encodes one second of 1080p video with each encoder it knows, and
-    throws the result away. Parlour converts SDR video to H.264 for players that need it, on an
-    NVIDIA card when its encoder passes, otherwise on the CPU when the software encoder passes.
+    throws the result away. Parlour converts SDR video to H.264 for players that need it, with the
+    first encoder that passes: NVIDIA NVENC, Intel Quick Sync, VA-API, then the CPU. Encoders without
+    a session limit are then timed on five seconds, and a new video is converted only at the sizes
+    that speed leaves room for.
   </p>
 
   {#if transcoding}
@@ -162,7 +165,10 @@
                 <td>{backendName(b.kind)}</td>
                 <td class={b.status}>{statusLabel(b.status)}</td>
                 <td>{b.encoders.join(', ')}{#if b.device}<br /><span class="dim">{b.device}</span>{/if}</td>
-                <td>{b.elapsed_ms === null ? '—' : seconds(b.elapsed_ms)}</td>
+                <td>
+                  {b.elapsed_ms === null ? '—' : seconds(b.elapsed_ms)}
+                  {#if b.pixels_per_sec}<br /><span class="dim">{speed(b.pixels_per_sec)}</span>{/if}
+                </td>
               </tr>
               <!-- FFmpeg's own error, already shown above, isn't repeated. -->
               {#if b.error && b.error !== last.ffmpeg.error}
@@ -176,7 +182,7 @@
         <p class="dim note">
           This FFmpeg also lists hardware encoders: {families
             .map((f) => `${f.family} (${f.codecs.join(', ')})`)
-            .join('; ')}. Parlour tests NVIDIA NVENC so far; the others come later.
+            .join('; ')}. Parlour tests NVIDIA NVENC, Intel Quick Sync and VA-API; the others aren't used.
         </p>
       {:else if !last.ffmpeg.error}
         <p class="dim note">This FFmpeg lists no hardware encoders.</p>
