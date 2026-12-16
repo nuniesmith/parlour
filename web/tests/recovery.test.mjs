@@ -153,12 +153,23 @@ test('one reload a spell, however long the trouble takes', () => {
   assert.equal(ladder.next('network', 40_000 + RELOAD_GAP_MS * 2, true), 'give-up');
 });
 
-test('the config caps the rung at the player and drops it on dropped frames', () => {
+test("the config caps the rung at the player and holds T15's buffer", () => {
   assert.deepEqual(vodHlsConfig(null), {
     startPosition: 0,
     capLevelToPlayerSize: true,
     capLevelOnFPSDrop: true,
+    maxBufferLength: 90,
+    maxMaxBufferLength: 120,
+    maxBufferSize: 250_000_000,
+    backBufferLength: 30,
   });
+});
+
+test('the byte cap holds 90 s of the top rung, where the default would not (T15)', () => {
+  // The ladder's top rung, 1080p, peaks at 8 Mbit/s, with 128 kbit/s of sound.
+  const bytes = ((8_000 + 128) * 1000 * 90) / 8;
+  assert.ok(bytes > 60_000_000, 'hls.js 1.7.4 default');
+  assert.ok(bytes <= vodHlsConfig(null).maxBufferSize);
 });
 
 test('the config sets a starting estimate only when there is one', () => {

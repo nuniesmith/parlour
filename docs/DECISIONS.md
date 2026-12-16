@@ -2753,3 +2753,12 @@ with a word.
   the list's order, so rows ending at the same moment are never
   skipped. A `before` without `before_session` still works and skips
   ties, as before.
+- **D85 — The web player's buffer profile (T15).** hls.js holds
+  90 s ahead (`maxBufferLength`), growing to 120 s at most
+  (`maxMaxBufferLength`), up to 250 MB (`maxBufferSize`), and 30 s
+  behind (`backBufferLength`). 1.7.4's own are 30 s, 600 s, 60 MB and
+  everything behind. 90 s at the top rung (1080p, 8 Mbit/s plus
+  sound, about 91 MB) is over the default's 60 MB, which would cut the
+  buffer short silently. 30 s behind keeps a short jump back instant
+  and frees the rest, which T16's TV browsers will need. The ABR rules
+  (EWMA 3/9, retries) stay 1.7.4's defaults, as T24 found them.

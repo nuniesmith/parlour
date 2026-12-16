@@ -118,26 +118,45 @@ export class Ladder {
   }
 }
 
-/** The video player's hls.js config, as far as T24 takes it. */
+/** The video player's hls.js config (T24, T15). */
 export interface VodConfig {
   startPosition: number;
   capLevelToPlayerSize: boolean;
   capLevelOnFPSDrop: boolean;
+  maxBufferLength: number;
+  maxMaxBufferLength: number;
+  maxBufferSize: number;
+  backBufferLength: number;
   abrEwmaDefaultEstimate?: number;
 }
+
+/** T15 (D85): how much the player holds. 90 s ahead lets a slow
+ *  stretch on the network drop a rung before the picture stops; up to
+ *  120 s when hls.js grows it after a stall. 250 MB, since hls.js's
+ *  60 MB default would cut 90 s of a 1080p rung short. 30 s behind, so
+ *  a short jump back is instant and the rest is freed. hls.js 1.7.4's
+ *  own: 30 s, 600 s, 60 MB and everything behind. */
+export const BUFFER_AHEAD_SECS = 90;
+export const BUFFER_AHEAD_MAX_SECS = 120;
+export const BUFFER_BYTES = 250 * 1000 * 1000;
+export const BUFFER_BEHIND_SECS = 30;
 
 /** The video player's hls.js config: from the beginning of the playlist,
  *  as the playlist itself says (T20); no rung taller than the player
  *  shows; a lower rung when frames drop (§5 item 10). The bandwidth
  *  estimate starts at `startBps` when there is one. Without one hls.js
  *  keeps its own rule (start at the first rung's bitrate, up to 5 Mbit/s),
- *  which setting any estimate would turn off. T15 adds the buffer
- *  profile once there is a ladder of rungs to play (T10). */
+ *  which setting any estimate would turn off. T15's buffer
+ *  profile holds 90 s ahead and 30 s behind. */
 export function vodHlsConfig(startBps: number | null): VodConfig {
   const config: VodConfig = {
     startPosition: 0,
     capLevelToPlayerSize: true,
     capLevelOnFPSDrop: true,
+    maxBufferLength: BUFFER_AHEAD_SECS,
+    maxMaxBufferLength: BUFFER_AHEAD_MAX_SECS,
+    maxBufferSize: BUFFER_BYTES,
+    backBufferLength: BUFFER_BEHIND_SECS,
   };
   if (startBps !== null && Number.isFinite(startBps) && startBps > 0) {
     config.abrEwmaDefaultEstimate = Math.round(startBps);
