@@ -402,8 +402,8 @@ device and the server's own load. Nothing here adds a menu.
       `swapAudioCodec` → reload the session from the current
       position → a plain message.
 
-    *Done 2026-12-12 (T24, D65)*, all but T15's buffer profile, which
-    waits for T3 to play T10's ladder. hls.js is pinned to 1.7.4. On
+    *Done 2026-12-12 (T24, D65)*; T15's buffer profile (90 s ahead,
+    250 MB, 30 s behind) followed 2026-12-16 (D85). hls.js is pinned to 1.7.4. On
     a one-rung stream it loads a failed segment again for 31 s by
     itself, so the ladder starts only after that. A refused request
     (a 4xx) goes straight to the reload.
