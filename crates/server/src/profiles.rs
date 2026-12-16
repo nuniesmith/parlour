@@ -7,6 +7,8 @@
 //! Home Screen rail order/visibility and the Playback choices
 //! Phase 9 reads (segment skip mode, autoplay next episode).
 
+use std::time::Instant;
+
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
@@ -15,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
 
-use crate::auth::{hash_password, validate_pin, verify_password, AuthUser};
+use crate::auth::{hash_password, validate_pin, verify_password, AuthUser, ClientIp};
 use crate::error::AppError;
 use crate::http::AppState;
 
@@ -446,23 +448,42 @@ struct SelectProfile {
 /// Select the active profile for this session. A profile with a
 /// PIN requires it — that is what keeps a kids' profile (and an
 /// adults' one) honest on a shared TV account.
+///
+/// T9 (review M10): wrong PINs are limited like passwords (A1's
+/// limiter), per profile and per client address: four free, then a
+/// lock that starts at a minute and doubles. A request without a PIN
+/// guesses nothing and isn't counted.
 async fn select_profile(
     State(state): State<AppState>,
     user: AuthUser,
+    connect: ClientIp,
     Path(id): Path<String>,
     Json(body): Json<SelectProfile>,
 ) -> Result<Json<ProfileDto>, AppError> {
     let id = parse_id(&id)?;
     let row = fetch_row(&state.pool, user.user_id, id).await?;
     if let Some(pin_hash) = &row.pin_hash {
-        let pin_ok = body
-            .pin
-            .as_deref()
-            .map(|pin| verify_password(pin, pin_hash))
-            .unwrap_or(false);
-        if !pin_ok {
+        let Some(pin) = body.pin.as_deref() else {
+            return Err(AppError::Unauthorized("wrong PIN".into()));
+        };
+        let now = Instant::now();
+        let profile_key = format!("pin:{id}");
+        let ip_key = format!(
+            "pin-ip:{}",
+            connect.0.map(|ip| ip.to_string()).unwrap_or_default()
+        );
+        for key in [&profile_key, &ip_key] {
+            if let Some(remaining) = state.limiter.locked_for(key, now) {
+                return Err(AppError::RateLimited(remaining.as_secs().max(1)));
+            }
+        }
+        if !verify_password(pin, pin_hash) {
+            state.limiter.record_failure(&profile_key, now);
+            state.limiter.record_failure(&ip_key, now);
             return Err(AppError::Unauthorized("wrong PIN".into()));
         }
+        state.limiter.record_success(&profile_key);
+        state.limiter.record_success(&ip_key);
     }
     sqlx::query("UPDATE sessions SET active_profile_id = $1 WHERE id = $2")
         .bind(id)

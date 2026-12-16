@@ -644,6 +644,26 @@ async fn check_device(app: &AppState, device: Option<Uuid>) -> Result<(), AppErr
     }
 }
 
+/// T9 (review L12): a stream token is honoured only while the profile
+/// it was issued to still exists under an account that isn't
+/// disabled. Whether that profile may still have the thing itself is
+/// each caller's check (the library grant, D41, a channel's grant),
+/// run for a token as for a session; so a token lives 6 h, but no
+/// longer than the access it was minted for. Returns the account's
+/// admin flag.
+async fn token_account(app: &AppState, profile_id: Uuid) -> Result<bool, AppError> {
+    let row: Option<(bool,)> = sqlx::query_as(
+        "SELECT u.is_admin FROM profiles p JOIN users u ON u.id = p.user_id
+         WHERE p.id = $1 AND u.disabled_at IS NULL",
+    )
+    .bind(profile_id)
+    .fetch_optional(&app.pool)
+    .await
+    .map_err(AppError::from)?;
+    row.map(|(admin,)| admin)
+        .ok_or_else(|| AppError::Unauthorized("this account can't play now".into()))
+}
+
 /// POD5: what a stream token says about `id` (a file's id, or an
 /// episode's, which stands in for one): the profile it was issued to
 /// when it is valid, `None` when it is absent, forged, expired or for
@@ -658,6 +678,7 @@ pub(crate) async fn token_profile(
     match token.map(|t| verify_token(&app.playback, t, id)) {
         Some(TokenCheck::Valid(pid, dev)) => {
             check_device(app, dev).await?;
+            token_account(app, pid).await?;
             Ok(Some(pid))
         }
         Some(TokenCheck::Revoked) => Err(AppError::Unauthorized("this stream was stopped".into())),
@@ -666,16 +687,18 @@ pub(crate) async fn token_profile(
 }
 
 /// LTV6: what a channel-scoped stream token says about `channel_id`,
-/// by [`token_profile`]'s rules.
+/// by [`token_profile`]'s rules: the profile, and whether its account
+/// is an admin's (for the channel's grant).
 pub(crate) async fn channel_token_profile(
     app: &AppState,
     token: Option<&str>,
     channel_id: Uuid,
-) -> Result<Option<Uuid>, AppError> {
+) -> Result<Option<(Uuid, bool)>, AppError> {
     match token.map(|t| verify_scoped(&app.playback, t, channel_id, Some(CHANNEL_SCOPE))) {
         Some(TokenCheck::Valid(pid, dev)) => {
             check_device(app, dev).await?;
-            Ok(Some(pid))
+            let is_admin = token_account(app, pid).await?;
+            Ok(Some((pid, is_admin)))
         }
         Some(TokenCheck::Revoked) => Err(AppError::Unauthorized("this stream was stopped".into())),
         Some(TokenCheck::Invalid) | None => Ok(None),
@@ -683,36 +706,34 @@ pub(crate) async fn channel_token_profile(
 }
 
 /// Authorise a media request: a valid stream token for this
-/// file, or a signed-in session (or device token, CL1) whose active
-/// profile can access the file's library.
+/// file, or a signed-in session (or device token, CL1); then the
+/// profile either names must still have the file's library (and its
+/// rating limit), checked on every request (T9, review L12).
 pub(crate) async fn authorise_media(
     app: &AppState,
     file_id: Uuid,
     token: Option<&str>,
     session_user: Option<&AuthUser>,
 ) -> Result<Uuid, AppError> {
-    if let Some(pid) = token_profile(app, token, file_id).await? {
-        return Ok(pid);
-    }
-    if let Some(user) = session_user {
-        if let Some(profile_id) = user.active_profile_id {
-            let ok: Option<(bool,)> = sqlx::query_as(
-                "SELECT true FROM media_files f
-                 JOIN library_access a ON a.library_id = f.library_id AND a.profile_id = $2
-                   AND parlour_rating_allows(a.max_rating, f.item_id)
-                 WHERE f.id = $1",
-            )
-            .bind(file_id)
-            .bind(profile_id)
-            .fetch_optional(&app.pool)
-            .await
-            .map_err(AppError::from)?;
-            if ok.is_some() {
-                return Ok(profile_id);
-            }
-        }
-    }
-    Err(AppError::Unauthorized("media access denied".into()))
+    let denied = || AppError::Unauthorized("media access denied".into());
+    let profile_id = match token_profile(app, token, file_id).await? {
+        Some(pid) => pid,
+        None => session_user
+            .and_then(|u| u.active_profile_id)
+            .ok_or_else(denied)?,
+    };
+    let ok: Option<(bool,)> = sqlx::query_as(
+        "SELECT true FROM media_files f
+         JOIN library_access a ON a.library_id = f.library_id AND a.profile_id = $2
+           AND parlour_rating_allows(a.max_rating, f.item_id)
+         WHERE f.id = $1",
+    )
+    .bind(file_id)
+    .bind(profile_id)
+    .fetch_optional(&app.pool)
+    .await
+    .map_err(AppError::from)?;
+    ok.map(|_| profile_id).ok_or_else(denied)
 }
 
 // ---------------------------------------------------------------------

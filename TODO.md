@@ -1740,9 +1740,13 @@ enough to start from, and their PRs add the rest. A value marked
     - the pager in a flow, over rows that share one `ended_at`;
     - web unit tests for the wording.
   - **Depends on:** T3; better after T27.
-- [ ] T9 (M) Public-listener hardening (with D2/D3): HTTPS only,
+- [x] T9 (M) Public-listener hardening (with D2/D3): HTTPS only,
   auth rate limits already in A1, no admin routes without auth,
   security headers; tailnet/LAN unchanged
+  *Done 2026-12-16 (D86).* Headers, the router walk
+  (`router_walk_flow`), the PIN limit (M10), L12 (by re-checking
+  access on every request rather than a shorter life), L15 and L3
+  (`catalog::fetch_guard`); CUTOVER.md "Going public".
   - **When:** before any public listener, with T19 (done) and N10's
     PIN limit (review M10).
   - **The checklist:**
@@ -2026,7 +2030,10 @@ streaming stages. D57 sets profile switching (N10).
     re-pinning the device token to it. A protected profile needs
     its PIN.
   - PIN attempts are rate-limited in the check the web shares. That
-    closes review M10, and it can ship first on its own.
+    closes review M10, and it can ship first on its own. *T9
+    (2026-12-16) limited the web's PIN check (`select_profile`, keys
+    `pin:<profile>` and `pin-ip:<address>`); the device route should
+    use the same keys.*
   - Device tokens stay hashed, revocable and never admin.
 
   Flow test: switching works, wrong PINs hit the limit, and the
@@ -3203,7 +3210,9 @@ this track among the streaming stages.
   - Keep every transcript, with its `language` and `rel`.
   - Capture unparsed `podcast:*` elements (`ns_extra`).
   - Add the private-address guard (review L3) for every
-    publisher-chosen URL the server fetches.
+    publisher-chosen URL the server fetches. *T9 (2026-12-16) built
+    it: `podcasts::public_http_client`. New fetches use that
+    client.*
 
   Fixture tests in `podcast_feed.rs`.
 - [ ] P2.0-1 (M) **Storage and API.**
@@ -5775,16 +5784,18 @@ them. Those tracked elsewhere:
 - [ ] Review L11 (M): **search scope.** Search finds top-level items
   and people only (`discover.rs:220`). Add episodes, podcasts,
   channels and stations.
-- [ ] Review L12 (S): **stream tokens live 6 h** (`playback.rs:98`).
-  Shorter, with refresh. Goes with T9.
+- [x] Review L12 (S): **stream tokens live 6 h** (`playback.rs:98`).
+  Shorter, with refresh. Goes with T9. *Done 2026-12-16 by T9 (D86),
+  another way:* the life stays 6 h, but every request re-checks the
+  account and the profile's access, so a token ends with the access.
 - [ ] Review L13 (S): **a watch-registration error is dropped**
   (`catalog.rs:866`). Log it, and try again at the next scan.
 - [ ] Review L14 (M): **`list_items` is unpaginated**
   (`catalog.rs:80`). Keyset pagination, which the mobile app needs.
-- [ ] Review L15 (S): **two people racing on one invite** can both
+- [x] Review L15 (S): **two people racing on one invite** can both
   get an account. The loser's account stays
   (`invites.rs:192`). Create the account and use the invite in one
-  transaction. Goes with T9.
+  transaction. Goes with T9. *Done 2026-12-16 by T9 (D86).*
 
 ## Research spikes (timeboxed, do before the milestone that needs them)
 - [ ] R1 (2 h) sqlx 0.9 vs 0.8 breaking changes → feeds F2/D6

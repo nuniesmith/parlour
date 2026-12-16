@@ -57,6 +57,30 @@ for X" moments. This checklist is the run.
 - Emby stays installed, data untouched, for one more month as
   the rollback — then it's retired.
 
+## Going public (T9, D86)
+
+Before any port faces the internet (the port swap above, or anything
+else):
+
+- **HTTPS only.** Caddy terminates TLS; Parlour's own port stays
+  bound to the LAN and tailnet. Set `PARLOUR_COOKIE_SECURE=true` and
+  `PARLOUR_TRUSTED_PROXIES` (step 1).
+- **Check the headers from outside:** `curl -sI https://<public
+  name>/` shows `strict-transport-security: max-age=31536000`,
+  `content-security-policy` (ending in `frame-ancestors 'none'`),
+  `x-content-type-options: nosniff` and `referrer-policy:
+  same-origin`. If HSTS is missing, Parlour thinks the client is on
+  the LAN, so the trusted-proxy list is wrong.
+- **Sign-ins and PINs lock** after four wrong tries, per account,
+  per profile and per address, from a minute up to an hour. A restart
+  clears the locks.
+- **Every route but sign-in, invites, `/healthz` and the version
+  refuses without a session.** `router_walk_flow` checks this, and
+  checks that non-admins get 404 on every admin route.
+- **Podcast fetches can't reach the LAN.** A feed, enclosure,
+  chapters file or image on a private address fails with "could not
+  connect". Live TV sources still may.
+
 ## Rollback
 
 At any point before the port swap: stop using Parlour, keep

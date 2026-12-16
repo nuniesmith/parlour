@@ -305,19 +305,19 @@ async fn stream_hls(
     Query(q): Query<TokenQuery>,
 ) -> Result<Response, AppError> {
     let channel_id = channel_id_from_path(&channel_id)?;
-    let by_token =
-        crate::playback::channel_token_profile(&app, q.token.as_deref(), channel_id).await?;
-    if by_token.is_none() {
-        let user = user
-            .0
-            .ok_or_else(|| AppError::Unauthorized("media access denied".into()))?;
-        let profile_id = user
-            .active_profile_id
-            .ok_or_else(|| AppError::Unauthorized("media access denied".into()))?;
-        require_channel(&app, user.is_admin, profile_id, channel_id)
-            .await
-            .map_err(|_| AppError::Unauthorized("media access denied".into()))?;
-    }
+    let denied = || AppError::Unauthorized("media access denied".into());
+    // T9 (review L12): the channel's grant is checked for a token too.
+    let (profile_id, is_admin) =
+        match crate::playback::channel_token_profile(&app, q.token.as_deref(), channel_id).await? {
+            Some(by_token) => by_token,
+            None => {
+                let user = user.0.ok_or_else(denied)?;
+                (user.active_profile_id.ok_or_else(denied)?, user.is_admin)
+            }
+        };
+    require_channel(&app, is_admin, profile_id, channel_id)
+        .await
+        .map_err(|_| denied())?;
     if !servable(&asset) {
         return Err(AppError::NotFound("not found".into()));
     }
