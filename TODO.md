@@ -1080,7 +1080,9 @@ enough to start from, and their PRs add the rest. A value marked
      2026-12-16 (D79); a run on an Intel or AMD host is still owed:
      the GPU, the driver, the test encode's result and a real
      session's speed.*
-  3. QSV through oneVPL.
+  3. QSV through oneVPL. *Built 2026-12-16 (D80); a run on an Intel
+     host (Tiger Lake or newer) is still owed: the GPU, the driver,
+     the test encode's result and a real session's speed.*
 
   Each implements `HwBackend` (`crates/transcode`) and passes T1's
   real test encode. Each handles mixed pipelines: hardware decode

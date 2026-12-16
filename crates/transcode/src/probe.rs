@@ -132,7 +132,10 @@ async fn device(kind: BackendKind, limit: Duration) -> Option<String> {
             "nvidia-smi",
             vec!["--query-gpu=name,driver_version", "--format=csv,noheader"],
         ),
-        BackendKind::Vaapi => ("vainfo", vec!["--display", "drm", "--device", &node]),
+        // Quick Sync runs on the same GPU, through VA-API.
+        BackendKind::Vaapi | BackendKind::QuickSync => {
+            ("vainfo", vec!["--display", "drm", "--device", &node])
+        }
         _ => return None,
     };
     let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
@@ -140,7 +143,7 @@ async fn device(kind: BackendKind, limit: Duration) -> Option<String> {
         Ok(out) if out.status.success() => {
             let stdout = String::from_utf8_lossy(&out.stdout);
             match kind {
-                BackendKind::Vaapi => parse_vainfo(&stdout, &node),
+                BackendKind::Vaapi | BackendKind::QuickSync => parse_vainfo(&stdout, &node),
                 _ => parse_nvidia_smi(&stdout),
             }
         }
@@ -371,7 +374,7 @@ mod tests {
         // The fake encodes whatever it is asked to, the card too.
         assert_eq!(report.backends[0].kind, BackendKind::Nvenc);
         assert_eq!(report.backends[0].status, Status::Works);
-        let software = &report.backends[2];
+        let software = &report.backends[3];
         assert_eq!(software.kind, BackendKind::Software);
         assert_eq!(software.status, Status::Works);
         assert_eq!(software.device, None);
@@ -391,7 +394,7 @@ mod tests {
             report.backends[0].error.as_deref(),
             Some("This FFmpeg build has no h264_nvenc encoder")
         );
-        let software = &report.backends[2];
+        let software = &report.backends[3];
         assert_eq!(software.status, Status::Missing);
         assert_eq!(
             software.error.as_deref(),
@@ -399,11 +402,14 @@ mod tests {
         );
         assert_eq!(report.ffmpeg.hw_encoders, ["h264_vaapi"]);
         assert!(!report.works(BackendKind::Software));
-        // T26: the build has VA-API's encoder, so its test ran.
-        assert_eq!(report.backends[1].kind, BackendKind::Vaapi);
-        assert_eq!(report.backends[1].status, Status::Failed);
+        // T26: no h264_qsv either.
+        assert_eq!(report.backends[1].kind, BackendKind::QuickSync);
+        assert_eq!(report.backends[1].status, Status::Missing);
+        // The build has VA-API's encoder, so its test ran.
+        assert_eq!(report.backends[2].kind, BackendKind::Vaapi);
+        assert_eq!(report.backends[2].status, Status::Failed);
         assert_eq!(
-            report.backends[1].error.as_deref(),
+            report.backends[2].error.as_deref(),
             Some("The test encode failed: Device creation failed: -5.")
         );
     }
@@ -411,7 +417,7 @@ mod tests {
     #[tokio::test]
     async fn a_failed_encode_keeps_ffmpegs_reason() {
         let report = run_fake("broken", quick()).await;
-        let software = &report.backends[2];
+        let software = &report.backends[3];
         assert_eq!(software.status, Status::Failed);
         assert_eq!(
             software.error.as_deref(),
@@ -425,7 +431,7 @@ mod tests {
         // Nothing on stderr: how it ended is the reason.
         let report = run_fake("silent", quick()).await;
         assert_eq!(
-            report.backends[2].error.as_deref(),
+            report.backends[3].error.as_deref(),
             Some("The test encode failed: it ended with exit status: 3")
         );
     }
@@ -442,7 +448,7 @@ mod tests {
         )
         .await;
         assert!(started.elapsed() < Duration::from_secs(5), "not stopped");
-        let software = &report.backends[2];
+        let software = &report.backends[3];
         assert_eq!(software.status, Status::Failed);
         assert_eq!(
             software.error.as_deref(),
@@ -462,7 +468,7 @@ mod tests {
         );
         assert_eq!(report.ffmpeg.version, None);
         assert!(report.ffmpeg.hw_encoders.is_empty());
-        assert_eq!(report.backends.len(), 3);
+        assert_eq!(report.backends.len(), 4);
         for b in &report.backends {
             assert_eq!(b.status, Status::Failed);
             assert_eq!(b.error.as_deref(), Some(reason.as_str()));

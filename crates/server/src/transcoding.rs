@@ -15,7 +15,7 @@
 //!   the result.
 //!
 //! Video sessions use the first backend whose test passed: NVENC, then
-//! VA-API, then software (T26).
+//! Quick Sync, then VA-API, then software (T26).
 //!
 //! T27 (D78): a backend that failed [`STRIKES`] sessions in a row, each
 //! of which the next backend then converted, counts as failed until the
@@ -117,7 +117,7 @@ impl TranscodeState {
     }
 
     /// The backend a video transcode uses (T26): the first in the
-    /// runtime preference whose test passed: NVENC, VA-API, software.
+    /// runtime preference whose test passed: NVENC, QSV, VA-API, software.
     pub fn preferred(&self) -> Option<BackendKind> {
         parlour_transcode::backends()
             .iter()

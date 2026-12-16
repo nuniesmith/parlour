@@ -391,6 +391,12 @@ pub const NVENC: Encoder = Encoder {
     rungs: 2,
 };
 
+/// Intel Quick Sync (T26, D80): two rungs, as NVENC.
+pub const QSV: Encoder = Encoder {
+    name: "qsv",
+    rungs: 2,
+};
+
 /// VA-API on an Intel or AMD GPU (T26, D79): two rungs, as NVENC.
 pub const VAAPI: Encoder = Encoder {
     name: "vaapi",
