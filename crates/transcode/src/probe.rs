@@ -36,6 +36,7 @@ impl Default for Timeouts {
 /// What the test found.
 #[derive(Debug, Clone, Serialize)]
 pub struct ProbeReport {
+    pub hevc: bool,
     pub ffmpeg: FfmpegReport,
     pub backends: Vec<BackendReport>,
     /// T4 (D88): each tone mapper's test, in the order tried.
@@ -202,6 +203,7 @@ pub async fn probe(
                 .collect();
             report.error = Some(reason);
             return ProbeReport {
+                hevc: false,
                 ffmpeg: report,
                 backends,
                 tonemappers: Vec::new(),
@@ -260,6 +262,31 @@ pub async fn probe(
         };
         results.push(result);
     }
+    let hevc = listed
+        .as_ref()
+        .is_some_and(|list| list.iter().any(|e| e.name == "libx265"))
+        && ffmpeg::run(
+            command,
+            &[
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=s=320x180:d=0.2",
+                "-c:v",
+                "libx265",
+                "-x265-params",
+                "pools=2:log-level=error",
+                "-f",
+                "null",
+                "-",
+            ]
+            .map(String::from),
+            limits.test,
+        )
+        .await
+        .is_ok_and(|o| o.status.success());
     let mut tonemappers = Vec::new();
     for mapper in Mapper::ALL {
         let (status, error) = match ffmpeg::run(command, &mapper.test_args(), limits.test).await {
@@ -277,6 +304,7 @@ pub async fn probe(
         });
     }
     ProbeReport {
+        hevc,
         ffmpeg: report,
         backends: results,
         tonemappers,
@@ -622,6 +650,7 @@ mod tests {
     #[test]
     fn the_report_is_written_for_the_admin_page() {
         let report = ProbeReport {
+            hevc: false,
             ffmpeg: FfmpegReport {
                 command: "ffmpeg".into(),
                 version: Some("7.1.6-0+deb13u1".into()),

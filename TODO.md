@@ -2013,12 +2013,15 @@ enough to start from, and their PRs add the rest. A value marked
   test on the actual Ember TV's built-in browser and record
   whether MSE/hls.js are viable there — that result, not a
   guess, gates the native TV timeline. Depends on: T15.
-- [ ] T17 (S) HEVC as an *additional* ladder for clients that
+- [x] T17 (S) HEVC as an *additional* ladder for clients that
   report hardware HEVC (Apple/TV) — never the only ladder
   (browser support is hardware-fragmented; an HEVC-only web
   ladder black-screens some clients). AV1 is an offline
   pre-transcode experiment only — live AV1 JIT is oversold.
   Parked behind T10–T15 working.
+  *Done 2026-12-17 (D91).* Software encodes add tested x265 variants
+  after H.264 when the client reports efficient HEVC playback and
+  the budget allows it. Hardware encoders still produce H.264 only.
 - **Done when (2.1):** on a throttled connection the web player
   starts at a low rung in ~1 s, ramps to the best rung the
   connection sustains, drops a rung instead of rebuffering when

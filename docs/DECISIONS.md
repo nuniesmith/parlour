@@ -2905,3 +2905,14 @@ with a word.
     a file has sheets: the browser's native timeline can't show what is
     under the pointer. Hovering shows the thumbnail and its time; a
     click or ←/→ seeks.
+- **D91 — Additional HEVC variants (T17).** Only a report naming both
+  H.264 and HEVC in HLS and setting `hardware_hevc: true` opts in.
+  The web uses MediaCapabilities' supported, smooth and power-efficient
+  answers together as a proxy. A missing answer leaves H.264 alone.
+  - Software conversions append x265 Main 4.1 (`hvc1`) after the AVC
+    sizes, sharing sound and segment boundaries. The probe must encode
+    successfully. T11 counts each extra size against the measured pixel
+    budget. That rate measures x264, so it can overestimate x265 speed.
+  - Equal peak caps keep an AVC counterpart under any upload share.
+    Start on AVC and drop HEVC first under pressure. Card encoders and
+    off-peak ladders stay AVC pending separate throughput tests.

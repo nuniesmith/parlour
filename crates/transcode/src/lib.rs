@@ -813,6 +813,28 @@ fn transcode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
                 format!("{}k", vaapi_average(r.max_kbps)),
             ]);
         }
+        if r.hevc() {
+            for (option, value) in [
+                ("c", "libx265"),
+                ("profile", "main"),
+                ("tag", "hvc1"),
+                ("preset", "ultrafast"),
+                ("crf", "27"),
+                (
+                    "x265-params",
+                    "level-idc=4.1:high-tier=0:open-gop=0:scenecut=0:pools=2:log-level=error",
+                ),
+            ] {
+                args.extend([format!("-{option}:v:{i}"), value.to_owned()]);
+            }
+            args.extend([
+                format!("-maxrate:v:{i}"),
+                format!("{}k", r.max_kbps),
+                format!("-bufsize:v:{i}"),
+                format!("{}k", r.max_kbps * 2),
+            ]);
+            continue;
+        }
         // `h264_vaapi` names level 4 `4`, where the others take `4.0`;
         // `4.0` would be read there as level_idc 4.
         // `h264_qsv` has no level names: it takes the level_idc (`40`).

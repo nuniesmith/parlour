@@ -413,5 +413,58 @@ async fn burn_in_flow() {
         .unwrap()
         .status();
     assert_eq!(gone, 404, "the first session ended");
+    // T17: codec support alone is not a hardware report.
+    server
+        .transcoding
+        .fake_rate(parlour_transcode::BackendKind::Software, Some(500_000_000));
+    for hardware in [false, true] {
+        let caps =
+            json!({"hls":{"video":["h264","hevc"],"audio":["aac"]},"hardware_hevc":hardware});
+        let (status, info) = app
+            .json(Method::POST, &chosen, Some(json!({"caps":caps})))
+            .await;
+        assert_eq!(status, 200, "{info}");
+        let url = info["stream_url"].as_str().unwrap();
+        let list = String::from_utf8(app.ready(url).await).unwrap();
+        assert!(list.contains("avc1."));
+        assert_eq!(list.contains("hvc1."), hardware, "{list}");
+        if hardware {
+            let base = url.rsplit_once('/').unwrap().0;
+            let variant = uris(&list)
+                .into_iter()
+                .find(|s| s.starts_with("hevc-"))
+                .unwrap();
+            let folder = variant.split('/').next().unwrap();
+            let media = String::from_utf8(app.ready(&format!("{base}/{variant}")).await).unwrap();
+            let init = media
+                .split("URI=\"")
+                .nth(1)
+                .unwrap()
+                .split('"')
+                .next()
+                .unwrap();
+            let mut bytes = app.ready(&format!("{base}/{folder}/{init}")).await;
+            assert!(bytes.windows(4).any(|b| b == b"hvc1"));
+            bytes.extend(
+                app.ready(&format!("{base}/{folder}/{}", uris(&media)[0]))
+                    .await,
+            );
+            std::fs::write(&served, bytes).unwrap();
+            ffmpeg(&[
+                "-v",
+                "error",
+                "-c:v",
+                "hevc",
+                "-i",
+                served.to_str().unwrap(),
+                "-frames:v",
+                "1",
+                "-f",
+                "null",
+                "-",
+            ])
+            .await;
+        }
+    }
     let _ = std::fs::remove_dir_all(&fixtures);
 }

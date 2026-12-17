@@ -10,6 +10,7 @@
 
 /** What the browser plays, as playback-info's `POST` takes it. */
 export interface CapsReport {
+  hardware_hevc?: boolean;
   /** The containers it plays as files, each with the codecs that play
    *  in it. */
   direct: { container: string; video: string[]; audio: string[] }[];
@@ -25,6 +26,7 @@ export interface CapsReport {
 /** The browser's answers, as the probe asks for them. The tests stand in
  *  for it. */
 export interface Answers {
+  efficientHevc?: () => Promise<boolean>;
   /** Media Source Extensions' answer, as hls.js would get it, or null in
    *  a browser without them. */
   mse(type: string): boolean | null;
@@ -150,6 +152,7 @@ export async function probe(a: Answers): Promise<CapsReport> {
   ];
   return {
     direct: formats.filter((f) => f.video.length > 0),
+    ...(hls.video.includes('hevc') && await a.efficientHevc?.() ? { hardware_hevc: true } : {}),
     hls,
     ten_bit: tenBit,
     hdr: await hdrFormats(a, tenBit),
@@ -164,6 +167,17 @@ export function browserAnswers(): Answers {
   return {
     mse: (type) => (source ? source.isTypeSupported(type) : null),
     canPlay: (type) => video.canPlayType(type),
+    efficientHevc: async () => {
+      try {
+        const result = await navigator.mediaCapabilities.decodingInfo({
+          type: source ? 'media-source' : 'file',
+          video: { ...HD, contentType: 'video/mp4; codecs="hvc1.1.6.L123.90"' },
+        });
+        return result.supported && result.smooth && result.powerEfficient;
+      } catch {
+        return false;
+      }
+    },
     decodes: async (config) => {
       if (!navigator.mediaCapabilities) return null;
       try {

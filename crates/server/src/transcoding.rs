@@ -347,6 +347,7 @@ mod tests {
             at: Utc::now(),
             reason: "start",
             report: ProbeReport {
+                hevc: false,
                 ffmpeg: FfmpegReport {
                     command: "ffmpeg".into(),
                     version: Some("7.1.6-0+deb13u1".into()),

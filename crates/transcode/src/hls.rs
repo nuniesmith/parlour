@@ -93,6 +93,10 @@ pub struct RungOut {
 }
 
 impl RungOut {
+    pub fn hevc(&self) -> bool {
+        self.name.starts_with("hevc-")
+    }
+
     /// The level as x264 takes it: `3.1`.
     pub fn level_name(&self) -> String {
         format!("{}.{}", self.level / 10, self.level % 10)
@@ -101,6 +105,9 @@ impl RungOut {
     /// The playlist's `CODECS` entry: H.264 High (`64`), no constraint
     /// flags, and the level in hex: `avc1.64001f`.
     pub fn codecs(&self) -> String {
+        if self.hevc() {
+            return "hvc1.1.6.L123.90".into();
+        }
         format!("avc1.6400{:02x}", self.level)
     }
 }
@@ -247,8 +254,25 @@ pub fn peak_kbps(out: &Output, rung: &RungOut) -> u32 {
 pub fn within_share(out: &Output, share_kbps: u32) -> Option<Output> {
     let mut cut = out.clone();
     cut.rungs.retain(|r| peak_kbps(out, r) <= share_kbps);
-    cut.start = cut.rungs.len().checked_sub(1)?;
+    cut.start = cut.rungs.iter().rposition(|r| !r.hevc())?;
     Some(cut)
+}
+
+/// Append alternatives after all AVC rungs so admission and slow-run
+/// reductions always discard HEVC first. Equal caps keep both in share.
+pub fn add_hevc(out: &mut Output) {
+    for i in 0..out.rungs.len() {
+        let mut alt = out.rungs[i].clone();
+        alt.name = match alt.name {
+            "360p" => "hevc-360p",
+            "480p" => "hevc-480p",
+            "540p" => "hevc-540p",
+            "720p" => "hevc-720p",
+            "1080p" => "hevc-1080p",
+            _ => continue,
+        };
+        out.rungs.push(alt);
+    }
 }
 
 /// The master playlist: each rung with its bandwidth, size, frame rate
@@ -468,6 +492,19 @@ mod tests {
             burn: None,
             tonemap: None,
         }
+    }
+
+    #[test]
+    fn hevc_never_displaces_the_avc_start() {
+        let mut out = output();
+        add_hevc(&mut out);
+        assert_eq!(out.rungs.len(), 4);
+        let limit = peak_kbps(&out, &out.rungs[0]);
+        let cut = within_share(&out, limit).unwrap();
+        assert_eq!(cut.rungs.len(), 2);
+        assert!(!cut.rungs[cut.start].hevc());
+        assert_eq!(cut.rungs[1].name, "hevc-540p");
+        assert!(within_share(&out, limit - 1).is_none());
     }
 
     /// T6: a remote share keeps the rungs whose peak (cap + sound) fits,
