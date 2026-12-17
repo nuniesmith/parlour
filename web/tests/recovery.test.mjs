@@ -11,6 +11,15 @@ import {
   vodHlsConfig,
 } from '../src/lib/recovery.ts';
 
+test('TV keeps the bandwidth estimate but limits retained media', () => {
+  const config = vodHlsConfig(1234567, true);
+  assert.equal(config.abrEwmaDefaultEstimate, 1234567);
+  assert.equal(config.maxBufferLength, 12);
+  assert.equal(config.maxMaxBufferLength, 24);
+  assert.equal(config.maxBufferSize, 24000000);
+  assert.equal(config.backBufferLength, 6);
+});
+
 test('hls.js error types map to faults', () => {
   assert.equal(hlsFault('networkError', 'fragLoadError'), 'network');
   assert.equal(hlsFault('networkError', 'levelLoadTimeOut'), 'network');

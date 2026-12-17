@@ -9,6 +9,7 @@
   import NextEpisodeCard from '$lib/NextEpisodeCard.svelte';
   import { QoeMeter, startEstimateBps, type QoeReport } from '$lib/qoe';
   import { Ladder, hlsFault, videoFault, vodHlsConfig, type Fault } from '$lib/recovery';
+  import { tv } from '$lib/tv';
   import {
     STUCK_MS,
     asSentence,
@@ -762,7 +763,7 @@
         // where this device last measured on this kind of network.
         const startEstimate =
           startBps ?? startEstimateBps(info.last_bandwidth_kbps, connectionDownlink());
-        const config = vodHlsConfig(startEstimate);
+        const config = vodHlsConfig(startEstimate, tv);
         // Asking for segment zero first would restart a resumed encode.
         if (info.transcode_id) config.startPosition = (startMs ?? 0) / 1000;
         const instance = new Hls(config);
@@ -940,6 +941,7 @@
   }
 
   function onKey(event: KeyboardEvent) {
+    if (tv && event.key.startsWith('Arrow')) return;
     if (!video) return;
     // Typing in the sidebar search (or any field) is not a player command.
     const target = event.target;

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { tv } from '$lib/tv';
+  import { TV_BUFFER } from '$lib/recovery';
   // The live player (LTV7): a channel, played from LTV6's live HLS.
   //
   // Live mode (`$lib/liveMode`) is the item player with everything an
@@ -179,6 +181,7 @@
         liveSyncDurationCount: 2,
         liveDurationInfinity: true,
         backBufferLength: p.window_secs,
+        ...(tv ? TV_BUFFER : {}),
       });
       hls.on(Hls.Events.ERROR, (_e, data) => {
         if (data.fatal) void streamLost();
@@ -402,6 +405,7 @@
   }
 
   function onKey(event: KeyboardEvent) {
+    if (tv && event.key.startsWith('Arrow')) return;
     const target = event.target;
     if (
       target instanceof HTMLElement &&

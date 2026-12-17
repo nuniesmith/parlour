@@ -3,6 +3,21 @@
    and remote-style (tab) navigation work everywhere; the focus
    ring is deliberately loud. */
 
+html.tv, html.tv body {
+  font-size: clamp(20px, 1.6vw, 32px);
+}
+
+html.tv :is(button, input, select, textarea) {
+  min-height: 2.4rem;
+}
+
+html.tv :focus {
+  outline: 0.2rem solid var(--accent);
+  outline-offset: 0.12rem;
+  box-shadow: 0 0 0 0.15rem var(--bg);
+  scroll-margin: 4rem 1rem;
+}
+
 :root {
   --bg: #0b0e14;
   --bg-raise: #131722;
