@@ -54,6 +54,8 @@
 //!   `kill_on_drop`, stopped after [`STALL`] without progress, and its
 //!   last stderr lines kept.
 
+pub mod prewarm;
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -219,6 +221,7 @@ struct Ladder {
 
 struct Run {
     id: u64,
+    background: bool,
     start: u32,
     /// The first segment from `start` on missing from the ladder, last
     /// seen: where the run writes next.
@@ -514,10 +517,22 @@ pub(crate) fn admission(
 ) -> parlour_transcode::budget::Admission {
     use parlour_transcode::budget::{admit, usage, Admission};
     let dir = ladder_dir(app, file_id, stamp, out, backend);
-    let reg = app.transcodes.registry.lock().unwrap();
+    let mut reg = app.transcodes.registry.lock().unwrap();
+    // A viewer must not be refused for capacity we can give back.
+    if let Some((path, run)) = reg.ladders.iter_mut().find_map(|(path, ladder)| {
+        ladder
+            .runs
+            .iter_mut()
+            .find(|r| r.background && path != &dir)
+            .map(|r| (path.clone(), r))
+    }) {
+        run.background = false;
+        prune(&mut reg, &path);
+    }
     let replaced = |run: u64| {
         let mut viewers = reg.sessions.values().filter(|s| s.run == Some(run));
-        viewers.all(|s| s.device == device && s.file_id == file_id)
+        viewers.clone().next().is_some()
+            && viewers.all(|s| s.device == device && s.file_id == file_id)
     };
     if reg
         .ladders
@@ -573,7 +588,7 @@ fn prune(reg: &mut Registry, dir: &Path) {
     let used = reg.sessions.values().any(|s| s.ladder == dir);
     if let Some(ladder) = reg.ladders.get_mut(dir) {
         ladder.runs.retain(|r| {
-            let keep = attached.contains(&r.id);
+            let keep = r.background || attached.contains(&r.id);
             if !keep {
                 // Dropping its FFmpeg kills it, and frees its slot.
                 r.task.abort();
@@ -647,6 +662,7 @@ fn spawn_run(app: &AppState, dir: &Path, ladder: &mut Ladder, at: u32) -> u64 {
     ));
     ladder.runs.push(Run {
         id: run_id,
+        background: false,
         start: at,
         next: at,
         running,
@@ -851,6 +867,8 @@ async fn run_task(
             fail_over(&app, &dir, run_id, start, why);
         }
     }
+    // A short encode can exit between ticks, before the init was linked.
+    drop(_files);
     // The whole film made: a finished ladder, which never expires.
     if next_segment(&out, &dir, 0) >= hls::segment_count(out.duration_ms)
         && folders(&out).all(|f| dir.join(f).join(hls::INIT).exists())
@@ -875,7 +893,7 @@ fn restart_run(app: &AppState, dir: &Path, run: u64, at: u32, reduce: bool) -> b
         viewers.push(*id);
     }
     if viewers.is_empty() {
-        return true;
+        return false;
     }
     let ladder = reg.ladders.get_mut(dir).expect("attached ladder");
     ladder.runs.retain(|r| r.id != run);
@@ -1120,6 +1138,9 @@ fn should_stop(
         .any(|r| r.id != run_id && r.start > start && r.start <= next)
     {
         return Some("it reached a later run's segments");
+    }
+    if ladder.runs[i].background {
+        return None;
     }
     let asked = sessions
         .values()
