@@ -1956,11 +1956,18 @@ enough to start from, and their PRs add the rest. A value marked
     the cache within its budget and never deletes a ladder in use.
     Every segment, a remux's included, streams from disk with
     `Range`.
-- [ ] T14 (M) Pre-transcode jobs: Postgres-queued background
+- [x] T14 (M) Pre-transcode jobs: Postgres-queued background
   full-ladder encodes for popular / recently-added /
   partially-watched items, off-peak; output lands in the T13
   cache so playback is then pure file serving. Depends on:
   T11, T13.
+  *Done 2026-12-17 (D89).* Off until `PARLOUR_PRETRANSCODE_UTC`
+  (UTC hours, e.g. `23-05`) is set: one `pretranscode` job per window
+  converts partly watched, next-up and week-old items' full ladders,
+  one at a time on an idle converter, within T11's budget and under
+  90% of the cache size. A viewer takes the capacity back. The window
+  is set in the environment, not yet on Server → Streaming.
+  `tonemap_flow` plays a prepared ladder with the encoder removed.
   - **Build:** a job kind, queued in an admin-set window, for items
     recently added, partly watched or next up. It stays within T11's
     budget and under the cache budget's high mark.

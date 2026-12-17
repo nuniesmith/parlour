@@ -1,7 +1,7 @@
 //! T4 (D88): an HDR picture mapped to SDR for a player that can't show
 //! HDR.
 //!
-//! A 12 s HEVC clip, 10-bit, in PQ (HDR10): `testsrc2`'s SDR picture
+//! A 13 s HEVC clip, 10-bit, in PQ (HDR10): `testsrc2`'s SDR picture
 //! carried into PQ at 203 nits (BT.2408's reference white), its colour
 //! marked on the frames with `setparams`, as AGENTS.md says. The player
 //! reports that it decodes H.264 at 8 bits only and shows no HDR.
@@ -131,11 +131,11 @@ async fn tonemap_flow() {
         "-f",
         "lavfi",
         "-i",
-        "testsrc2=s=1280x720:r=24:d=12",
+        "testsrc2=s=1280x720:r=24:d=13",
         "-f",
         "lavfi",
         "-i",
-        "sine=frequency=440:duration=12:sample_rate=48000",
+        "sine=frequency=440:duration=13:sample_rate=48000",
         "-vf",
         "zscale=tin=bt709:min=bt709:pin=bt709:rin=tv:t=smpte2084:m=bt2020nc:p=bt2020:r=tv:\
          npl=203,format=yuv420p10le,\
@@ -294,6 +294,32 @@ async fn tonemap_flow() {
     server
         .transcoding
         .fake_tonemappers(&[parlour_transcode::Mapper::Zscale]);
+    // T14: prepare the same ladder before the first viewer arrives.
+    server
+        .transcoding
+        .fake_rate(parlour_transcode::BackendKind::Software, Some(500_000_000));
+    let now = chrono::Utc::now();
+    for _ in 0..2 {
+        parlour_server::transcode::prewarm::tick(
+            &server,
+            now - chrono::Duration::minutes(1),
+            now + chrono::Duration::minutes(2),
+        )
+        .await
+        .unwrap();
+    }
+    let jobs: Vec<(String, Value)> =
+        sqlx::query_as("SELECT status,result FROM jobs WHERE kind='pretranscode'")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        jobs,
+        vec![("succeeded".into(), json!({"completed":1,"failed":0}))]
+    );
+    assert!(server.transcodes.is_empty());
+    // Playback must serve the prepared fragments even without FFmpeg.
+    std::env::set_var("PARLOUR_FFMPEG", fixtures.join("missing-encoder"));
     let (status, mapped) = ask().await;
     assert_eq!(status, 200, "{mapped}");
     assert_eq!(mapped["action"], "Transcode");

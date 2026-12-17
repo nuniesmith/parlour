@@ -589,7 +589,7 @@ impl CacheState {
     /// The disk the cache folder `root` is on: its free and total
     /// bytes. A folder not made yet is measured at its nearest parent
     /// that exists.
-    fn disk(&self, root: &Path) -> Option<(u64, u64)> {
+    pub(crate) fn disk(&self, root: &Path) -> Option<(u64, u64)> {
         if let Some(reading) = *self.fake_disk.lock().unwrap() {
             return Some(reading);
         }
