@@ -2007,7 +2007,9 @@ enough to start from, and their PRs add the rest. A value marked
     - a throttled Chromium run (Playwright, with CDP's network
       conditions) that sees the start rung, a switch up, and a switch
       down instead of a rebuffer. The PR reports it.
-- [ ] T16 (M) Web on the TV browser: spatial/D-pad navigation +
+- [x] T16 web implementation (D92): open `/?tv=1` for remote navigation,
+  larger controls and smaller HLS buffers. `/?tv=0` restores desktop defaults.
+- [ ] T16 Ember verification ([hardware checklist](docs/HARDWARE-CHECKS.md)): spatial/D-pad navigation +
   visible focus in the SvelteKit UI, 10-foot layout/large type,
   small `backBufferLength` + byte caps for TV-class memory;
   test on the actual Ember TV's built-in browser and record

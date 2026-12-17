@@ -148,7 +148,14 @@ export const BUFFER_BEHIND_SECS = 30;
  *  keeps its own rule (start at the first rung's bitrate, up to 5 Mbit/s),
  *  which setting any estimate would turn off. T15's buffer
  *  profile holds 90 s ahead and 30 s behind. */
-export function vodHlsConfig(startBps: number | null): VodConfig {
+export const TV_BUFFER = {
+  maxBufferLength: 12,
+  maxMaxBufferLength: 24,
+  maxBufferSize: 24_000_000,
+  backBufferLength: 6,
+};
+
+export function vodHlsConfig(startBps: number | null, tv = false): VodConfig {
   const config: VodConfig = {
     startPosition: 0,
     capLevelToPlayerSize: true,
@@ -157,6 +164,7 @@ export function vodHlsConfig(startBps: number | null): VodConfig {
     maxMaxBufferLength: BUFFER_AHEAD_MAX_SECS,
     maxBufferSize: BUFFER_BYTES,
     backBufferLength: BUFFER_BEHIND_SECS,
+    ...(tv ? TV_BUFFER : {}),
   };
   if (startBps !== null && Number.isFinite(startBps) && startBps > 0) {
     config.abrEwmaDefaultEstimate = Math.round(startBps);

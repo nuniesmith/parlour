@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { tv } from '$lib/tv';
+  import { TV_BUFFER } from '$lib/recovery';
   // Radio → Stations (LTV10): the stations this profile may hear, in
   // channel order — its starred ones first, then every station — each
   // with what it is playing now while someone listens (its stream's ICY
@@ -154,7 +156,7 @@
   function attach(p: LivePlaybackInfo) {
     if (!audio) return;
     if (Hls.isSupported()) {
-      hls = new Hls({ liveSyncDurationCount: 2, liveDurationInfinity: true });
+      hls = new Hls({ liveSyncDurationCount: 2, liveDurationInfinity: true, ...(tv ? TV_BUFFER : {}) });
       hls.on(Hls.Events.ERROR, (_e, data) => {
         if (data.fatal) void streamLost();
       });

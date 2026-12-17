@@ -3,6 +3,7 @@
   import { afterNavigate, goto } from '$app/navigation';
   import { page } from '$app/state';
   import '../app.css';
+  import { navigateRemote, tv } from '$lib/tv';
   import Sidebar from '$lib/Sidebar.svelte';
   import { loadSession, session, signOut } from '$lib/session.svelte';
   import { viewKey } from '$lib/viewKey.svelte';
@@ -102,6 +103,7 @@
   }
 
   function onKey(event: KeyboardEvent) {
+    navigateRemote(event, drawerOpen);
     if (event.key === 'Escape') {
       closeDrawer();
       return;
@@ -134,6 +136,7 @@
   }
 
   onMount(async () => {
+    document.documentElement.classList.toggle('tv', tv);
     if (bare) return;
     const state = await loadSession();
     if (state === 'anon') await goto('/login');

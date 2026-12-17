@@ -2916,3 +2916,9 @@ with a word.
   - Equal peak caps keep an AVC counterpart under any upload share.
     Start on AVC and drop HEVC first under pressure. Card encoders and
     off-peak ladders stay AVC pending separate throughput tests.
+- **D92 — TV browser mode (T16).** A bookmark (`/?tv=1`, off with
+  `/?tv=0`) avoids guessing from screen size or user agent. Remember it
+  in this browser. Reserve arrows for focus, preserving horizontal editing
+  and scrubbing. For hls.js use 12 s ahead, 24 s maximum, 6 s behind and
+  a 24 MB target. These are buffering hints, not a process memory limit.
+  Keep desktop T15 settings until opted in. Native playback owns its buffers.
