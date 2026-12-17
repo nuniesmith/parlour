@@ -128,6 +128,8 @@ const AUDIO_DIR: &str = "audio-aac";
 const SUBTITLE_DIR: &str = "subtitles";
 /// T13: converted ladders, `hls/<file id>/<ladder key>/`.
 pub const SEGMENTS_DIR: &str = "hls";
+/// T28: scrub thumbnails, `trickplay/<file id>/<key>/`.
+pub const TRICKPLAY_DIR: &str = "trickplay";
 /// Copies a sweep deletes are moved here first, then deleted.
 const TRASH_DIR: &str = ".trash";
 
@@ -147,6 +149,8 @@ pub enum Kind {
     Subtitle,
     /// A converted ladder (T13), by `media_files.id`.
     Segments,
+    /// A file's scrub thumbnails (T28), by `media_files.id`.
+    Trickplay,
 }
 
 impl Kind {
@@ -156,6 +160,7 @@ impl Kind {
             Kind::Audio => "audio",
             Kind::Subtitle => "subtitle",
             Kind::Segments => "segments",
+            Kind::Trickplay => "trickplay",
         }
     }
 
@@ -165,6 +170,7 @@ impl Kind {
             "audio" => Some(Kind::Audio),
             "subtitle" => Some(Kind::Subtitle),
             "segments" => Some(Kind::Segments),
+            "trickplay" => Some(Kind::Trickplay),
             _ => None,
         }
     }
@@ -183,6 +189,10 @@ pub fn parse_key(key: &str) -> Option<(Kind, Uuid)> {
         SEGMENTS_DIR => {
             let (id, ladder) = name.split_once('/')?;
             is_ladder_key(ladder).then_some((Kind::Segments, id))?
+        }
+        TRICKPLAY_DIR => {
+            let (id, key) = name.split_once('/')?;
+            is_ladder_key(key).then_some((Kind::Trickplay, id))?
         }
         _ => return None,
     };
@@ -237,6 +247,7 @@ pub fn scan(root: &Path) -> Vec<Found> {
         AUDIO_DIR,
         SUBTITLE_DIR,
         SEGMENTS_DIR,
+        TRICKPLAY_DIR,
     ] {
         let Ok(entries) = std::fs::read_dir(root.join(folder)) else {
             continue;
@@ -255,7 +266,7 @@ pub fn scan(root: &Path) -> Vec<Found> {
                 }
                 continue;
             }
-            if folder == SEGMENTS_DIR {
+            if folder == SEGMENTS_DIR || folder == TRICKPLAY_DIR {
                 // One level more: a file's ladders.
                 let Ok(ladders) = std::fs::read_dir(entry.path()) else {
                     continue;
@@ -286,7 +297,7 @@ fn found_at(key: String, path: &Path, meta: &std::fs::Metadata) -> Option<Found>
     let (kind, owner) = parse_key(&key)?;
     let (bytes, newest) = match kind {
         Kind::Subtitle if meta.is_file() => (meta.len(), modified(meta)),
-        Kind::Remux | Kind::Audio | Kind::Segments if meta.is_dir() => {
+        Kind::Remux | Kind::Audio | Kind::Segments | Kind::Trickplay if meta.is_dir() => {
             measure_dir(path, modified(meta))
         }
         _ => return None,
@@ -942,7 +953,9 @@ async fn run(
         };
         let _ = match kind {
             Kind::Subtitle => tokio::fs::remove_file(&trash).await,
-            Kind::Remux | Kind::Audio | Kind::Segments => tokio::fs::remove_dir_all(&trash).await,
+            Kind::Remux | Kind::Audio | Kind::Segments | Kind::Trickplay => {
+                tokio::fs::remove_dir_all(&trash).await
+            }
         };
         deleted[i] = true;
         deleted_keys.push(key.clone());
@@ -961,14 +974,20 @@ async fn run(
     }
 
     // What is left.
-    let mut kinds: Vec<KindUsage> = [Kind::Remux, Kind::Audio, Kind::Subtitle, Kind::Segments]
-        .into_iter()
-        .map(|kind| KindUsage {
-            kind,
-            entries: 0,
-            bytes: 0,
-        })
-        .collect();
+    let mut kinds: Vec<KindUsage> = [
+        Kind::Remux,
+        Kind::Audio,
+        Kind::Subtitle,
+        Kind::Segments,
+        Kind::Trickplay,
+    ]
+    .into_iter()
+    .map(|kind| KindUsage {
+        kind,
+        entries: 0,
+        bytes: 0,
+    })
+    .collect();
     let (mut left, mut left_bytes, mut pinned, mut pinned_bytes, mut in_use) =
         (0usize, 0u64, 0usize, 0u64, 0usize);
     for (i, (_, kind, c)) in entries.iter().enumerate() {
@@ -1241,6 +1260,12 @@ mod tests {
             parse_key(&format!("hls/{id}/0123456789abcdef")),
             Some((Kind::Segments, id))
         );
+        // T28: scrub thumbnails, the same way.
+        assert_eq!(
+            parse_key(&format!("trickplay/{id}/0123456789abcdef")),
+            Some((Kind::Trickplay, id))
+        );
+        assert_eq!(parse_key(&format!("trickplay/{id}")), None);
         let upper = id.to_string().to_uppercase();
         for other in [
             format!("hls/{id}"),

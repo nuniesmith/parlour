@@ -17,6 +17,7 @@ pub mod budget;
 pub mod ffmpeg;
 pub mod hls;
 pub mod probe;
+pub mod trickplay;
 
 use serde::{Serialize, Serializer};
 

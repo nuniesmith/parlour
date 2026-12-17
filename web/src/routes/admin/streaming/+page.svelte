@@ -67,6 +67,7 @@
     audio: 'Audio copies (AAC)',
     subtitle: 'Subtitles (WebVTT)',
     segments: 'Video, converted',
+    trickplay: 'Scrub thumbnails',
   };
 
   const REASONS: Record<string, string> = {

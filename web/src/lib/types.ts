@@ -1,5 +1,7 @@
 // Shared API types (mirror the server DTOs).
 
+import type { Trickplay } from './trickplay';
+
 export interface User {
   id: string;
   username: string;
@@ -249,6 +251,8 @@ export interface PlaybackInfo {
   warnings: string[];
   /** T5: the picture subtitle drawn into this stream, if any. */
   burned_subtitle_id: string | null;
+  /** T28: the file's scrub thumbnails, once made off peak; else null. */
+  trickplay: Trickplay | null;
 }
 
 /** What the player does inside a segment (SEG5, D22): offer a Skip
@@ -519,7 +523,7 @@ export interface BackupSettingsView {
 
 /** T21: one kind's share of the streaming cache. */
 export interface CacheKindUsage {
-  kind: 'remux' | 'audio' | 'subtitle' | 'segments';
+  kind: 'remux' | 'audio' | 'subtitle' | 'segments' | 'trickplay';
   entries: number;
   bytes: number;
 }
@@ -750,6 +754,8 @@ export const JOB_KIND_LABELS: Record<string, string> = {
   refresh_podcasts: 'Podcast check and download',
   refresh_livetv: 'Live TV refresh',
   refresh_livetv_guide: 'Live TV guide refresh',
+  pretranscode: 'Off-peak video conversion',
+  trickplay: 'Scrub thumbnails',
 };
 
 export function jobKindLabel(kind: string): string {

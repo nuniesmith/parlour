@@ -52,4 +52,5 @@ pub mod sidecars;
 pub mod sync;
 pub mod transcode;
 pub mod transcoding;
+pub mod trickplay;
 pub mod uplink;

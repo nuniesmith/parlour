@@ -3,7 +3,7 @@
 use super::*;
 use crate::cache;
 use chrono::{DateTime, Timelike, Utc};
-use parlour_jobs::{self as jobs, JobKind::Pretranscode};
+use parlour_jobs::{self as jobs, JobKind, JobKind::Pretranscode};
 use parlour_playback::{self as play, DeviceCaps, FileFacts};
 use parlour_transcode::{budget, hls};
 use serde_json::json;
@@ -54,27 +54,41 @@ pub async fn tick(
     if app.transcoding.preferred().is_none() || !(start..end).contains(&Utc::now()) {
         return Ok(());
     }
-    if !jobs::exists_since(pool, Pretranscode, None, start, "off_peak").await? {
-        jobs::enqueue(pool, Pretranscode, None, json!({"trigger":"off_peak"})).await?;
-    }
-    if let Some(job) = jobs::claim_next(pool, Pretranscode).await? {
-        match batch(app, end).await {
-            Ok((completed, failed)) => {
-                jobs::set_result(pool, job.id, json!({"completed":completed,"failed":failed}))
-                    .await?;
-                if failed > 0 {
-                    jobs::fail(pool, job.id, "Some ladders did not finish").await?
-                } else {
-                    jobs::complete(pool, job.id).await?
-                }
-            }
-            Err(e) => {
-                jobs::fail(pool, job.id, "Could not prepare the video cache").await?;
-                return Err(e);
-            }
+    for kind in [Pretranscode, JobKind::Trickplay] {
+        if !jobs::exists_since(pool, kind, None, start, "off_peak").await? {
+            jobs::enqueue(pool, kind, None, json!({"trigger":"off_peak"})).await?;
         }
     }
+    if let Some(job) = jobs::claim_next(pool, Pretranscode).await? {
+        report(pool, job.id, batch(app, end).await).await?;
+    }
+    // T28 (D90): then the scrub thumbnails.
+    if let Some(job) = jobs::claim_next(pool, JobKind::Trickplay).await? {
+        report(pool, job.id, crate::trickplay::batch(app, end).await).await?;
+    }
     Ok(())
+}
+
+/// A batch's outcome on its job row: what it made and what failed.
+async fn report(
+    pool: &parlour_db::PgPool,
+    job: Uuid,
+    outcome: Result<(usize, usize), sqlx::Error>,
+) -> Result<(), sqlx::Error> {
+    match outcome {
+        Ok((completed, failed)) => {
+            jobs::set_result(pool, job, json!({"completed":completed,"failed":failed})).await?;
+            if failed > 0 {
+                jobs::fail(pool, job, "Some items did not finish").await
+            } else {
+                jobs::complete(pool, job).await
+            }
+        }
+        Err(e) => {
+            jobs::fail(pool, job, "Could not prepare the video cache").await?;
+            Err(e)
+        }
+    }
 }
 
 // Keep the first (highest-priority) occurrence across profiles.

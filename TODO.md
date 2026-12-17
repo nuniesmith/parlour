@@ -1141,9 +1141,15 @@ enough to start from, and their PRs add the rest. A value marked
     - a flow with a stand-in FFmpeg that fails to start, then one
       that runs slowly.
   - **Docs:** STREAMING §5 items 1–2; ARCHITECTURE §5.
-- [ ] T28 (M) **Stage E: trickplay thumbnails.** §5 item 14. A
+- [x] T28 (M) **Stage E: trickplay thumbnails.** §5 item 14. A
   background job makes scrub thumbnails per file, and the web
   scrubber shows them. Not placed yet (D49).
+  *Done 2026-12-17 (D90).* One 320 px keyframe every 10 s, 10 × 10 per
+  JPEG sheet, made by a `trickplay` job in T14's window into the cache
+  (kind `trickplay`). Playback-info names them; the web player's own
+  scrub bar shows the one under the pointer. `trickplay_flow` checks
+  the tiles' colours against a red/green/blue clip. Only the web
+  player shows them yet.
   - **Build:** a job kind that writes each file's frames as tiled
     images, with an index of their times.
     - *Proposal:* one 320 px frame every 10 s.
