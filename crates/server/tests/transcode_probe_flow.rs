@@ -272,9 +272,11 @@ async fn transcode_probe_flow() {
             "-version",
             "-encoders",
             "-hwaccels",
-            "vaapi=va:/dev/dri/renderD128"
+            "vaapi=va:/dev/dri/renderD128",
+            "-nostdin",
+            "-nostdin"
         ],
-        "VA-API's test alone"
+        "VA-API and both tone mapper tests"
     );
 
     // --- A test encode that fails: the real FFmpeg, asked for a profile

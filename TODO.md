@@ -1620,8 +1620,14 @@ enough to start from, and their PRs add the rest. A value marked
     Lower the two-job limit if they don't.
   - [ ] **Stage D:** the full ladder on a card.
   - **Depends on:** T1, T2, T10, T29, and T30's progress reader.
-- [ ] T4 (M) HDR→SDR tone mapping order: libplacebo → vendor
+- [x] T4 (M) HDR→SDR tone mapping order: libplacebo → vendor
   filters → CPU last resort; logged per session
+  *Done 2026-12-16 (D88).* The probe tests libplacebo (its own
+  Vulkan device) then zscale + `tonemap` (mobius); the first that
+  passes maps HDR10, HLG and Dolby Vision over either, on the CPU
+  before the split, on every backend. Profile 5 stays refused (no
+  sample to check libplacebo with). The cards' own tonemap filters
+  aren't used yet (R4). `tonemap_flow` checks tags and mean luma.
   - Until T4, T2 refuses an HDR source to a client that doesn't show
     HDR (T2's proposal).
   - **Build:**

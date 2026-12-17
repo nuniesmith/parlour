@@ -485,8 +485,8 @@ async fn video_facts_flow() {
     // client that sends no report is refused it too.
     let five_refusal = "This file's video is Dolby Vision profile 5, which only a Dolby Vision \
                         screen shows in its true colours, and the web player didn't report \
-                        one. Converting it means mapping its HDR to SDR, which Parlour can't \
-                        do yet.";
+                        one. Its colours can't be mapped to SDR: it has no HDR10 or HLG \
+                        picture to map from.";
     let (status, answer) = app.reported(&five, device(&["hevc"], &["hdr10"])).await;
     assert_eq!(refusal(status, &answer), five_refusal);
     let (status, answer) = app.info(&five).await;

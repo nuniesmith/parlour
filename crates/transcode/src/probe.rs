@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 
 use crate::ffmpeg::{self, Encoder};
-use crate::{BackendKind, HwBackend};
+use crate::{BackendKind, HwBackend, Mapper};
 
 /// How long each step may take before FFmpeg is stopped.
 #[derive(Debug, Clone, Copy)]
@@ -38,9 +38,29 @@ impl Default for Timeouts {
 pub struct ProbeReport {
     pub ffmpeg: FfmpegReport,
     pub backends: Vec<BackendReport>,
+    /// T4 (D88): each tone mapper's test, in the order tried.
+    pub tonemappers: Vec<ToneMapReport>,
+}
+
+/// One tone mapper's test (T4).
+#[derive(Debug, Clone, Serialize)]
+pub struct ToneMapReport {
+    pub mapper: Mapper,
+    /// `works` or `failed`: its filter is in Debian's FFmpeg, so a
+    /// missing one fails its test like a missing device.
+    pub status: Status,
+    pub error: Option<String>,
 }
 
 impl ProbeReport {
+    /// The first tone mapper whose test passed (T4).
+    pub fn tonemapper(&self) -> Option<Mapper> {
+        self.tonemappers
+            .iter()
+            .find(|t| t.status == Status::Works)
+            .map(|t| t.mapper)
+    }
+
     /// Whether `kind`'s test encode passed.
     pub fn works(&self, kind: BackendKind) -> bool {
         self.backends
@@ -184,6 +204,7 @@ pub async fn probe(
             return ProbeReport {
                 ffmpeg: report,
                 backends,
+                tonemappers: Vec::new(),
             };
         }
     }
@@ -239,9 +260,26 @@ pub async fn probe(
         };
         results.push(result);
     }
+    let mut tonemappers = Vec::new();
+    for mapper in Mapper::ALL {
+        let (status, error) = match ffmpeg::run(command, &mapper.test_args(), limits.test).await {
+            Ok(out) if out.status.success() => (Status::Works, None),
+            Ok(out) => (
+                Status::Failed,
+                Some(format!("The test failed: {}", failure(&out))),
+            ),
+            Err(e) => (Status::Failed, Some(format!("The test {e}"))),
+        };
+        tonemappers.push(ToneMapReport {
+            mapper,
+            status,
+            error,
+        });
+    }
     ProbeReport {
         ffmpeg: report,
         backends: results,
+        tonemappers,
     }
 }
 
@@ -402,6 +440,19 @@ mod tests {
         assert_eq!(software.device, None);
         assert_eq!(software.encoders, ["libx264", "aac"]);
         assert!(software.elapsed_ms.is_some());
+        // T4: both tone mappers were tried, libplacebo first.
+        let mappers: Vec<_> = report
+            .tonemappers
+            .iter()
+            .map(|t| (t.mapper, t.status))
+            .collect();
+        assert_eq!(
+            mappers,
+            [
+                (Mapper::Placebo, Status::Works),
+                (Mapper::Zscale, Status::Works)
+            ]
+        );
         // T11: timed after it passed; NVENC's budget is its sessions.
         assert!(software.pixels_per_sec.is_some_and(|p| p > 0));
         assert_eq!(report.backends[0].pixels_per_sec, None);
@@ -584,6 +635,11 @@ mod tests {
                 None,
                 Some("This FFmpeg build has no libx264 encoder".into()),
             )],
+            tonemappers: vec![ToneMapReport {
+                mapper: Mapper::Zscale,
+                status: Status::Works,
+                error: None,
+            }],
         };
         let json = serde_json::to_value(&report).unwrap();
         assert_eq!(json["ffmpeg"]["version"], "7.1.6-0+deb13u1");
@@ -591,5 +647,7 @@ mod tests {
         assert_eq!(json["backends"][0]["status"], "missing");
         assert_eq!(json["backends"][0]["encoders"][0], "libx264");
         assert!(json["backends"][0]["elapsed_ms"].is_null());
+        assert_eq!(json["tonemappers"][0]["mapper"], "zscale");
+        assert_eq!(report.tonemapper(), Some(Mapper::Zscale));
     }
 }

@@ -248,8 +248,9 @@ session's uplink share, D46).
   sound stream against the report, in order:
   1. the video is Dolby Vision whose base layer only a Dolby Vision
      screen shows (profile 5), and `hdr` lacks `dolby_vision`:
-     `HdrToneMap`, refused until T4 (T29). A client that sends no
-     report doesn't show it either (D70);
+     `HdrToneMap`, refused: it has no HDR10 or HLG picture to map
+     (T29, D88). A client that sends no report doesn't show it
+     either (D70);
   2. a `direct` format opens the file's container with both its
      codecs: direct play;
   3. the video isn't in `hls.video`: `VideoCodecUnsupported`, refused
@@ -262,8 +263,9 @@ session's uplink share, D46).
     before T29 stands: HDR10 and Dolby Vision are 10-bit, and HLG
     isn't assumed to be, as some of it is 8-bit.
   - Apart from Dolby Vision profile 5, `hdr` only sets the session's
-    `hdr_shown`, whether the HDR is shown as HDR. Until T4 maps HDR
-    to SDR, it changes no other plan.
+    `hdr_shown`, whether the HDR is shown as HDR. It changes no other
+    plan: HDR a client can't play as it is converts, mapped to SDR
+    (T4, D88).
     - When it isn't, `hdr_shown_as` says what is shown instead:
       `HDR10`, `HLG` or `SDR` (T29). Dolby Vision that the client
       doesn't show plays as its base layer: HDR10 for profiles 7 and
@@ -277,7 +279,9 @@ session's uplink share, D46).
     Vision. Then what stops the conversion (T2, D72).
 - **The video transcode** (T2, D72). `parlour_playback::plan` adds to
   `decide()` what a video transcode would be:
-  - HDR waits for T4's tone mapping, whatever the encoder;
+  - HDR converts only with a tone mapper whose test passed (T4,
+    D88), and only from an HDR10 or HLG picture (Dolby Vision profile
+    5 stays refused);
   - no encoder whose test encode passed (T1): refused, saying so;
   - no picture size or positive duration in the catalog: refused;
   - otherwise T10's ladder for the file, cut to the encoder's rungs:
@@ -511,8 +515,8 @@ trait HwBackend: Send + Sync {
   (6 s), seek by restarting FFmpeg at the keyframe before the target.
 - Throttle: transcode a buffer ahead, not the whole film. Cap
   concurrent transcodes (GPU and tonemap capacity are the limit).
-- HDR→SDR: libplacebo preferred, then vendor tonemap filters, CPU
-  zscale+tonemap only as a deliberate last resort.
+- HDR→SDR: libplacebo preferred, then CPU zscale+tonemap (T4, D88).
+  The vendor tonemap filters wait for a card to test on (R4).
 - Log the full FFmpeg command for every session (Jellyfin's habit).
 - Scratch space on SSD/tmpfs, reaped aggressively.
 
