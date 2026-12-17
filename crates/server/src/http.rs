@@ -499,7 +499,7 @@ mod tests {
         let (token, _) = crate::auth::new_token();
         // Off the allowlist: refused before the database is asked.
         for (method, path) in [
-            ("GET", "/api/v1/profiles"),
+            ("POST", "/api/v1/profiles"),
             ("GET", "/api/v1/auth/sessions"),
             ("GET", "/api/v1/auth/devices"),
             ("POST", "/api/v1/auth/devices"),

@@ -485,12 +485,25 @@ async fn select_profile(
         state.limiter.record_success(&profile_key);
         state.limiter.record_success(&ip_key);
     }
-    sqlx::query("UPDATE sessions SET active_profile_id = $1 WHERE id = $2")
-        .bind(id)
-        .bind(user.session_id()?)
+    let update = if let Some(device) = user.device_id() {
+        sqlx::query("UPDATE device_tokens SET profile_id = $1 WHERE id = $2 AND user_id = $3")
+            .bind(id)
+            .bind(device)
+            .bind(user.user_id)
+    } else {
+        sqlx::query("UPDATE sessions SET active_profile_id = $1 WHERE id = $2")
+            .bind(id)
+            .bind(user.session_id()?)
+    };
+    if update
         .execute(&state.pool)
         .await
-        .map_err(AppError::from)?;
+        .map_err(AppError::from)?
+        .rows_affected()
+        == 0
+    {
+        return Err(AppError::Unauthorized("sign in again".into()));
+    }
     Ok(Json(ProfileDto::from(row)))
 }
 

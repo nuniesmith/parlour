@@ -4222,7 +4222,7 @@ On every other route, a request carrying a bearer header is answered
 credential. Those routes include:
 - every `/api/v1/admin/…` route;
 - account and profile management (`/auth/change-password`,
-  `/auth/sessions`, `/profiles…`);
+  `/auth/sessions`, profile edits and deletion; D57 allows list and select);
 - device management itself;
 - the admin OPML export;
 - the video routes (`/home`, `/search`, `/items/{id}`,
@@ -4344,18 +4344,12 @@ profile's settings group).
 
 #### Readings made in CL1 — for the owner's veto
 
-1. **A token is pinned to one profile, not to the user.**
-   - *Why:* Parlour's grants, D41's flag and every piece of listening
-     state are per profile (D29). A device is usually one listener: a
-     kid's tablet gets a token for Kid and can't reach the adults'
-     profile without the account password. The profile's PIN is asked
-     when the token is made, as `select` asks it.
-   - *Cost:* an app that wants to switch listener signs in again for
-     the other profile, which gives a second token. Bearer requests
-     can't call `/profiles/{id}/select`.
-   - *If vetoed (per user):* `profile_id` becomes the token's
-     switchable active profile, as a session's is, and `select` opens
-     to tokens.
+1. **D57 supersedes the fixed profile (N10).** A device lists its
+   account's profiles with `GET /api/v1/profiles` and switches with
+   `POST /api/v1/profiles/{id}/select` and `{}` or `{"pin":"…"}`.
+   Web and device share PIN backoff. Only that token changes. A signed
+   media URL works only while its profile matches the device's selection.
+   Protect adult profiles with a PIN on shared devices.
 2. **No expiry.** "Long-lived" is read as lasting until revoked.
    There is no rotation and no idle timeout. Revocation is the
    control: by the owner, by the app, by a password change, or by

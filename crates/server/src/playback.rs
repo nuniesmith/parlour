@@ -635,9 +635,9 @@ fn revoke_tokens(state: &PlaybackState, profile_id: Uuid, file_id: Uuid) {
 
 /// CL1: a genuine stream token minted under a device token works only
 /// while that device token is live.
-async fn check_device(app: &AppState, device: Option<Uuid>) -> Result<(), AppError> {
+async fn check_device(app: &AppState, device: Option<Uuid>, profile: Uuid) -> Result<(), AppError> {
     match device {
-        Some(id) if !crate::auth::device_live(&app.pool, id).await? => {
+        Some(id) if !crate::auth::device_live(&app.pool, id, profile).await? => {
             Err(AppError::Unauthorized("this device was signed out".into()))
         }
         _ => Ok(()),
@@ -677,7 +677,7 @@ pub(crate) async fn token_profile(
 ) -> Result<Option<Uuid>, AppError> {
     match token.map(|t| verify_token(&app.playback, t, id)) {
         Some(TokenCheck::Valid(pid, dev)) => {
-            check_device(app, dev).await?;
+            check_device(app, dev, pid).await?;
             token_account(app, pid).await?;
             Ok(Some(pid))
         }
@@ -696,7 +696,7 @@ pub(crate) async fn channel_token_profile(
 ) -> Result<Option<(Uuid, bool)>, AppError> {
     match token.map(|t| verify_scoped(&app.playback, t, channel_id, Some(CHANNEL_SCOPE))) {
         Some(TokenCheck::Valid(pid, dev)) => {
-            check_device(app, dev).await?;
+            check_device(app, dev, pid).await?;
             let is_admin = token_account(app, pid).await?;
             Ok(Some((pid, is_admin)))
         }

@@ -551,7 +551,7 @@ async fn device_tokens_flow() {
         (Method::GET, "/api/v1/admin/users".to_string()),
         (Method::GET, "/api/v1/admin/profiles".to_string()),
         (Method::GET, "/api/v1/podcasts/opml".to_string()),
-        (Method::GET, "/api/v1/profiles".to_string()),
+        (Method::POST, "/api/v1/profiles".to_string()),
         (Method::GET, "/api/v1/auth/sessions".to_string()),
         (Method::GET, "/api/v1/auth/devices".to_string()),
         (Method::DELETE, format!("/api/v1/auth/devices/{tablet_id}")),
@@ -569,7 +569,31 @@ async fn device_tokens_flow() {
             json!({"pin": kid_pin}),
         )
         .await;
-    assert_eq!(s, 401, "a token can't switch profiles");
+    assert_eq!(s, 200);
+    let who = app_phone.get("/api/v1/auth/me").await;
+    assert_eq!(who["active_profile"]["id"], kid_profile);
+    assert_eq!(who["user"]["is_admin"], false);
+    assert_eq!(
+        app_phone
+            .get("/api/v1/profiles")
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    select(&app_phone, &main_profile, None).await;
+    let identity = anon.get("/api/v1/server/identity").await;
+    Uuid::parse_str(identity["server_id"].as_str().unwrap()).unwrap();
+    assert_eq!(identity, anon.get("/api/v1/server/identity").await);
+    assert_eq!(
+        anon.status(Method::GET, "/api/v1/server/addresses").await,
+        401
+    );
+    assert_eq!(
+        app_phone.get("/api/v1/server/addresses").await,
+        json!({"lan":null,"tailnet":null,"public":null})
+    );
     let (s, _) = app_phone
         .post(
             "/api/v1/auth/change-password",
@@ -648,6 +672,9 @@ async fn device_tokens_flow() {
         .unwrap()
         .to_string();
     assert!(matches!(media_status(track_url.clone()).await, 200 | 206));
+    select(&app_phone, &kid_profile, Some(&kid_pin)).await;
+    assert_eq!(media_status(track_url.clone()).await, 401);
+    select(&app_phone, &main_profile, None).await;
     let calm_detail = app_phone
         .get(&format!("/api/v1/podcast-episodes/{calm_ep}"))
         .await;
@@ -847,6 +874,17 @@ async fn device_tokens_flow() {
     let ipad = signed["token"].as_str().unwrap().to_string();
     let app_ipad = anon.with_bearer(&ipad);
     app_ipad.get("/api/v1/auth/me").await;
+    select(&app_ipad, &main_profile, None).await;
+    let path = format!("/api/v1/profiles/{kid_profile}/select");
+    let wrong = if kid_pin == "0000" { "0001" } else { "0000" };
+    for _ in 0..5 {
+        assert_eq!(app_ipad.post(&path, json!({"pin":wrong})).await.0, 401);
+    }
+    assert_eq!(admin.post(&path, json!({"pin":kid_pin})).await.0, 429);
+    assert_eq!(
+        app_ipad.get("/api/v1/auth/me").await["active_profile"]["id"],
+        main_profile
+    );
     // Signing out with the token revokes it.
     let (s, _) = app_ipad.post("/api/v1/auth/logout", json!({})).await;
     assert_eq!(s, 200);
