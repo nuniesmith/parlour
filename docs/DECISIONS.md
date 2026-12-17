@@ -2881,3 +2881,27 @@ with a word.
     every rung. Reserve the estimated full video below 90% of the cache
     limit and keep the disk floor and headroom. Stop background work
     when a viewer takes over or the window ends. Keep completed segments.
+- **D90 — Scrub thumbnails (T28).** One 320 px wide frame every 10 s,
+  tiled 10 × 10 to a JPEG sheet (`-q:v 5`), so a two-hour film is 720
+  thumbnails on 8 sheets of a few hundred KB each.
+  - **Made from keyframes only** (`-skip_frame nokey`): a whole film
+    costs a fraction of a transcode, and each tile is the keyframe at or
+    before its time rather than the exact frame. HDR is mapped with
+    zscale (D88) on the CPU; HDR with no working mapper gets no sheets
+    rather than washed-out ones.
+  - **When.** A `trickplay` job runs in T14's window
+    (`PARLOUR_PRETRANSCODE_UTC`), after the pre-transcode job, over every
+    available video file without sheets, newest first. It stops at the
+    window's end or when a viewer starts a conversion. The card isn't
+    used, so T11's budget isn't touched. Off when the window is unset.
+  - **The cache.** A kind of its own, `trickplay/<file id>/<key>/`,
+    swept like the others. The key hashes the source's stamp, the
+    recipe's version and the tone map. `index.json` is written last, so
+    a folder without it is unfinished and made again.
+  - **Served** at `/api/v1/trickplay/{file}/{key}/{name}` with the stream
+    token. Playback-info's `trickplay` lists the index and the sheets'
+    addresses once they exist.
+  - **The web player** shows its own scrub bar under the video only when
+    a file has sheets: the browser's native timeline can't show what is
+    under the pointer. Hovering shows the thumbnail and its time; a
+    click or ←/→ seeks.

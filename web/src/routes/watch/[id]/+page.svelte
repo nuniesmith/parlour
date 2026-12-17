@@ -35,6 +35,7 @@
     skipLanding,
   } from '$lib/skip';
   import { StillWatching, watchForViewer } from '$lib/stillWatching';
+  import { tileAt, timeAt } from '$lib/trickplay';
   import { carryView, releaseView } from '$lib/viewKey.svelte';
   import {
     deviceLabel,
@@ -158,6 +159,11 @@
   // while paused, and for a few seconds after playback starts or after
   // pointer / focus activity in the player.
   let paused = $state(true);
+  // T28 (D90): the scrub bar, when the file has thumbnails. The browser's
+  // own timeline can't show what is under the pointer.
+  let playMs = $state(0);
+  let scrubWidth = $state(0);
+  let hoverMs = $state<number | null>(null);
   let idle = $state(false);
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -871,6 +877,22 @@
     meter.playing(performance.now());
     recovering = null;
   }
+  /** T28: where the pointer is on the scrub bar, in the film. */
+  function scrubTime(e: MouseEvent): number {
+    const bar = e.currentTarget as HTMLElement;
+    return timeAt(e.clientX - bar.getBoundingClientRect().left, bar.clientWidth, info?.duration_ms ?? 0);
+  }
+  function scrubTo(ms: number) {
+    if (video) video.currentTime = ms / 1000;
+  }
+  function scrubKey(e: KeyboardEvent) {
+    const step = e.key === 'ArrowLeft' ? -10_000 : e.key === 'ArrowRight' ? 10_000 : 0;
+    if (!step) return;
+    e.preventDefault();
+    e.stopPropagation();
+    scrubTo(Math.max(0, playMs + step));
+  }
+
   /** T24: waiting for data: a stall, unless it is a seek's own wait. */
   function onWaiting() {
     if (video) meter.waiting(performance.now(), video.seeking);
@@ -894,6 +916,7 @@
    *  enough of it ends a spell of trouble for the ladder; the frame counts
    *  are read. Then the playhead's own checks (skips, the card). */
   function onTimeUpdate() {
+    if (video) playMs = video.currentTime * 1000;
     if (video && reloadingAt === null) {
       ladder.played(meter.playhead(video.currentTime * 1000, video.seeking));
     }
@@ -1169,6 +1192,45 @@
     {/if}
   </div>
 
+  {#if info.trickplay && (info.duration_ms ?? 0) > 0}
+    {@const tp = info.trickplay}
+    {@const lengthMs = info.duration_ms ?? 1}
+    <div
+      class="scrub"
+      role="slider"
+      tabindex="0"
+      aria-label="Seek"
+      aria-valuemin={0}
+      aria-valuemax={Math.round(lengthMs / 1000)}
+      aria-valuenow={Math.round(playMs / 1000)}
+      aria-valuetext={formatDurationMs(playMs)}
+      bind:clientWidth={scrubWidth}
+      onpointermove={(e) => (hoverMs = scrubTime(e))}
+      onpointerleave={() => (hoverMs = null)}
+      onclick={(e) => scrubTo(scrubTime(e))}
+      onkeydown={scrubKey}
+    >
+      <div class="track">
+        <div class="played" style:width={`${Math.min(100, (playMs / lengthMs) * 100)}%`}></div>
+      </div>
+      {#if hoverMs !== null}
+        {@const tile = tileAt(tp, hoverMs)}
+        {@const left = Math.max(0, Math.min(scrubWidth - tp.width / 2, (hoverMs / lengthMs) * scrubWidth - tp.width / 4))}
+        <div class="thumb" style:left={`${left}px`} aria-hidden="true">
+          <div
+            class="frame"
+            style:width={`${tp.width / 2}px`}
+            style:height={`${tp.height / 2}px`}
+            style:background-image={`url(${tile.url})`}
+            style:background-size={`${(tp.columns * tp.width) / 2}px ${(tp.rows * tp.height) / 2}px`}
+            style:background-position={`-${tile.x / 2}px -${tile.y / 2}px`}
+          ></div>
+          <span>{formatDurationMs(hoverMs)}</span>
+        </div>
+      {/if}
+    </div>
+  {/if}
+
   {#if info.audio_streams.length > 1}
     <p class="dim">
       Audio tracks: {info.audio_streams.map((a) => `${a.language ?? '?'} (${a.codec ?? '?'})`).join(' · ')}
@@ -1183,6 +1245,51 @@
 {/if}
 
 <style>
+  .scrub {
+    position: relative;
+    padding: 10px 0;
+    margin-top: 6px;
+    cursor: pointer;
+    touch-action: none;
+  }
+  .scrub:focus-visible {
+    outline: 2px solid var(--accent, #6aa0ff);
+    outline-offset: 2px;
+  }
+  .scrub .track {
+    height: 6px;
+    border-radius: 3px;
+    background: var(--border, #333);
+    overflow: hidden;
+  }
+  .scrub .played {
+    height: 100%;
+    background: var(--accent, #6aa0ff);
+  }
+  .scrub .thumb {
+    position: absolute;
+    bottom: 110px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    pointer-events: none;
+    z-index: 2;
+  }
+  .scrub .frame {
+    border: 2px solid #fff;
+    border-radius: 4px;
+    background-repeat: no-repeat;
+    background-color: #000;
+    box-shadow: 0 2px 8px rgb(0 0 0 / 0.5);
+  }
+  .scrub .thumb span {
+    font-size: 0.8rem;
+    background: rgb(0 0 0 / 0.75);
+    color: #fff;
+    padding: 1px 6px;
+    border-radius: 3px;
+  }
   .player-wrap {
     position: relative;
     background: #000;

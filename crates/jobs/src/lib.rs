@@ -21,7 +21,10 @@ use uuid::Uuid;
 /// do not need a migration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobKind {
+    /// Off-peak full-ladder conversions (T14, D89).
     Pretranscode,
+    /// Off-peak scrub thumbnails (T28, D90).
+    Trickplay,
     ScanLibrary,
     FetchMetadata,
     DownloadArtwork,
@@ -52,8 +55,9 @@ pub enum JobKind {
 }
 
 impl JobKind {
-    pub const ALL: [JobKind; 16] = [
+    pub const ALL: [JobKind; 17] = [
         JobKind::Pretranscode,
+        JobKind::Trickplay,
         JobKind::ScanLibrary,
         JobKind::FetchMetadata,
         JobKind::DownloadArtwork,
@@ -79,6 +83,7 @@ impl JobKind {
     pub fn as_str(&self) -> &'static str {
         match self {
             JobKind::Pretranscode => "pretranscode",
+            JobKind::Trickplay => "trickplay",
             JobKind::ScanLibrary => "scan_library",
             JobKind::FetchMetadata => "fetch_metadata",
             JobKind::DownloadArtwork => "download_artwork",
