@@ -8,6 +8,12 @@ import { AUDIO_CODECS, VIDEO_CODECS, probe } from '../src/lib/caps.ts';
 const mp4 = (codec) => `video/mp4; codecs="${codec}"`;
 const mp4Audio = (codec) => `audio/mp4; codecs="${codec}"`;
 
+test('HEVC in HLS also needs an efficient decoder to opt in', async () => {
+  const a = browser({ mse: [mp4(VIDEO_CODECS.hevc.eight)], files: [] });
+  assert.equal((await probe(a)).hardware_hevc, undefined);
+  assert.equal((await probe({ ...a, efficientHevc: async () => true })).hardware_hevc, true);
+});
+
 /** A stand-in browser. `mse` is the set of types MSE accepts (null:
  *  no MSE); `probably` the types `canPlayType` is sure of; `files` the
  *  types MediaCapabilities plays as files (null: no MediaCapabilities);

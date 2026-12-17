@@ -841,6 +841,7 @@ pub struct PlaybackInfoBody {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct CapsReport {
+    pub hardware_hevc: bool,
     /// The containers it plays as files, each with the codecs that play
     /// in it.
     pub direct: Vec<FormatReport>,
@@ -1193,12 +1194,22 @@ async fn playback_info_reported(
     Query(q): Query<PlaybackInfoQuery>,
     Json(body): Json<PlaybackInfoBody>,
 ) -> Result<Json<PlaybackInfo>, AppError> {
+    let hardware_hevc = body.caps.as_ref().is_some_and(|r| r.hardware_hevc);
     let caps = match body.caps {
         Some(report) => caps_from_report(report)
             .map_err(|why| AppError::BadRequest(format!("capability report: {why}")))?,
         None => None,
     };
-    plan_playback(app, user, ip, unreadable, item_id, q, caps).await
+    plan_playback(
+        app,
+        user,
+        ip,
+        unreadable,
+        item_id,
+        q,
+        caps.map(|c| (c, hardware_hevc)),
+    )
+    .await
 }
 
 /// Playback-info for either route: `caps` is the client's report, if it
@@ -1210,7 +1221,7 @@ async fn plan_playback(
     unreadable: bool,
     item_id: Uuid,
     q: PlaybackInfoQuery,
-    caps: Option<DeviceCaps>,
+    caps: Option<(DeviceCaps, bool)>,
 ) -> Result<Json<PlaybackInfo>, AppError> {
     let Some(profile_id) = user.active_profile_id else {
         return Err(AppError::BadRequest("select a profile first".into()));
@@ -1318,7 +1329,7 @@ async fn plan_playback(
     let client = parse_client(q.client.as_deref()).unwrap_or(ClientKind::Web);
     // T23 (D60): the plan is made from the client's own report, or from
     // its kind's table when it sent none.
-    let caps = caps.unwrap_or_else(|| DeviceCaps::table(client));
+    let (caps, hardware_hevc) = caps.unwrap_or_else(|| (DeviceCaps::table(client), false));
     let decided_from = match caps.source {
         CapsSource::Report => "report",
         CapsSource::Table => "table",
@@ -1471,9 +1482,19 @@ async fn plan_playback(
             // T11 (D81): within the backend's budget, beside the runs
             // converting now: fewer rungs, or none.
             let kind = backend.expect("a planned transcode has an encoder");
+            let avc_sizes = out.rungs.len();
             let mut sentence = sentence;
             if let Some(budget) = app.transcoding.budget(kind) {
                 use parlour_transcode::budget::Admission;
+                if hardware_hevc
+                    && kind == parlour_transcode::BackendKind::Software
+                    && ["hevc", "h264"]
+                        .iter()
+                        .all(|c| caps.hls_video.iter().any(|v| v == c))
+                    && app.transcoding.last().is_some_and(|p| p.report.hevc)
+                {
+                    hls::add_hevc(&mut out);
+                }
                 match crate::transcode::admission(
                     &app,
                     user.credential,
@@ -1487,10 +1508,12 @@ async fn plan_playback(
                     Admission::Fewer(n) => {
                         out.rungs.truncate(n);
                         out.start = out.start.min(n - 1);
-                        sentence.push_str(
-                            " The server is busy converting other videos, so this one is \
+                        if n < avc_sizes {
+                            sentence.push_str(
+                                " The server is busy converting other videos, so this one is \
                              sent at fewer sizes than usual.",
-                        );
+                            );
+                        }
                     }
                     Admission::Full => {
                         return Err(AppError::Unavailable(
@@ -1500,6 +1523,9 @@ async fn plan_playback(
                         ))
                     }
                 }
+            }
+            if out.rungs.len() > avc_sizes {
+                sentence.push_str(" HEVC is also available.");
             }
             video_sentence = Some(sentence);
             output = Some(out);
