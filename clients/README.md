@@ -11,8 +11,6 @@ One Kotlin + Media3 codebase for Android phone, Android TV, and
 Fire TV. TV build is streaming-only. No Google Play Services
 dependencies (Fire OS has none).
 
-## ios/ — Phase 6
-Swift + AVPlayer. Deliberately last.
-
-Folders are intentionally not scaffolded further until their
-phase starts.
+## Phone clients — D56
+The [KMP0 spike](spike/README.md) tests shared Compose screens with
+native playback before the production clients choose a UI architecture.

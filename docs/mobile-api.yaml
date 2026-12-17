@@ -1,0 +1,30 @@
+openapi: 3.0.3
+info: {title: Parlour mobile read projections, version: 0.1.0}
+paths:
+  /api/v1/audiobooks/home:
+    get:
+      security: [{device: []}]
+      responses:
+        '200':
+          description: Book shelves for the active profile
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Shelves'}
+components:
+  securitySchemes:
+    device: {type: http, scheme: bearer}
+  schemas:
+    Shelves:
+      type: object
+      required: [continue_listening, recently_added]
+      properties:
+        continue_listening: {type: array, items: {$ref: '#/components/schemas/Book'}}
+        recently_added: {type: array, items: {$ref: '#/components/schemas/Book'}}
+    Book:
+      type: object
+      required: [id, title, authors, duration_ms]
+      properties:
+        id: {type: string}
+        title: {type: string}
+        authors: {type: array, items: {type: string}}
+        duration_ms: {type: integer, format: int64}

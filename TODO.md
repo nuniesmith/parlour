@@ -2054,7 +2054,9 @@ streaming stages. D57 sets profile switching (N10).
   models from a server API spec rather than by hand
   (REVIEW-2026-12-11 §7.5); writing the spec is a server task.
   Depends on: N10, N11.
-- [ ] N10 (M) **"Who's watching?" on devices (D57).**
+  - [x] Generated shelf models, shared screens and iOS simulator audio
+    ([spike report](clients/spike/README.md)). Device gates remain open.
+- [x] N10 (M) **"Who's watching?" on devices (D57).**
   - Bearer routes list the account's profiles and select one,
     re-pinning the device token to it. A protected profile needs
     its PIN.
@@ -2067,7 +2069,7 @@ streaming stages. D57 sets profile switching (N10).
 
   Flow test: switching works, wrong PINs hit the limit, and the
   token's profile changes.
-- [ ] N11 (S) **Server identity for failover** (REVIEW-2026-12-11
+- [x] N11 (S) **Server identity for failover** (REVIEW-2026-12-11
   §7.1). A public, stable `server_id` in the identity route, and a
   bearer route for the server's addresses, so N1's LAN → Tailscale
   → public entries know they're one server.
