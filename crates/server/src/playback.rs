@@ -1056,6 +1056,8 @@ struct PlaybackInfo {
     warnings: Vec<String>,
     /// T5 (D87): the picture subtitle drawn into this stream, if any.
     burned_subtitle_id: Option<Uuid>,
+    /// T28 (D90): the file's scrub thumbnails, once made; else null.
+    trickplay: Option<crate::trickplay::Sheets>,
 }
 
 /// What playback-info reads from the active profile on every call, so
@@ -1679,6 +1681,7 @@ async fn plan_playback(
         None => (0, false),
     };
     let segments = load_segments(&app, item_id).await?;
+    let trickplay = crate::trickplay::sheets(&app, file.id, &token).await?;
     let next_episode = crate::discover::next_episode(&app.pool, profile_id, item_id).await?;
     let last_bandwidth_kbps = crate::qoe::last_bandwidth(&app.pool, &user, network_name(network))
         .await
@@ -1733,6 +1736,7 @@ async fn plan_playback(
         autoplay_next: profile.autoplay_next,
         warnings,
         burned_subtitle_id: burn.map(|(id, _)| id),
+        trickplay,
     }))
 }
 

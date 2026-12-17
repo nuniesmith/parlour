@@ -155,15 +155,22 @@ impl TranscodeState {
         let last = self.last.lock().unwrap();
         let report = &last.as_ref()?.report;
         if matches!(backend, BackendKind::Vaapi | BackendKind::QuickSync) {
-            return report
-                .tonemappers
-                .iter()
-                .find(|t| {
-                    t.mapper == parlour_transcode::Mapper::Zscale && t.status == Status::Works
-                })
-                .map(|t| t.mapper);
+            drop(last);
+            return self.cpu_tonemapper();
         }
         report.tonemapper()
+    }
+
+    /// zscale, if its test passed: the mapper for a graph with no device
+    /// of its own beside it (VA-API, QSV, and T28's thumbnails).
+    pub fn cpu_tonemapper(&self) -> Option<parlour_transcode::Mapper> {
+        let last = self.last.lock().unwrap();
+        last.as_ref()?
+            .report
+            .tonemappers
+            .iter()
+            .find(|t| t.mapper == parlour_transcode::Mapper::Zscale && t.status == Status::Works)
+            .map(|t| t.mapper)
     }
 
     /// Tests: only `mappers` count as passed, as on a host where only

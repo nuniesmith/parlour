@@ -447,6 +447,8 @@ device and the server's own load. Nothing here adds a menu.
     - Files already in the catalog are probed again once, at their
       library's next scan.
 14. **Trickplay thumbnails** for scrubbing, made by a background job.
+    Built (T28, D90): keyframe sheets in T14's window, shown by the web
+    player's scrub bar.
 
 ## 6. Build order (decided: D49)
 
