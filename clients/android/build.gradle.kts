@@ -21,6 +21,8 @@ android {
     sourceSets["main"].java.srcDirs("../spike/src/commonMain/kotlin", "../spike/build/api/src/commonMain/kotlin")
 }
 tasks.named("preBuild") { dependsOn(":openApiGenerate") }
+configurations.matching { it.name in setOf("debugRuntimeClasspath", "releaseRuntimeClasspath") }
+    .configureEach { resolutionStrategy.activateDependencyLocking() }
 dependencies {
     testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("androidx.compose.ui:ui-test-junit4:1.7.8")

@@ -2936,3 +2936,16 @@ with a word.
   `max_height` pair describes a decoder envelope independent of orientation.
   A larger source needs conversion; remove oversized rungs before choosing
   the encoder's subset. Missing limits preserve earlier choices.
+- **D95 — Phone adaptive playback (R9, N7).** The debug and release
+  runtime lock pins Media3 1.6.1. Its [published sources](https://dl.google.com/dl/android/maven2/androidx/media3/media3-exoplayer/1.6.1/media3-exoplayer-1.6.1-sources.jar)
+  set `DefaultLoadControl` to 50/50 s, start/restart to 1/2 s and time
+  priority off. Use 50/120 s with time priority so the byte target cannot
+  stop loading below the minimum. The maximum is a ceiling, not a guarantee.
+  Start at 2.5 s and restart after a stall at 5 s. Keep the stock bandwidth
+  meter and adaptive selection (70% bandwidth fraction, 10/25 s quality
+  increase/decrease thresholds).
+  Apply the decoder size from the playback request to the selector. On
+  cellular prefer video at or below 4 Mb/s to leave room for a 3 Mb/s
+  720p rendition. Restore unlimited bitrate on Wi-Fi. Keep Media3's
+  fallback when no track fits: a single direct file can exceed the target.
+  This policy does not request a transcode or limit total network usage.
