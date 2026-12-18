@@ -13,6 +13,19 @@ android {
         it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
     }
     compileSdk = 35
+    buildFeatures.buildConfig = true
+    flavorDimensions += "device"
+    productFlavors {
+        create("mobile") {
+            dimension = "device"
+            manifestPlaceholders["launcher"] = "LAUNCHER"
+        }
+        create("tv") {
+            dimension = "device"
+            applicationIdSuffix = ".tv"
+            manifestPlaceholders["launcher"] = "LEANBACK_LAUNCHER"
+        }
+    }
     defaultConfig { minSdk = 26; targetSdk = 35; versionCode = 1; versionName = "0.1" }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -21,9 +34,10 @@ android {
     sourceSets["main"].java.srcDirs("../spike/src/commonMain/kotlin", "../spike/build/api/src/commonMain/kotlin")
 }
 tasks.named("preBuild") { dependsOn(":openApiGenerate") }
-configurations.matching { it.name in setOf("debugRuntimeClasspath", "releaseRuntimeClasspath") }
+configurations.matching { it.name.endsWith("DebugRuntimeClasspath") || it.name.endsWith("ReleaseRuntimeClasspath") }
     .configureEach { resolutionStrategy.activateDependencyLocking() }
 dependencies {
+    "tvImplementation"("androidx.tv:tv-material:1.0.0")
     testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("androidx.compose.ui:ui-test-junit4:1.7.8")
     debugImplementation("androidx.compose.ui:ui-test-manifest:1.7.8")

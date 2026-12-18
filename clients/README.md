@@ -9,8 +9,8 @@ A server entry holds several addresses, tried in order:
 ## Android phone (N1–N3)
 
 Use JDK 21, Gradle 8.14.3 and Android SDK 35 with `ANDROID_HOME` set.
-From `clients/spike`, run `gradle jvmTest :phone:testDebugUnitTest :phone:assembleDebug`.
-The phone APK appears under `clients/android/build/outputs/apk/debug/`.
+From `clients/spike`, run `gradle jvmTest :phone:testMobileDebugUnitTest :phone:assembleMobileDebug`.
+The phone APK appears under `clients/android/build/outputs/apk/mobile/debug/`.
 It installs separately from the offline `:android` audio prototype.
 
 Install the matching server first. Enter its HTTPS origin without a path,
@@ -27,6 +27,25 @@ or supplied as WebVTT are available; a converted stream can lose PGS or
 alternate audio. Leave after 30 seconds and reopen to check progress.
 Switch networks during playback to check that a new plan starts near the
 old position. The app retries other matching origins once each.
+
+## Fire TV (N8)
+
+With the same SDK, run `gradle :phone:testTvDebugUnitTest :phone:assembleTvDebug`
+from `clients/spike`. Use the TV APK, not the mobile one. On a trusted
+network enable ADB debugging in Fire TV Developer Options. From the repo
+root, substitute the TV's local address and approve the prompt on the TV:
+
+```sh
+adb connect TV_ADDRESS:5555
+adb -s TV_ADDRESS:5555 install -r clients/android/build/outputs/apk/tv/debug/phone-tv-debug.apk
+adb disconnect TV_ADDRESS:5555
+```
+
+Turn off debugging. Open Parlour from Apps, enter the HTTPS server and
+sign in with the remote. Check the gold outline moves between profiles,
+libraries and posters. Press Select on a poster, then Back to return to it.
+Check playback, seeking, subtitles, audio and resume on direct and HLS
+titles. Watch a full episode and check for stalls or app restarts.
 
 ## Phone clients — D56
 The [KMP0 spike](spike/README.md) tests shared Compose screens with

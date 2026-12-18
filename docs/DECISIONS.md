@@ -2949,3 +2949,10 @@ with a word.
   720p rendition. Restore unlimited bitrate on Wi-Fi. Keep Media3's
   fallback when no track fits: a single direct file can exceed the target.
   This policy does not request a transcode or limit total network usage.
+- **D96 — Fire TV (N8).** Keep the mobile application ID and give the TV
+  flavour its own `.tv` suffix and Leanback launcher. Share sign-in, data
+  and playback, with Compose for TV cards only in the TV build. On sets
+  with 1–2 GB RAM, prefer a 32 MiB Media3 sample buffer target over the
+  phone's time priority. Use 15/45 s loading thresholds and the same
+  2.5/5 s start/recovery thresholds. This target excludes decoder and
+  artwork memory; check the whole app on hardware.

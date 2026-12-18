@@ -3,6 +3,7 @@ package org.parlour.phone
 import android.graphics.Bitmap
 import androidx.core.view.drawToBitmap
 import androidx.compose.ui.test.*
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import okhttp3.*
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -28,7 +29,16 @@ class PhoneTest {
         File("build/$file.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    @Test fun signInBrowseAndSearch() {
+    @Test fun signInBrowseAndSearch() = browse(false)
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun remoteNavigation() {
+        org.junit.Assume.assumeTrue(isTv)
+        browse(true)
+    }
+
+    @OptIn(ExperimentalTestApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
+    private fun browse(remote: Boolean) {
         val movie = """{"id":"a","kind":"movie","title":"Breakwater","year":2025}"""
         val profiles = """[{"id":"b","name":"Alex","has_pin":false},{"id":"c","name":"Family","has_pin":true}]"""
         var signed = false
@@ -43,7 +53,7 @@ class PhoneTest {
                 "server/addresses" -> "{}"
                 "home" -> {
                     check(request.header("Authorization") == "Bearer fixture")
-                    """{"libraries":[{"name":"Movies","id":"m","kind":"movies"}],"recently_added":[$movie]}"""
+                    """{"libraries":[{"name":"Movies","id":"m","kind":"movies"}],"recently_added":[$movie,{"id":"d","kind":"movie","title":"Drift"}]}"""
                 }
                 "libraries/m/items" -> "[$movie]"
                 "items/a" -> """{"id":"a","kind":"movie","title":"Breakwater","year":2025,"overview":"A lighthouse keeper returns to Lake Superior."}"""
@@ -54,12 +64,42 @@ class PhoneTest {
                 .body(result.toResponseBody()).build()
         }.build()
         val accounts = Accounts(RuntimeEnvironment.getApplication().getSharedPreferences("test", 0), client)
-        ui.setContent { ParlourPhone(accounts) }
-        screen("Sign in", "connect")
+        ui.setContent {
+            val input = androidx.compose.ui.platform.LocalInputModeManager.current
+            androidx.compose.runtime.LaunchedEffect(remote) {
+                if (remote) input.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard)
+            }
+            ParlourPhone(accounts)
+        }
+        screen("Sign in", if (remote) "tv-connect" else "connect")
         val fields = ui.onAllNodes(hasSetTextAction())
         fields[0].performTextInput("https://media.example.com")
         fields[1].performTextInput("alex")
         fields[2].performTextInput("sample")
+        fun press(key: Key) = ui.onNode(isFocused()).performKeyInput { pressKey(key) }
+        if (remote) {
+            fields[2].assertIsFocused()
+            press(Key.DirectionDown)
+            ui.onNodeWithText("Sign in").assertIsFocused()
+            press(Key.DirectionCenter)
+            screen("Alex", "tv-profiles")
+            ui.onNodeWithText("Alex").assertIsFocused()
+            press(Key.DirectionCenter)
+            screen("Movies", "tv-home")
+            ui.onNodeWithText("Movies").assertIsFocused()
+            press(Key.DirectionDown)
+            screen("Breakwater", "tv-first")
+            press(Key.DirectionRight)
+            ui.onNodeWithText("Drift").assertIsFocused()
+            screen("Drift", "tv-shelf")
+            press(Key.DirectionLeft)
+            press(Key.DirectionCenter)
+            screen("Play", "tv-detail")
+            ui.onNodeWithText("Play").assertIsFocused()
+            ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+            ui.onNodeWithText("Breakwater").assertIsFocused()
+            return
+        }
         ui.onNodeWithText("Sign in").performClick()
         screen("Alex", "profiles")
         ui.onNodeWithText("Alex").performClick()
