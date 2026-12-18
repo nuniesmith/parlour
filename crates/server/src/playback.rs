@@ -841,6 +841,8 @@ pub struct PlaybackInfoBody {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct CapsReport {
+    pub max_width: Option<u32>,
+    pub max_height: Option<u32>,
     pub hardware_hevc: bool,
     /// The containers it plays as files, each with the codecs that play
     /// in it.
@@ -924,6 +926,11 @@ pub(crate) fn caps_from_report(report: CapsReport) -> Result<Option<DeviceCaps>,
         });
     }
     let caps = DeviceCaps {
+        max_size: report
+            .max_width
+            .zip(report.max_height)
+            .filter(|&(w, h)| w > 0 && h > 0)
+            .map(|(w, h)| (w.max(h), w.min(h))),
         direct,
         hls_video: report_names(report.hls.video, "hls")?,
         hls_audio: report_names(report.hls.audio, "hls")?,

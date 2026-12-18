@@ -7,8 +7,8 @@ class Server(val identity: ServerIdentity, addresses: ServerAddresses, initial: 
     private val origins = listOfNotNull(addresses.lan, addresses.tailnet, addresses.`public`, initial)
         .map { it.trim().trimEnd('/') }.filter { it.isNotEmpty() }.distinct()
 
-    suspend fun resolve(failed: String? = null, probe: suspend (String) -> ServerIdentity?): String? {
-        val skip = failed?.trimEnd('/')
-        return origins.firstOrNull { it != skip && probe(it) == identity }
+    suspend fun resolve(failed: Set<String> = emptySet(), probe: suspend (String) -> ServerIdentity?): String? {
+        val skip = failed.map { it.trimEnd('/') }
+        return origins.firstOrNull { it !in skip && probe(it) == identity }
     }
 }

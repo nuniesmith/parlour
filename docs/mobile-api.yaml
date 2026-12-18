@@ -31,6 +31,72 @@ components:
   securitySchemes:
     device: {type: http, scheme: bearer}
   schemas:
+    Viewer:
+      type: object
+      required: [id, name, has_pin]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        has_pin: {type: boolean}
+    Login:
+      type: object
+      properties:
+        token: {type: string}
+        profiles: {type: array, items: {$ref: '#/components/schemas/Viewer'}}
+    Library:
+      type: object
+      required: [id, name, kind]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        kind: {type: string}
+    Video:
+      type: object
+      required: [id, title, kind]
+      properties:
+        id: {type: string}
+        title: {type: string}
+        kind: {type: string}
+        overview: {type: string, nullable: true}
+        year: {type: integer, nullable: true}
+        available: {type: boolean}
+        has_poster: {type: boolean}
+        series_title: {type: string, nullable: true}
+        children: {type: array, items: {$ref: '#/components/schemas/Video'}}
+    Browse:
+      type: object
+      properties:
+        libraries: {type: array, items: {$ref: '#/components/schemas/Library'}}
+        continue_watching: {type: array, items: {$ref: '#/components/schemas/Video'}}
+        next_up: {type: array, items: {$ref: '#/components/schemas/Video'}}
+        recently_added: {type: array, items: {$ref: '#/components/schemas/Video'}}
+        items: {type: array, items: {$ref: '#/components/schemas/Video'}}
+    Caption:
+      type: object
+      required: [id]
+      properties:
+        id: {type: string}
+        title: {type: string, nullable: true}
+        language: {type: string, nullable: true}
+        url: {type: string, nullable: true}
+    Plan:
+      type: object
+      required: [item_id, file_id, stream_url, stream_kind, resume_position_ms, subtitles]
+      properties:
+        item_id: {type: string}
+        file_id: {type: string}
+        stream_url: {type: string}
+        stream_kind: {type: string}
+        resume_position_ms: {type: integer, format: int64}
+        duration_ms: {type: integer, format: int64, nullable: true}
+        transcode_id: {type: string, nullable: true}
+        default_subtitle_id: {type: string, nullable: true}
+        subtitles: {type: array, items: {$ref: '#/components/schemas/Caption'}}
+    Started:
+      type: object
+      required: [session_id]
+      properties:
+        session_id: {type: string}
     ServerIdentity:
       type: object
       required: [server_id]

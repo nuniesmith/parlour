@@ -31,9 +31,9 @@ elapsed time. Report phone model, OS, elapsed time and any missing control.
 
 The shared resolver tries configured LAN, tailnet, public and finally the
 original address once each. It skips a failed origin and requires the
-expected server ID. Tests supply the probe. The sample still runs offline;
-network requests, sign-in, capability reporting and Media3 restart at the
-saved position remain open. Public identity alone does not establish trust.
+expected server ID. The sample stays offline. The [phone app](../README.md)
+uses the resolver with real HTTPS probes. Public identity alone does not
+establish trust.
 
 ## Reproduce
 

@@ -512,7 +512,7 @@ mod tests {
             ("GET", "/api/v1/admin/profiles"),
             ("POST", "/api/v1/admin/collections"),
             ("GET", "/api/v1/podcasts/opml"),
-            ("GET", "/api/v1/home"),
+            ("GET", "/api/v1/search/recent"),
             (
                 "GET",
                 "/api/v1/items/00000000-0000-0000-0000-000000000000/playback-info",

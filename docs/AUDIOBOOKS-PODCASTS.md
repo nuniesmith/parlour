@@ -4211,6 +4211,7 @@ reading 3). A token works only on the audio listener surface:
 | playlists | `GET`/`POST /playlists`; `GET`/`PATCH`/`DELETE /playlists/{id}`; `POST`/`PUT /playlists/{id}/items`; `DELETE /playlists/{id}/items/{entry}` |
 | collections | `GET /collections`, `/collections/{id}` (read only) |
 | sync (CL2) | `GET /sync` |
+| phone (N1–N3) | `GET /server/addresses`, `/profiles`, `/home`, `/search`, `/libraries/{id}/items`, `/items/{id}`; `POST /profiles/{id}/select`, `/items/{id}/playback-info` |
 
 *CL6 (2026-11-30): CL3 and CL4 added `POST /listening/sessions`, the two
 `…/download` manifests and `POST /sync/progress` to the list; the full
@@ -4225,8 +4226,8 @@ credential. Those routes include:
   `/auth/sessions`, profile edits and deletion; D57 allows list and select);
 - device management itself;
 - the admin OPML export;
-- the video routes (`/home`, `/search`, `/items/{id}`,
-  playback-info, HLS, subtitles, marks).
+- video marks, search history, and direct bearer access to HLS and
+  subtitles (the player uses signed media URLs instead).
 
 A unit test checks that every listed route is a real route.
 
