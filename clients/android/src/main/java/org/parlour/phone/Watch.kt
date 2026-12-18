@@ -1,6 +1,11 @@
 package org.parlour.phone
 
 import android.media.MediaCodecList
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.Handler
+import android.os.Looper
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -14,6 +19,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.media3.common.*
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
@@ -22,7 +28,7 @@ import parlour.api.Started
 import parlour.api.Video
 import java.io.IOException
 
-private fun capabilities(): JsonObject {
+private fun capabilities(): Pair<JsonObject, Pair<Int, Int>?> {
     val decoders = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filterNot { it.isEncoder }
     val types = decoders.flatMap { it.supportedTypes.toList() }
     val video = mapOf("video/avc" to "h264", "video/hevc" to "hevc", "video/x-vnd.on2.vp9" to "vp9",
@@ -43,8 +49,19 @@ private fun capabilities(): JsonObject {
             put("hls", codecs())
             size?.let { put("max_width", it.first); put("max_height", it.second) }
         }
-    }
+    } to size
 }
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal fun phoneBuffer() = DefaultLoadControl.Builder()
+    .setBufferDurationsMs(50_000, 120_000, 2_500, 5_000)
+    .setPrioritizeTimeOverSizeThresholds(true).build()
+
+internal fun TrackSelectionParameters.phoneLimits(size: Pair<Int, Int>?, cellular: Boolean) =
+    buildUpon().apply {
+        size?.let { setMaxVideoSize(it.first, it.second) }
+        setMaxVideoBitrate(if (cellular) 4_000_000 else Int.MAX_VALUE)
+    }.build()
 
 private fun Plan.media(base: String): MediaItem {
     fun source(path: String): Uri {
@@ -72,7 +89,10 @@ private fun Plan.report(position: Long, session: String?) = buildJsonObject {
 @Composable
 fun Watch(accounts: Accounts, server: String, video: Video, exit: () -> Unit) {
     val context = LocalContext.current
-    val player = remember { ExoPlayer.Builder(context).build() }
+    val player = remember { ExoPlayer.Builder(context).setLoadControl(phoneBuffer()).build() }
+    val connectivity = remember { context.getSystemService(ConnectivityManager::class.java)!! }
+    fun cellular() = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
+        ?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
     var failed by remember { mutableStateOf(emptySet<String>()) }
     var attempt by remember { mutableIntStateOf(0) }
     var position by remember { mutableStateOf<Long?>(null) }
@@ -90,6 +110,13 @@ fun Watch(accounts: Accounts, server: String, video: Video, exit: () -> Unit) {
     }
     LifecycleStartEffect(player) { onStopOrDispose { player.pause() } }
     DisposableEffect(player) {
+        val network = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                if (!player.isReleased) player.trackSelectionParameters = player.trackSelectionParameters
+                    .phoneLimits(null, caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR))
+            }
+        }
+        connectivity.registerDefaultNetworkCallback(network, Handler(Looper.getMainLooper()))
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 loading = state == Player.STATE_BUFFERING
@@ -105,6 +132,7 @@ fun Watch(accounts: Accounts, server: String, video: Video, exit: () -> Unit) {
         }
         player.addListener(listener)
         onDispose {
+            connectivity.unregisterNetworkCallback(network)
             position = player.currentPosition
             player.removeListener(listener)
             player.release()
@@ -116,12 +144,13 @@ fun Watch(accounts: Accounts, server: String, video: Video, exit: () -> Unit) {
         try {
             val api = accounts.connect(server, failed)
             current = api.base
-            val caps = withContext(Dispatchers.Default) { capabilities() }
+            val (caps, size) = withContext(Dispatchers.Default) { capabilities() }
             val plan = api.read<Plan>("items/${video.id}/playback-info?client=android", caps)
             val start = position ?: plan.resumePositionMs
             val media = plan.media(api.base)
             val session = api.read<Started>("playback/start", plan.report(start, null)).sessionId
             try {
+                player.trackSelectionParameters = player.trackSelectionParameters.phoneLimits(size, cellular())
                 player.setMediaItem(media, start)
                 player.prepare()
                 player.play()

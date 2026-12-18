@@ -2089,7 +2089,7 @@ streaming stages. D57 sets profile switching (N10).
   rendering, audio/subtitle pickers, resume + reporting (P4 shape)
   - [ ] N4 device check: direct MKV with embedded PGS, alternate audio,
     HLS, resume and Wi-Fi to cellular failover ([steps](clients/README.md)).
-- [ ] N7 (M) Media3 ABR profile (research §1.5):
+- [x] N7 (M) Media3 ABR profile (D95, research §1.5):
   `DefaultLoadControl` min 50 s / max 120 s buffer,
   bufferForPlayback 2.5 s / after-rebuffer 5 s (large *target*,
   fast *start* — don't conflate them),
@@ -5856,8 +5856,9 @@ them. Those tracked elsewhere:
   parked unless a Vega device is ever owned
 - [ ] R8 (2 h, before T16) TV built-in browser viability: does
   the Ember TV's browser run MSE + hls.js at usable speed?
-- [ ] R9 (1 h, before T15/N7) Pin hls.js + Media3 versions in
+- [x] R9 (1 h, before T15/N7) Pin hls.js + Media3 versions in
   the lockfiles and re-check every ABR default in T15/N7
   against the *bundled* versions' docs (defaults drift).
   *hls.js done 2026-12-12 (T24, D65):* pinned to exactly 1.7.4,
-  and T15's values re-checked against it. Media3 waits for N7.
+  and T15's values re-checked against it. Media3 1.6.1 locked and
+  checked against the published sources for N7 (D95).
