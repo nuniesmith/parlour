@@ -35,7 +35,16 @@ favourited, abandoned or rated, decayed over time. So the rows change
 as the profile's taste changes, and two profiles on one account see
 different homes.
 
-## 2. What exists today (verified)
+## 2. Implementation status
+
+REC1 and REC2 (D97) implement the inputs in §3.1–2. The background worker
+uses the configured TMDB client and never writes catalog edits during
+backfill. `tmdb_recommendations` holds ranked arrays, `tmdb_edges` expands
+them with one-based ranks and `tmdb_trending` holds movie and series IDs
+for each window. `profile_affinity` is replaced in one transaction per
+profile. Candidate scoring and visible rows are still separate work.
+
+### Before REC1 (design baseline)
 
 - **"More like this"** on an item page lists:
   - top-level items in the same library that share a genre;

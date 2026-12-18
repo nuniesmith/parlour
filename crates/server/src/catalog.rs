@@ -489,6 +489,7 @@ pub fn spawn_background(
     emby: parlour_catalog::EmbySettings,
     backup: Option<crate::backup::BackupSettings>,
 ) {
+    parlour_catalog::recommendations::spawn(pool.clone(), metadata.tmdb());
     // Worker: claim queued jobs (covers restarts + watcher and
     // nightly enqueues) every few seconds.
     {

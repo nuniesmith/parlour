@@ -69,6 +69,8 @@ pub struct EpisodeInfo {
 /// Full details for one movie/show, normalised across providers.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Details {
+    #[serde(skip)]
+    pub recommendations: Option<tmdb::Recommendations>,
     pub provider: String,
     pub provider_id: i64,
     pub tmdb_id: Option<i64>,
