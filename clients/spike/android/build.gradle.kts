@@ -5,7 +5,13 @@ plugins {
     kotlin("plugin.serialization")
 }
 
+kotlin { compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
+
 android {
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
     namespace = "org.parlour.spike"
     compileSdk = 35
     defaultConfig { minSdk = 26; targetSdk = 35 }
