@@ -89,7 +89,12 @@ private fun Plan.report(position: Long, session: String?) = buildJsonObject {
 @Composable
 fun Watch(accounts: Accounts, server: String, video: Video, exit: () -> Unit) {
     val context = LocalContext.current
-    val player = remember { ExoPlayer.Builder(context).setLoadControl(phoneBuffer()).build() }
+    val player = remember {
+        val buffer = if (isTv) DefaultLoadControl.Builder()
+            .setTargetBufferBytes(32 * 1024 * 1024)
+            .setBufferDurationsMs(15_000, 45_000, 2_500, 5_000).build() else phoneBuffer()
+        ExoPlayer.Builder(context).setLoadControl(buffer).build()
+    }
     val connectivity = remember { context.getSystemService(ConnectivityManager::class.java)!! }
     fun cellular() = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
         ?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
@@ -178,14 +183,15 @@ fun Watch(accounts: Accounts, server: String, video: Video, exit: () -> Unit) {
             this.player = player
             setShowSubtitleButton(true)
             setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
+            if (isTv) { isFocusable = true; requestFocus() }
         } }, modifier = Modifier.fillMaxSize())
-        TextButton(exit, Modifier.align(Alignment.TopStart)) { Text("Back") }
+        if (!isTv) TextButton(exit, Modifier.align(Alignment.TopStart)) { Text("Back") }
         if (reportingError) Text("Progress not saved", Modifier.align(Alignment.TopCenter))
         if (loading && error == null) CircularProgressIndicator(Modifier.align(Alignment.Center))
         error?.let {
             Column(Modifier.align(Alignment.Center).background(Color.Black)) {
                 Text(it)
-                Button({ error = null; failed = emptySet(); attempt++ }) { Text("Retry") }
+                Button({ error = null; failed = emptySet(); attempt++ }, Modifier.remoteFocus(true)) { Text("Retry") }
             }
         }
     }

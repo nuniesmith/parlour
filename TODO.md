@@ -2102,12 +2102,13 @@ streaming stages. D57 sets profile switching (N10).
 - [ ] N4 (S) Sideload install on the owner's phone + living-room /
   road soak test vs the Emby app it replaces (adb install; no
   store needed for household use)
-- [ ] N8 (L) TV flavour — **R7 confirmed Fire OS 8.1.8.5 (2026-11-11)**:
+- [x] N8 (L) TV flavour (D96) — **R7 confirmed Fire OS 8.1.8.5 (2026-11-11)**:
   `LEANBACK_LAUNCHER` flavour, 320×180 banner, Compose-for-TV
   rows, D-pad-first navigation with visible focus (the focus
   work, not playback, is the bulk of this), byte-capped buffers
-  for 1–2 GB RAM TV hardware; sideload onto the owner's set via
-  adb/Downloader. Depends on: N1–N3, N7, R7.
+  for 1–2 GB RAM TV hardware. Depends on: N1–N3, N7, R7.
+  - [ ] N8 device check: [sideload on the owner's Fire TV](clients/README.md#fire-tv-n8),
+    check remote navigation, playback and memory during a full episode.
 - [ ] N9 (—) **PARKED — Vega/Kepler TV app.** Separate project
   (React Native + Vega SDK, `.vpkg`, W3C MSE player with
   Shaka/hls.js, dev-install via Vega CLI — no adb, no APKs,

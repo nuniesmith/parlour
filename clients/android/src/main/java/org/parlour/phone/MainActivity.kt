@@ -15,6 +15,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.*
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -23,6 +26,30 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import parlour.api.*
+
+internal val isTv = BuildConfig.FLAVOR == "tv"
+
+@Composable private fun Modifier.remoteField(): Modifier {
+    if (!isTv) return this
+    val focus = LocalFocusManager.current
+    return onPreviewKeyEvent {
+        if (it.type != KeyEventType.KeyDown) false else when (it.key) {
+            Key.DirectionDown -> focus.moveFocus(FocusDirection.Down)
+            Key.DirectionUp -> focus.moveFocus(FocusDirection.Up)
+            else -> false
+        }
+    }
+}
+
+@Composable
+internal fun Modifier.remoteFocus(initial: Boolean = false): Modifier {
+    if (!isTv) return this
+    val target = remember { FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(initial) { if (initial) target.requestFocus() }
+    return focusRequester(target).onFocusChanged { focused = it.hasFocus }
+        .border(3.dp, if (focused) Color(0xffefb76b) else Color.Transparent, RoundedCornerShape(10.dp))
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -43,7 +70,10 @@ internal fun ParlourPhone(accounts: Accounts) {
 }
 
 private data class Page(val title: String, val browse: Browse? = null, val detail: Video? = null,
-                        val scroll: LazyListState = LazyListState())
+                        val scroll: LazyListState = LazyListState()) {
+    var returnRow: String? = null
+    var returnIndex = 0
+}
 
 @Composable
 private fun Phone(accounts: Accounts) {
@@ -129,14 +159,15 @@ private fun Phone(accounts: Accounts) {
 
     val page = pages.lastOrNull()
     val busy = job != null
-    Column(Modifier.safeDrawingPadding().imePadding().padding(horizontal = 18.dp)) {
+    Column(Modifier.safeDrawingPadding().imePadding().padding(horizontal = if (isTv) 44.dp else 18.dp,
+        vertical = if (isTv) 16.dp else 0.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            if (page != null || profiles != null) TextButton(onClick = { back() }) { Text("Back") }
+            if (page != null || profiles != null) TextButton(onClick = { back() }, Modifier.remoteFocus()) { Text("Back") }
             Text("Parlour", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.headlineMedium,
                 modifier = Modifier.weight(1f).padding(vertical = 16.dp))
             if (page != null && profiles == null) TextButton(onClick = { request {
                 profiles = api!!.read<List<Viewer>>("profiles")
-            } }) { Text("Profiles") }
+            } }, Modifier.remoteFocus()) { Text("Profiles") }
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 12.dp)) }
@@ -147,16 +178,17 @@ private fun Phone(accounts: Accounts) {
                     OutlinedButton(onClick = {
                         pin = ""; selected = viewer
                         if (!viewer.hasPin) choose(viewer)
-                    }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(viewer.name) }
+                    }, enabled = !busy, modifier = Modifier.fillMaxWidth().remoteFocus(viewer == profiles?.firstOrNull() && !busy)) { Text(viewer.name) }
                     if (selected == viewer && viewer.hasPin) {
-                        OutlinedTextField(pin, { pin = it }, label = { Text("Profile PIN") }, singleLine = true,
+                        OutlinedTextField(pin, { pin = it }, Modifier.remoteField().remoteFocus(true), label = { Text("Profile PIN") }, singleLine = true,
                             visualTransformation = PasswordVisualTransformation())
-                        Button({ choose(viewer) }, enabled = !busy && pin.isNotEmpty()) { Text("Continue") }
+                        Button({ choose(viewer) }, Modifier.remoteFocus(), enabled = !busy && pin.isNotEmpty()) { Text("Continue") }
                     }
                 }
             }
         } else if (page == null) {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.align(Alignment.CenterHorizontally).widthIn(max = if (isTv) 480.dp else androidx.compose.ui.unit.Dp.Infinity)
+                .verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (saved.isNotEmpty()) Heading("Your servers")
                 saved.forEach { name ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -164,30 +196,35 @@ private fun Phone(accounts: Accounts) {
                             val active = accounts.connect(name)
                             val viewers = active.read<List<Viewer>>("profiles")
                             address = name; api = active; profiles = viewers; password = ""
-                        } }, Modifier.weight(1f), enabled = !busy) { Text(name.removePrefix("https://")) }
-                        TextButton({ accounts.forget(name); saved = accounts.names() }, enabled = !busy) { Text("Forget") }
+                        } }, Modifier.weight(1f).remoteFocus(name == saved.first()), enabled = !busy) { Text(name.removePrefix("https://")) }
+                        TextButton({ accounts.forget(name); saved = accounts.names() }, Modifier.remoteFocus(), enabled = !busy) { Text("Forget") }
                     }
                 }
                 Heading("Connect to a server")
-                OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), enabled = !busy,
+                OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth().remoteField().remoteFocus(saved.isEmpty()), enabled = !busy,
                     label = { Text("Server URL") }, placeholder = { Text("https://media.example.com") }, singleLine = true)
-                OutlinedTextField(username, { username = it }, Modifier.fillMaxWidth(), enabled = !busy,
+                OutlinedTextField(username, { username = it }, Modifier.fillMaxWidth().remoteField(), enabled = !busy,
                     label = { Text("Username") }, singleLine = true)
-                OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), enabled = !busy,
+                OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth().remoteField(), enabled = !busy,
                     label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
-                Button({ request { profiles = requireNotNull(login(null).profiles) } }, Modifier.fillMaxWidth(),
+                Button({ request { profiles = requireNotNull(login(null).profiles) } }, Modifier.fillMaxWidth().remoteFocus(),
                     enabled = !busy && address.isNotBlank() && username.isNotBlank() && password.isNotEmpty()) { Text("Sign in") }
             }
         } else {
             val active = requireNotNull(api)
-            fun open(video: Video) = request { pages.add(Page(video.title, detail = active.read("items/${video.id}"))) }
-            LazyColumn(state = page.scroll, verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
+            fun open(video: Video, index: Int, row: String? = null) = request {
+                val detail = active.read<Video>("items/${video.id}")
+                page.returnRow = row
+                page.returnIndex = index
+                pages.add(Page(video.title, detail = detail))
+            }
+            key(page.scroll) { LazyColumn(state = page.scroll, verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
                 if (pages.size == 1) item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(query, { query = it }, Modifier.weight(1f), label = { Text("Movies and series") }, singleLine = true)
+                        OutlinedTextField(query, { query = it }, Modifier.weight(1f).remoteField(), label = { Text("Movies and series") }, singleLine = true)
                         TextButton({ val term = query.trim(); request {
                             pages.add(Page("Results for “$term”", active.read("search?q=${Uri.encode(term)}")))
-                        } }, enabled = !busy && query.trim().length >= 2) { Text("Search") }
+                        } }, Modifier.remoteFocus(), enabled = !busy && query.trim().length >= 2) { Text("Search") }
                     }
                 }
                 item { Heading(page.title) }
@@ -199,7 +236,7 @@ private fun Phone(accounts: Accounts) {
                                 OutlinedButton({ request {
                                     val videos = active.read<List<Video>>("libraries/${lib.id}/items")
                                     pages.add(Page(lib.name, Browse(items = videos)))
-                                } }) { Text(lib.name) }
+                                } }, Modifier.remoteFocus(page.returnRow == null && lib == libraries.first())) { Text(lib.name) }
                             }
                         }
                     }
@@ -207,13 +244,19 @@ private fun Phone(accounts: Accounts) {
                         "Recently added" to data.recentlyAdded).forEach { (label, videos) ->
                         if (!videos.isNullOrEmpty()) item {
                             Text(label, style = MaterialTheme.typography.titleLarge)
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                items(videos) { video -> Tile(active, video, true) { open(video) } }
+                            val selectedIndex = if (page.returnRow == label) page.returnIndex else -1
+                            LazyRow(state = rememberLazyListState(selectedIndex.coerceAtLeast(0)),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
+                                itemsIndexed(videos) { i, video ->
+                                    Tile(active, video, true, i == selectedIndex) { open(video, i, label) }
+                                }
                             }
                         }
                     }
                     if (data.items?.isEmpty() == true || libraries?.isEmpty() == true) item { Text("No titles found.") }
-                    items(data.items.orEmpty()) { video -> Tile(active, video) { open(video) } }
+                    itemsIndexed(data.items.orEmpty()) { i, video ->
+                        Tile(active, video, initial = i == page.returnIndex) { open(video, i) }
+                    }
                 }
                 page.detail?.let { detail ->
                     item {
@@ -222,7 +265,7 @@ private fun Phone(accounts: Accounts) {
                             Column {
                                 Text(listOfNotNull(detail.kind.replaceFirstChar { it.uppercase() }, detail.year).joinToString(" · "))
                                 if (detail.kind in listOf("movie", "episode", "video")) {
-                                    Button({ playing = detail }, enabled = !busy && detail.available != false) {
+                                    Button({ playing = detail }, Modifier.remoteFocus(true), enabled = !busy && detail.available != false) {
                                         Text(if (detail.available == false) "Unavailable" else "Play")
                                     }
                                 }
@@ -230,21 +273,23 @@ private fun Phone(accounts: Accounts) {
                         }
                     }
                     detail.overview?.let { item { Text(it) } }
-                    items(detail.children.orEmpty()) { child -> Tile(active, child) { open(child) } }
+                    itemsIndexed(detail.children.orEmpty()) { i, child ->
+                        Tile(active, child, initial = i == page.returnIndex) { open(child, i) }
+                    }
                 }
-            }
+            } }
         }
     }
 }
 
 @Composable private fun Heading(text: String) = Text(text, style = MaterialTheme.typography.headlineSmall)
 
-@Composable private fun Tile(api: Connection, video: Video, vertical: Boolean = false, click: () -> Unit) {
+@Composable private fun Tile(api: Connection, video: Video, vertical: Boolean = false, initial: Boolean = false, click: () -> Unit) {
     val title = listOfNotNull(video.seriesTitle, video.title).joinToString(" · ")
-    if (vertical) Column(Modifier.width(126.dp).clickable(onClick = click)) {
+    if (vertical) ShelfCard(Modifier.remoteFocus(initial), click) {
         Poster(api, video, 126)
         Text(title, Modifier.padding(top = 6.dp), maxLines = 2)
-    } else Row(Modifier.fillMaxWidth().clickable(onClick = click), verticalAlignment = Alignment.CenterVertically) {
+    } else Row(Modifier.fillMaxWidth().remoteFocus(initial).clickable(onClick = click), verticalAlignment = Alignment.CenterVertically) {
         Poster(api, video, 60)
         Column(Modifier.padding(start = 14.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
