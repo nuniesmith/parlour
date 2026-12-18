@@ -269,12 +269,14 @@ On **every other route**, a request with a bearer header is a **401**
 `device tokens aren't accepted here`, as if it carried no credential.
 That covers:
 - every `/admin/…` route;
-- account and profile management;
+- account and profile edits;
 - device management;
-- the video routes (playback-info, HLS, subtitles, Home, search, item
-  detail).
+- video marks and admin controls.
 
-Phase 3 opens video routes when the app needs them.
+Phase 3 also allows `GET /profiles`, `POST /profiles/{id}/select`,
+`GET /server/addresses`, `/home`, `/search`, `/libraries/{id}/items`,
+`/items/{id}` and `POST /items/{id}/playback-info`. The media player
+uses the signed URLs in that response without sending the device token.
 
 ### 3.3 What a token is
 
@@ -284,8 +286,8 @@ Phase 3 opens video routes when the app needs them.
   - its D41 explicit flag;
   - its progress, bookmarks, playlists, listening sessions and stats.
 
-  It can't switch profile: an app that wants another listener signs in
-  again for that profile, and gets a second token.
+  `POST /profiles/{id}/select` changes that selection on this device
+  only. Protected profiles require a PIN, with the web's rate limit.
 - **Never an admin.** `is_admin` is false for a token everywhere, even
   an admin's own.
 - **No expiry.** It lasts until it is revoked.

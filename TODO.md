@@ -2074,19 +2074,21 @@ streaming stages. D57 sets profile switching (N10).
   §7.1). A public, stable `server_id` in the identity route, and a
   bearer route for the server's addresses, so N1's LAN → Tailscale
   → public entries know they're one server.
-- [ ] N1 (M) Kotlin/Media3 skeleton: server list with multi-address
+- [x] N1 (M) Kotlin/Media3 skeleton: server list with multi-address
   entries tried in order LAN → Tailscale → public, failover at
   playback start / on fatal network error (restart at position
   on the new origin), one login; client sends a capability
   profile at session start (codecs, max resolution) so the
   server can pick ladder/DirectPlay
   - [x] Generate N11 models and test address priority, identity matching
-    and failed-origin exclusion in shared Kotlin. Network wiring pending.
-- [ ] N2 (M) **Phone UI first** (Compose): browse, search, detail,
+    and failed-origin exclusion in shared Kotlin. HTTPS only (D94).
+- [x] N2 (M) **Phone UI first** (Compose): browse, search, detail,
   profile picker; TV UI is N8, a flavour of this app, not a
   second app
-- [ ] N3 (M) Player: Media3 with native PGS/picture-subtitle
+- [x] N3 (M) Player: Media3 with native PGS/picture-subtitle
   rendering, audio/subtitle pickers, resume + reporting (P4 shape)
+  - [ ] N4 device check: direct MKV with embedded PGS, alternate audio,
+    HLS, resume and Wi-Fi to cellular failover ([steps](clients/README.md)).
 - [ ] N7 (M) Media3 ABR profile (research §1.5):
   `DefaultLoadControl` min 50 s / max 120 s buffer,
   bufferForPlayback 2.5 s / after-rebuffer 5 s (large *target*,

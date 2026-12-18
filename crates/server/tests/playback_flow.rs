@@ -325,6 +325,72 @@ async fn playback_flow() {
         .unwrap()
         .to_string();
 
+    // A phone signs in without the web cookie. Only playback-info and
+    // reports carry its bearer; Media3 opens the signed URL by itself.
+    let signed: Value = app
+        .client
+        .post(format!("{base}/api/v1/auth/devices/sign-in"))
+        .json(
+            &json!({"username":"jordan", "password": vars["PARLOUR_ADMIN_PASSWORD"],
+                      "profile_id":profile_id,"label":"Android"}),
+        )
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let bearer = signed["token"].as_str().unwrap();
+    let phone: Value = app
+        .client
+        .post(format!(
+            "{base}/api/v1/items/{movie_id}/playback-info?client=android"
+        ))
+        .bearer_auth(bearer)
+        .json(&json!({"caps":{"max_width":1920,"max_height":1080,
+          "direct":[{"container":"mp4","video":["h264"],"audio":["aac"]}],
+          "hls":{"video":["h264"],"audio":["aac"]}}}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(phone["decided_from"], "report");
+    assert_eq!(phone["action"], "DirectPlay");
+    let path = phone["stream_url"].as_str().unwrap();
+    let response = app
+        .client
+        .get(format!("{base}{path}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 200);
+    let mut report = json!({"item_id":movie_id,"file_id":phone["file_id"],"position_ms":0});
+    for event in ["start", "progress", "stopped"] {
+        let response = app
+            .client
+            .post(format!("{base}/api/v1/playback/{event}"))
+            .bearer_auth(bearer)
+            .json(&report)
+            .send()
+            .await
+            .unwrap();
+        assert!(
+            response.status().is_success(),
+            "{event}: {}",
+            response.status()
+        );
+        if event == "start" {
+            report["session_id"] = response.json::<Value>().await.unwrap()["session_id"].clone();
+            assert!(report["session_id"].is_string());
+        }
+    }
+
     // --- P1/P2: direct play plan + token stream + range
     let (status, info) = app
         .req(

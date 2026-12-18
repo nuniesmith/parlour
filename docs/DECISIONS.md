@@ -2928,3 +2928,11 @@ with a word.
   not copy it. `GET /api/v1/server/addresses` requires sign-in and
   returns configured `lan`, `tailnet` and `public` URLs or null. The
   ID groups known addresses, never authenticates a host or replaces TLS.
+- **D94 — Android phone connections (N1–N3).** Save one device sign-in
+  per entered HTTPS origin in Android Keystore-backed preferences. Skip
+  plaintext alternatives and redirects. Probe identity before using an
+  alternate configured by the signed-in server. Replan on a new origin
+  rather than forwarding a media URL. The optional `max_width` and
+  `max_height` pair describes a decoder envelope independent of orientation.
+  A larger source needs conversion; remove oversized rungs before choosing
+  the encoder's subset. Missing limits preserve earlier choices.

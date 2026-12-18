@@ -555,7 +555,7 @@ async fn device_tokens_flow() {
         (Method::GET, "/api/v1/auth/sessions".to_string()),
         (Method::GET, "/api/v1/auth/devices".to_string()),
         (Method::DELETE, format!("/api/v1/auth/devices/{tablet_id}")),
-        (Method::GET, "/api/v1/home".to_string()),
+        (Method::GET, "/api/v1/search/recent".to_string()),
     ] {
         assert_eq!(
             app_phone.status(method.clone(), &path).await,
@@ -583,6 +583,8 @@ async fn device_tokens_flow() {
         2
     );
     select(&app_phone, &main_profile, None).await;
+    assert!(app_phone.get("/api/v1/home").await["libraries"].is_array());
+    assert!(app_phone.get("/api/v1/search?q=Dune").await["items"].is_array());
     let identity = anon.get("/api/v1/server/identity").await;
     Uuid::parse_str(identity["server_id"].as_str().unwrap()).unwrap();
     assert_eq!(identity, anon.get("/api/v1/server/identity").await);

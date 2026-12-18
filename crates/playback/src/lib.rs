@@ -171,6 +171,8 @@ pub struct FileFormat {
 ///   ([`shows_hdr`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceCaps {
+    /// Decoder envelope, long edge first. Absent for older clients.
+    pub max_size: Option<(u32, u32)>,
     pub direct: Vec<FileFormat>,
     pub hls_video: Vec<String>,
     pub hls_audio: Vec<String>,
@@ -180,6 +182,11 @@ pub struct DeviceCaps {
 }
 
 impl DeviceCaps {
+    fn fits(&self, w: u32, h: u32) -> bool {
+        self.max_size
+            .is_none_or(|(long, short)| w.max(h) <= long && w.min(h) <= short)
+    }
+
     /// For a client that sends no report: its kind's table, planned as
     /// before T23. Every container in the table opens with every codec
     /// in it, HLS carries them all, and each decodes at 10 bits. The
@@ -201,6 +208,7 @@ impl DeviceCaps {
             hls_audio: names(caps.audio_codecs),
             ten_bit: names(caps.video_codecs),
             hdr: Vec::new(),
+            max_size: None,
             source: CapsSource::Table,
         }
     }
@@ -325,6 +333,16 @@ pub fn hdr_shown_as(caps: &DeviceCaps, facts: &FileFacts) -> Option<&'static str
 /// server explains the conversion or refusal with [`video_sentence`].
 /// A copy can't help: it carries the same video.
 pub fn decide(facts: &FileFacts, caps: &DeviceCaps) -> PlaybackPlan {
+    if facts
+        .width
+        .zip(facts.height)
+        .is_some_and(|(w, h)| w > 0 && h > 0 && !caps.fits(w as u32, h as u32))
+    {
+        return PlaybackPlan {
+            action: PlaybackAction::Transcode,
+            reason: PlaybackReason::VideoCodecUnsupported,
+        };
+    }
     if needs_dolby_vision(facts) && !shows_dolby_vision(caps) {
         return PlaybackPlan {
             action: PlaybackAction::Transcode,
@@ -509,6 +527,11 @@ pub fn plan(
                 });
         source
             .and_then(|s| H264_V1.plan(&s))
+            .and_then(|mut ladder| {
+                ladder.rungs.retain(|r| caps.fits(r.width, r.height));
+                ladder.start = ladder.start.min(ladder.rungs.len().saturating_sub(1));
+                (!ladder.rungs.is_empty()).then_some(ladder)
+            })
             .map(|mut ladder| {
                 // Keep a playable start even when the encoder can only
                 // make two sizes and the usual start is too expensive.
@@ -1612,6 +1635,7 @@ mod tests {
             hls_audio: names(hls.1),
             ten_bit: names(ten_bit),
             hdr: names(hdr),
+            max_size: None,
             source: CapsSource::Report,
         }
     }
@@ -2457,6 +2481,15 @@ mod tests {
         };
         let sizes: Vec<(u32, u32)> = t.ladder.rungs.iter().map(|r| (r.width, r.height)).collect();
         assert_eq!(sizes, [(540, 960), (1080, 1920)]);
+        let mut limited = web.clone();
+        limited.max_size = Some((1280, 720));
+        let film = video("h264", Some(8), None, "aac", hd, None);
+        let limited = plan(&film, &limited, sw, None, false, false)
+            .video
+            .unwrap()
+            .unwrap();
+        assert_eq!(limited.ladder.rungs.last().unwrap().height, 720);
+        assert!(limited.ladder.start < limited.ladder.rungs.len());
         // The thin 1080p file's top rung is capped at the file's rate.
         let thin = plan(
             &video("vc1", Some(8), None, "aac", hd, Some(3500)),
@@ -2690,6 +2723,7 @@ mod tests {
             hls_audio: vec!["aac".into()],
             ten_bit: Vec::new(),
             hdr: Vec::new(),
+            max_size: None,
             source: CapsSource::Report,
         };
         let sw = Some(SOFTWARE);

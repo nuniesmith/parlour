@@ -13,7 +13,8 @@ class ServerTest {
 
     @Test fun prefersLanAndSkipsFailedOrigin() = runTest {
         assertEquals("https://lan", server.resolve { identity })
-        assertEquals("https://mesh", server.resolve("https://lan/") { identity })
+        assertEquals("https://mesh", server.resolve(setOf("https://lan/")) { identity })
+        assertEquals("https://public", server.resolve(setOf("https://lan", "https://mesh")) { identity })
     }
 
     @Test fun skipsMismatchesAndUnreachableServers() = runTest {
