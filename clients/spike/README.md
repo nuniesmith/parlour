@@ -15,10 +15,25 @@ The JVM test reads a partial response with extra server fields and a 64-bit dura
 | iOS Home and player | Pass on iPhone 15 Pro simulator, iOS 17.5. Selected the first row and pressed Play. |
 | iOS playback | AVPlayer advanced from 0 to 7 seconds. Physical audio output and network playback untested. |
 | Background and lock screen | Simulator returned from Settings at 27 seconds in the same process. Test actual audio continuity and remote Play/Pause on both locked phones. |
-| Android Home, player and service | Pending SDK and phone. Verify Media3 notification, seek, background and resume. |
+| Android Home, player and service | SDK 35 debug APK built and verified with apksigner (v2), minimum API 26. No connected phone. Verify Media3 notification, seek, background and resume. |
 | CarPlay and Android Auto | Not implemented. CarPlay needs the audio entitlement and a native browsing scene. Android Auto needs a browsable MediaLibraryService and desktop head unit test. The private playback service alone is insufficient. |
 | Oldest household iPhone | Pending. Profile repeated full-list flicks in a release build with Instruments and record hitches. |
 | VoiceOver | Pending. Check reading order, titles, current time and actions; play, seek and return without sight. |
+
+## Phone check
+
+Open North Channel at low volume. Start the pulsing tone, skip forward
+10 seconds, then back. Lock the phone for 15 seconds. Check that the tone
+continues, pause and resume from the lock screen, then unlock and compare
+elapsed time. Report phone model, OS, elapsed time and any missing control.
+
+## N1 first step
+
+The shared resolver tries configured LAN, tailnet, public and finally the
+original address once each. It skips a failed origin and requires the
+expected server ID. Tests supply the probe. The sample still runs offline;
+network requests, sign-in, capability reporting and Media3 restart at the
+saved position remain open. Public identity alone does not establish trust.
 
 ## Reproduce
 

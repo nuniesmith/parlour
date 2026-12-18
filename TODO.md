@@ -2056,6 +2056,7 @@ streaming stages. D57 sets profile switching (N10).
   Depends on: N10, N11.
   - [x] Generated shelf models, shared screens and iOS simulator audio
     ([spike report](clients/spike/README.md)). Device gates remain open.
+  - [x] Build and verify the Android SDK 35 debug APK. Phone playback pending.
 - [x] N10 (M) **"Who's watching?" on devices (D57).**
   - Bearer routes list the account's profiles and select one,
     re-pinning the device token to it. A protected profile needs
@@ -2079,6 +2080,8 @@ streaming stages. D57 sets profile switching (N10).
   on the new origin), one login; client sends a capability
   profile at session start (codecs, max resolution) so the
   server can pick ladder/DirectPlay
+  - [x] Generate N11 models and test address priority, identity matching
+    and failed-origin exclusion in shared Kotlin. Network wiring pending.
 - [ ] N2 (M) **Phone UI first** (Compose): browse, search, detail,
   profile picker; TV UI is N8, a flavour of this app, not a
   second app

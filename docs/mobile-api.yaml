@@ -1,6 +1,23 @@
 openapi: 3.0.3
 info: {title: Parlour mobile read projections, version: 0.1.0}
 paths:
+  /api/v1/server/identity:
+    get:
+      responses:
+        '200':
+          description: Stable database identity
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ServerIdentity'}
+  /api/v1/server/addresses:
+    get:
+      security: [{device: []}]
+      responses:
+        '200':
+          description: Configured server addresses
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ServerAddresses'}
   /api/v1/audiobooks/home:
     get:
       security: [{device: []}]
@@ -14,6 +31,17 @@ components:
   securitySchemes:
     device: {type: http, scheme: bearer}
   schemas:
+    ServerIdentity:
+      type: object
+      required: [server_id]
+      properties:
+        server_id: {type: string}
+    ServerAddresses:
+      type: object
+      properties:
+        lan: {type: string, nullable: true}
+        tailnet: {type: string, nullable: true}
+        public: {type: string, nullable: true}
     Shelves:
       type: object
       required: [continue_listening, recently_added]
