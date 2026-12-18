@@ -25,6 +25,42 @@ use crate::{
 pub const DEFAULT_BASE: &str = "https://api.themoviedb.org/3";
 pub const DEFAULT_IMAGE_BASE: &str = "https://image.tmdb.org/t/p/";
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct Recommendations {
+    pub keywords: Vec<String>,
+    pub vote_count: Option<i64>,
+    pub recommended: Vec<i64>,
+    pub similar: Vec<i64>,
+}
+
+fn ranked_ids(v: &Value) -> Option<Vec<i64>> {
+    let mut ids = Vec::new();
+    for row in v.get("results")?.as_array()? {
+        let id = row.get("id")?.as_i64().filter(|id| *id > 0)?;
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    Some(ids)
+}
+
+fn recommendations(v: &Value) -> Option<Recommendations> {
+    let tags = v.get("keywords")?;
+    let keywords = tags
+        .get("keywords")
+        .or_else(|| tags.get("results"))?
+        .as_array()?
+        .iter()
+        .filter_map(|k| k.get("name")?.as_str().map(str::to_owned))
+        .collect();
+    Some(Recommendations {
+        keywords,
+        vote_count: v.get("vote_count").and_then(Value::as_i64),
+        recommended: ranked_ids(v.get("recommendations")?)?,
+        similar: ranked_ids(v.get("similar")?)?,
+    })
+}
+
 #[derive(Clone)]
 pub struct TmdbClient {
     http: reqwest::Client,
@@ -62,6 +98,18 @@ impl TmdbClient {
         } else {
             req.query(&[("api_key", self.api_key.as_str())])
         }
+    }
+
+    pub async fn trending(&self, kind: MediaKind, weekly: bool) -> Result<Vec<i64>, ProviderError> {
+        let media = match kind {
+            MediaKind::Movie => "movie",
+            MediaKind::Show => "tv",
+        };
+        let window = if weekly { "week" } else { "day" };
+        let v = self
+            .get_json(&format!("/trending/{media}/{window}"), &[])
+            .await?;
+        ranked_ids(&v).ok_or_else(|| ProviderError::Parse("invalid trending results".into()))
     }
 
     async fn get_json(
@@ -223,6 +271,7 @@ pub fn parse_details(
         .and_then(|p| p.as_str())
         .map(str::to_string);
     Ok(Details {
+        recommendations: recommendations(v),
         provider: "tmdb".to_string(),
         provider_id: id,
         tmdb_id: Some(id),
@@ -331,7 +380,7 @@ impl MetadataProvider for TmdbClient {
                 &path,
                 &[(
                     "append_to_response",
-                    "credits,external_ids,release_dates,content_ratings,images".to_string(),
+                    "credits,external_ids,release_dates,content_ratings,images,keywords,recommendations,similar".to_string(),
                 )],
             )
             .await?;
@@ -354,6 +403,23 @@ impl MetadataProvider for TmdbClient {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn recommendation_pages_preserve_rank_and_handle_both_keyword_shapes() {
+        for tags in [
+            json!({"results":[{"name":"sea"}]}),
+            json!({"keywords":[{"name":"sea"}]}),
+        ] {
+            let mut v = json!({"keywords":tags,"vote_count":45,"recommendations":{"results":[{"id":9},{"id":2},{"id":9}]},"similar":{"results":[]}});
+            let r = recommendations(&v).unwrap();
+            assert_eq!(r.keywords, ["sea"]);
+            assert_eq!(r.recommended, [9, 2]);
+            assert_eq!(r.vote_count, Some(45));
+            assert!(r.similar.is_empty());
+            v["similar"] = json!({"success":false});
+            assert!(recommendations(&v).is_none());
+        }
+    }
 
     #[test]
     fn parses_movie_search() {

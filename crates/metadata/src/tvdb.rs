@@ -155,6 +155,7 @@ pub fn parse_details(v: &Value, _kind: MediaKind) -> Result<Details, ProviderErr
         .ok_or_else(|| ProviderError::Parse("tvdb details without name".into()))?
         .to_string();
     Ok(Details {
+        recommendations: None,
         provider: "tvdb".to_string(),
         provider_id: id,
         tmdb_id: None,

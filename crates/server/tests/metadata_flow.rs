@@ -59,6 +59,8 @@ async fn stub_movie(AxumPath(id): AxumPath<i64>) -> Json<Value> {
         101 => json!({
             "id": 101, "title": "Test Movie", "release_date": "2021-05-01",
             "overview": "A test movie.", "runtime": 95, "vote_average": 7.5,
+            "keywords":{"keywords":[{"name":"coast"}]},"vote_count":78,
+            "recommendations":{"results":[{"id":45},{"id":8}]},"similar":{"results":[{"id":9}]},
             "poster_path": "/poster101.jpg", "backdrop_path": "/backdrop101.jpg",
             "genres": [{"name": "Drama"}],
             "external_ids": {"imdb_id": "tt0000101", "tvdb_id": null},
@@ -112,6 +114,10 @@ async fn stub_image(AxumPath((size, file)): AxumPath<(String, String)>) -> Vec<u
 fn stub_app() -> Router {
     Router::new()
         .route("/search/movie", get(stub_search_movie))
+        .route(
+            "/trending/{kind}/{period}",
+            get(async || Json(json!({"results":[{"id":89},{"id":2}]}))),
+        )
         .route("/search/tv", get(stub_search_tv))
         .route("/movie/{id}", get(stub_movie))
         .route("/tv/{id}", get(stub_tv))
@@ -268,13 +274,14 @@ async fn metadata_flow_end_to_end() {
     make_media(&media.join("Test Show/Season 1/Test Show - S01E01.mkv"));
 
     let artwork_dir = root.join("artwork");
-    let mut state = AppState::new(pool, None, false);
+    let mut state = AppState::new(pool.clone(), None, false);
     state.metadata = parlour_server::metadata::MetadataSettings {
         tmdb_api_key: Some("test-key".to_string()),
         tmdb_base: Some(stub_base),
         artwork_dir: artwork_dir.clone(),
         ..Default::default()
     };
+    let tmdb = state.metadata.tmdb().unwrap();
     let app = parlour_server::http::router(state);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr: SocketAddr = listener.local_addr().unwrap();
@@ -373,6 +380,106 @@ async fn metadata_flow_end_to_end() {
     assert_eq!(movie["metadata_status"], json!("matched"));
     assert_eq!(movie["genres"], json!(["Drama"]));
     let movie_id = movie["id"].as_str().unwrap().to_string();
+    use parlour_catalog::recommendations::{recompute, refresh};
+    let film = uuid::Uuid::parse_str(&movie_id).unwrap();
+    let viewer = uuid::Uuid::parse_str(&profile_id).unwrap();
+    let cached: bool = sqlx::query_scalar("SELECT recommended='{45,8}' AND similar_ids='{9}' AND vote_count=78 AND keywords='{coast}' FROM tmdb_recommendations WHERE item_id=$1")
+        .bind(film).fetch_one(&pool).await.unwrap();
+    assert!(cached);
+    let ranked: Vec<i64> = sqlx::query_scalar(
+        "SELECT target_tmdb FROM tmdb_edges WHERE item_id=$1 ORDER BY weight DESC,rank",
+    )
+    .bind(film)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(ranked, [45, 8, 9]);
+    sqlx::query("DELETE FROM tmdb_recommendations WHERE item_id=$1")
+        .bind(film)
+        .execute(&pool)
+        .await
+        .unwrap();
+    refresh(&pool, &tmdb).await.unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM tmdb_trending WHERE ids='{89,2}'")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        4
+    );
+    let weights: Vec<f64> = sqlx::query_scalar("SELECT unnest(ARRAY[
+        parlour_interest(false,true,2,850,1000,180),parlour_interest(false,false,1,200,1000,0),
+        parlour_interest(false,false,1,300000,2000000,13),parlour_interest(false,false,1,300000,2000000,180),
+        parlour_interest(false,false,1,299999,2000000,180)])").fetch_all(&pool).await.unwrap();
+    assert_eq!(weights, [4., 1., 0., -1., 0.]);
+    recompute(&pool, true).await.unwrap();
+    sqlx::query("INSERT INTO user_data(profile_id,item_id,played) VALUES($1,$2,true)")
+        .bind(viewer)
+        .bind(film)
+        .execute(&pool)
+        .await
+        .unwrap();
+    recompute(&pool, false).await.unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM profile_affinity WHERE profile_id=$1 AND score=1"
+        )
+        .bind(viewer)
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        3
+    );
+    let other: uuid::Uuid = sqlx::query_scalar("INSERT INTO profiles(user_id,name) SELECT user_id,'Other viewer' FROM profiles WHERE id=$1 RETURNING id")
+        .bind(viewer).fetch_one(&pool).await.unwrap();
+    sqlx::query("INSERT INTO library_access(profile_id,library_id) SELECT $1,library_id FROM media_items WHERE id=$2")
+        .bind(other).bind(film).execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO profile_feedback(profile_id,item_id,signal) VALUES($1,$2,'not_interested')",
+    )
+    .bind(other)
+    .bind(film)
+    .execute(&pool)
+    .await
+    .unwrap();
+    recompute(&pool, true).await.unwrap();
+    let opposite: Vec<f64> = sqlx::query_scalar("SELECT score FROM profile_affinity WHERE feature_kind='genre' AND feature_key='Drama' AND profile_id IN ($1,$2) ORDER BY profile_id=$1")
+        .bind(viewer).bind(other).fetch_all(&pool).await.unwrap();
+    assert_eq!(opposite, [-1., 1.]);
+    sqlx::query("DELETE FROM library_access WHERE profile_id=$1")
+        .bind(other)
+        .execute(&pool)
+        .await
+        .unwrap();
+    recompute(&pool, false).await.unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM profile_affinity WHERE profile_id=$1")
+            .bind(other)
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        0
+    );
+    sqlx::query("DELETE FROM profiles WHERE id=$1")
+        .bind(other)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM user_data WHERE profile_id=$1 AND item_id=$2")
+        .bind(viewer)
+        .bind(film)
+        .execute(&pool)
+        .await
+        .unwrap();
+    recompute(&pool, false).await.unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM profile_affinity WHERE profile_id=$1")
+            .bind(viewer)
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        0
+    );
     let ambig = by_title("Ambiguous Tale");
     assert_eq!(ambig["metadata_status"], json!("needs_review"));
     let ambig_id = ambig["id"].as_str().unwrap().to_string();

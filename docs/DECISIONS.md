@@ -2956,3 +2956,13 @@ with a word.
   phone's time priority. Use 15/45 s loading thresholds and the same
   2.5/5 s start/recovery thresholds. This target excludes decoder and
   artwork memory; check the whole app on hardware.
+- **D97 — Recommendation inputs (REC1–2).** Keep the first ranked TMDB
+  pages together per title so one replacement covers both lists, keywords
+  and vote count. A view exposes ranks and weights (1 recommendation,
+  0.6 similar). Only a matching TMDB ID contributes. Check hourly for
+  missing or week-old entries and refresh both trending windows daily.
+  No profile data goes to TMDB. Without a key, local affinities still run.
+  Use the 14-day grace period, episode roll-up, visible-catalogue rarity
+  and per-kind normalisation in RECOMMENDATIONS §3. Coalesce changes per
+  profile every 30 seconds and rebuild at startup and each UTC midnight.
+  REC6 owns feedback writes and bundle policy; REC3 owns candidate scoring.

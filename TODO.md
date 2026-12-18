@@ -2134,7 +2134,7 @@ three things:
 D49 puts this after Phase 2's streaming stages. The weights below
 are the plan's, and REC7 tunes them.
 
-- [ ] REC1 (M) TMDB edges cache: per catalog item, fetch +
+- [x] REC1 (M) TMDB edges cache (D97): per catalog item, fetch +
   persist `/recommendations` and `/similar` (movie + TV
   endpoints; recommendations weighted above similar), plus
   trending (day/week) snapshots; weekly refresh job. Never call
@@ -2142,10 +2142,10 @@ are the plan's, and REC7 tunes them.
   *R0 (2026-12-12):* keywords and `vote_count` come through the
   same details call (`append_to_response` gains
   `keywords,recommendations,similar`), with a backfill job.
-- [ ] REC2 (M) Affinity profiles: per `profile_id`, aggregate
+- [x] REC2 (M) Affinity profiles (D97): per `profile_id`, aggregate
   genre/person/keyword affinity from watch events — completed
   (≥85%) **+3**, favourite **+3**, rewatch **+2**, partial
-  (20–85%) **+1**, abandoned (<20% after ≥5 min) **−2**,
+  (20–85%) **+1**, abandoned (<20% after ≥5 min, idle 14 days) **−2**,
   dismissed/not-interested **−5** — with recency decay
   `0.5^(age_days/180)`; recomputed nightly + on watch events.
   Profiles strictly separate (D50). REC6's explicit signals add

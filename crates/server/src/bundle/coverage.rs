@@ -58,6 +58,11 @@ const REBUILT_BY_SCAN: &str = "rebuilt by the new host's scan from the media fil
 /// Every table of the current schema (`migrations/`), in migration
 /// order.
 pub const SCHEMA: &[Table] = &[
+    Table::LeftOut { name: "tmdb_recommendations", why: "rebuilt from TMDB details" },
+    Table::LeftOut { name: "tmdb_trending", why: "global TMDB snapshots refresh daily" },
+    Table::LeftOut { name: "profile_affinity", why: "derived from profile history" },
+    Table::LeftOut { name: "affinity_pending", why: "local recomputation queue" },
+    Table::LeftOut { name: "profile_feedback", why: "no feedback writer until REC6; decide bundle format there" },
     Table::LeftOut {
         name: "server_identity",
         why: "a library import does not replace the receiving server's identity",

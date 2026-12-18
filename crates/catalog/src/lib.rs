@@ -87,6 +87,7 @@ pub mod podcast_feed;
 pub mod podcasts;
 pub mod probe;
 pub mod radio;
+pub mod recommendations;
 pub mod scan;
 pub mod segments;
 pub mod sidecar;

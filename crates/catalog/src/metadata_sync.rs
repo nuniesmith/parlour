@@ -136,6 +136,7 @@ pub async fn apply_details<P: MetadataProvider>(
     .execute(pool)
     .await?;
 
+    crate::recommendations::cache_recommendations(pool, item_id, details).await?;
     sqlx::query("DELETE FROM metadata_candidates WHERE item_id = $1")
         .bind(item_id)
         .execute(pool)
