@@ -66,6 +66,9 @@ pub const BEARER_ROUTES: &[(&str, &[&str])] = &[
     // Who am I (the token's user and profile), and signing out.
     ("/api/v1/auth/me", &["GET"]),
     ("/api/v1/auth/logout", &["POST"]),
+    ("/api/v1/profiles", &["GET"]),
+    ("/api/v1/profiles/{id}/select", &["POST"]),
+    ("/api/v1/server/addresses", &["GET"]),
     // Libraries the profile can reach.
     ("/api/v1/libraries", &["GET"]),
     ("/api/v1/libraries/{id}", &["GET"]),
@@ -497,10 +500,7 @@ mod tests {
             &Method::POST,
             "/api/v1/auth/change-password"
         ));
-        assert!(!bearer_allowed(
-            &Method::POST,
-            "/api/v1/profiles/{id}/select"
-        ));
+        assert!(!bearer_allowed(&Method::POST, "/api/v1/profiles"));
         // The admin-only OPML export is not a listener route.
         assert!(!bearer_allowed(&Method::GET, "/api/v1/podcasts/opml"));
         // Video stays closed until an app needs it.

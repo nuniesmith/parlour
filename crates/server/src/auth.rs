@@ -565,14 +565,19 @@ async fn device_user(
 /// CL1: whether a device token is still live — not revoked, its user
 /// not disabled, its profile still the user's. Stream tokens minted
 /// under a device token carry its id and stop working with it.
-pub async fn device_live(pool: &sqlx::PgPool, device_id: Uuid) -> Result<bool, AppError> {
+pub async fn device_live(
+    pool: &sqlx::PgPool,
+    device_id: Uuid,
+    profile: Uuid,
+) -> Result<bool, AppError> {
     let row: Option<(bool,)> = sqlx::query_as(
         "SELECT true FROM device_tokens d
          JOIN users u ON u.id = d.user_id
          JOIN profiles p ON p.id = d.profile_id AND p.user_id = d.user_id
-         WHERE d.id = $1 AND u.disabled_at IS NULL",
+         WHERE d.id = $1 AND d.profile_id = $2 AND u.disabled_at IS NULL",
     )
     .bind(device_id)
+    .bind(profile)
     .fetch_optional(pool)
     .await
     .map_err(AppError::from)?;

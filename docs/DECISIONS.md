@@ -2922,3 +2922,9 @@ with a word.
   and scrubbing. For hls.js use 12 s ahead, 24 s maximum, 6 s behind and
   a 24 MB target. These are buffering hints, not a process memory limit.
   Keep desktop T15 settings until opted in. Native playback owns its buffers.
+- **D93 — Server identity follows the database (N11).** A migration
+  assigns a UUID once. `GET /api/v1/server/identity` exposes just
+  `server_id`. A database restore preserves it; a library import does
+  not copy it. `GET /api/v1/server/addresses` requires sign-in and
+  returns configured `lan`, `tailnet` and `public` URLs or null. The
+  ID groups known addresses, never authenticates a host or replaces TLS.

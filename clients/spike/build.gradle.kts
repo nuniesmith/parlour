@@ -1,0 +1,37 @@
+plugins {
+    id("com.android.application") version "8.9.2" apply false
+    kotlin("multiplatform") version "2.1.21"
+    kotlin("plugin.compose") version "2.1.21"
+    kotlin("plugin.serialization") version "2.1.21"
+    id("org.jetbrains.compose") version "1.8.2"
+    id("org.openapi.generator") version "7.13.0"
+}
+
+openApiGenerate {
+    generatorName.set("kotlin")
+    inputSpec.set(file("../../docs/mobile-api.yaml").absolutePath)
+    outputDir.set(layout.buildDirectory.dir("api").get().asFile.absolutePath)
+    modelPackage.set("parlour.api")
+    library.set("multiplatform")
+    globalProperties.set(mapOf("models" to "", "modelDocs" to "false", "modelTests" to "false"))
+    configOptions.set(mapOf("dateLibrary" to "string", "sourceFolder" to "src/commonMain/kotlin"))
+}
+
+kotlin {
+    jvm()
+    if (System.getProperty("os.name").startsWith("Mac")) {
+        listOf(iosArm64(), iosSimulatorArm64()).forEach {
+            it.binaries.framework { baseName = "ParlourSpike"; isStatic = true }
+        }
+    }
+    sourceSets {
+        commonMain {
+            kotlin.srcDir(tasks.openApiGenerate.map { file("${it.outputDir.get()}/src/commonMain/kotlin") })
+            dependencies {
+                implementation(compose.material3)
+                implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
+            }
+        }
+        commonTest.dependencies { implementation(kotlin("test")) }
+    }
+}

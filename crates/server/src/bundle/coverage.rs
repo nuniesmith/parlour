@@ -59,6 +59,10 @@ const REBUILT_BY_SCAN: &str = "rebuilt by the new host's scan from the media fil
 /// order.
 pub const SCHEMA: &[Table] = &[
     Table::LeftOut {
+        name: "server_identity",
+        why: "a library import does not replace the receiving server's identity",
+    },
+    Table::LeftOut {
         name: "uplink_settings",
         why: "the upload speed belongs to this host's connection",
     },

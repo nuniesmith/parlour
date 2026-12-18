@@ -183,6 +183,28 @@ async fn server_info(
     }))
 }
 
+async fn identity(State(state): State<AppState>) -> Result<Json<serde_json::Value>, AppError> {
+    let id: uuid::Uuid = sqlx::query_scalar("SELECT server_id FROM server_identity")
+        .fetch_one(&state.pool)
+        .await
+        .map_err(AppError::from)?;
+    Ok(Json(serde_json::json!({"server_id": id})))
+}
+
+async fn addresses(
+    State(state): State<AppState>,
+    _user: crate::auth::AuthUser,
+) -> Json<AccessUrls> {
+    Json(AccessUrls {
+        lan: state.server.url_lan,
+        tailnet: state.server.url_tailnet,
+        public: state.server.url_public,
+    })
+}
+
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/api/v1/admin/server", get(server_info))
+    Router::new()
+        .route("/api/v1/admin/server", get(server_info))
+        .route("/api/v1/server/identity", get(identity))
+        .route("/api/v1/server/addresses", get(addresses))
 }
