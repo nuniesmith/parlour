@@ -527,6 +527,20 @@ async fn max_rating_flow() {
         200
     );
 
+    let rows = kid.get("/api/v1/recommendations").await;
+    let popular = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["kind"] == "popular")
+        .unwrap();
+    assert!(titles_of(&popular["items"]).contains(&"Family Film".to_owned()));
+    assert!(!rows.to_string().contains(&adult_film.to_string()));
+    assert_eq!(
+        kid.get(&format!("/api/v1/recommendations?seed={adult_film}"))
+            .await,
+        json!([])
+    );
     // Home: continue watching, recently added, the tiles, Latest.
     let home = kid.get("/api/v1/home").await;
     assert_eq!(titles_of(&home["continue_watching"]), strs(&["Kids Film"]));

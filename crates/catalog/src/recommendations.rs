@@ -53,6 +53,14 @@ pub async fn recompute(pool: &PgPool, nightly: bool) -> Result<(), sqlx::Error> 
             .bind(profile)
             .execute(&mut *tx)
             .await?;
+        sqlx::query("DELETE FROM recommendation_scores WHERE profile_id=$1")
+            .bind(profile)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(include_str!("ranking.sql"))
+            .bind(profile)
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
     }
     Ok(())
