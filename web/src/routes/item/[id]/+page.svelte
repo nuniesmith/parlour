@@ -4,6 +4,7 @@
   import { page } from '$app/state';
   import { api } from '$lib/api';
   import Poster from '$lib/Poster.svelte';
+  import Feedback from '$lib/Feedback.svelte';
   import Rail from '$lib/Rail.svelte';
   import SegmentEditor from '$lib/SegmentEditor.svelte';
   import { session } from '$lib/session.svelte';
@@ -90,7 +91,7 @@
       <img class="backdrop" src={backdropUrl(detail)} alt="" />
     {/if}
     <div class="hero-inner">
-      <div class="poster-wrap"><Poster item={detail} /></div>
+      <div class="poster-wrap"><Poster item={detail} controls={false} /></div>
       <div class="info">
         <h1>{detail.title}</h1>
         <p class="meta">
@@ -105,6 +106,7 @@
           </p>
         {/if}
         {#if detail.overview}<p class="overview">{detail.overview}</p>{/if}
+        <Feedback item={detail} />
         {#if detail.files.length > 0}
           <p class="actions">
             <a class="btn primary big" href={`/watch/${detail.id}`}>▶ Play</a>
@@ -206,7 +208,7 @@
     <SegmentEditor itemId={detail.id} itemKind={detail.kind} />
   {/if}
 
-  <Rail title={`More like ${detail.title}`} items={related} />
+  <Rail title={`More like ${detail.title}`} items={related} recommendations />
 {/if}
 
 <style>

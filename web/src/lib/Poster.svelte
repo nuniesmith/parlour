@@ -1,10 +1,12 @@
 <script lang="ts">
   import { episodeLabel, itemHref, posterUrl, type RailItem } from './types';
+  import Feedback from './Feedback.svelte';
 
   let {
     item,
     progress = null,
-  }: { item: RailItem; progress?: number | null } = $props();
+    controls = true,
+  }: { item: RailItem; progress?: number | null; controls?: boolean } = $props();
 
   // An episode reads as its show first (UI11, like the Now Playing
   // card): the series title on top, "S1:E2 · Title" under it, and
@@ -23,6 +25,7 @@
   const label = $derived([heading, epLine].filter(Boolean).join(', '));
 </script>
 
+<div class="card">
 <a class="poster" href={itemHref(item)} aria-label={label}>
   <span class="frame">
     {#if artId}
@@ -53,8 +56,11 @@
     {/if}
   </span>
 </a>
+{#if controls}<Feedback {item} compact />{/if}
+</div>
 
 <style>
+  .card { min-width: 0; }
   .poster {
     display: grid;
     gap: 0.45rem;

@@ -152,7 +152,7 @@
     {:else if id === 'recommendations'}
       {#if rows.some((r) => r.kind === 'popular')}<GenrePicks refresh={loadRows} />{/if}
       {#each rows as row (`${row.kind}:${row.seed_id}`)}
-        <Rail title={heading(row)} items={row.items} />
+        <Rail title={heading(row)} items={row.items} recommendations />
       {/each}
     {:else if id === 'recently_added'}
       <Rail title="Recently added" items={home.recently_added} />

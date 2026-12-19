@@ -557,6 +557,52 @@ async fn max_rating_flow() {
         .find(|r| r["kind"] == "popular")
         .unwrap();
     assert!(titles_of(&popular["items"]).contains(&"Family Film".to_owned()));
+    let family = popular["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["title"] == "Family Film")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    let path = format!("/api/v1/items/{family}/feedback");
+    let hidden = format!("/api/v1/items/{adult_film}/feedback");
+    assert_eq!(
+        kid.req(Method::PUT, &hidden, Some(json!({"signal":"up"})))
+            .await
+            .0,
+        404
+    );
+    assert_eq!(kid.req(Method::DELETE, &hidden, None).await.0, 404);
+    assert_eq!(
+        kid.req(Method::PUT, &path, Some(json!({"signal":"other"})))
+            .await
+            .0,
+        400
+    );
+    for signal in ["up", "down", "not_interested"] {
+        assert_eq!(
+            kid.req(Method::PUT, &path, Some(json!({"signal":signal})))
+                .await
+                .0,
+            204
+        );
+        assert_eq!(kid.get("/api/v1/feedback").await[family], signal);
+        assert_eq!(
+            kid.get("/api/v1/recommendations")
+                .await
+                .to_string()
+                .contains(family),
+            signal == "up"
+        );
+        assert!(adult.get("/api/v1/feedback").await[family].is_null());
+    }
+    assert_eq!(kid.req(Method::DELETE, &path, None).await.0, 204);
+    assert!(kid
+        .get("/api/v1/recommendations")
+        .await
+        .to_string()
+        .contains(family));
     assert!(!rows.to_string().contains(&adult_film.to_string()));
     assert_eq!(
         kid.get(&format!("/api/v1/recommendations?seed={adult_film}"))

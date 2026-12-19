@@ -702,8 +702,78 @@ async fn choose_genres(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Deserialize)]
+struct Feedback {
+    signal: String,
+}
+
+async fn feedback(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> Result<Json<std::collections::HashMap<Uuid, String>>, AppError> {
+    let profile = user
+        .active_profile_id
+        .ok_or_else(|| AppError::BadRequest("select a profile first".into()))?;
+    let rows=sqlx::query_as::<_,(Uuid,String)>("SELECT f.item_id,f.signal FROM profile_feedback f
+        JOIN media_items i ON i.id=f.item_id JOIN library_access a ON a.library_id=i.library_id AND a.profile_id=f.profile_id
+        WHERE f.profile_id=$1 AND parlour_rating_allows(a.max_rating,i.id)")
+        .bind(profile).fetch_all(&state.pool).await?;
+    Ok(Json(rows.into_iter().collect()))
+}
+
+async fn set_feedback(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+    Json(body): Json<Feedback>,
+) -> Result<StatusCode, AppError> {
+    if !matches!(body.signal.as_str(), "up" | "down" | "not_interested") {
+        return Err(AppError::BadRequest("unknown feedback signal".into()));
+    }
+    save_feedback(&state, user, id, Some(body.signal)).await
+}
+
+async fn clear_feedback(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, AppError> {
+    save_feedback(&state, user, id, None).await
+}
+
+async fn save_feedback(
+    state: &AppState,
+    user: AuthUser,
+    id: Uuid,
+    signal: Option<String>,
+) -> Result<StatusCode, AppError> {
+    let profile = user
+        .active_profile_id
+        .ok_or_else(|| AppError::BadRequest("select a profile first".into()))?;
+    let allowed:bool=sqlx::query_scalar("WITH target AS (
+        SELECT i.id FROM media_items i JOIN library_access a ON a.library_id=i.library_id AND a.profile_id=$1
+        WHERE i.id=$2 AND i.kind IN ('movie','series') AND parlour_rating_allows(a.max_rating,i.id)
+    ), cleared AS (
+        DELETE FROM profile_feedback WHERE profile_id=$1 AND item_id IN (SELECT id FROM target) AND $3::text IS NULL
+    ), saved AS (
+        INSERT INTO profile_feedback(profile_id,item_id,signal) SELECT $1,id,$3 FROM target WHERE $3 IS NOT NULL
+        ON CONFLICT(profile_id,item_id) DO UPDATE SET signal=excluded.signal,created_at=now()
+        WHERE profile_feedback.signal IS DISTINCT FROM excluded.signal
+    ) SELECT EXISTS(SELECT FROM target)")
+        .bind(profile).bind(id).bind(signal).fetch_one(&state.pool).await?;
+    if !allowed {
+        return Err(AppError::NotFound("no such item".into()));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route("/api/v1/feedback", get(feedback))
+        .route(
+            "/api/v1/items/{id}/feedback",
+            axum::routing::put(set_feedback).delete(clear_feedback),
+        )
         .route(
             "/api/v1/recommendations/genres",
             get(genres).put(choose_genres),

@@ -2171,15 +2171,13 @@ are the plan's, and REC7 tunes them.
 - [ ] REC5 (S) Discover page: TMDB trending/popular + rec-driven
   not-in-library titles, clearly global (not personalised),
   each with a Request button into I2. Depends on: REC1, I2.
-- [ ] REC6 (M) **Feedback controls (D50 (a)).**
+- [x] REC6 (M) **Feedback controls (D50 (a), D99).**
   - Thumbs up, thumbs down and "Not interested" on item pages and
     tiles, per profile: the `profile_feedback` table, and
     `PUT`/`DELETE /api/v1/items/{id}/feedback`.
   - "Not interested" hides the title from that profile's
-    recommendations for good.
-  - The PR makes the coverage call on whether feedback travels in
-    bundles. RECOMMENDATIONS.md §4 proposes carrying it, which is a
-    format bump.
+    recommendations until cleared on the item page.
+  - Feedback stays local to the server and profile (D99).
 
   Feeds REC2. Depends on: nothing else.
 - [ ] REC7 (M) **Evaluation and tuning** (the plan's R4).
