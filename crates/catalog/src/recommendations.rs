@@ -32,6 +32,9 @@ pub fn spawn(pool: PgPool, client: Option<TmdbClient>) {
 /// Claim and replace a profile atomically. A concurrent watch queues the next pass.
 pub async fn recompute(pool: &PgPool, nightly: bool) -> Result<(), sqlx::Error> {
     if nightly {
+        sqlx::query("DELETE FROM rec_impressions WHERE served_at < now()-interval '30 days'")
+            .execute(pool)
+            .await?;
         sqlx::query("INSERT INTO affinity_pending SELECT id FROM profiles ON CONFLICT DO NOTHING")
             .execute(pool)
             .await?;
@@ -51,6 +54,7 @@ pub async fn recompute(pool: &PgPool, nightly: bool) -> Result<(), sqlx::Error> 
             .await?;
         sqlx::query(include_str!("affinity.sql"))
             .bind(profile)
+            .bind(&[] as &[Uuid])
             .execute(&mut *tx)
             .await?;
         sqlx::query("DELETE FROM recommendation_scores WHERE profile_id=$1")
@@ -59,11 +63,55 @@ pub async fn recompute(pool: &PgPool, nightly: bool) -> Result<(), sqlx::Error> 
             .await?;
         sqlx::query(include_str!("ranking.sql"))
             .bind(profile)
+            .bind(&[] as &[Uuid])
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
     }
     Ok(())
+}
+
+/// Compare the live quality weight with two alternatives without publishing trial scores.
+pub async fn evaluate(pool: &PgPool) -> Result<Vec<(f64, i64, i64)>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::raw_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ;
+        SET LOCAL statement_timeout='30s';
+        SET LOCAL search_path=pg_temp,public;
+        CREATE TEMP TABLE profile_affinity (LIKE public.profile_affinity INCLUDING DEFAULTS) ON COMMIT DROP;
+        CREATE TEMP TABLE recommendation_scores (LIKE public.recommendation_scores) ON COMMIT DROP;")
+        .execute(&mut *tx).await?;
+    let mut trials = vec![(0.0, 0, 0), (0.5, 0, 0), (1.0, 0, 0)];
+    let profiles: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM profiles")
+        .fetch_all(&mut *tx)
+        .await?;
+    for profile in profiles {
+        let hidden: Vec<Uuid> = sqlx::query_scalar(include_str!("holdout.sql"))
+            .bind(profile)
+            .fetch_all(&mut *tx)
+            .await?;
+        if hidden.len() != 5 {
+            continue;
+        }
+        for statement in [include_str!("affinity.sql"), include_str!("ranking.sql")] {
+            sqlx::query(statement)
+                .persistent(false)
+                .bind(profile)
+                .bind(&hidden)
+                .execute(&mut *tx)
+                .await?;
+        }
+        for (weight, hits, total) in &mut trials {
+            let found:i64=sqlx::query_scalar("SELECT count(*) FROM (
+                SELECT s.item_id FROM recommendation_scores s LEFT JOIN recommendation_history($1) h USING(item_id)
+                WHERE s.profile_id=$1 AND (h.started IS NOT TRUE OR s.item_id=ANY($2))
+                ORDER BY s.score+($3::float8-0.5)*s.quality DESC,s.item_id LIMIT 20
+            ) ranked WHERE item_id=ANY($2)").bind(profile).bind(&hidden).bind(*weight).fetch_one(&mut *tx).await?;
+            *hits += found;
+            *total += 5;
+        }
+    }
+    tx.rollback().await?;
+    Ok(trials)
 }
 
 pub(crate) async fn cache_recommendations(

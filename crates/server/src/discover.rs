@@ -591,6 +591,8 @@ async fn forget_recent(
 
 #[derive(Serialize, FromRow)]
 struct Pick {
+    #[sqlx(default)]
+    impression: Uuid,
     #[serde(skip)]
     rail: String,
     #[serde(skip)]
@@ -625,11 +627,20 @@ async fn recommendations(
     let profile = user
         .active_profile_id
         .ok_or_else(|| AppError::BadRequest("select a profile first".into()))?;
-    let picks = sqlx::query_as::<_, Pick>(include_str!("recommendations.sql"))
+    let mut picks = sqlx::query_as::<_, Pick>(include_str!("recommendations.sql"))
         .bind(profile)
         .bind(query.seed)
         .fetch_all(&state.pool)
         .await?;
+    for pick in &mut picks {
+        pick.impression = Uuid::new_v4();
+    }
+    if !picks.is_empty() {
+        sqlx::query("INSERT INTO rec_impressions(profile_id,id,item_id,rail) SELECT $1,* FROM unnest($2::uuid[],$3::uuid[],$4::text[])")
+            .bind(profile).bind(picks.iter().map(|p|p.impression).collect::<Vec<_>>())
+            .bind(picks.iter().map(|p|p.item.id).collect::<Vec<_>>())
+            .bind(picks.iter().map(|p|p.rail.as_str()).collect::<Vec<_>>()).execute(&state.pool).await?;
+    }
     let mut rows: Vec<RecommendationRow> = Vec::new();
     for pick in picks {
         if let Some(row) = rows
@@ -767,8 +778,47 @@ async fn save_feedback(
     Ok(StatusCode::NO_CONTENT)
 }
 
+async fn opened(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, AppError> {
+    sqlx::query("UPDATE rec_impressions SET opened_at=now() WHERE id=$1 AND profile_id=$2 AND opened_at IS NULL AND served_at>now()-interval '30 days'")
+        .bind(id).bind(user.active_profile_id).execute(&state.pool).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Serialize, FromRow)]
+struct RailStats {
+    rail: String,
+    served: i64,
+    opens: i64,
+    plays: i64,
+}
+
+async fn metrics(
+    State(state): State<AppState>,
+    _: crate::auth::AdminUser,
+) -> Result<Json<Vec<RailStats>>, AppError> {
+    Ok(Json(sqlx::query_as("SELECT rail,count(*) served,count(opened_at) opens,count(*) FILTER(WHERE played) plays FROM rec_impressions WHERE served_at>now()-interval '30 days' GROUP BY rail ORDER BY rail").fetch_all(&state.pool).await?))
+}
+
+async fn evaluate(
+    State(state): State<AppState>,
+    _: crate::auth::AdminUser,
+) -> Result<Json<Vec<(f64, i64, i64)>>, AppError> {
+    Ok(Json(
+        parlour_catalog::recommendations::evaluate(&state.pool).await?,
+    ))
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route(
+            "/api/v1/recommendations/{id}/open",
+            axum::routing::post(opened),
+        )
+        .route("/api/v1/admin/recommendations", get(metrics).post(evaluate))
         .route("/api/v1/feedback", get(feedback))
         .route(
             "/api/v1/items/{id}/feedback",

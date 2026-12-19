@@ -2980,3 +2980,9 @@ with a word.
   imported profiles start without these signals. “Not interested” hides
   a title from recommendations indefinitely, but leaves it in search and
   the library so the viewer can select the same control again to undo it.
+- **D100. Measure recommendation activity locally for 30 days.** Count
+  titles served, not viewport exposure. Credit the most recent matching
+  open within an hour of playback once, including episodes of a recommended
+  series. Only admins see totals by row type. Exclude impressions from bundles.
+  Compare quality weights 0, 0.5 and 1 offline. Keep 0.5 live until household
+  results justify a change: small catalogues can score perfectly by chance.

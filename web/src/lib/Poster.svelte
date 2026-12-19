@@ -1,6 +1,7 @@
 <script lang="ts">
   import { episodeLabel, itemHref, posterUrl, type RailItem } from './types';
   import Feedback from './Feedback.svelte';
+  import { api } from './api';
 
   let {
     item,
@@ -26,7 +27,10 @@
 </script>
 
 <div class="card">
-<a class="poster" href={itemHref(item)} aria-label={label}>
+<a class="poster" href={itemHref(item)} aria-label={label} onclick={() => {
+  if (item.impression) void api(`/api/v1/recommendations/${item.impression}/open`,
+    { method: 'POST', keepalive: true }).catch(() => {});
+}}>
   <span class="frame">
     {#if artId}
       <img src={posterUrl(artId)} alt="" loading="lazy" />
