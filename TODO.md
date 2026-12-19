@@ -2180,7 +2180,7 @@ are the plan's, and REC7 tunes them.
   - Feedback stays local to the server and profile (D99).
 
   Feeds REC2. Depends on: nothing else.
-- [ ] REC7 (M) **Evaluation and tuning** (the plan's R4).
+- [x] REC7 (M) **Evaluation and tuning** (the plan's R4, D100).
   Impressions, the offline checks and safety tests of
   RECOMMENDATIONS.md §7, an admin view, and weight tuning. Depends
   on: REC3, REC4.

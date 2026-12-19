@@ -291,12 +291,22 @@ The proposed defaults:
 
 ## 7. Checking that it works
 
-- **Offline.** For each profile, hide its last five completed titles,
-  recommend from the rest, and measure how many come back in the top
-  20 (hit rate @20). Tune §3.3's weights with that, and keep the run
-  as an admin job.
-- **Online.** `rec_impressions` gives opens and plays per row. An
-  admin view shows them. Nothing leaves the server.
+- **Offline.** Dashboard → Recommendations → Run evaluation calls
+  `POST /api/v1/admin/recommendations`. The request runs synchronously
+  in a repeatable-read transaction with temporary affinity and score tables.
+  For profiles with at least five eligible completed titles, hold out the
+  most recent five (episodes count under their series). Ignore their signals
+  in affinity and edge seeds, but keep their metadata in the candidate pool.
+  Count recovered titles across profiles divided by all held-out titles.
+  Compare quality weights 0, 0.5 and 1 without changing live scores. This
+  tests the personalised ranker, not the cold-start fallback. With 20 or
+  fewer candidates the test cannot distinguish good rankings from bad ones.
+- **Online.** `GET /api/v1/admin/recommendations` reports 30-day totals
+  by row type. Each returned tile counts as served even if offscreen. A
+  poster click posts to `/api/v1/recommendations/{id}/open` with the
+  impression ID. Playback credits the latest matching open on that profile
+  within one hour. Repeated clicks and progress reports count once per tile.
+  The nightly refresh removes expired impressions. Nothing leaves the server.
 - **Tests (house style).**
   - The scoring and re-ranking functions are pure and
     fixture-tested.

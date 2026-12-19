@@ -24,7 +24,7 @@ WITH visible AS (
     SELECT title, coalesce(sum(interest) FILTER (WHERE NOT episode),0)
         + coalesce(max(interest) FILTER (WHERE episode AND interest<>0),0)
         + 0.5 * log(2, 1 + count(*) FILTER (WHERE episode AND completed)) AS weight
-    FROM signals GROUP BY title
+    FROM signals WHERE title <> ALL($2::uuid[]) GROUP BY title
 ), features AS (
     SELECT id, 'genre' AS kind, unnest(genres) AS key, 1.0 AS importance FROM visible
     UNION

@@ -65,6 +65,7 @@ export interface RecommendationRow {
 }
 
 export interface Item {
+  impression?: string;
   shared_genres?: string[];
   shared_people?: string[];
   id: string;
