@@ -2966,3 +2966,11 @@ with a word.
   and per-kind normalisation in RECOMMENDATIONS §3. Coalesce changes per
   profile every 30 seconds and rebuild at startup and each UTC midnight.
   REC6 owns feedback writes and bundle policy; REC3 owns candidate scoring.
+- **D98 — Ranking (REC3).** Replace scores alongside affinities, then
+  recheck grants, ratings, availability, feedback and watch state on read.
+  Use the Bayesian quality prior in RECOMMENDATIONS §3 with 200 votes.
+  Reserve the library boost for Discover, where candidates can come from
+  outside the library. Keep the existing item DTO for older clients.
+  `GET /api/v1/recommendations` returns Home rows; `?seed=<uuid>` returns
+  related titles with shared genres and people. Five positive titles unlock
+  Top Picks. A recent watch can explain a related row before that threshold.

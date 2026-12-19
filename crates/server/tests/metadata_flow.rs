@@ -430,6 +430,50 @@ async fn metadata_flow_end_to_end() {
         .unwrap(),
         3
     );
+    // The first provider edge outranks a title with just the same quality prior.
+    sqlx::query(
+        "INSERT INTO media_items(library_id,kind,title,sort_title,stable_key,tmdb_id)
+        SELECT library_id,'movie','Edge','edge','rec-fixture',45 FROM media_items WHERE id=$1",
+    )
+    .bind(film)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE user_data SET last_played_at=now() WHERE profile_id=$1 AND item_id=$2")
+        .bind(viewer)
+        .bind(film)
+        .execute(&pool)
+        .await
+        .unwrap();
+    recompute(&pool, false).await.unwrap();
+    let edge: f64 = sqlx::query_scalar("SELECT score-0.5*quality FROM recommendation_scores s JOIN media_items i ON i.id=s.item_id WHERE s.profile_id=$1 AND i.stable_key='rec-fixture'")
+        .bind(viewer).fetch_one(&pool).await.unwrap();
+    assert!((edge - 2.5).abs() < 0.001);
+    for path in [
+        "/api/v1/recommendations".to_owned(),
+        format!("/api/v1/recommendations?seed={film}"),
+    ] {
+        let (status, rows) = client
+            .req(reqwest::Method::GET, &path, Some(&cookie), None)
+            .await;
+        assert_eq!(status, 200, "{rows}");
+        let row = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["seed_id"] == movie_id)
+            .unwrap();
+        assert_eq!(row["items"][0]["title"], "Edge");
+        assert!(row["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| i["id"] != movie_id));
+    }
+    sqlx::query("DELETE FROM media_items WHERE stable_key='rec-fixture'")
+        .execute(&pool)
+        .await
+        .unwrap();
     let other: uuid::Uuid = sqlx::query_scalar("INSERT INTO profiles(user_id,name) SELECT user_id,'Other viewer' FROM profiles WHERE id=$1 RETURNING id")
         .bind(viewer).fetch_one(&pool).await.unwrap();
     sqlx::query("INSERT INTO library_access(profile_id,library_id) SELECT $1,library_id FROM media_items WHERE id=$2")

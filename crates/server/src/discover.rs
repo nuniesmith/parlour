@@ -589,8 +589,69 @@ async fn forget_recent(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Serialize, FromRow)]
+struct Pick {
+    #[serde(skip)]
+    rail: String,
+    #[serde(skip)]
+    seed_id: Option<Uuid>,
+    #[serde(skip)]
+    seed: Option<String>,
+    shared_genres: Vec<String>,
+    shared_people: Vec<String>,
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    item: ItemDto,
+}
+
+#[derive(Serialize)]
+struct RecommendationRow {
+    kind: String,
+    seed_id: Option<Uuid>,
+    seed: Option<String>,
+    items: Vec<Pick>,
+}
+
+#[derive(Deserialize)]
+struct RecommendationsQuery {
+    seed: Option<Uuid>,
+}
+
+async fn recommendations(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(query): Query<RecommendationsQuery>,
+) -> Result<Json<Vec<RecommendationRow>>, AppError> {
+    let profile = user
+        .active_profile_id
+        .ok_or_else(|| AppError::BadRequest("select a profile first".into()))?;
+    let picks = sqlx::query_as::<_, Pick>(include_str!("recommendations.sql"))
+        .bind(profile)
+        .bind(query.seed)
+        .fetch_all(&state.pool)
+        .await?;
+    let mut rows: Vec<RecommendationRow> = Vec::new();
+    for pick in picks {
+        if let Some(row) = rows
+            .last_mut()
+            .filter(|r| r.kind == pick.rail && r.seed_id == pick.seed_id)
+        {
+            row.items.push(pick);
+        } else {
+            rows.push(RecommendationRow {
+                kind: pick.rail.clone(),
+                seed_id: pick.seed_id,
+                seed: pick.seed.clone(),
+                items: vec![pick],
+            });
+        }
+    }
+    Ok(Json(rows))
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route("/api/v1/recommendations", get(recommendations))
         .route("/api/v1/home", get(home))
         .route("/api/v1/search", get(search))
         .route(

@@ -2152,7 +2152,7 @@ are the plan's, and REC7 tunes them.
   thumbs up +3, thumbs down −5, and "Not interested" −5 with the
   title excluded. Depends on: P4 reporting being
   accurate (completion % is an input, not just UX).
-- [ ] REC3 (L) Scoring v1 in SQL: candidate score = 3.0·genre
+- [x] REC3 (L) Scoring v1 in SQL (D98): candidate score = 3.0·genre
   affinity + 2.0·people affinity + 1.0·keyword affinity +
   2.5·TMDB-edge signal (capped) + 0.5·quality prior
   (vote average × log vote count; RECOMMENDATIONS.md §3.3
