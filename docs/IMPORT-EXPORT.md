@@ -558,6 +558,7 @@ the Activity feed. The rest of the schema stays on the old host:
 | `genre_picks` | local onboarding choices based on the receiving catalogue's genres |
 | `profile_feedback` | local ranking and dismissal preferences, excluded from bundles (D99) |
 | `rec_impressions` | local recommendation activity, retained for 30 days (D100) |
+| `integrations` | service addresses, mappings and encrypted credentials belong to this server |
 | `cache_entries` | the index of this host's streaming cache (T21, D9): the remuxes, audio copies and subtitles it made from its own files, kept on its own disk. The new host makes its own copies as titles are played |
 | `playback_qoe` | what each video playback on this host measured (T24, D65): its startup, stalls, frames and bandwidth, and where a device's next bandwidth estimate starts. It measures this host's network and players, so the new host measures its own. Kept 90 days in any case |
 

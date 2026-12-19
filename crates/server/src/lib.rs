@@ -23,6 +23,7 @@ pub mod error;
 pub mod export;
 pub mod http;
 pub mod import;
+mod integrations;
 pub mod invites;
 pub mod libraries;
 pub mod limiter;
