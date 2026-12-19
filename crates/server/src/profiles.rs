@@ -53,6 +53,7 @@ pub const HOME_RAILS: &[&str] = &[
     "libraries",
     "continue_watching",
     "next_up",
+    "recommendations",
     "recently_added",
     "latest",
     "continue_listening",
@@ -641,16 +642,17 @@ mod tests {
     fn stored_order_wins_and_missing_rails_go_last() {
         let rails = home_rails(&strings(&["recently_added"]), &strings(&["next_up"]));
         assert_eq!(
-            ids(&rails)[..5],
+            ids(&rails)[..6],
             [
                 "recently_added",
                 "libraries",
                 "continue_watching",
                 "next_up",
+                "recommendations",
                 "latest"
             ]
         );
-        assert_eq!(ids(&rails)[5..], BOOK_RAILS);
+        assert_eq!(ids(&rails)[6..], BOOK_RAILS);
         let hidden: Vec<&str> = rails
             .iter()
             .filter(|r| !r.visible)
@@ -666,16 +668,17 @@ mod tests {
             &strings(&["gone_rail"]),
         );
         assert_eq!(
-            ids(&rails)[..5],
+            ids(&rails)[..6],
             [
                 "next_up",
                 "continue_watching",
                 "libraries",
+                "recommendations",
                 "recently_added",
                 "latest"
             ]
         );
-        assert_eq!(ids(&rails)[5..], BOOK_RAILS);
+        assert_eq!(ids(&rails)[6..], BOOK_RAILS);
         assert!(rails.iter().all(|r| r.visible));
     }
 
@@ -707,7 +710,8 @@ mod tests {
         assert_eq!(hidden, strings(&["recently_added", "latest"]));
         let back = home_rails(&order, &hidden);
         assert_eq!(back[..5], wanted[..]);
-        assert_eq!(ids(&back)[5..], BOOK_RAILS);
+        assert_eq!(ids(&back)[5], "recommendations");
+        assert_eq!(ids(&back)[6..], BOOK_RAILS);
         assert!(back[5..].iter().all(|r| r.visible));
     }
 

@@ -555,6 +555,7 @@ the Activity feed. The rest of the schema stays on the old host:
 | `uplink_settings` | this host's upload budget and tailnet policy (T6, D82). The new host keeps its own connection settings |
 | `tmdb_recommendations`, `tmdb_trending` | provider caches rebuilt locally with a configured TMDB key (D97) |
 | `profile_affinity`, `affinity_pending`, `recommendation_scores` | derived from the receiving profile's watch state and library grants |
+| `genre_picks` | local onboarding choices based on the receiving catalogue's genres |
 | `profile_feedback` | reserved for REC6, which decides how to carry feedback before adding a writer |
 | `cache_entries` | the index of this host's streaming cache (T21, D9): the remuxes, audio copies and subtitles it made from its own files, kept on its own disk. The new host makes its own copies as titles are played |
 | `playback_qoe` | what each video playback on this host measured (T24, D65): its startup, stalls, frames and bandwidth, and where a device's next bandwidth estimate starts. It measures this host's network and players, so the new host measures its own. Kept 90 days in any case |

@@ -57,7 +57,16 @@ export interface FolderAccess {
   problem: string | null;
 }
 
+export interface RecommendationRow {
+  kind: 'popular' | 'trending' | 'because' | 'top' | 'genres' | 'similar';
+  seed: string | null;
+  seed_id: string | null;
+  items: Item[];
+}
+
 export interface Item {
+  shared_genres?: string[];
+  shared_people?: string[];
   id: string;
   library_id: string;
   parent_id: string | null;

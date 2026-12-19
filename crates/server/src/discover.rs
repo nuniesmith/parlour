@@ -649,8 +649,65 @@ async fn recommendations(
     Ok(Json(rows))
 }
 
+#[derive(Serialize, FromRow)]
+struct GenrePick {
+    genre: String,
+    selected: bool,
+}
+
+async fn genres(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> Result<Json<Vec<GenrePick>>, AppError> {
+    let profile = user
+        .active_profile_id
+        .ok_or_else(|| AppError::BadRequest("select a profile first".into()))?;
+    Ok(Json(
+        sqlx::query_as(
+            "SELECT DISTINCT genre,coalesce(genre=ANY(g.genres),false) AS selected
+        FROM recommendation_titles($1) i CROSS JOIN LATERAL unnest(i.genres) genre
+        LEFT JOIN genre_picks g ON g.profile_id=$1 ORDER BY genre",
+        )
+        .bind(profile)
+        .fetch_all(&state.pool)
+        .await?,
+    ))
+}
+
+async fn choose_genres(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(picks): Json<Vec<String>>,
+) -> Result<StatusCode, AppError> {
+    let profile = user
+        .active_profile_id
+        .ok_or_else(|| AppError::BadRequest("select a profile first".into()))?;
+    if picks.len() > 5 {
+        return Err(AppError::BadRequest("choose up to five genres".into()));
+    }
+    let result = sqlx::query(
+        "INSERT INTO genre_picks(profile_id,genres) SELECT $1,$2::text[]
+        WHERE $2::text[] <@ ARRAY(SELECT unnest(genres) FROM recommendation_titles($1))
+        ON CONFLICT(profile_id) DO UPDATE SET genres=excluded.genres",
+    )
+    .bind(profile)
+    .bind(picks)
+    .execute(&state.pool)
+    .await?;
+    if result.rows_affected() == 0 {
+        return Err(AppError::BadRequest(
+            "choose genres from your library".into(),
+        ));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route(
+            "/api/v1/recommendations/genres",
+            get(genres).put(choose_genres),
+        )
         .route("/api/v1/recommendations", get(recommendations))
         .route("/api/v1/home", get(home))
         .route("/api/v1/search", get(search))

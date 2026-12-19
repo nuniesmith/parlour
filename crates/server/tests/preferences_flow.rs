@@ -117,6 +117,7 @@ async fn preferences_flow() {
             {"id": "libraries", "visible": true},
             {"id": "continue_watching", "visible": true},
             {"id": "next_up", "visible": true},
+            {"id": "recommendations", "visible": true},
             {"id": "recently_added", "visible": true},
             {"id": "latest", "visible": true},
             // AB8: the audiobook shelves follow the video rails.
@@ -157,6 +158,7 @@ async fn preferences_flow() {
             {"id": "continue_watching", "visible": false},
             {"id": "next_up", "visible": true},
             {"id": "libraries", "visible": true},
+            {"id": "recommendations", "visible": true},
             {"id": "latest", "visible": true},
             {"id": "continue_listening", "visible": true},
             {"id": "continue_series", "visible": true},
@@ -221,6 +223,7 @@ async fn preferences_flow() {
             {"id": "next_up", "visible": false},
             {"id": "libraries", "visible": true},
             {"id": "continue_watching", "visible": true},
+            {"id": "recommendations", "visible": true},
             {"id": "recently_added", "visible": true},
             {"id": "latest", "visible": true},
             {"id": "continue_listening", "visible": true},

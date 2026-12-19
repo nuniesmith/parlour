@@ -36,7 +36,9 @@ WITH visible AS (
     WHERE p.role IN ('director','creator') OR (p.role='actor' AND p.sort_order<5)
     GROUP BY v.id,p.person_id
 ), scores AS (
-    SELECT kind,key,sum(importance*i.weight)*ln(1+(SELECT count(*) FROM visible)::float8/count(*)) AS score
+    SELECT kind,key,(coalesce(sum(importance*i.weight),0) + CASE WHEN kind='genre' AND EXISTS(
+        SELECT FROM genre_picks g WHERE g.profile_id=$1 AND key=ANY(g.genres)) THEN 3 ELSE 0 END)
+        *ln(1+(SELECT count(*) FROM visible)::float8/count(*)) AS score
     FROM features f LEFT JOIN interests i ON i.title=f.id GROUP BY kind,key
 )
 INSERT INTO profile_affinity(profile_id,feature_kind,feature_key,score)
