@@ -2986,3 +2986,10 @@ with a word.
   series. Only admins see totals by row type. Exclude impressions from bundles.
   Compare quality weights 0, 0.5 and 1 offline. Keep 0.5 live until household
   results justify a change: small catalogues can score perfectly by chance.
+- **D101. Store integration credentials under a separate host key.**
+  Set `PARLOUR_INTEGRATION_KEY` to 32 random bytes encoded as base64
+  (`openssl rand -base64 32`). Keep it outside the database and back it
+  up separately. Changing it requires re-entering credentials. Server →
+  Integrations tests the service before saving and binds AES-GCM ciphertext
+  to the service and endpoint. Use HTTPS or a trusted private network.
+  Prowlarr and qBittorrent checks never dispatch requests.

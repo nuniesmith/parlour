@@ -2186,7 +2186,7 @@ are the plan's, and REC7 tunes them.
   on: REC3, REC4.
 
 ### Requests + *arr (D11, research §4)
-- [ ] I1 (M) *arr clients: Sonarr + Radarr (`/api/v3`,
+- [x] I1 (M) *arr connections (lookup, add and search ship with I2): Sonarr + Radarr (`/api/v3`,
   `X-Api-Key` header; lookup by `tvdb:`/`tmdb:` term, root
   folders + quality profiles discovered for the admin mapping
   UI, add + search commands), Lidarr (`/api/v1`, MusicBrainz —
