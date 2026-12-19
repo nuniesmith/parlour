@@ -2974,3 +2974,9 @@ with a word.
   `GET /api/v1/recommendations` returns Home rows; `?seed=<uuid>` returns
   related titles with shared genres and people. Five positive titles unlock
   Top Picks. A recent watch can explain a related row before that threshold.
+- **D99. Keep recommendation feedback local to each profile and server.**
+  Carrying thumbs and dismissals would require a new bundle version and
+  rules for matching titles across libraries. Keep the current format:
+  imported profiles start without these signals. “Not interested” hides
+  a title from recommendations indefinitely, but leaves it in search and
+  the library so the viewer can select the same control again to undo it.

@@ -1,28 +1,33 @@
 <script lang="ts">
   import Poster from './Poster.svelte';
+  import { session } from './session.svelte';
   import type { Item } from './types';
 
   let {
     title,
     items,
+    recommendations = false,
     href = null,
     progressFor = null,
   }: {
     title: string;
     items: Item[];
+    recommendations?: boolean;
     /** When set, the heading links here (e.g. the library's grid). */
     href?: string | null;
     progressFor?: ((item: Item) => number | null) | null;
   } = $props();
+  const visible = $derived(recommendations ? items.filter((item) =>
+    !['down', 'not_interested'].includes(session.feedback[item.id])) : items);
 </script>
 
-{#if items.length > 0}
+{#if visible.length > 0}
   <section class="rail">
     <h2>
       {#if href}<a class="more" {href}>{title} <span aria-hidden="true">›</span></a>{:else}{title}{/if}
     </h2>
     <div class="track">
-      {#each items as item (item.id)}
+      {#each visible as item (item.id)}
         <div class="cell">
           <Poster {item} progress={progressFor ? progressFor(item) : null} />
           {#if item.shared_genres?.length || item.shared_people?.length}

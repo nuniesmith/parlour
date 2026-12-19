@@ -255,8 +255,8 @@ CREATE TABLE rec_impressions (          -- tuning (§7); local only, 90-day rete
 Export coverage (`coverage.rs` makes every new column take a side).
 The proposed defaults:
 
-- `profile_feedback`: **Carried**. It's the profile's own choices,
-  like favourites.
+- `profile_feedback`: **Left out** (D99). Thumbs and dismissals stay
+  on this server and do not follow a profile through bundle import.
 - `profile_affinity` and `rec_impressions`: **Left out**. They're
   derived, or telemetry, and rebuilt after import.
 - `keywords`, `vote_count` and `tmdb_edges`: provider metadata,
@@ -264,12 +264,13 @@ The proposed defaults:
 
 ## 5. API (sketch)
 
-- **`GET /api/v1/recommendations/home`** returns the active profile's
+- **`GET /api/v1/recommendations`** returns the active profile's
   rows. Each row has an id, a title, a seed (`{item_id, title}` or
   null) and items (`ItemDto` plus `reasons`). Rows obey grants and
   the rating cap.
-- **`GET /api/v1/items/{id}`** keeps its `similar` list, now produced
-  by §3.5's "More like this".
+- **`GET /api/v1/recommendations?seed={id}`** supplies related titles.
+  Item details retain `similar` for older clients.
+- **`GET /api/v1/feedback`** maps visible item IDs to the active profile's signals.
 - **`PUT /api/v1/items/{id}/feedback`** takes
   `{"signal": "up" | "down" | "not_interested"}`. **`DELETE`** clears
   it.

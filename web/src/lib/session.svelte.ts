@@ -5,12 +5,17 @@
 import { api } from './api';
 import type { Library, Me, Profile } from './types';
 
+export type Signal = 'up' | 'down' | 'not_interested';
 export const session = $state<{
+  feedback: Record<string, Signal>;
+  saving: Record<string, boolean>;
   me: Me | null;
   profiles: Profile[];
   libraries: Library[];
   loaded: boolean;
 }>({
+  feedback: {},
+  saving: {},
   me: null,
   profiles: [],
   libraries: [],
@@ -21,6 +26,8 @@ export type SessionState = 'anon' | 'pick-profile' | 'ready';
 
 export async function loadSession(): Promise<SessionState> {
   const mine = await api<Me>('/api/v1/auth/me');
+  session.feedback = {};
+  session.saving = {};
   if (mine.status === 401 || !mine.data) {
     session.me = null;
     session.profiles = [];
@@ -29,10 +36,12 @@ export async function loadSession(): Promise<SessionState> {
     return 'anon';
   }
   session.me = mine.data;
-  const [profiles, libraries] = await Promise.all([
+  const [profiles, libraries, feedback] = await Promise.all([
     api<Profile[]>('/api/v1/profiles'),
     api<Library[]>('/api/v1/libraries'),
+    mine.data.active_profile ? api<Record<string, Signal>>('/api/v1/feedback').catch(() => null) : null,
   ]);
+  if (session.me?.active_profile?.id === mine.data.active_profile?.id) session.feedback = feedback?.data ?? {};
   session.profiles = profiles.data ?? [];
   session.libraries = libraries.data ?? [];
   session.loaded = true;
@@ -54,6 +63,7 @@ export async function selectProfile(
 
 export async function signOut(): Promise<void> {
   await api('/api/v1/auth/logout', { method: 'POST' });
+  session.feedback = {};
   session.me = null;
   session.profiles = [];
   session.libraries = [];
