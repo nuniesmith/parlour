@@ -4,6 +4,8 @@
   import AudioShelf from '$lib/AudioShelf.svelte';
   import LibraryTiles from '$lib/LibraryTiles.svelte';
   import Rail from '$lib/Rail.svelte';
+  import GenrePicks from '$lib/GenrePicks.svelte';
+  import type { RecommendationRow } from '$lib/types';
   import { session } from '$lib/session.svelte';
   import {
     AUDIO_RAILS,
@@ -23,6 +25,7 @@
     'libraries',
     'continue_watching',
     'next_up',
+    'recommendations',
     'recently_added',
     'latest',
     ...AUDIO_RAILS,
@@ -37,6 +40,20 @@
   );
 
   let home = $state<HomeData | null>(null);
+  let rows = $state<RecommendationRow[]>([]);
+  async function loadRows() {
+    const { data } = await api<RecommendationRow[]>('/api/v1/recommendations');
+    if (data) rows = data;
+  }
+  function heading(row: RecommendationRow) {
+    switch (row.kind) {
+      case 'top': return `Top picks based on ${row.seed}`;
+      case 'because': return `Because you watched ${row.seed}`;
+      case 'genres': return `Your genres: ${row.seed}`;
+      case 'trending': return 'Trending worldwide';
+      default: return 'Top rated in your library';
+    }
+  }
   let shelves = $state<AudioShelves | null>(null);
   let error = $state<string | null>(null);
 
@@ -46,6 +63,7 @@
   }
 
   onMount(async () => {
+    if (rails.includes('recommendations')) void loadRows().catch(() => {});
     const shelvesLoad = rails.some(isAudioRail) ? loadShelves() : Promise.resolve();
     const { data, error: err } = await api<HomeData>('/api/v1/home');
     if (data) home = data;
@@ -87,6 +105,7 @@
         if (id === 'libraries') return home!.libraries.length > 0;
         if (id === 'continue_watching') return home!.continue_watching.length > 0;
         if (id === 'next_up') return home!.next_up.length > 0;
+        if (id === 'recommendations') return rows.length > 0;
         if (id === 'recently_added') return home!.recently_added.length > 0;
         if (id === 'latest') return home!.latest.length > 0;
         return shelfHas(id);
@@ -130,6 +149,11 @@
       />
     {:else if id === 'next_up'}
       <Rail title="Next up" items={home.next_up} />
+    {:else if id === 'recommendations'}
+      {#if rows.some((r) => r.kind === 'popular')}<GenrePicks refresh={loadRows} />{/if}
+      {#each rows as row (`${row.kind}:${row.seed_id}`)}
+        <Rail title={heading(row)} items={row.items} />
+      {/each}
     {:else if id === 'recently_added'}
       <Rail title="Recently added" items={home.recently_added} />
     {:else if id === 'libraries'}

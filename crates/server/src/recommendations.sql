@@ -33,6 +33,11 @@ WITH titles AS (
         CASE WHEN best.total>=5 THEN c.score ELSE c.quality END
     FROM candidates c LEFT JOIN best ON true WHERE $2 IS NULL
     UNION ALL
+    SELECT 'genres',NULL,array_to_string(ARRAY(SELECT unnest(g.genres) INTERSECT
+        SELECT unnest(genres) FROM titles ORDER BY 1),', '),c.id,'{}','{}',c.score
+    FROM candidates c JOIN genre_picks g ON g.profile_id=$1 AND c.genres && g.genres
+    WHERE $2 IS NULL AND (SELECT count(*) FROM positive)<5
+    UNION ALL
     SELECT 'trending',NULL,NULL,c.id,'{}','{}',-min(array_position(t.ids,c.tmdb_id))
     FROM candidates c JOIN tmdb_trending t ON t.kind=c.kind AND c.tmdb_id=ANY(t.ids)
     WHERE $2 IS NULL GROUP BY c.id

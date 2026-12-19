@@ -25,6 +25,13 @@
       {#each items as item (item.id)}
         <div class="cell">
           <Poster {item} progress={progressFor ? progressFor(item) : null} />
+          {#if item.shared_genres?.length || item.shared_people?.length}
+            <div class="shared">
+              {#each [...(item.shared_genres ?? []), ...(item.shared_people ?? [])] as reason}
+                <span class="chip">{reason}</span>
+              {/each}
+            </div>
+          {/if}
         </div>
       {/each}
     </div>
@@ -55,9 +62,11 @@
     scroll-snap-type: x proximity;
   }
   .cell {
+    min-width: 0;
     flex: 0 0 150px;
     scroll-snap-align: start;
   }
+  .shared { display: flex; flex-wrap: wrap; gap: .25rem; margin-top: .4rem; overflow-wrap: anywhere; }
   @media (max-width: 640px) {
     .cell {
       flex-basis: 112px;

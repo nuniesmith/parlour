@@ -58,6 +58,7 @@ const REBUILT_BY_SCAN: &str = "rebuilt by the new host's scan from the media fil
 /// Every table of the current schema (`migrations/`), in migration
 /// order.
 pub const SCHEMA: &[Table] = &[
+    Table::LeftOut { name: "genre_picks", why: "local onboarding choices for this catalogue" },
     Table::LeftOut { name: "recommendation_scores", why: "derived from local preferences and catalogue" },
     Table::LeftOut { name: "tmdb_recommendations", why: "rebuilt from TMDB details" },
     Table::LeftOut { name: "tmdb_trending", why: "global TMDB snapshots refresh daily" },

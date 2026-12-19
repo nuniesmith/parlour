@@ -13,10 +13,12 @@
     formatDurationMs,
     type Item,
     type ItemDetail,
+    type RecommendationRow,
     type UserState,
   } from '$lib/types';
 
   let detail = $state<ItemDetail | null>(null);
+  let related = $state<Item[]>([]);
   let error = $state<string | null>(null);
   let seasons = $state<Record<string, Item[]>>({});
 
@@ -32,6 +34,7 @@
 
   async function load(id: string) {
     detail = null;
+    related = [];
     seasons = {};
     openSeason = null;
     const { data, error: err } = await api<ItemDetail>(`/api/v1/items/${id}`);
@@ -41,7 +44,13 @@
       void goto(`/book/${data.id}`, { replaceState: true });
       return;
     }
-    if (data) detail = data;
+    if (data) {
+      detail = data;
+      if (data.kind === 'movie' || data.kind === 'series') {
+        const result = await api<RecommendationRow[]>(`/api/v1/recommendations?seed=${id}`);
+        if (page.params.id === id) related = result.data?.[0]?.items ?? [];
+      } else related = data.similar;
+    }
     else error = err ?? 'Could not load that item.';
   }
 
@@ -197,7 +206,7 @@
     <SegmentEditor itemId={detail.id} itemKind={detail.kind} />
   {/if}
 
-  <Rail title="More like this" items={detail.similar} />
+  <Rail title={`More like ${detail.title}`} items={related} />
 {/if}
 
 <style>

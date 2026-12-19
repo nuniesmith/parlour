@@ -2161,7 +2161,7 @@ are the plan's, and REC7 tunes them.
   exclude watched/dismissed; materialised per-profile scores
   refreshed by job; row APIs: Because-you-watched,
   More-like-this, Top-picks, Trending. Depends on: REC1, REC2.
-- [ ] REC4 (M) Recs UI rows in the web UI: every personalised
+- [x] REC4 (M) Recs UI rows in the web UI: every personalised
   row names its seed ("Because you watched X"); item pages show
   shared genre/people chips; **kids profiles get a hard
   certification filter inside the query**, not UI hiding;

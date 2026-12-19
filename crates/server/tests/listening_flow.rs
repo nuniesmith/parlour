@@ -775,7 +775,7 @@ async fn listening_flow() {
         .map(|r| r["id"].as_str().unwrap().to_string())
         .collect();
     assert_eq!(
-        rails[5..],
+        rails[6..],
         [
             "continue_listening",
             "continue_series",

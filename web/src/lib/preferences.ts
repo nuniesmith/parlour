@@ -20,6 +20,7 @@ export const RAIL_LABELS: Record<string, string> = {
   libraries: 'Libraries',
   continue_watching: 'Continue watching',
   next_up: 'Next up',
+  recommendations: 'Recommendations',
   recently_added: 'Recently added',
   latest: 'Latest in each library',
   // AB8: Audiobookshelf's book shelves (D29).

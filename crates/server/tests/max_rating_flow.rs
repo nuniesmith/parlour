@@ -527,7 +527,29 @@ async fn max_rating_flow() {
         200
     );
 
+    let genres = "/api/v1/recommendations/genres";
+    assert_eq!(
+        kid.req(Method::PUT, genres, Some(json!(["unknown"])))
+            .await
+            .0,
+        400
+    );
+    assert_eq!(
+        kid.req(Method::PUT, genres, Some(json!(["Drama"]))).await.0,
+        204
+    );
+    assert!(kid
+        .get(genres)
+        .await
+        .as_array()
+        .unwrap()
+        .contains(&json!({"genre":"Drama","selected":true})));
     let rows = kid.get("/api/v1/recommendations").await;
+    assert!(rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["kind"] == "genres" && row["seed"] == "Drama"));
     let popular = rows
         .as_array()
         .unwrap()

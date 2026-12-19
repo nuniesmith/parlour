@@ -179,6 +179,7 @@ async fn home_flow() {
             "libraries",
             "continue_watching",
             "next_up",
+            "recommendations",
             "recently_added",
             "latest",
             // AB8: the audiobook shelves follow.

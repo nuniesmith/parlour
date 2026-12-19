@@ -42,7 +42,9 @@ uses the configured TMDB client and never writes catalog edits during
 backfill. `tmdb_recommendations` holds ranked arrays, `tmdb_edges` expands
 them with one-based ranks and `tmdb_trending` holds movie and series IDs
 for each window. `profile_affinity` is replaced in one transaction per
-profile. Candidate scoring and visible rows are still separate work.
+profile. REC3 scores candidates in the same transaction. REC4 groups the
+new rows under Recommendations in Home Screen preferences. New profiles
+can select up to five visible genres. Select again to remove a choice.
 
 ### Before REC1 (design baseline)
 
