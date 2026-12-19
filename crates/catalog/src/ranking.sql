@@ -5,7 +5,7 @@ WITH titles AS (
     LEFT JOIN tmdb_recommendations r ON r.item_id=i.id AND r.tmdb_id=i.tmdb_id
 ), seeds AS (
     SELECT h.* FROM recommendation_history($1) h JOIN titles t ON t.id=h.item_id
-    WHERE interest>0 ORDER BY interest DESC,item_id LIMIT 20
+    WHERE interest>0 AND item_id <> ALL($2::uuid[]) ORDER BY interest DESC,item_id LIMIT 20
 ), edges AS (
     SELECT e.target_type,e.target_tmdb,least(1,sum(s.interest/3*e.weight/e.rank)) AS weight
     FROM seeds s JOIN tmdb_edges e ON e.item_id=s.item_id GROUP BY 1,2

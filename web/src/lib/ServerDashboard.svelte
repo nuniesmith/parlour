@@ -7,6 +7,7 @@
   import AlertsRail from '$lib/AlertsRail.svelte';
   import { api } from '$lib/api';
   import NowPlaying from '$lib/NowPlaying.svelte';
+  import RecommendationStats from './RecommendationStats.svelte';
   import { formatDateTime, jobLabel, type Job, type Notice, type ServerInfo } from '$lib/types';
 
   const REFRESH_MS = 15_000;
@@ -165,6 +166,7 @@
   <NowPlaying />
 
   <ActivityFeed compact />
+  <RecommendationStats />
 
   <div class="head">
     <h2>Job queue</h2>

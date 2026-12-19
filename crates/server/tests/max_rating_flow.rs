@@ -565,6 +565,27 @@ async fn max_rating_flow() {
         .unwrap()["id"]
         .as_str()
         .unwrap();
+    let impression = popular["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == family)
+        .unwrap()["impression"]
+        .as_str()
+        .unwrap();
+    let open = format!("/api/v1/recommendations/{impression}/open");
+    let stats = "/api/v1/admin/recommendations";
+    assert_eq!(adult.req(Method::POST, &open, None).await.0, 204);
+    assert!(adult
+        .get(stats)
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["opens"] == 0));
+    for _ in 0..2 {
+        assert_eq!(kid.req(Method::POST, &open, None).await.0, 204);
+    }
     let path = format!("/api/v1/items/{family}/feedback");
     let hidden = format!("/api/v1/items/{adult_film}/feedback");
     assert_eq!(
@@ -664,6 +685,66 @@ async fn max_rating_flow() {
         kid.status(&format!("/api/v1/items/{mystery_film}")).await,
         200
     );
+
+    let viewer = Uuid::parse_str(&kid_profile).unwrap();
+    sqlx::query("UPDATE media_items SET available=false WHERE id=$1")
+        .bind(Uuid::parse_str(family).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(!kid
+        .get("/api/v1/recommendations")
+        .await
+        .to_string()
+        .contains(family));
+    sqlx::query("UPDATE media_items SET available=true WHERE id=$1")
+        .bind(Uuid::parse_str(family).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(kid
+        .get("/api/v1/recommendations")
+        .await
+        .to_string()
+        .contains(family));
+    sqlx::query("INSERT INTO user_data(profile_id,item_id,played,last_played_at) SELECT $1,id,true,now() FROM recommendation_titles($1) WHERE kind='movie' ON CONFLICT(profile_id,item_id) DO UPDATE SET played=true,last_played_at=now()")
+        .bind(viewer).execute(&pool).await.unwrap();
+    assert!(!kid
+        .get("/api/v1/recommendations")
+        .await
+        .to_string()
+        .contains(family));
+    let metrics = adult.get(stats).await;
+    assert!(metrics
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["rail"] == "popular" && r["opens"] == 1 && r["plays"] == 1));
+    let (status, trials) = adult.req(Method::POST, stats, None).await;
+    assert_eq!(status, 200, "{trials}");
+    assert_eq!(trials, json!([[0.0, 5, 5], [0.5, 5, 5], [1.0, 5, 5]]));
+
+    // Twenty stronger titles win on quality but lose the UUID tie-break.
+    // Leaking the held-out Drama watches into affinity would reverse that result.
+    sqlx::query("DELETE FROM genre_picks WHERE profile_id=$1")
+        .bind(viewer)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE media_items SET vote_average=1 WHERE kind='movie'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("WITH added AS (
+        INSERT INTO media_items(id,library_id,kind,stable_key,title,sort_title,tmdb_id,vote_average,available)
+        SELECT ('ffffffff-ffff-ffff-ffff-'||lpad(n::text,12,'0'))::uuid,library_id,'movie',
+            'trial-'||n,'Trial','Trial',90000+n,10,true FROM media_items,generate_series(1,20) n WHERE id=$1
+        RETURNING id,tmdb_id)
+        INSERT INTO tmdb_recommendations(item_id,tmdb_id,keywords,vote_count,recommended,similar_ids)
+        SELECT id,tmdb_id,'{}',2000,'{}','{}' FROM added")
+        .bind(Uuid::parse_str(family).unwrap()).execute(&pool).await.unwrap();
+    let (_, trials) = adult.req(Method::POST, stats, None).await;
+    assert_eq!(trials, json!([[0.0, 5, 5], [0.5, 0, 5], [1.0, 0, 5]]));
 
     let _ = std::fs::remove_dir_all(&root);
 }
