@@ -122,31 +122,44 @@ impl Connection {
             .request(method, format!("{}{path}", self.base))
             .header("X-Api-Key", &self.secret)
     }
+    pub(crate) async fn qb_login(&self, username: Option<&str>) -> Result<String, AppError> {
+        let user = username
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| AppError::BadRequest("Enter a username.".into()))?;
+        let response = self
+            .client
+            .post(format!("{}/api/v2/auth/login", self.base))
+            .header("Referer", format!("{}/", self.base))
+            .form(&[("username", user), ("password", self.secret.as_str())])
+            .send()
+            .await
+            .map_err(|_| upstream())?;
+        let cookie = response
+            .headers()
+            .get_all("set-cookie")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .filter_map(|v| v.split(';').next())
+            .find(|v| v.starts_with("SID="))
+            .ok_or_else(upstream)?;
+        Ok(cookie.to_owned())
+    }
+    pub(crate) fn qb(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        cookie: &str,
+    ) -> reqwest::RequestBuilder {
+        self.client
+            .request(method, format!("{}/api/v2/{path}", self.base))
+            .header("Referer", format!("{}/", self.base))
+            .header("Cookie", cookie)
+    }
     async fn inspect(&self, service: &str, username: Option<&str>) -> Result<Value, AppError> {
         if service == "qbittorrent" {
-            let user = username
-                .filter(|s| !s.trim().is_empty())
-                .ok_or_else(|| AppError::BadRequest("Enter a username.".into()))?;
-            let response = self
-                .client
-                .post(format!("{}/api/v2/auth/login", self.base))
-                .header("Referer", format!("{}/", self.base))
-                .form(&[("username", user), ("password", self.secret.as_str())])
-                .send()
-                .await
-                .map_err(|_| upstream())?;
-            let cookie = response
-                .headers()
-                .get_all("set-cookie")
-                .iter()
-                .filter_map(|v| v.to_str().ok())
-                .filter_map(|v| v.split(';').next())
-                .find(|v| v.starts_with("SID="))
-                .ok_or_else(upstream)?;
+            let cookie = self.qb_login(username).await?;
             let version = self
-                .client
-                .get(format!("{}/api/v2/app/version", self.base))
-                .header("Cookie", cookie)
+                .qb(reqwest::Method::GET, "app/version", &cookie)
                 .send()
                 .await
                 .map_err(|_| upstream())?
@@ -263,10 +276,19 @@ async fn check(
     _: AdminUser,
     Path(service): Path<String>,
 ) -> Result<Json<Value>, AppError> {
+    let (connection, username) = saved(&s.pool, &service).await?;
+    Ok(Json(
+        connection.inspect(&service, username.as_deref()).await?,
+    ))
+}
+pub(crate) async fn saved(
+    pool: &parlour_db::PgPool,
+    service: &str,
+) -> Result<(Connection, Option<String>), AppError> {
     let (base, data): (String, Vec<u8>) =
         sqlx::query_as("SELECT endpoint,credential FROM integrations WHERE service=$1")
-            .bind(&service)
-            .fetch_optional(&s.pool)
+            .bind(service)
+            .fetch_optional(pool)
             .await?
             .ok_or_else(|| AppError::NotFound("Connection not configured".into()))?;
     let secret = unseal(&key()?, &format!("{service}:{base}"), data)?;
@@ -275,11 +297,7 @@ async fn check(
     } else {
         (None, secret)
     };
-    Ok(Json(
-        Connection::new(&base, secret)?
-            .inspect(&service, username.as_deref())
-            .await?,
-    ))
+    Ok((Connection::new(&base, secret)?, username))
 }
 pub fn routes() -> Router<AppState> {
     Router::new()

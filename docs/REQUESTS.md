@@ -7,8 +7,8 @@ secure copy separate from the database. If the key changes, save the connections
 In **Server → Integrations**, enter the address the Parlour server can reach,
 including any proxy path. Use HTTPS or a trusted private network. Enter the
 API key separately, test the connection, then select a root folder and quality
-profile and save. Use Radarr for movies and Sonarr for shows. The optional
-Prowlarr and qBittorrent checks report connectivity only. To replace a mapping,
+profile and save. Use Radarr for movies and Sonarr for shows. For books,
+save both Prowlarr and qBittorrent connections. To replace a mapping,
 enter credentials again. Removing a connection doesn't cancel existing downloads.
 
 ## Viewers request titles; admins approve them
@@ -22,8 +22,26 @@ its own status. An overlapping request rejects the whole selection.
 Admins see all requests and can change **Approval and request limits** per
 account. The defaults are manual approval, five movies and ten seasons over
 the preceding 30 days. Zero disables that category. Changes apply to future
-submissions. A decline gives the quota back. Approving a request lets the
+submissions. Books share the movie allowance. A decline gives the quota back. Approving a request lets the
 worker send it to the configured service, which may start a download.
+
+## Books
+
+Give the profile unrestricted access to an ebook or audiobook library.
+Mount its folder at the same absolute path in both services. Only qBittorrent
+needs write access. Use a separate incomplete-download directory and enable
+DHT for public magnets. Use only material you have permission to download.
+
+Choose Ebooks or Audiobooks in Requests and enter title and author. An admin
+selects **Find releases**, checks the release and destination, then chooses
+**Approve and download**. This always requires manual review. Prowlarr must
+return a v1 info hash and category 7020 (ebook) or 3030 (audio book).
+Private tracker links and Usenet downloads are unsupported.
+
+Parlour checks qBittorrent every minute. A missing torrent gets ten minutes
+to appear. Check the client before retrying a failure. Available means the
+download finished at the selected path. Parlour queues an audiobook scan;
+ebooks are delivered to disk only because Parlour has no ebook catalogue.
 
 ## Check progress
 
