@@ -138,6 +138,23 @@ async fn queue(c: &Connection, job: &Job, id: i64) -> Result<Option<Value>, AppE
         page += 1;
     }
 }
+fn warning(row: &Value) -> Result<Option<(i64, String)>, AppError> {
+    let status = row["trackedDownloadStatus"].as_str().unwrap_or_default();
+    if !status.eq_ignore_ascii_case("warning")
+        && !status.eq_ignore_ascii_case("error")
+        && row["status"] != "failed"
+    {
+        return Ok(None);
+    }
+    let reason = row["statusMessages"][0]["title"]
+        .as_str()
+        .or_else(|| row["errorMessage"].as_str())
+        .unwrap_or("Download blocked");
+    Ok(Some((
+        row["id"].as_i64().ok_or_else(upstream)?,
+        reason.chars().take(240).collect(),
+    )))
+}
 async fn run(
     mapping: (Connection, String, i64),
     job: &Job,
@@ -191,12 +208,7 @@ async fn run(
     let id = item["id"].as_i64().ok_or_else(upstream)?;
     if remove || job.status == "processing" {
         if let Some(row) = queue(&c, job, id).await? {
-            let blocked = matches!(
-                row["trackedDownloadStatus"].as_str(),
-                Some("warning" | "error")
-            ) || row["status"] == "failed";
-            if blocked {
-                let q = row["id"].as_i64().ok_or_else(upstream)?;
+            if let Some((q, reason)) = warning(&row)? {
                 if remove {
                     write(
                         &c,
@@ -208,15 +220,7 @@ async fn run(
                     .await?;
                 } else {
                     processing.queue = Some(q);
-                    processing.reason = Some(
-                        row["statusMessages"][0]["title"]
-                            .as_str()
-                            .or_else(|| row["errorMessage"].as_str())
-                            .unwrap_or("Download blocked")
-                            .chars()
-                            .take(240)
-                            .collect(),
-                    );
+                    processing.reason = Some(reason);
                 }
             } else if remove {
                 return Err(AppError::Conflict("Download is no longer blocked.".into()));
@@ -295,8 +299,13 @@ async fn recover(pool: &PgPool, job: &Job) -> Result<(), AppError> {
     let id = item["id"].as_i64().ok_or_else(upstream)?;
     let status = if job.complete(item) {
         "available"
-    } else if queue(&c, job, id).await?.is_some() {
-        "processing"
+    } else if let Some(row) = queue(&c, job, id).await? {
+        let (queue_id, reason) = warning(&row)?.unzip();
+        sqlx::query("UPDATE media_requests SET status='processing',queue_id=$3,reason=$4,
+            next_check=CASE WHEN status='processing' THEN next_check ELSE now()+interval '15 minutes' END
+            WHERE id=$1 AND status=$2 AND (status<>'processing' OR queue_id IS DISTINCT FROM $3 OR reason IS DISTINCT FROM $4)")
+            .bind(job.id).bind(&job.status).bind(queue_id).bind(reason).execute(pool).await?;
+        return Ok(());
     } else {
         let history=c.read(&format!("/api/v3/history?{resource}Id={id}&includeEpisode=true&pageSize=100&sortKey=date&sortDirection=descending")).await?;
         let latest = history["records"]
@@ -329,11 +338,15 @@ async fn recover(pool: &PgPool, job: &Job) -> Result<(), AppError> {
 }
 pub fn spawn(pool: PgPool) {
     tokio::spawn(async move {
-        match sqlx::query_as::<_,Job>("SELECT id,tmdb_id,tvdb_id,season,status,NULL::bigint AS queue_id FROM media_requests WHERE status IN ('approved','processing','no-releases')").fetch_all(&pool).await {
+        let mut next_poll = tokio::time::Instant::now();
+        loop {
+            if tokio::time::Instant::now() >= next_poll {
+                match sqlx::query_as::<_,Job>("SELECT id,tmdb_id,tvdb_id,season,status,NULL::bigint AS queue_id FROM media_requests WHERE status IN ('approved','processing','no-releases')").fetch_all(&pool).await {
             Ok(jobs)=>for job in jobs {if let Err(e)=recover(&pool,&job).await {tracing::warn!(%e,"request reconciliation failed");}},
             Err(e)=>tracing::warn!(%e,"could not load active requests")
         }
-        loop {
+                next_poll = tokio::time::Instant::now() + Duration::from_secs(300);
+            }
             match tick(&pool, None).await {
                 Ok(true) => continue,
                 Err(e) => tracing::warn!(%e,"request worker failed"),
@@ -348,6 +361,14 @@ pub fn spawn(pool: PgPool) {
 mod tests {
     use super::*;
     use axum::{http::StatusCode, routing::get, Json, Router};
+
+    #[test]
+    fn queue_warning_clears_when_tracking_recovers() {
+        let mut row = json!({"id":42,"trackedDownloadStatus":"Warning","statusMessages":[{"title":"Import pending"}]});
+        assert_eq!(warning(&row).unwrap(), Some((42, "Import pending".into())));
+        row["trackedDownloadStatus"] = json!("ok");
+        assert_eq!(warning(&row).unwrap(), None);
+    }
 
     #[tokio::test]
     async fn dispatch_checks_existing_files_and_selects_only_requested_seasons() {

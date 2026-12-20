@@ -50,3 +50,6 @@ The requesting profile sees an alert within a minute. Dismissing it leaves
 the request history intact. A Sonarr import means an episode is available
 in the named season, not that every episode has arrived. On restart Parlour
 checks active requests against files, queue and recent history before dispatch.
+It repeats that read-only check every five minutes between webhooks. Refresh
+Requests to see warnings. Admins see the service reason and can blocklist;
+viewers see that an administrator needs to intervene, without service paths.
