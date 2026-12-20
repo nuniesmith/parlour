@@ -2224,7 +2224,7 @@ are the plan's, and REC7 tunes them.
 - [x] I3 (M) Books flow (D104, [setup](docs/REQUESTS.md#books)): no *arr app exists (Readarr retired) —
   Prowlarr search → qBittorrent → library folder, tracked as a
   request like everything else
-- [ ] I4 (M) Discord bot in-binary (feature flag): `/request`,
+- [x] I4 (M) [Discord bot](docs/REQUESTS.md#discord) in-binary (feature flag, D105): `/request`,
   `/library`, `/downloads`, `/queue` speaking to the same request
   service — retires discordarr + shelfmark when it covers them
 - [ ] I5 (S) Decommission checklist: Emby off, discordarr/shelfmark

@@ -8,3 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+poise = { version = "0.6", optional = true }
+
+[features]
+bot = ["dep:poise"]

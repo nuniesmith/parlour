@@ -28,7 +28,8 @@ COPY Cargo.toml Cargo.lock rustfmt.toml ./
 COPY crates ./crates
 COPY migrations ./migrations
 COPY --from=web /src/web/build ./crates/server/assets
-RUN cargo build --release -p parlour-server
+ARG PARLOUR_FEATURES=""
+RUN cargo build --release -p parlour-server --features "$PARLOUR_FEATURES"
 
 FROM debian:trixie-slim
 RUN sed -i 's/^Components: main$/Components: main non-free/' \

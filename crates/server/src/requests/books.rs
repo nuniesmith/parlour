@@ -7,8 +7,8 @@ use std::time::Duration;
 
 #[derive(Deserialize)]
 pub(super) struct Book {
-    kind: String,
-    title: String,
+    pub(super) kind: String,
+    pub(super) title: String,
 }
 
 pub(super) async fn create(
@@ -16,8 +16,15 @@ pub(super) async fn create(
     user: AuthUser,
     Json(book): Json<Book>,
 ) -> Result<StatusCode, AppError> {
-    user.session_id()?;
-    let profile = user.active_profile_id.ok_or_else(invalid)?;
+    submit(&s, viewer(&user)?, book).await
+}
+
+pub(super) async fn submit(
+    s: &AppState,
+    user: Requester,
+    book: Book,
+) -> Result<StatusCode, AppError> {
+    let profile = user.profile;
     let title = book.title.trim();
     if !matches!(book.kind.as_str(), "ebooks" | "audiobooks")
         || title.is_empty()

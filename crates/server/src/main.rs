@@ -156,6 +156,8 @@ async fn main() {
     // free-space floor.
     parlour_server::cache::spawn(state.clone());
     parlour_server::requests::spawn(state.pool.clone());
+    #[cfg(feature = "discord")]
+    parlour_server::requests::discord::spawn(state.clone());
     parlour_server::transcode::start_reaper(state.clone()).await;
     // T1 (D67): test what can encode here: FFmpeg's version and
     // encoders, and a real 1 s test encode per backend.
