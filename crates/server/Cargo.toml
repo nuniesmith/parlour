@@ -11,7 +11,11 @@ repository.workspace = true
 name = "parlour"
 path = "src/main.rs"
 
+[features]
+discord = ["dep:parlour-discord"]
+
 [dependencies]
+parlour-discord = { path = "../discord", features = ["bot"], optional = true }
 parlour-core = { path = "../core" }
 parlour-db = { path = "../db" }
 parlour-catalog = { path = "../catalog" }

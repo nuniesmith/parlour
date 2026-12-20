@@ -3014,3 +3014,8 @@ with a word.
   Books share the single-title quota with movies but never auto-approve.
   Use only public, hash-addressable torrents and matching library roots.
   Never forward indexer links or credentials to the client or downloader.
+- **D105. Discord grants profile access only.** An operator maps numeric
+  Discord users in one guild to specific profiles. Recheck disabled accounts
+  and PINs per command. Never create a web session or grant admin rights.
+  Keep replies ephemeral. A title search alone must not place a TMDB request;
+  the viewer selects the exact ID. Books always need manual review (D104).

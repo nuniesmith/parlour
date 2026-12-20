@@ -71,3 +71,43 @@ checks active requests against files, queue and recent history before dispatch.
 It repeats that read-only check every five minutes between webhooks. Refresh
 Requests to see warnings. Admins see the service reason and can blocklist;
 viewers see that an administrator needs to intervene, without service paths.
+
+## Discord
+
+Build with `cargo build --release -p parlour-server --features discord` or
+`docker build --build-arg PARLOUR_FEATURES=discord -t parlour-discord .`.
+The default build omits the bot. Use a dedicated Discord application: startup
+replaces that application's guild commands. Invite it to one Discord server
+with the `bot` and `applications.commands` scopes. No privileged intents or
+administrator privileges are needed.
+
+Set these on the Parlour process and restart:
+
+- `PARLOUR_DISCORD_TOKEN`: the bot token, supplied as a secret. Without it
+  Parlour runs normally with the bot off.
+- `PARLOUR_DISCORD_GUILD`: the numeric Discord server ID.
+- `PARLOUR_DISCORD_PROFILES`: a JSON object mapping Discord user IDs to
+  Parlour profile IDs, for example
+  `{"123456789012345678":"11111111-2222-4333-8444-555555555555"}`.
+  Use Discord developer mode to copy IDs. The signed-in account can find
+  its own profile IDs at `/api/v1/profiles`. Check each pairing before
+  enabling it. Remove a pairing and restart to revoke access.
+
+Commands work only in the configured server. Replies are visible only to
+the caller. Discord still receives the command and reply. A disabled account
+or a profile with a PIN cannot use the bot. Even admins see only the linked
+profile. Keep moderation and release selection in the web app.
+
+- `/library title:Odyssey` searches available catalogue titles within the
+  profile's library grants and rating limits.
+- `/request kind:Movie title:Arrival` lists matches. Repeat with the chosen
+  ID, for example `/request kind:Movie title:tmdb:329865`, to submit.
+  For Series include `seasons:1,3` on submission. For Ebook or Audiobook,
+  entering title and author submits directly for manual review.
+- `/queue` shows up to 20 recent outstanding requests. `/downloads` shows
+  processing requests and generic warnings, without service paths or transfer
+  percentages. Check Requests on the web for completed titles.
+
+Before retiring the old bots, try an unlinked account, two different linked
+profiles, a duplicate request and a selected season in a test guild. Confirm
+that a submission appears once on the web and no other member sees the reply.

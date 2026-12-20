@@ -15,6 +15,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 mod books;
+#[cfg(feature = "discord")]
+pub mod discord;
 mod dispatch;
 mod events;
 pub fn spawn(pool: parlour_db::PgPool) {
@@ -29,13 +31,24 @@ fn provider() -> AppError {
     AppError::Upstream("Could not load title information from TMDB.".into())
 }
 
+struct Requester {
+    user_id: Uuid,
+    profile: Uuid,
+}
+
+fn viewer(user: &AuthUser) -> Result<Requester, AppError> {
+    user.session_id()?;
+    Ok(Requester {
+        user_id: user.user_id,
+        profile: user.active_profile_id.ok_or_else(invalid)?,
+    })
+}
+
 async fn access(
     s: &AppState,
-    user: &AuthUser,
+    profile: Uuid,
     kind: &str,
-) -> Result<(Uuid, MediaKind, TmdbClient), AppError> {
-    user.session_id()?;
-    let profile = user.active_profile_id.ok_or_else(invalid)?;
+) -> Result<(MediaKind, TmdbClient), AppError> {
     let (media, library) = match kind {
         "movie" => (MediaKind::Movie, "movies"),
         "series" => (MediaKind::Show, "shows"),
@@ -49,7 +62,6 @@ async fn access(
         ));
     }
     Ok((
-        profile,
         media,
         s.metadata
             .tmdb()
@@ -66,7 +78,8 @@ async fn search(
     user: AuthUser,
     Query(q): Query<Search>,
 ) -> Result<Json<Value>, AppError> {
-    let (profile, kind, client) = access(&s, &user, &q.kind).await?;
+    let profile = viewer(&user)?.profile;
+    let (kind, client) = access(&s, profile, &q.kind).await?;
     if q.q.trim().is_empty() || q.q.len() > 200 {
         return Err(invalid());
     }
@@ -98,7 +111,8 @@ async fn discover(
     user: AuthUser,
     Path(kind): Path<String>,
 ) -> Result<Json<Vec<Value>>, AppError> {
-    let (profile, media, client) = access(&s, &user, &kind).await?;
+    let profile = viewer(&user)?.profile;
+    let (media, client) = access(&s, profile, &kind).await?;
     let rows = client.discover(media).await.map_err(|_| provider())?;
     let ids = rows
         .iter()
@@ -122,7 +136,7 @@ async fn seasons(
     user: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<Json<Vec<i32>>, AppError> {
-    let (_, _, client) = access(&s, &user, "series").await?;
+    let (_, client) = access(&s, viewer(&user)?.profile, "series").await?;
     Ok(Json(client.seasons(id).await.map_err(|_| provider())?))
 }
 #[derive(Deserialize)]
@@ -134,9 +148,13 @@ struct Intake {
 async fn create(
     State(s): State<AppState>,
     user: AuthUser,
-    Json(mut input): Json<Intake>,
+    Json(input): Json<Intake>,
 ) -> Result<StatusCode, AppError> {
-    let (profile, kind, client) = access(&s, &user, &input.kind).await?;
+    submit(&s, viewer(&user)?, input).await
+}
+async fn submit(s: &AppState, user: Requester, mut input: Intake) -> Result<StatusCode, AppError> {
+    let profile = user.profile;
+    let (kind, client) = access(s, profile, &input.kind).await?;
     if input.tmdb_id <= 0 || input.seasons.len() > 100 {
         return Err(invalid());
     }

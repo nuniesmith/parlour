@@ -19,6 +19,8 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace
+      - name: Check optional Discord commands
+        run: cargo check -p parlour-server --features discord --tests --bins
 
   web:
     runs-on: ubuntu-latest
