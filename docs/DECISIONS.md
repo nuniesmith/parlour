@@ -2993,3 +2993,11 @@ with a word.
   Integrations tests the service before saving and binds AES-GCM ciphertext
   to the service and endpoint. Use HTTPS or a trusted private network.
   Prowlarr and qBittorrent checks never dispatch requests.
+- **D102. Request one movie or individual numbered seasons.** External
+  search requires an uncapped grant for that media type because the
+  results lack reliable ratings. Default to manual approval and rolling
+  limits of five films and ten seasons per account per 30 days. Declines
+  release quota. Keep request ownership in Parlour: new adds send no
+  tags or usernames, and updates preserve the service's existing tag IDs.
+  An empty queue and missing file after 15 minutes means no releases for
+  now. Retry after a day. I6 adds webhook and history reconciliation.

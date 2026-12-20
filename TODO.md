@@ -2194,7 +2194,7 @@ are the plan's, and REC7 tunes them.
   admin-only, **Test connection hits `GET /system/status`** and
   verifies the instance's own API shape before anything else.
   Prowlarr: read-only health only (D11).
-- [ ] I2 (L) Requests in Parlour (Seerr-shaped lifecycle):
+- [x] I2 (L) Requests in Parlour (D102, [setup and use](docs/REQUESTS.md)):
   search (TMDB) → already-in-library check → request (movies
   whole; **TV partial-season** — selected seasons only) →
   states pending / approved / declined / processing /
@@ -2209,7 +2209,7 @@ are the plan's, and REC7 tunes them.
   not an eternal "processing"; stuck queue items surface their
   reason with a blocklist-and-research action
   (`DELETE /queue/{id}?removeFromClient=true&blocklist=true`
-  + new search). Sanitise Radarr tags to `[a-z0-9-]`.
+  + new search). Send no free-text Radarr tags (D102).
 - [ ] I6 (M) *arr webhook receiver: authenticated endpoint for
   Sonarr/Radarr Connect webhooks — On Import + On Upgrade flip
   the request to available, trigger a targeted scan, and
