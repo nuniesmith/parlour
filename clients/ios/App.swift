@@ -171,6 +171,10 @@ private final class Watch: UIViewController {
             label.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -80)])
         position = resume
         let item = AVPlayerItem(url: url)
+        // AVPlayer follows network changes, including metered Wi-Fi hotspots.
+        item.preferredPeakBitRate = 0
+        item.preferredPeakBitRateForExpensiveNetworks = 1_500_000
+        player.automaticallyWaitsToMinimizeStalling = true
         NotificationCenter.default.addObserver(self, selector: #selector(done), name: AVPlayerItem.didPlayToEndTimeNotification, object: item)
         NotificationCenter.default.addObserver(self, selector: #selector(fail), name: AVPlayerItem.failedToPlayToEndTimeNotification, object: item)
         observation = item.observe(\.status) { [weak self] item, _ in

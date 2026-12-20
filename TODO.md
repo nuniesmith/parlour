@@ -2258,13 +2258,14 @@ the shared screens. The S tasks below stay as the iOS checklist.
   HLS-only platform — the T10 ladder serves it unchanged.
   - [x] [Simulator host](clients/README.md#ios-s1), HTTPS device login, profile PIN and Home lists.
   - [x] Saved server entries, origin fallback, library navigation, AVPlayer playback, reporting and subtitles.
-- [ ] S3 (S) AVPlayer caps (the *only* ABR control Apple
+- [x] S3 (S) AVPlayer caps (the *only* ABR control Apple
   exposes — the algorithm itself is opaque, don't try to
   replace it): `preferredPeakBitRate` per network kind
   (+ `preferredPeakBitRateForExpensiveNetworks` ~1.5 Mbps),
   `preferredForwardBufferDuration` ~60 s if testing shows the
   default under-buffers on cellular,
   `automaticallyWaitsToMinimizeStalling = true` for VoD.
+  [Network check](clients/README.md#ios-network-check-s3): keep automatic buffering pending cellular evidence.
 - [ ] S2 (S) TestFlight → App Store prep (same demo-server +
   privacy-policy assets as N5, Apple flavour). TestFlight
   facts: 100 internal / 10,000 external testers, **builds
