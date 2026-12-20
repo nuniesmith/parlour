@@ -195,7 +195,7 @@ async fn create(
 async fn list(State(s): State<AppState>, user: AuthUser) -> Result<Json<Vec<Value>>, AppError> {
     user.session_id()?;
     Ok(Json(sqlx::query_scalar("SELECT jsonb_build_object('id',r.id,'title',title,'season',season,'status',status,
-        'username',u.username,'reason',CASE WHEN $2 THEN reason END,'blocked',$2 AND queue_id IS NOT NULL)
+        'username',u.username,'reason',CASE WHEN $2 THEN reason WHEN queue_id IS NOT NULL THEN 'Download needs administrator attention.' END,'blocked',$2 AND queue_id IS NOT NULL)
         FROM media_requests r JOIN users u ON u.id=r.user_id
         WHERE r.profile_id=$1 OR $2 ORDER BY r.created_at DESC,season LIMIT 500")
         .bind(user.active_profile_id).bind(user.is_admin).fetch_all(&s.pool).await?))

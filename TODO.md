@@ -2217,7 +2217,7 @@ are the plan's, and REC7 tunes them.
   status. **Plus startup reconciliation**: poll queue/history
   for active requests on boot (webhooks get missed while
   Parlour is down). Depends on: I2.
-- [ ] I7 (S) Request status poller: interval poll of
+- [x] I7 (S) Request status poller: interval poll of
   `/queue` + `/history` for active requests between webhooks;
   surfaces `trackedDownloadStatus` warnings in the UI.
   Depends on: I2.
