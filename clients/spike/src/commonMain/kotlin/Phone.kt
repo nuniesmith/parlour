@@ -1,7 +1,5 @@
 import kotlinx.serialization.json.*
-import parlour.api.Browse
-import parlour.api.Login
-import parlour.api.Viewer
+import parlour.api.*
 
 private val phoneWire = Json { ignoreUnknownKeys = true }
 
@@ -25,4 +23,56 @@ class Phone(private val send: suspend (String, String?, String?) -> String) {
     }
 
     suspend fun home() = phoneWire.decodeFromString<Browse>(send("home", null, checkNotNull(token)))
+
+    suspend fun save(): String = buildJsonObject {
+        put("identity", Json.parseToJsonElement(send("server/identity", null, null)))
+        put("addresses", Json.parseToJsonElement(send("server/addresses", null, checkNotNull(token))))
+        put("token", token)
+    }.toString()
+
+    suspend fun restore(record: String): List<Viewer> {
+        token = Json.parseToJsonElement(record).jsonObject.getValue("token").jsonPrimitive.content
+        return phoneWire.decodeFromString(send("profiles", null, token))
+    }
+
+    suspend fun select(viewer: Viewer, pin: String) {
+        send("profiles/${viewer.id}/select", buildJsonObject {
+            if (viewer.hasPin) put("pin", pin)
+        }.toString(), checkNotNull(token))
+    }
+
+    suspend fun library(id: String) = phoneWire.decodeFromString<List<Video>>(
+        send("libraries/$id/items", null, checkNotNull(token)))
+
+    suspend fun detail(id: String) = phoneWire.decodeFromString<Video>(
+        send("items/$id", null, checkNotNull(token)))
+
+    suspend fun plan(id: String): Plan {
+        val caps = """{"caps":{"direct":[],"hls":{"video":["h264"],"audio":["aac"]}}}"""
+        val plan = phoneWire.decodeFromString<Plan>(send("items/$id/playback-info?client=ios", caps, checkNotNull(token)))
+        require(plan.itemId == id && plan.streamKind == "hls" && plan.streamUrl.startsWith("/api/v1/"))
+        return plan
+    }
+
+    suspend fun report(plan: Plan, position: Long, session: String? = null, stopped: Boolean = false): String {
+        val event = if (session == null) "start" else if (stopped) "stopped" else "progress"
+        val body = buildJsonObject {
+            put("item_id", plan.itemId); put("file_id", plan.fileId); put("position_ms", position)
+            plan.durationMs?.let { put("duration_ms", it) }
+            plan.transcodeId?.let { put("transcode_id", it) }
+            if (session == null) put("client_name", "Parlour iOS") else put("session_id", session)
+        }
+        val result = send("playback/$event", body.toString(), checkNotNull(token))
+        return session ?: phoneWire.decodeFromString<Started>(result).sessionId
+    }
+}
+
+suspend fun resolvePhone(initial: String, record: String, probe: suspend (String) -> String): String? {
+    val data = Json.parseToJsonElement(record).jsonObject
+    return Server(phoneWire.decodeFromJsonElement(data.getValue("identity")),
+        phoneWire.decodeFromJsonElement(data.getValue("addresses")), initial).resolve { address ->
+        try { phoneWire.decodeFromString<ServerIdentity>(probe(address)) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { null }
+    }
 }

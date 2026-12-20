@@ -63,7 +63,13 @@ bash ios/simulator.sh phone
 
 Enter one HTTPS origin without a path. Sign in, choose a profile and enter
 its PIN if required. Home lists Continue watching, Next up and Recently added.
-Refresh retries Home without issuing another device token. Disconnect clears
-the in-memory sign-in. Revoke test devices in web Settings → Devices.
-The phone host does not yet save accounts, switch origins or play titles.
+The device token and advertised addresses stay in Keychain. Disconnect returns
+to saved servers. Reopening checks the server ID over HTTPS in LAN, tailnet,
+public and original address order before sending the token. Forget removes the
+local entry. Revoke devices in web Settings → Devices.
+
+Open a movie or episode from Home or a library. Play offers available WebVTT
+tracks or Off before AVPlayer resumes the HLS stream. Done closes the player.
+Check progress on another client after ten seconds and again after Done.
+Captions display plain text without positioning or styling.
 Use `bash ios/simulator.sh spike` for the separate offline audio prototype.

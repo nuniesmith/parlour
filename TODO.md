@@ -2253,11 +2253,11 @@ are the plan's, and REC7 tunes them.
 iOS shares that codebase, and AVPlayer stays the iOS player behind
 the shared screens. The S tasks below stay as the iOS checklist.
 
-- [ ] S1 (M) Swift/AVPlayer app: same server entries + login,
+- [x] S1 (M) Swift/AVPlayer app: same server entries + login,
   browse, play with reporting; subtitles via HLS/WebVTT.
   HLS-only platform — the T10 ladder serves it unchanged.
   - [x] [Simulator host](clients/README.md#ios-s1), HTTPS device login, profile PIN and Home lists.
-  - [ ] Saved server entries, origin fallback, library navigation, AVPlayer playback, reporting and subtitles.
+  - [x] Saved server entries, origin fallback, library navigation, AVPlayer playback, reporting and subtitles.
 - [ ] S3 (S) AVPlayer caps (the *only* ABR control Apple
   exposes — the algorithm itself is opaque, don't try to
   replace it): `preferredPeakBitRate` per network kind
