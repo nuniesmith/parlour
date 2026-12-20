@@ -117,8 +117,10 @@ fn stub_app() -> Router {
         .route("/search/movie", get(stub_search_movie))
         .route(
             "/trending/{kind}/{period}",
-            get(async || Json(json!({"results":[{"id":89},{"id":2}]}))),
+            get(async || Json(json!({"results":[{"id":89,"title":"First"},{"id":2,"title":"Second"}]}))),
         )
+        .route("/movie/popular",get(async ||Json(json!({"results":[{"id":101,"title":"Owned"},{"id":89,"title":"First"},{"id":73,"title":"Third"}]}))))
+        .route("/movie/89/recommendations",get(async ||Json(json!({"results":[{"id":74,"title":"Fourth"}]}))))
         .route("/search/tv", get(stub_search_tv))
         .route("/movie/{id}", get(stub_movie))
         .route("/tv/{id}", get(stub_tv))
@@ -698,6 +700,30 @@ async fn metadata_flow_end_to_end() {
         .await;
     assert_eq!(status, 200, "{search}");
     assert_eq!(search["owned"], json!([101]));
+    let (status, rows) = client
+        .req(
+            reqwest::Method::GET,
+            "/api/v1/discover/movie",
+            Some(&cookie),
+            None,
+        )
+        .await;
+    assert_eq!(status, 200, "{rows}");
+    assert_eq!(rows[1]["items"].as_array().unwrap().len(), 1);
+    assert_eq!(rows[1]["items"][0]["provider_id"], 73);
+    assert_eq!(rows[2]["title"], "More like First");
+    assert_eq!(
+        client
+            .req(
+                reqwest::Method::GET,
+                "/api/v1/discover/series",
+                Some(&cookie),
+                None
+            )
+            .await
+            .0,
+        404
+    );
     assert_eq!(
         client
             .req(

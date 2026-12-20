@@ -48,6 +48,7 @@
     if (path === '/') return 'Home';
     if (path === '/search') return 'Search';
     if (path === '/requests') return 'Requests';
+    if (path === '/discover') return 'Discover';
     if (path === '/settings' || path.startsWith('/settings/')) {
       return SETTINGS_TITLES[path] ?? 'Preferences';
     }
