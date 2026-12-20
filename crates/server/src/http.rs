@@ -433,6 +433,7 @@ mod tests {
             "/api/v1/podcast-episodes/00000000-0000-0000-0000-000000000000/stream",
             "/api/v1/podcast-episodes/not-a-uuid/aac.m4a",
             "/api/v1/admin/profiles",
+            "/api/v1/admin/library-access",
             "/api/v1/playlists",
             "/api/v1/playlists/00000000-0000-0000-0000-000000000000",
             "/api/v1/collections",

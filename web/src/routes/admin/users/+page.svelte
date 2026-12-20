@@ -6,7 +6,7 @@
   import { onMount } from 'svelte';
   import { api } from '$lib/api';
   import { loadSession, session } from '$lib/session.svelte';
-  import type { AdminProfile, AdminUser, Invite, Library } from '$lib/types';
+  import type { AdminProfile, AdminUser, Invite, Library, LibraryGrant } from '$lib/types';
 
   let error = $state<string | null>(null);
   let notice = $state<string | null>(null);
@@ -26,6 +26,30 @@
   let passwordSaving = $state(false);
   let profiles = $state<AdminProfile[]>([]);
   let explicitSaving = $state<string | null>(null);
+  let grants = $state<LibraryGrant[]>([]);
+  let revoking = $state<string | null>(null);
+
+  async function loadGrants() {
+    const { data, error: err } = await api<LibraryGrant[]>('/api/v1/admin/library-access');
+    grants = data ?? [];
+    if (err) error = err;
+  }
+
+  async function revokeGrant(g: LibraryGrant) {
+    error = null;
+    notice = null;
+    revoking = `${g.library_id}/${g.profile_id}`;
+    const { status, error: err } = await api(
+      `/api/v1/admin/libraries/${g.library_id}/access/${g.profile_id}`,
+      { method: 'DELETE' },
+    );
+    revoking = null;
+    if (status === 204) {
+      notice = `${g.username} · ${g.profile_name} no longer sees ${g.library_name}.`;
+      void loadSession();
+    } else error = err ?? 'Could not remove that access.';
+    await loadGrants();
+  }
 
   async function loadProfiles() {
     const { data, error: err } = await api<AdminProfile[]>('/api/v1/admin/profiles');
@@ -130,6 +154,7 @@
       loadUsers(),
       api<Library[]>('/api/v1/admin/libraries'),
       loadProfiles(),
+      loadGrants(),
     ]);
     libraries = libs.data ?? [];
     if (libs.data) librariesLoaded = true;
@@ -162,6 +187,7 @@
     });
     if (status === 204) {
       notice = 'Access granted.';
+      await loadGrants();
       // The sidebar lists the libraries the active profile can see.
       void loadSession();
     } else error = err ?? 'Could not grant access.';
@@ -316,6 +342,28 @@
   </select>
   <button class="btn" onclick={grantAccess}>Grant</button>
 </div>
+{/if}
+{#if grants.length > 0}
+<div class="table-wrap"><table>
+  <thead><tr><th>Library</th><th>Profile</th><th>Rating cap</th><th></th></tr></thead>
+  <tbody>
+    {#each grants as g (`${g.library_id}/${g.profile_id}`)}
+      <tr>
+        <td>{g.library_name}</td>
+        <td>{g.username} · {g.profile_name}</td>
+        <td>{g.max_rating ?? 'No cap'}</td>
+        <td>
+          <button
+            class="btn small"
+            onclick={() => revokeGrant(g)}
+            disabled={revoking === `${g.library_id}/${g.profile_id}`}
+            aria-label="Remove {g.username} · {g.profile_name} from {g.library_name}"
+          >Remove</button>
+        </td>
+      </tr>
+    {/each}
+  </tbody>
+</table></div>
 {/if}
 
 <style>
