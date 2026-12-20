@@ -73,3 +73,16 @@ tracks or Off before AVPlayer resumes the HLS stream. Done closes the player.
 Check progress on another client after ten seconds and again after Done.
 Captions display plain text without positioning or styling.
 Use `bash ios/simulator.sh spike` for the separate offline audio prototype.
+
+### iOS network check (S3)
+
+AVPlayer chooses the HLS rendition. Ordinary Wi-Fi has no app cap. On connections
+iOS marks expensive (typically cellular or a personal hotspot), AVPlayer targets
+at most 1.5 Mbps. This is a preference, not a data limit. A single rendition
+above that rate can still play. The player may wait before starting to avoid stalls.
+
+On an iPhone, play a multi-rendition title with options above and below 1.5 Mbps.
+Switch from Wi-Fi to cellular and back without restarting playback. Check the
+requested renditions in server logs after buffered segments drain. On stable
+cellular, note startup time and stalls. Keep automatic buffering unless repeated
+stalls justify comparing a 60-second forward buffer on the same route and title.
