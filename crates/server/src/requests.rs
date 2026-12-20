@@ -15,6 +15,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 mod dispatch;
+mod events;
 pub use dispatch::spawn;
 
 fn invalid() -> AppError {
@@ -201,6 +202,11 @@ async fn decide(
 }
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route("/api/v1/webhooks/{service}", post(events::receive))
+        .route(
+            "/api/v1/requests/notifications",
+            get(events::notifications).delete(events::dismiss),
+        )
         .route("/api/v1/requests", get(list).post(create))
         .route("/api/v1/requests/search", get(search))
         .route("/api/v1/requests/seasons/{id}", get(seasons))

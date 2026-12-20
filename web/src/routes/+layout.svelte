@@ -5,6 +5,7 @@
   import '../app.css';
   import { navigateRemote, tv } from '$lib/tv';
   import Sidebar from '$lib/Sidebar.svelte';
+  import RequestAlerts from '$lib/RequestAlerts.svelte';
   import { loadSession, session, signOut } from '$lib/session.svelte';
   import { viewKey } from '$lib/viewKey.svelte';
 
@@ -204,6 +205,7 @@
         <!-- A fresh page per path, except where the player carried its
              page along to the next episode (SEG6, `$lib/viewKey`). -->
         {#key viewKey(page.url.pathname)}
+          <RequestAlerts />
           {@render children()}
         {/key}
       </main>

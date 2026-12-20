@@ -35,3 +35,18 @@ Parlour searches again after 24 hours. For a failure, check the connection and
 service logs before retrying. **Blocklist and search again** removes the
 matching blocked download from the client, blocklists that release and sends
 a new search. It asks for confirmation and checks the queue again first.
+
+## Connect import events
+
+Set `PARLOUR_WEBHOOK_TOKEN` to a separate random value, restart Parlour,
+and add a POST webhook under Settings → Connect in each service. Use your
+HTTPS Parlour address followed by `/api/v1/webhooks/sonarr` or
+`/api/v1/webhooks/radarr`. Set the custom header `X-Parlour-Token` to the
+same value. Do not put it in the URL. Without a token both endpoints reject
+requests. Enable grab, import, upgrade and download failure where supported.
+Use Test before saving. Test events do not update requests.
+
+The requesting profile sees an alert within a minute. Dismissing it leaves
+the request history intact. A Sonarr import means an episode is available
+in the named season, not that every episode has arrived. On restart Parlour
+checks active requests against files, queue and recent history before dispatch.

@@ -3001,3 +3001,10 @@ with a word.
   tags or usernames, and updates preserve the service's existing tag IDs.
   An empty queue and missing file after 15 minutes means no releases for
   now. Retry after a day. I6 adds webhook and history reconciliation.
+- **D103. Scope availability to the requesting profile and media type.**
+  A matching import marks that movie or season available and queues scans
+  of its profile's unrestricted libraries of that type. Service paths can
+  differ from Parlour mounts, so never scan a path supplied by a webhook.
+  Keep one dismissible alert per request. Ignore duplicate completions and
+  late failures after availability. Startup checks up to 100 recent history
+  records and ignores events older than the request.
