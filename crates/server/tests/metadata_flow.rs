@@ -276,6 +276,8 @@ async fn metadata_flow_end_to_end() {
 
     let artwork_dir = root.join("artwork");
     let mut state = AppState::new(pool.clone(), None, false);
+    let hook = uuid::Uuid::new_v4().to_string();
+    state.webhook_token = hook.clone().into();
     state.metadata = parlour_server::metadata::MetadataSettings {
         tmdb_api_key: Some("test-key".to_string()),
         tmdb_base: Some(stub_base),
@@ -800,6 +802,69 @@ async fn metadata_flow_end_to_end() {
         .req(reqwest::Method::GET, requests, Some(&cookie), None)
         .await;
     assert_eq!(items[0]["status"], "approved");
+
+    let url = format!("{}/api/v1/webhooks/sonarr", client.base);
+    let send = |event: &str| {
+        client.http.post(&url).json(
+            &json!({"eventType":event,"series":{"tvdbId":777},"episodes":[{"seasonNumber":2}]}),
+        )
+    };
+    assert_eq!(send("Download").send().await.unwrap().status(), 401);
+    for (event, status) in [
+        ("Grab", "processing"),
+        ("DownloadFailed", "failed"),
+        ("Download", "available"),
+        ("Grab", "available"),
+    ] {
+        assert_eq!(
+            send(event)
+                .header("X-Parlour-Token", &hook)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            204
+        );
+        let (_, rows) = client
+            .req(reqwest::Method::GET, requests, Some(&cookie), None)
+            .await;
+        assert_eq!(rows[0]["status"], status);
+        assert_eq!(rows[1]["status"], "approved");
+    }
+    let alerts = "/api/v1/requests/notifications";
+    let (_, notices) = client
+        .req(reqwest::Method::GET, alerts, Some(&cookie), None)
+        .await;
+    assert_eq!(notices[0]["season"], 2);
+    assert_eq!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM jobs j JOIN libraries l ON l.id=j.library_id WHERE payload->>'trigger'='request' AND l.kind='shows'").fetch_one(&pool).await.unwrap(),1);
+    assert_eq!(
+        client
+            .req(
+                reqwest::Method::DELETE,
+                alerts,
+                Some(&cookie),
+                Some(json!([notices[0]["id"]]))
+            )
+            .await
+            .0,
+        204
+    );
+    assert_eq!(
+        send("Upgrade")
+            .header("X-Parlour-Token", &hook)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        204
+    );
+    assert_eq!(
+        client
+            .req(reqwest::Method::GET, alerts, Some(&cookie), None)
+            .await
+            .1,
+        json!([])
+    );
 
     let _ = std::fs::remove_dir_all(&root);
 }

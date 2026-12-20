@@ -277,8 +277,62 @@ pub(super) async fn blocklist(pool: &PgPool, id: Uuid) -> Result<(), AppError> {
     }
     Ok(())
 }
+// Recovery is read-only upstream. Never repeat an add or search just because we restarted.
+async fn recover(pool: &PgPool, job: &Job) -> Result<(), AppError> {
+    let (service, resource, field, external) = job.target();
+    let (c, _, _) = Connection::mapped(&mut *pool.acquire().await?, service).await?;
+    let items = c
+        .read(&format!("/api/v3/{resource}?{field}={external}"))
+        .await?;
+    let Some(item) = items
+        .as_array()
+        .ok_or_else(upstream)?
+        .iter()
+        .find(|v| v[field] == external)
+    else {
+        return Ok(());
+    };
+    let id = item["id"].as_i64().ok_or_else(upstream)?;
+    let status = if job.complete(item) {
+        "available"
+    } else if queue(&c, job, id).await?.is_some() {
+        "processing"
+    } else {
+        let history=c.read(&format!("/api/v3/history?{resource}Id={id}&includeEpisode=true&pageSize=100&sortKey=date&sortDirection=descending")).await?;
+        let latest = history["records"]
+            .as_array()
+            .ok_or_else(upstream)?
+            .iter()
+            .find(|r| job.matches_queue(r, id));
+        let Some(row) = latest else { return Ok(()) };
+        let date = row["date"]
+            .as_str()
+            .and_then(|d| chrono::DateTime::parse_from_rfc3339(d).ok())
+            .ok_or_else(upstream)?;
+        if !sqlx::query_scalar::<_, bool>("SELECT created_at<=$2 FROM media_requests WHERE id=$1")
+            .bind(job.id)
+            .bind(date.with_timezone(&chrono::Utc))
+            .fetch_one(pool)
+            .await?
+        {
+            return Ok(());
+        }
+        match row["eventType"].as_str() {
+            Some("downloadFailed") => "failed",
+            Some("downloadFolderImported") => "available",
+            Some("grabbed") if job.status == "approved" => "processing",
+            _ => return Ok(()),
+        }
+    };
+    sqlx::query("UPDATE media_requests SET status=$2,reason=NULL,queue_id=NULL,next_check=now() WHERE id=$1 AND status=$3 AND status<>$2").bind(job.id).bind(status).bind(&job.status).execute(pool).await?;
+    Ok(())
+}
 pub fn spawn(pool: PgPool) {
     tokio::spawn(async move {
+        match sqlx::query_as::<_,Job>("SELECT id,tmdb_id,tvdb_id,season,status,NULL::bigint AS queue_id FROM media_requests WHERE status IN ('approved','processing','no-releases')").fetch_all(&pool).await {
+            Ok(jobs)=>for job in jobs {if let Err(e)=recover(&pool,&job).await {tracing::warn!(%e,"request reconciliation failed");}},
+            Err(e)=>tracing::warn!(%e,"could not load active requests")
+        }
         loop {
             match tick(&pool, None).await {
                 Ok(true) => continue,

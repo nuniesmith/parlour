@@ -31,6 +31,7 @@ pub struct AppState {
     /// Set the Secure flag on session cookies (production, behind
     /// the HTTPS reverse proxy).
     pub cookie_secure: bool,
+    pub webhook_token: std::sync::Arc<str>,
     /// T19 (D59): the reverse proxies whose `X-Forwarded-For` the
     /// client address comes from (`crate::auth::ClientIp`). Empty by
     /// default; `main` fills it from `Config`.
@@ -81,6 +82,9 @@ impl AppState {
             web_dir,
             limiter: std::sync::Arc::new(crate::limiter::LoginLimiter::new()),
             cookie_secure,
+            webhook_token: std::env::var("PARLOUR_WEBHOOK_TOKEN")
+                .unwrap_or_default()
+                .into(),
             trusted_proxies: std::sync::Arc::default(),
             metadata: crate::metadata::MetadataSettings::default(),
             playback: std::sync::Arc::new(crate::playback::PlaybackState::new()),

@@ -2210,7 +2210,7 @@ are the plan's, and REC7 tunes them.
   reason with a blocklist-and-research action
   (`DELETE /queue/{id}?removeFromClient=true&blocklist=true`
   + new search). Send no free-text Radarr tags (D102).
-- [ ] I6 (M) *arr webhook receiver: authenticated endpoint for
+- [x] I6 (M) *arr webhook receiver: authenticated endpoint for
   Sonarr/Radarr Connect webhooks — On Import + On Upgrade flip
   the request to available, trigger a targeted scan, and
   notify the requester; On Grab / Download Failure update
