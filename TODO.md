@@ -2271,6 +2271,10 @@ the shared screens. The S tasks below stay as the iOS checklist.
   facts: 100 internal / 10,000 external testers, **builds
   expire after 90 days** — put a refresh reminder on the
   calendar, don't discover it on the road.
+  - [x] [Device archive, listing draft and TestFlight checklist](clients/ios/README.md),
+    [demo recipe](docs/STORE-DEMO.md) and [privacy draft](docs/PHONE-PRIVACY.md).
+  - [ ] Clear name, provision demo, publish privacy and support links, capture
+    screenshots, validate signed build and set reminders from actual upload date.
 - [ ] S4 (M) Optional later: offline downloads via
   `AVAssetDownloadTask` — clean for Parlour's **unencrypted**
   HLS (no FairPlay complexity — don't import it); downloads
