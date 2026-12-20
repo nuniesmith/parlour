@@ -78,7 +78,21 @@ pub(crate) struct Connection {
     secret: String,
 }
 impl Connection {
-    fn new(endpoint: &str, secret: String) -> Result<Self, AppError> {
+    pub(crate) async fn mapped(
+        db: &mut sqlx::PgConnection,
+        service: &str,
+    ) -> Result<(Self, String, i64), AppError> {
+        let (base, data, root, quality): (String, Vec<u8>, String, i64) = sqlx::query_as(
+            "SELECT endpoint,credential,root_path,quality_id FROM integrations WHERE service=$1",
+        )
+        .bind(service)
+        .fetch_optional(db)
+        .await?
+        .ok_or_else(|| AppError::Unavailable("Configure the request service first.".into()))?;
+        let secret = unseal(&key()?, &format!("{service}:{base}"), data)?;
+        Ok((Self::new(&base, secret)?, root, quality))
+    }
+    pub(crate) fn new(endpoint: &str, secret: String) -> Result<Self, AppError> {
         let url = Url::parse(endpoint)
             .map_err(|_| AppError::BadRequest("Enter an HTTP or HTTPS address.".into()))?;
         if !matches!(url.scheme(), "http" | "https")

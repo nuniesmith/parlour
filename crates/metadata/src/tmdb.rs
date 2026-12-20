@@ -70,6 +70,17 @@ pub struct TmdbClient {
 }
 
 impl TmdbClient {
+    pub async fn seasons(&self, id: i64) -> Result<Vec<i32>, ProviderError> {
+        let show = self.get_json(&format!("/tv/{id}"), &[]).await?;
+        Ok(show["seasons"]
+            .as_array()
+            .ok_or_else(|| ProviderError::Parse("missing seasons".into()))?
+            .iter()
+            .filter_map(|s| i32::try_from(s["season_number"].as_i64()?).ok())
+            .filter(|n| *n > 0)
+            .collect())
+    }
+
     pub fn new(api_key: String) -> Self {
         Self::with_base(api_key, DEFAULT_BASE)
     }
