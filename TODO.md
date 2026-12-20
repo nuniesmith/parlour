@@ -2273,7 +2273,8 @@ the shared screens. The S tasks below stay as the iOS checklist.
   calendar, don't discover it on the road.
   - [x] [Device archive, listing draft and TestFlight checklist](clients/ios/README.md),
     [demo recipe](docs/STORE-DEMO.md) and [privacy draft](docs/PHONE-PRIVACY.md).
-  - [ ] Clear name, provision demo, publish privacy and support links, capture
+  - [x] [Review server](docs/STORE-DEMO.md) deploy steps and provisioning script.
+  - [ ] Clear name, host the demo, publish privacy and support links, capture
     screenshots, validate signed build and set reminders from actual upload date.
 - [ ] S4 (M) Optional later: offline downloads via
   `AVAssetDownloadTask` — clean for Parlour's **unencrypted**
