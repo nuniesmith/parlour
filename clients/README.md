@@ -50,3 +50,20 @@ titles. Watch a full episode and check for stalls or app restarts.
 ## Phone clients — D56
 The [KMP0 spike](spike/README.md) tests shared Compose screens with
 native playback before the production clients choose a UI architecture.
+
+## iOS (S1)
+
+On an Apple Silicon Mac with JDK 21, Gradle 8.14.3, Xcode and a booted
+iOS 17.2+ simulator, run from `clients/spike`:
+
+```sh
+gradle jvmTest linkDebugFrameworkIosSimulatorArm64
+bash ios/simulator.sh phone
+```
+
+Enter one HTTPS origin without a path. Sign in, choose a profile and enter
+its PIN if required. Home lists Continue watching, Next up and Recently added.
+Refresh retries Home without issuing another device token. Disconnect clears
+the in-memory sign-in. Revoke test devices in web Settings → Devices.
+The phone host does not yet save accounts, switch origins or play titles.
+Use `bash ios/simulator.sh spike` for the separate offline audio prototype.

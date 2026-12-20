@@ -58,6 +58,9 @@ Swift/AVPlayer app (HLS-only, which the Phase 2 ladder
 already serves). Deliberately last.
 (2026-12-12, D56: folded into Phase 3's Kotlin Multiplatform app;
 AVPlayer stays the iOS player behind the shared screens.)
+The [first iOS host](../clients/README.md#ios-s1) signs in and reads Home.
+Playback is still in the separate [KMP0 prototype](../clients/spike/README.md);
+the final screen choice awaits device accessibility and performance checks.
 
 ## Phase 7 — Web UI parity (Emby-style)
 Sidebar shell and grouped IA; server Dashboard with info
