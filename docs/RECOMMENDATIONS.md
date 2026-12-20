@@ -326,7 +326,17 @@ The proposed defaults:
 | R2 | Scoring in SQL, re-ranking, the home rows API, the new "More like this" | REC3 |
 | R3 | Web rows with explanations; feedback controls; cold start and onboarding | REC4, REC6 |
 | R4 | Evaluation job, impressions and the admin view; weight tuning | REC7 |
-| R5 | Discover with Request buttons, once requests exist (I2) | REC5 |
+| R5 | Discover with Request buttons (I2) | REC5 |
+
+### Discover (REC5)
+
+`GET /api/v1/discover/{kind}` uses the same unrestricted library access as
+request search. For `movie` or `series`, it lists worldwide weekly trends,
+popular titles and TMDB recommendations seeded by the leading global pick.
+No viewing history goes to TMDB. Parlour removes available titles visible
+through those grants and keeps each remaining title in its first row only.
+Request opens a confirmation dialog. For shows, select seasons before
+submitting. The normal Requests quotas and approval rules apply.
 
 ## 9. Later (would need a D10 change)
 

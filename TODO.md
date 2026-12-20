@@ -2168,7 +2168,7 @@ are the plan's, and REC7 tunes them.
   cold-start profiles fall back to onboarding genre picks +
   trending/top-rated — never fake personalisation. Depends
   on: REC3.
-- [ ] REC5 (S) Discover page: TMDB trending/popular + rec-driven
+- [x] REC5 (S) Discover page: TMDB trending/popular + rec-driven
   not-in-library titles, clearly global (not personalised),
   each with a Request button into I2. Depends on: REC1, I2.
 - [x] REC6 (M) **Feedback controls (D50 (a), D99).**

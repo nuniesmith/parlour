@@ -111,6 +111,40 @@ impl TmdbClient {
         }
     }
 
+    pub async fn discover(
+        &self,
+        kind: MediaKind,
+    ) -> Result<Vec<(String, Vec<Candidate>)>, ProviderError> {
+        let media = if kind == MediaKind::Movie {
+            "movie"
+        } else {
+            "tv"
+        };
+        let mut rows = Vec::new();
+        let mut seed = None;
+        for (title, path) in [
+            ("Trending this week", format!("/trending/{media}/week")),
+            ("Popular worldwide", format!("/{media}/popular")),
+        ] {
+            let data = self.get_json(&path, &[]).await?;
+            let items = parse_search_results(&data, kind, &self.image_base);
+            if seed.is_none() {
+                seed = items.first().map(|i| (i.provider_id, i.title.clone()));
+            }
+            rows.push((title.to_string(), items));
+        }
+        if let Some((id, title)) = seed {
+            let data = self
+                .get_json(&format!("/{media}/{id}/recommendations"), &[])
+                .await?;
+            rows.push((
+                format!("More like {title}"),
+                parse_search_results(&data, kind, &self.image_base),
+            ));
+        }
+        Ok(rows)
+    }
+
     pub async fn trending(&self, kind: MediaKind, weekly: bool) -> Result<Vec<i64>, ProviderError> {
         let media = match kind {
             MediaKind::Movie => "movie",

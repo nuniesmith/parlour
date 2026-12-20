@@ -69,8 +69,48 @@ async fn search(
         .search(kind, q.q.trim(), None)
         .await
         .map_err(|_| provider())?;
-    let owned:Vec<i64>=sqlx::query_scalar("SELECT DISTINCT i.tmdb_id FROM media_items i JOIN library_access a ON i.library_id=a.library_id WHERE a.profile_id=$1 AND a.max_rating IS NULL AND i.kind=$2 AND i.available AND i.tmdb_id=ANY($3)").bind(profile).bind(q.kind).bind(results.iter().map(|r|r.provider_id).collect::<Vec<_>>()).fetch_all(&s.pool).await?;
+    let owned = owned_ids(
+        &s,
+        profile,
+        &q.kind,
+        results.iter().map(|r| r.provider_id).collect(),
+    )
+    .await?;
     Ok(Json(json!({"results":results,"owned":owned})))
+}
+async fn owned_ids(
+    s: &AppState,
+    profile: Uuid,
+    kind: &str,
+    ids: Vec<i64>,
+) -> Result<Vec<i64>, AppError> {
+    Ok(sqlx::query_scalar("SELECT DISTINCT i.tmdb_id FROM media_items i JOIN library_access a ON i.library_id=a.library_id
+        WHERE a.profile_id=$1 AND a.max_rating IS NULL AND i.kind=$2 AND i.available AND i.tmdb_id=ANY($3)")
+        .bind(profile).bind(kind).bind(ids).fetch_all(&s.pool).await?)
+}
+async fn discover(
+    State(s): State<AppState>,
+    user: AuthUser,
+    Path(kind): Path<String>,
+) -> Result<Json<Vec<Value>>, AppError> {
+    let (profile, media, client) = access(&s, &user, &kind).await?;
+    let rows = client.discover(media).await.map_err(|_| provider())?;
+    let ids = rows
+        .iter()
+        .flat_map(|(_, items)| items.iter().map(|i| i.provider_id))
+        .collect();
+    let mut seen: std::collections::HashSet<_> = owned_ids(&s, profile, &kind, ids)
+        .await?
+        .into_iter()
+        .collect();
+    Ok(Json(
+        rows.into_iter()
+            .filter_map(|(title, mut items)| {
+                items.retain(|i| seen.insert(i.provider_id));
+                (!items.is_empty()).then(|| json!({"title":title,"items":items}))
+            })
+            .collect(),
+    ))
 }
 async fn seasons(
     State(s): State<AppState>,
@@ -203,6 +243,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/requests", get(list).post(create))
         .route("/api/v1/requests/search", get(search))
+        .route("/api/v1/discover/{kind}", get(discover))
         .route("/api/v1/requests/seasons/{id}", get(seasons))
         .route("/api/v1/admin/requests/limits", get(limits).put(configure))
         .route("/api/v1/admin/requests/{id}/{action}", post(decide))
