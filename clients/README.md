@@ -50,3 +50,26 @@ titles. Watch a full episode and check for stalls or app restarts.
 ## Phone clients — D56
 The [KMP0 spike](spike/README.md) tests shared Compose screens with
 native playback before the production clients choose a UI architecture.
+
+## iOS (S1)
+
+On an Apple Silicon Mac with JDK 21, Gradle 8.14.3, Xcode and a booted
+iOS 17.2+ simulator, run from `clients/spike`:
+
+```sh
+gradle jvmTest linkDebugFrameworkIosSimulatorArm64
+bash ios/simulator.sh phone
+```
+
+Enter one HTTPS origin without a path. Sign in, choose a profile and enter
+its PIN if required. Home lists Continue watching, Next up and Recently added.
+The device token and advertised addresses stay in Keychain. Disconnect returns
+to saved servers. Reopening checks the server ID over HTTPS in LAN, tailnet,
+public and original address order before sending the token. Forget removes the
+local entry. Revoke devices in web Settings → Devices.
+
+Open a movie or episode from Home or a library. Play offers available WebVTT
+tracks or Off before AVPlayer resumes the HLS stream. Done closes the player.
+Check progress on another client after ten seconds and again after Done.
+Captions display plain text without positioning or styling.
+Use `bash ios/simulator.sh spike` for the separate offline audio prototype.

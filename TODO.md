@@ -2057,6 +2057,8 @@ streaming stages. D57 sets profile switching (N10).
   - [x] Generated shelf models, shared screens and iOS simulator audio
     ([spike report](clients/spike/README.md)). Device gates remain open.
   - [x] Build and verify the Android SDK 35 debug APK. Phone playback pending.
+  - [x] Build Android Auto and CarPlay browsing prototypes for the sample book.
+  - [ ] Verify car displays, both locked phones, VoiceOver and scrolling on the oldest household iPhone.
 - [x] N10 (M) **"Who's watching?" on devices (D57).**
   - Bearer routes list the account's profiles and select one,
     re-pinning the device token to it. A protected profile needs
@@ -2251,9 +2253,11 @@ are the plan's, and REC7 tunes them.
 iOS shares that codebase, and AVPlayer stays the iOS player behind
 the shared screens. The S tasks below stay as the iOS checklist.
 
-- [ ] S1 (M) Swift/AVPlayer app: same server entries + login,
+- [x] S1 (M) Swift/AVPlayer app: same server entries + login,
   browse, play with reporting; subtitles via HLS/WebVTT.
   HLS-only platform — the T10 ladder serves it unchanged.
+  - [x] [Simulator host](clients/README.md#ios-s1), HTTPS device login, profile PIN and Home lists.
+  - [x] Saved server entries, origin fallback, library navigation, AVPlayer playback, reporting and subtitles.
 - [ ] S3 (S) AVPlayer caps (the *only* ABR control Apple
   exposes — the algorithm itself is opaque, don't try to
   replace it): `preferredPeakBitRate` per network kind

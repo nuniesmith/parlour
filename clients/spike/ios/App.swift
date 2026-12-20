@@ -1,4 +1,5 @@
 import AVFoundation
+import CarPlay
 import MediaPlayer
 import ParlourSpike
 import UIKit
@@ -48,13 +49,29 @@ final class Narration: NSObject, Audio {
 
 @main
 final class App: UIResponder, UIApplicationDelegate {
-    var window: UIWindow?
     let narration = Narration()
-    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        let window = UIWindow(frame: UIScreen.main.bounds)
-        window.rootViewController = EntryKt.playerController(audio: narration)
+}
+
+@objc(PhoneScene) final class PhoneScene: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
+        guard let scene = scene as? UIWindowScene, let app = UIApplication.shared.delegate as? App else { return }
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = EntryKt.playerController(audio: app.narration)
         self.window = window
         window.makeKeyAndVisible()
-        return true
+    }
+}
+
+@objc(CarScene) final class CarScene: UIResponder, CPTemplateApplicationSceneDelegate {
+    func templateApplicationScene(_ scene: CPTemplateApplicationScene, didConnect interfaceController: CPInterfaceController) {
+        let book = CPListItem(text: "North Channel", detailText: "M. Reid")
+        book.handler = { [weak interfaceController] _, finish in
+            (UIApplication.shared.delegate as? App)?.narration.play()
+            interfaceController?.pushTemplate(CPNowPlayingTemplate.shared, animated: true, completion: nil)
+            finish()
+        }
+        let shelf = CPListTemplate(title: "Audiobooks", sections: [CPListSection(items: [book])])
+        interfaceController.setRootTemplate(shelf, animated: false, completion: nil)
     }
 }
