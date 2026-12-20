@@ -251,7 +251,7 @@ async fn run(
 async fn tick(pool: &PgPool, remove: Option<Uuid>) -> Result<bool, AppError> {
     let mut tx = pool.begin().await?;
     let job:Option<Job>=sqlx::query_as("SELECT id,tmdb_id,tvdb_id,season,status,queue_id FROM media_requests WHERE
-        ($1::uuid IS NULL AND status IN ('approved','processing','no-releases') AND next_check<=now()) OR
+        ($1::uuid IS NULL AND book_kind IS NULL AND status IN ('approved','processing','no-releases') AND next_check<=now()) OR
         (id=$1 AND status='processing' AND queue_id IS NOT NULL) ORDER BY next_check LIMIT 1 FOR UPDATE SKIP LOCKED")
         .bind(remove).fetch_optional(&mut *tx).await?;
     let Some(mut job) = job else { return Ok(false) };
@@ -341,10 +341,17 @@ pub fn spawn(pool: PgPool) {
         let mut next_poll = tokio::time::Instant::now();
         loop {
             if tokio::time::Instant::now() >= next_poll {
-                match sqlx::query_as::<_,Job>("SELECT id,tmdb_id,tvdb_id,season,status,NULL::bigint AS queue_id FROM media_requests WHERE status IN ('approved','processing','no-releases')").fetch_all(&pool).await {
-            Ok(jobs)=>for job in jobs {if let Err(e)=recover(&pool,&job).await {tracing::warn!(%e,"request reconciliation failed");}},
-            Err(e)=>tracing::warn!(%e,"could not load active requests")
-        }
+                let active = sqlx::query_as::<_, Job>("SELECT id,tmdb_id,tvdb_id,season,status,NULL::bigint AS queue_id FROM media_requests WHERE book_kind IS NULL AND status IN ('approved','processing','no-releases')").fetch_all(&pool).await;
+                match active {
+                    Ok(jobs) => {
+                        for job in jobs {
+                            if let Err(e) = recover(&pool, &job).await {
+                                tracing::warn!(%e,"request reconciliation failed");
+                            }
+                        }
+                    }
+                    Err(e) => tracing::warn!(%e,"could not load active requests"),
+                }
                 next_poll = tokio::time::Instant::now() + Duration::from_secs(300);
             }
             match tick(&pool, None).await {

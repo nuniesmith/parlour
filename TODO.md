@@ -2221,7 +2221,7 @@ are the plan's, and REC7 tunes them.
   `/queue` + `/history` for active requests between webhooks;
   surfaces `trackedDownloadStatus` warnings in the UI.
   Depends on: I2.
-- [ ] I3 (M) Books flow: no *arr app exists (Readarr retired) —
+- [x] I3 (M) Books flow (D104, [setup](docs/REQUESTS.md#books)): no *arr app exists (Readarr retired) —
   Prowlarr search → qBittorrent → library folder, tracked as a
   request like everything else
 - [ ] I4 (M) Discord bot in-binary (feature flag): `/request`,

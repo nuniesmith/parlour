@@ -19,7 +19,7 @@ parlour-jobs = { path = "../jobs" }
 parlour-metadata = { path = "../metadata" }
 parlour-playback = { path = "../playback" }
 parlour-transcode = { path = "../transcode" }
-reqwest.workspace = true
+reqwest = { workspace = true, features = ["multipart"] }
 ring = "0.17"
 ipnet.workspace = true
 notify.workspace = true

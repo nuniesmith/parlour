@@ -3008,3 +3008,9 @@ with a word.
   Keep one dismissible alert per request. Ignore duplicate completions and
   late failures after availability. Startup checks up to 100 recent history
   records and ignores events older than the request.
+- **D104. Books require manual release selection.** The book-only exception
+  to D11 permits read-only Prowlarr searches. Parlour owns the request,
+  an admin chooses the release, and qBittorrent handles delivery and status.
+  Books share the single-title quota with movies but never auto-approve.
+  Use only public, hash-addressable torrents and matching library roots.
+  Never forward indexer links or credentials to the client or downloader.

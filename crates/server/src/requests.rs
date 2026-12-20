@@ -14,9 +14,13 @@ use parlour_metadata::{tmdb::TmdbClient, MediaKind, MetadataProvider};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
+mod books;
 mod dispatch;
 mod events;
-pub use dispatch::spawn;
+pub fn spawn(pool: parlour_db::PgPool) {
+    dispatch::spawn(pool.clone());
+    books::spawn(pool);
+}
 
 fn invalid() -> AppError {
     AppError::BadRequest("Check the title, seasons and request limits.".into())
@@ -195,6 +199,7 @@ async fn create(
 async fn list(State(s): State<AppState>, user: AuthUser) -> Result<Json<Vec<Value>>, AppError> {
     user.session_id()?;
     Ok(Json(sqlx::query_scalar("SELECT jsonb_build_object('id',r.id,'title',title,'season',season,'status',status,
+        'book_kind',book_kind,
         'username',u.username,'reason',CASE WHEN $2 THEN reason WHEN queue_id IS NOT NULL THEN 'Download needs administrator attention.' END,'blocked',$2 AND queue_id IS NOT NULL)
         FROM media_requests r JOIN users u ON u.id=r.user_id
         WHERE r.profile_id=$1 OR $2 ORDER BY r.created_at DESC,season LIMIT 500")
@@ -237,7 +242,7 @@ async fn decide(
         }
         _ => return Err(invalid()),
     };
-    if sqlx::query("UPDATE media_requests SET status=$3,reason=NULL,next_check=now() WHERE id=$1 AND status=$2").bind(id).bind(from).bind(to).execute(&s.pool).await?.rows_affected()==0{return Err(AppError::Conflict("Request has changed. Refresh the list.".into()));}
+    if sqlx::query("UPDATE media_requests SET status=$3,reason=NULL,next_check=now() WHERE id=$1 AND status=$2 AND (book_kind IS NULL OR $3='declined')").bind(id).bind(from).bind(to).execute(&s.pool).await?.rows_affected()==0{return Err(AppError::Conflict("Request has changed. Refresh the list.".into()));}
     Ok(StatusCode::NO_CONTENT)
 }
 pub fn routes() -> Router<AppState> {
@@ -248,6 +253,11 @@ pub fn routes() -> Router<AppState> {
             get(events::notifications).delete(events::dismiss),
         )
         .route("/api/v1/requests", get(list).post(create))
+        .route("/api/v1/requests/books", post(books::create))
+        .route(
+            "/api/v1/admin/requests/books/{id}",
+            get(books::search).post(books::approve),
+        )
         .route("/api/v1/requests/search", get(search))
         .route("/api/v1/discover/{kind}", get(discover))
         .route("/api/v1/requests/seasons/{id}", get(seasons))
