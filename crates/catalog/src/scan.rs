@@ -315,7 +315,7 @@ pub(crate) async fn mark_missing(
 /// and, when `remove_stale`, delete the ones no longer there. A track
 /// that is still there keeps its row (and id).
 async fn sync_sidecar_subtitles(
-    pool: &parlour_db::PgPool,
+    conn: &mut sqlx::PgConnection,
     file_id: Uuid,
     found: &[SidecarSubtitle],
     have: &HashSet<String>,
@@ -330,7 +330,7 @@ async fn sync_sidecar_subtitles(
             )
             .bind(file_id)
             .bind(&keep)
-            .execute(pool)
+            .execute(&mut *conn)
             .await?;
         }
     }
@@ -346,7 +346,7 @@ async fn sync_sidecar_subtitles(
         .bind(&sc.language)
         .bind(sc.is_forced)
         .bind(sc.is_sdh)
-        .execute(pool)
+        .execute(&mut *conn)
         .await?;
     }
     Ok(())
@@ -550,7 +550,7 @@ pub async fn scan_library_with(
                 // file that hasn't changed still counts.
                 let have = stored_sidecars.remove(&file_id).unwrap_or_default();
                 sync_sidecar_subtitles(
-                    pool,
+                    &mut *pool.acquire().await?,
                     file_id,
                     file_sidecars,
                     &have,
@@ -592,6 +592,12 @@ pub async fn scan_library_with(
         // cache key) described the old bytes, so it goes too.
         // The probe's version is kept even when it failed: the file isn't
         // probed again until it changes, as before T29.
+        // Review M6: the row, its streams and its subtitle tracks are one
+        // transaction. A stop or an error between them used to leave the
+        // file with its new size and mtime but no streams, so the next
+        // scan took it for unchanged. Now it keeps its old state and is
+        // probed again.
+        let mut tx = pool.begin().await?;
         let (file_id,): (Uuid,) = sqlx::query_as(
             "INSERT INTO media_files
                  (item_id, library_id, path, relative_path, size_bytes, mtime,
@@ -617,25 +623,25 @@ pub async fn scan_library_with(
         .bind(duration_ms)
         .bind(&probe_error)
         .bind(PROBE_VERSION)
-        .fetch_one(pool)
+        .fetch_one(&mut *tx)
         .await?;
 
         // Streams/subtitles are replaced wholesale for a re-probed file.
         sqlx::query("DELETE FROM media_streams WHERE file_id = $1")
             .bind(file_id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await?;
         sqlx::query("DELETE FROM subtitle_tracks WHERE file_id = $1")
             .bind(file_id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await?;
         if let Some(p) = &probe {
-            let mut conn = pool.acquire().await?;
-            insert_streams(&mut conn, file_id, &p.streams).await?;
-            insert_embedded_subtitles(&mut conn, file_id, &p.subtitles).await?;
+            insert_streams(&mut tx, file_id, &p.streams).await?;
+            insert_embedded_subtitles(&mut tx, file_id, &p.subtitles).await?;
         }
         // Its tracks were all deleted above: add every sidecar.
-        sync_sidecar_subtitles(pool, file_id, file_sidecars, &HashSet::new(), false).await?;
+        sync_sidecar_subtitles(&mut tx, file_id, file_sidecars, &HashSet::new(), false).await?;
+        tx.commit().await?;
 
         if let Some(job) = job_id {
             let _ = parlour_jobs::set_progress(pool, job, done, total).await;
