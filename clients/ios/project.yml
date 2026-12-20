@@ -1,0 +1,27 @@
+name: Parlour
+targets:
+  Parlour:
+    type: application
+    platform: iOS
+    deploymentTarget: '17.2'
+    sources:
+      - App.swift
+      - Assets.xcassets
+    dependencies:
+      - framework: ../spike/build/bin/iosArm64/releaseFramework/ParlourSpike.framework
+        embed: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.parlour.phone
+        MARKETING_VERSION: '1.0'
+        CURRENT_PROJECT_VERSION: 1
+        TARGETED_DEVICE_FAMILY: '1'
+        SUPPORTS_MACCATALYST: NO
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_FILE: Info.plist
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: Connect to your Parlour server on your home network to browse and play video.
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    scheme: {}

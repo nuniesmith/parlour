@@ -1,0 +1,20 @@
+# Parlour for iPhone privacy policy
+
+Parlour connects to the server you choose. When you sign in, that server
+receives your username, password and any required profile PIN over HTTPS.
+The app stores a device token, server identity and addresses in this iPhone’s
+Keychain so you can reconnect. It does not save your password or PIN.
+
+The app checks the identity of saved server addresses before reconnecting.
+Servers you contact can see your IP address. Your selected server receives
+profile selections, library requests, video and subtitle requests, playback
+positions and session details so it can deliver video and remember progress.
+The app does not include advertising or third-party analytics.
+
+Disconnect leaves the saved entry on this phone. Choose Forget to remove it.
+Revoke the device in the server’s web Settings → Devices to invalidate its token.
+Removing a saved entry does not delete server records. Your server administrator
+controls retention and can help with access, correction or deletion requests.
+
+For app privacy questions or requests about the review server, use the App
+Support link on the App Store listing. Do not include passwords, PINs or playback URLs.
