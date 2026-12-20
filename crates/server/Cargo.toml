@@ -20,6 +20,7 @@ parlour-metadata = { path = "../metadata" }
 parlour-playback = { path = "../playback" }
 parlour-transcode = { path = "../transcode" }
 reqwest.workspace = true
+ring = "0.17"
 ipnet.workspace = true
 notify.workspace = true
 tokio.workspace = true

@@ -24,6 +24,7 @@
     '/admin/library/emby-import': 'Emby import',
     '/admin/metadata': 'Metadata',
     '/admin/streaming': 'Streaming',
+    '/admin/integrations': 'Integrations',
     '/admin/sessions': 'Sessions',
     '/admin/jobs': 'Jobs',
     '/admin/activity': 'Activity',
