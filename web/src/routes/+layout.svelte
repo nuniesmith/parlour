@@ -46,6 +46,7 @@
     const path = page.url.pathname;
     if (path === '/') return 'Home';
     if (path === '/search') return 'Search';
+    if (path === '/requests') return 'Requests';
     if (path === '/settings' || path.startsWith('/settings/')) {
       return SETTINGS_TITLES[path] ?? 'Preferences';
     }

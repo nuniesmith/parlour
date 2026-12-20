@@ -86,6 +86,7 @@ async fn stub_movie(AxumPath(id): AxumPath<i64>) -> Json<Value> {
 async fn stub_tv(AxumPath(id): AxumPath<i64>) -> Json<Value> {
     Json(json!({
         "id": id, "name": "Test Show", "first_air_date": "2020-03-01",
+        "seasons":[{"season_number":0},{"season_number":1},{"season_number":2},{"season_number":3}],
         "overview": "A show.", "episode_run_time": [42], "vote_average": 8.1,
         "poster_path": "/poster301.jpg",
         "genres": [{"name": "Sci-Fi"}],
@@ -682,6 +683,123 @@ async fn metadata_flow_end_to_end() {
         .unwrap_or("")
         .to_string();
     assert!(ct.contains("svg"), "generated tile served as svg, got {ct}");
+
+    let requests = "/api/v1/requests";
+    let limits = "/api/v1/admin/requests/limits";
+    let (status, search) = client
+        .req(
+            reqwest::Method::GET,
+            "/api/v1/requests/search?kind=movie&q=Test%20Movie",
+            Some(&cookie),
+            None,
+        )
+        .await;
+    assert_eq!(status, 200, "{search}");
+    assert_eq!(search["owned"], json!([101]));
+    assert_eq!(
+        client
+            .req(
+                reqwest::Method::POST,
+                requests,
+                Some(&cookie),
+                Some(json!({"tmdb_id":101,"kind":"movie","seasons":[]}))
+            )
+            .await
+            .0,
+        409
+    );
+    let show = |seasons: Vec<i32>| Some(json!({"tmdb_id":301,"kind":"series","seasons":seasons}));
+    assert_eq!(
+        client
+            .req(
+                reqwest::Method::POST,
+                requests,
+                Some(&cookie),
+                show(vec![2])
+            )
+            .await
+            .0,
+        404
+    );
+    sqlx::query("WITH lib AS (INSERT INTO libraries(name,kind) VALUES('Request TV','shows') RETURNING id) INSERT INTO library_access(profile_id,library_id) SELECT $1,id FROM lib").bind(viewer).execute(&pool).await.unwrap();
+    let (_, accounts) = client
+        .req(reqwest::Method::GET, limits, Some(&cookie), None)
+        .await;
+    let policy = json!({"user_id":accounts[0]["user_id"],"movies":1,"seasons":2,"days":7,"auto_approve":false});
+    assert_eq!(
+        client
+            .req(
+                reqwest::Method::PUT,
+                limits,
+                Some(&cookie),
+                Some(policy.clone())
+            )
+            .await
+            .0,
+        204
+    );
+    for (numbers, expected) in [(vec![4], 400), (vec![1, 3, 3], 201), (vec![2], 409)] {
+        let (code, body) = client
+            .req(
+                reqwest::Method::POST,
+                requests,
+                Some(&cookie),
+                show(numbers),
+            )
+            .await;
+        assert_eq!(code, expected, "{body}");
+    }
+    let (_, items) = client
+        .req(reqwest::Method::GET, requests, Some(&cookie), None)
+        .await;
+    assert_eq!(items.as_array().unwrap().len(), 2);
+    assert_eq!(items[0]["season"], 1);
+    assert_eq!(items[1]["season"], 3);
+    for (i, action) in ["approve", "decline"].iter().enumerate() {
+        let path = format!(
+            "/api/v1/admin/requests/{}/{action}",
+            items[i]["id"].as_str().unwrap()
+        );
+        assert_eq!(
+            client
+                .req(reqwest::Method::POST, &path, Some(&cookie), None)
+                .await
+                .0,
+            204
+        );
+        assert_eq!(
+            client
+                .req(reqwest::Method::POST, &path, Some(&cookie), None)
+                .await
+                .0,
+            409
+        );
+    }
+    let mut auto = policy;
+    auto["auto_approve"] = json!(true);
+    assert_eq!(
+        client
+            .req(reqwest::Method::PUT, limits, Some(&cookie), Some(auto))
+            .await
+            .0,
+        204
+    );
+    assert_eq!(
+        client
+            .req(
+                reqwest::Method::POST,
+                requests,
+                Some(&cookie),
+                show(vec![2])
+            )
+            .await
+            .0,
+        201
+    );
+    let (_, items) = client
+        .req(reqwest::Method::GET, requests, Some(&cookie), None)
+        .await;
+    assert_eq!(items[0]["status"], "approved");
 
     let _ = std::fs::remove_dir_all(&root);
 }

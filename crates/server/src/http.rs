@@ -134,6 +134,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::export::routes())
         .merge(crate::import::routes())
         .merge(crate::integrations::routes())
+        .merge(crate::requests::routes())
         .merge(crate::backup::routes())
         .merge(crate::cache::routes())
         .merge(crate::transcode::routes())

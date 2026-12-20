@@ -58,6 +58,8 @@ const REBUILT_BY_SCAN: &str = "rebuilt by the new host's scan from the media fil
 /// Every table of the current schema (`migrations/`), in migration
 /// order.
 pub const SCHEMA: &[Table] = &[
+    Table::LeftOut { name: "request_limits", why: "local account quotas" },
+    Table::LeftOut { name: "media_requests", why: "local download workflow" },
     Table::LeftOut { name: "integrations", why: "host-specific connections and credentials" },
     Table::LeftOut { name: "genre_picks", why: "local onboarding choices for this catalogue" },
     Table::LeftOut { name: "recommendation_scores", why: "derived from local preferences and catalogue" },

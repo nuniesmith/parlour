@@ -46,6 +46,7 @@ pub mod podcasts;
 pub mod profiles;
 pub mod qoe;
 pub mod radio;
+pub mod requests;
 pub mod segments;
 pub mod series;
 pub mod shelves;

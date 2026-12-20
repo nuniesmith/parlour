@@ -224,6 +224,7 @@
 
 <nav aria-label="Main">
   <a class="item" href="/" aria-current={path === '/' ? 'page' : undefined}>Home</a>
+  <a class="item" href="/requests" aria-current={path === '/requests' ? 'page' : undefined}>Requests</a>
 
   {#each sections as section (section.id)}
     {@const open = !collapsed.includes(section.id)}
