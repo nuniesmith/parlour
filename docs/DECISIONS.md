@@ -3065,4 +3065,8 @@ with a word.
   This corrects D48's premise that Sullivan's GeForce can run NVENC; the
   build order and backends stay. The rows reopen when a card with NVENC
   (GTX 16-series or newer) or Intel Arc or AMD graphics is installed, and
-  R21-11 closes once the remaining non-hardware rows have evidence.
+  The owner also deferred the two phone checks the same day: that the
+  site does not load with Tailscale off, and that Now Playing shows the
+  client's own address. Both run from a phone in a few minutes and need
+  no code. Off-peak reuse is not deferred; it needs
+  `PARLOUR_PRETRANSCODE_UTC`, which Sullivan does not set.
