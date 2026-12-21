@@ -1550,7 +1550,14 @@ async fn listening_progress(
                 .bind(&row.guid)
                 .fetch_optional(&mut *conn)
                 .await
-                .map_err(|e| format!("finding an episode of {}: {e}", row.show.feed_url))?
+                // Review L2: a paid feed's address carries its token, so errors
+                // name the show's library and the episode's guid instead.
+                .map_err(|e| {
+                    format!(
+                        "finding the episode {} in {}: {e}",
+                        row.guid, row.show.library
+                    )
+                })?
                 .map(|(id,)| id),
             };
             let Some(episode_id) = episode_id else {
@@ -1588,8 +1595,8 @@ async fn listening_progress(
             .await
             .map_err(|e| {
                 format!(
-                    "episode progress of {who} for {} ({}): {e}",
-                    row.guid, row.show.feed_url
+                    "episode progress of {who} for {} in {}: {e}",
+                    row.guid, row.show.library
                 )
             })?;
             count(&mut report.episode_progress, returned.map(|r| r.0));

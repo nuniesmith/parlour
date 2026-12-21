@@ -119,7 +119,7 @@ fn child_of(start: &BytesStart<'_>) -> Result<Child, NfoError> {
             let attr = attr.map_err(|e| NfoError::Xml(e.to_string()))?;
             if attr.key.local_name().as_ref().eq_ignore_ascii_case(b"type") {
                 let v = attr
-                    .unescape_value()
+                    .normalized_value(quick_xml::XmlVersion::Implicit1_0)
                     .map_err(|e| NfoError::Xml(e.to_string()))?;
                 id_type = Some(v.trim().to_ascii_lowercase());
             }

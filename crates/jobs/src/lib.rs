@@ -4,11 +4,12 @@
 //! `FOR UPDATE SKIP LOCKED`. No Redis until Postgres demonstrably
 //! cannot keep up (it will, at household scale).
 //!
-//! Jobs are how scanning follow-ups, subtitle extraction and
-//! downloads, thumbnail/artwork generation, and request
-//! reconciliation stay out of request paths. The row itself carries
-//! progress and per-file errors so the admin UI can show a running
-//! scan truthfully instead of spinning.
+//! Jobs keep scans, metadata, artwork, segment detection, imports,
+//! exports, feed refreshes and off-peak work out of request paths. The
+//! row itself carries progress and per-file errors so the admin UI can
+//! show a running scan truthfully instead of spinning. Finished jobs
+//! are deleted after [`RETENTION_DAYS`], and a job keeps at most
+//! [`MAX_ERRORS`] errors (review L6).
 
 pub mod cron;
 
@@ -28,10 +29,6 @@ pub enum JobKind {
     ScanLibrary,
     FetchMetadata,
     DownloadArtwork,
-    ExtractSubtitles,
-    DownloadSubtitles,
-    GenerateArtwork,
-    ReconcileRequests,
     ImportEmby,
     /// Nightly retention sweep of the activity feed (UI4).
     PurgeActivity,
@@ -55,16 +52,12 @@ pub enum JobKind {
 }
 
 impl JobKind {
-    pub const ALL: [JobKind; 17] = [
+    pub const ALL: [JobKind; 13] = [
         JobKind::Pretranscode,
         JobKind::Trickplay,
         JobKind::ScanLibrary,
         JobKind::FetchMetadata,
         JobKind::DownloadArtwork,
-        JobKind::ExtractSubtitles,
-        JobKind::DownloadSubtitles,
-        JobKind::GenerateArtwork,
-        JobKind::ReconcileRequests,
         JobKind::ImportEmby,
         JobKind::PurgeActivity,
         JobKind::DetectSegments,
@@ -87,10 +80,6 @@ impl JobKind {
             JobKind::ScanLibrary => "scan_library",
             JobKind::FetchMetadata => "fetch_metadata",
             JobKind::DownloadArtwork => "download_artwork",
-            JobKind::ExtractSubtitles => "extract_subtitles",
-            JobKind::DownloadSubtitles => "download_subtitles",
-            JobKind::GenerateArtwork => "generate_artwork",
-            JobKind::ReconcileRequests => "reconcile_requests",
             JobKind::ImportEmby => "import_emby",
             JobKind::PurgeActivity => "purge_activity",
             JobKind::DetectSegments => "detect_segments",
@@ -190,7 +179,30 @@ pub async fn set_progress(
     Ok(())
 }
 
-/// Append one error entry (`{path?, message}`) to a job's error list.
+/// How long a finished job is kept (review L6).
+pub const RETENTION_DAYS: i32 = 30;
+
+/// The most errors one job keeps (review L6).
+pub const MAX_ERRORS: i32 = 100;
+
+/// Delete jobs that finished more than `days` ago; queued and running
+/// jobs stay. Returns how many were deleted.
+pub async fn purge_finished_older_than(
+    pool: &parlour_db::PgPool,
+    days: i32,
+) -> Result<u64, sqlx::Error> {
+    let done = sqlx::query(
+        "DELETE FROM jobs WHERE status IN ('succeeded', 'failed')
+                            AND finished_at < now() - make_interval(days => $1)",
+    )
+    .bind(days)
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected())
+}
+
+/// Append one error entry (`{path?, message}`) to a job's error list,
+/// keeping at most [`MAX_ERRORS`].
 pub async fn add_error(
     pool: &parlour_db::PgPool,
     id: Uuid,
@@ -198,11 +210,19 @@ pub async fn add_error(
     message: &str,
 ) -> Result<(), sqlx::Error> {
     let entry = serde_json::json!({ "path": path, "message": message });
-    sqlx::query("UPDATE jobs SET errors = errors || $2::jsonb WHERE id = $1")
-        .bind(id)
-        .bind(serde_json::json!([entry]))
-        .execute(pool)
-        .await?;
+    // At the cap, the newest error replaces the last kept one, so a job
+    // keeps its first errors and always its latest (the reason it failed).
+    sqlx::query(
+        "UPDATE jobs SET errors = CASE WHEN jsonb_array_length(errors) < $3 THEN errors
+                                       ELSE errors - (jsonb_array_length(errors) - 1) END
+                                  || $2::jsonb
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(serde_json::json!([entry]))
+    .bind(MAX_ERRORS)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
@@ -260,10 +280,14 @@ pub const INTERRUPTED: &str = "interrupted by a server restart";
 pub async fn fail_interrupted(pool: &parlour_db::PgPool) -> Result<u64, sqlx::Error> {
     let entry = serde_json::json!([{ "path": null, "message": INTERRUPTED }]);
     let done = sqlx::query(
-        "UPDATE jobs SET status = 'failed', finished_at = now(), errors = errors || $1::jsonb
+        "UPDATE jobs SET status = 'failed', finished_at = now(),
+                errors = CASE WHEN jsonb_array_length(errors) < $2 THEN errors
+                              ELSE errors - (jsonb_array_length(errors) - 1) END
+                         || $1::jsonb
          WHERE status = 'running'",
     )
     .bind(entry)
+    .bind(MAX_ERRORS)
     .execute(pool)
     .await?;
     Ok(done.rows_affected())
@@ -336,7 +360,7 @@ mod tests {
     #[test]
     fn job_kind_strings_are_stable() {
         assert_eq!(JobKind::ScanLibrary.as_str(), "scan_library");
-        assert_eq!(JobKind::GenerateArtwork.as_str(), "generate_artwork");
+        assert_eq!(JobKind::DetectSegments.as_str(), "detect_segments");
         assert_eq!(JobKind::DetectSegments.as_str(), "detect_segments");
         assert_eq!(JobKind::ExportBundle.as_str(), "export_bundle");
         assert_eq!(JobKind::ImportBundle.as_str(), "import_bundle");

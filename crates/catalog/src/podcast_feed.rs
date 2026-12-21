@@ -254,7 +254,7 @@ pub(crate) fn local(name: &str) -> &str {
 pub(crate) fn attr(start: &BytesStart<'_>, key: &str) -> Option<String> {
     for a in start.attributes().with_checks(false).flatten() {
         if String::from_utf8_lossy(a.key.as_ref()).eq_ignore_ascii_case(key) {
-            let v = match a.unescape_value() {
+            let v = match a.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
                 Ok(v) => v.into_owned(),
                 Err(_) => String::from_utf8_lossy(&a.value).into_owned(),
             };

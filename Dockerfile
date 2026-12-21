@@ -37,6 +37,7 @@ RUN sed -i 's/^Components: main$/Components: main non-free/' \
  && apt-get update \
  && apt-get install -y --no-install-recommends \
       ca-certificates \
+      curl \
       ffmpeg \
       i965-va-driver \
       intel-media-va-driver-non-free \
@@ -52,4 +53,9 @@ COPY --from=build /src/target/release/parlour /usr/local/bin/parlour
 ENV NVIDIA_DRIVER_CAPABILITIES=video,compute,utility
 ENV PARLOUR_PORT=8585
 EXPOSE 8585
+# Review L9: /healthz answers 200 only when the database does. Docker
+# marks the container unhealthy after three misses; it does not restart
+# it. Assumes the default PARLOUR_BIND (0.0.0.0) or a loopback address.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+  CMD curl -fsS -o /dev/null "http://127.0.0.1:${PARLOUR_PORT}/healthz" || exit 1
 ENTRYPOINT ["parlour"]
