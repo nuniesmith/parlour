@@ -461,9 +461,16 @@ async fn playback_flow() {
         playlist_text.contains("init.mp4"),
         "playlist: {playlist_text}"
     );
-    let seg_url = playlist_url.replace("playlist.m3u8", "seg-00000.m4s");
-    let (status, seg, _) = app.raw(&seg_url, None).await;
-    assert_eq!(status, 200);
+    // A player with no session cookie (the phone apps) resolves the
+    // playlist's addresses against its folder, dropping its query: the
+    // token has to come from the playlist's own lines.
+    let folder = &playlist_url[..playlist_url.rfind('/').unwrap() + 1];
+    let segment = playlist_text
+        .lines()
+        .find(|l| l.starts_with("seg-"))
+        .unwrap_or_else(|| panic!("playlist: {playlist_text}"));
+    let (status, seg, _) = app.raw(&format!("{folder}{segment}"), None).await;
+    assert_eq!(status, 200, "{segment}");
     assert!(!seg.is_empty());
 
     // --- P4/P8: reporting + session registry
