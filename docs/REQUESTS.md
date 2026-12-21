@@ -64,9 +64,17 @@ same value. Do not put it in the URL. Without a token both endpoints reject
 requests. Enable grab, import, upgrade and download failure where supported.
 Use Test before saving. Test events do not update requests.
 
-The requesting profile sees an alert within a minute. Dismissing it leaves
-the request history intact. A Sonarr import means an episode is available
-in the named season, not that every episode has arrived. On restart Parlour
+**Available** means the provider reported delivery. The requesting profile
+can see the alert before the scan finishes or playback is possible. Dismissing
+it leaves the request history intact. A Sonarr import can cover just one
+episode of the named season. Check the library after scanning and matching.
+
+For books, qBittorrent must report completion in the approved destination.
+A wrong destination fails the request. Check the files and select a release
+again. Audiobooks need a successful scan before they appear in the catalog.
+Ebooks stay on disk and do not trigger a scan.
+
+On restart Parlour
 checks active requests against files, queue and recent history before dispatch.
 It repeats that read-only check every five minutes between webhooks. Refresh
 Requests to see warnings. Admins see the service reason and can blocklist;

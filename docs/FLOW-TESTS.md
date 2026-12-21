@@ -54,6 +54,11 @@ How the script works:
 - **Output.** It prints `PASS` or `FAIL` per flow, with a summary at the
   end, and exits non-zero if any flow failed. Each flow's output is in
   `target/flow-logs/<name>.log`.
+- **Request delivery.** `metadata_flow` uses local Prowlarr and qBittorrent
+  stubs and waits for the next one-minute poll after retry. The runner
+  generates a disposable key with OpenSSL. For a direct invocation, prefix
+  the test command with `PARLOUR_INTEGRATION_KEY="$(openssl rand -base64 32)"`.
+  Never supply a live integration key.
 - **ffmpeg.** Most flows need `ffmpeg` and `ffprobe` on the `PATH`.
   `audio_transcode_flow` also makes DTS and TrueHD files with ffmpeg's
   own encoders (`dca`, `truehd`), which default builds include. Both
