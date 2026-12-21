@@ -6,6 +6,24 @@ Check boxes off in the same PR that does the work. Sizes are
 T-shirt estimates (S = hours, M = a day or two, L = most of a week)
 for one developer with AI assistance, not promises.
 
+## 2026-12-21 review queue (PRs #63–145)
+
+Work top-down. [Acceptance criteria and evidence](docs/REVIEW-2026-12-21.md)
+define when to check each item. Device checks stay open after code merges.
+
+- [ ] R21-01 P1 Restore the router flow and run it in CI.
+- [ ] R21-02 P1 Bind import confirmation to the reviewed folder mapping.
+- [ ] R21-03 P1 Keep canceled iOS playback out of history and recommendations.
+- [ ] R21-04 P2 Handle admin Stop consistently on native players.
+- [ ] R21-05 P2 Make Home empty states match visible content.
+- [ ] R21-06 P2 Correct private testing and distribution instructions.
+- [ ] R21-07 P2 Test request completion through catalog discovery.
+- [ ] R21-08 P2 Document and verify UI/API coverage.
+- [ ] R21-09 Add read-only MCP checks for a test profile.
+- [ ] R21-10 Add confirmed MCP playback and scan trials.
+- [ ] R21-11 Record private environment and hardware checks.
+- [ ] R21-12 Record household device results separately by platform.
+
 **Current position:** Phase 0 ✅ and Phase 1 **code** ✅ done
 2026-11-10 (M1.1–M1.7 merged, PRs #1–#7). The only Phase 1 item
 left is E4, the operational cutover week. Phase 2 was expanded
