@@ -44,7 +44,8 @@ jobs:
       - name: Test and archive
         run: |
           brew install xcodegen
-          gradle -p ../spike jvmTest linkReleaseFrameworkIosArm64
+          # Kotlin/Native release linking exceeds the shared 1600 MiB Gradle heap.
+          gradle -p ../spike -Dorg.gradle.jvmargs=-Xmx5g --max-workers=2 jvmTest linkReleaseFrameworkIosArm64
           xcodegen generate
           # Start after manual builds 1 and 2. A rerun gets a new suffix.
           number=$((GITHUB_RUN_NUMBER + 2))
