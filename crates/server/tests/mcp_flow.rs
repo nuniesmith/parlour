@@ -212,17 +212,13 @@ async fn mcp_flow() {
 
     // ------------------------------------------------ the tools
     let mut outputs = Vec::new();
-    let rpc = profile
-        .handle(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": {"name": "identity", "arguments": {}}}))
-        .await
-        .unwrap();
+    let identity = call(&mut outputs, &profile, "identity", json!({})).await;
     let server_id: Uuid = sqlx::query_scalar("SELECT server_id FROM server_identity")
         .fetch_one(&pool)
         .await
         .unwrap();
     assert_eq!(
-        rpc["result"]["structuredContent"]["server_id"],
+        identity["structuredContent"]["server_id"],
         server_id.to_string()
     );
 

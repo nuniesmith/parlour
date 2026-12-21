@@ -3041,3 +3041,18 @@ with a word.
   one route at a time; a write needs its own confirmation design (R21-10).
   Results drop credentials, media URLs and file paths. A route joins the
   read-only set only after a flow proves it writes nothing.
+- **D108. An MCP write runs only on a named fixture, after the person
+  confirms.** `playback_trial` and `scan_library` are listed only when
+  the environment names their fixtures (`PARLOUR_MCP_PROFILE` with
+  `PARLOUR_MCP_ITEMS`, or `PARLOUR_MCP_LIBRARIES`), and take only those
+  IDs. Before the first request the server asks the person through the
+  client's MCP elicitation, naming the server, the profile or library, the
+  duration and the effects. Only an accepted `confirm: true` proceeds; a
+  decline, a cancel, two minutes without an answer, or a client that
+  cannot ask sends nothing. The model cannot confirm for the person. The
+  write then checks that the server uses the same name for the fixture. A
+  playback trial that got a plan always reports `stopped`, also when
+  cancelled, stopped by an admin or when the client goes away. A scan
+  cannot be stopped, so cancelling or a spent wait only stops following
+  it. Import, moderation, downloads and anything that sends a message
+  stay out.
