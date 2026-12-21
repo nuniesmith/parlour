@@ -3,7 +3,7 @@ Android + Fire TV,back,local,—,current screen,none,—,device/UI only,gap: int
 Android + Fire TV,focus,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 Android + Fire TV,network bitrate cap,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 Android + Fire TV,pause,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
-Android + Fire TV,search,GET,/api/v1/search,profile,visible library + content policy,yes,Read,device_tokens_flow: bearer gets items array; gap: ranking,MainActivity.kt → search discover.rs:833
+Android + Fire TV,search,GET,/api/v1/search,profile,visible library + content policy,yes,Read,"device_tokens_flow: bearer gets items array; gap: ranking; the app shows items only (D114)",MainActivity.kt → search discover.rs:953
 Android + Fire TV,seek,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 Android + Fire TV,server storage and forget,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 Android + Fire TV,track choice,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
@@ -271,7 +271,7 @@ Web,save settings,PUT,/api/v1/admin/backup,admin,none,no,save settings,every_rou
 Web,save uplink,PUT,/api/v1/admin/uplink,admin,none,no,save uplink,every_route_is_guarded: guard only; success gap,routes/admin/streaming:50 → save_uplink uplink.rs:196
 Web,search,GET,/api/v1/admin/audiobooks/{id}/match/search,admin,none,no,Read,every_route_is_guarded: guard only; success gap,lib/BookMatch.svelte:44 → search book_match.rs:297
 Web,search,GET,/api/v1/requests/search,profile,uncapped matching library,no,Query upstream,every_route_is_guarded: guard only; success gap,routes/requests:12–148 → search requests.rs:279
-Web,search,GET,/api/v1/search,profile,visible library + content policy,yes,Read,device_tokens_flow: bearer gets items array; gap: ranking,routes/search:43 → search discover.rs:833
+Web,search,GET,/api/v1/search,profile,"visible library + content policy; podcasts: explicit setting; channels and stations: not hidden, or admin",yes,Read,"search_flow: episodes, podcasts, channels and stations by their access rules; device_tokens_flow: bearer gets items array; gap: ranking",routes/search:43 → search discover.rs:953
 Web,search directory,POST,/api/v1/admin/libraries/{id}/podcasts/search,admin,none,no,Query provider,every_route_is_guarded: guard only; success gap,routes/admin/podcasts:165 → search_directory podcast_admin.rs:761
 Web,search endpoint,GET,/api/v1/admin/metadata/search,admin,none,no,Query metadata provider,every_route_is_guarded: guard only; success gap,routes/admin/metadata:44 → search_endpoint metadata.rs:783
 Web,search stations,POST,/api/v1/admin/livetv/libraries/{id}/stations/search,admin,none,no,Query directory,every_route_is_guarded: guard only; success gap,routes/admin/livetv/radio:98 → search_stations radio.rs:790

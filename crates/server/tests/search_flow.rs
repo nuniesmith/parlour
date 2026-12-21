@@ -1,7 +1,9 @@
-//! End-to-end recent-searches flow against a real Postgres (UI9):
-//! `/api/v1/search/recent` records committed searches per profile,
-//! dedupes case-insensitively, keeps the newest ten, and never
-//! shows or deletes another profile's entries.
+//! End-to-end search flow against a real Postgres: what search reaches
+//! (L11: episodes, podcasts, channels and stations, each under its own
+//! access rule), and recent searches (UI9): `/api/v1/search/recent`
+//! records committed searches per profile, dedupes case-insensitively,
+//! keeps the newest ten, and never shows or deletes another profile's
+//! entries.
 //!
 //! Ignored by default: set PARLOUR_TEST_DATABASE_URL to a
 //! throwaway database and run `cargo test -- --ignored`.
@@ -132,6 +134,151 @@ async fn search_flow() {
         .req(Method::POST, &select(profile.clone()), c, Some(json!({})))
         .await;
     assert_eq!(status, 200);
+
+    // --- Review L11: search reaches episodes, podcasts, channels and
+    // stations, each by the rule its own list uses.
+    let profile_id: uuid::Uuid = profile.parse().unwrap();
+    let library = |name: &'static str, kind: &'static str, granted: bool| {
+        let pool = pool.clone();
+        async move {
+            let id: uuid::Uuid = sqlx::query_scalar(
+                "INSERT INTO libraries (name, kind) VALUES ($1, $2) RETURNING id",
+            )
+            .bind(name)
+            .bind(kind)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            if granted {
+                sqlx::query("INSERT INTO library_access (profile_id, library_id) VALUES ($1, $2)")
+                    .bind(profile_id)
+                    .bind(id)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+            id
+        }
+    };
+    let item = |lib: uuid::Uuid,
+                parent: Option<uuid::Uuid>,
+                kind: &'static str,
+                title: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, uuid::Uuid>(
+                "INSERT INTO media_items (library_id, parent_id, kind, stable_key, title, sort_title,
+                                          season_number, episode_number)
+                 VALUES ($1, $2, $3, $4, $5, $5, 1, 1) RETURNING id",
+            )
+            .bind(lib)
+            .bind(parent)
+            .bind(kind)
+            .bind(format!("{kind}:{title}"))
+            .bind(title)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let shows = library("Shows", "shows", true).await;
+    let series = item(shows, None, "series", "Harbour Lights").await;
+    let season = item(shows, Some(series), "season", "Season 1").await;
+    item(shows, Some(season), "episode", "The Lighthouse Keeper").await;
+    let private = library("Private", "shows", false).await;
+    let other = item(private, None, "series", "Elsewhere").await;
+    let other_season = item(private, Some(other), "season", "Season 1").await;
+    item(private, Some(other_season), "episode", "Lighthouse Blues").await;
+
+    let pods = library("Podcasts", "podcasts", true).await;
+    let hidden_pods = library("Their podcasts", "podcasts", false).await;
+    for (lib, title, explicit) in [
+        (pods, "Lighthouse Hour", false),
+        (pods, "Lighthouse After Dark", true),
+        (hidden_pods, "Lighthouse Private", false),
+    ] {
+        sqlx::query(
+            "INSERT INTO podcasts (library_id, feed_url, title, sort_title, explicit)
+             VALUES ($1, $2, $3, $3, $4)",
+        )
+        .bind(lib)
+        .bind(format!("https://feeds.example/{title}"))
+        .bind(title)
+        .bind(explicit)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    sqlx::query("UPDATE profiles SET allow_explicit = false WHERE id = $1")
+        .bind(profile_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let tv = library("TV", "livetv", true).await;
+    let radio = library("Radio", "radio", true).await;
+    for (lib, number, name, hidden) in [
+        (tv, "7", "Lighthouse TV", false),
+        (tv, "8", "Lighthouse Hidden", true),
+        (radio, "1", "Lighthouse FM", false),
+    ] {
+        sqlx::query(
+            "INSERT INTO livetv_channels (library_id, number, name, hidden) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(lib)
+        .bind(number)
+        .bind(name)
+        .bind(hidden)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    let names = |v: &Value, key: &str, field: &str| -> Vec<String> {
+        v[key]
+            .as_array()
+            .unwrap_or_else(|| panic!("{key}: {v}"))
+            .iter()
+            .map(|r| r[field].as_str().unwrap().to_string())
+            .collect()
+    };
+    let (status, found, _) = client
+        .req(Method::GET, "/api/v1/search?q=lighthouse", c, None)
+        .await;
+    assert_eq!(status, 200, "{found}");
+    assert_eq!(
+        names(&found, "items", "title"),
+        Vec::<String>::new(),
+        "top level only"
+    );
+    assert_eq!(
+        names(&found, "episodes", "title"),
+        ["The Lighthouse Keeper"]
+    );
+    assert_eq!(found["episodes"][0]["series_title"], "Harbour Lights");
+    assert_eq!(names(&found, "podcasts", "title"), ["Lighthouse Hour"]);
+    // The admin sees hidden channels, as on the channel list.
+    assert_eq!(
+        names(&found, "channels", "name"),
+        ["Lighthouse Hidden", "Lighthouse TV"]
+    );
+    assert_eq!(names(&found, "stations", "name"), ["Lighthouse FM"]);
+    assert!(found["podcasts"][0].get("image_path").is_none(), "{found}");
+    assert!(found["channels"][0].get("kind").is_none(), "{found}");
+
+    // Anyone else doesn't.
+    sqlx::query("UPDATE users SET is_admin = false WHERE username = 'jordan'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_, found, _) = client
+        .req(Method::GET, "/api/v1/search?q=lighthouse", c, None)
+        .await;
+    assert_eq!(names(&found, "channels", "name"), ["Lighthouse TV"]);
+    sqlx::query("UPDATE users SET is_admin = true WHERE username = 'jordan'")
+        .execute(&pool)
+        .await
+        .unwrap();
 
     let (status, list, _) = client.req(Method::GET, RECENT, c, None).await;
     assert_eq!(status, 200, "{list}");
