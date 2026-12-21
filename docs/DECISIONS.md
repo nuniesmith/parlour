@@ -3029,3 +3029,15 @@ with a word.
   tailnet-only, the test server included. Publishing later needs its own
   decision first: a built-in demo mode that plays without a server, or a
   public test server just for the review window.
+
+## 2026-12-21 — MCP testing tools (R21-09)
+
+- **D107. MCP tools stay narrow, local and split by context.**
+  `parlour-mcp` runs over stdio on the operator's machine and calls one
+  origin fixed at startup: HTTPS, or HTTP on loopback for tests. No tool
+  takes a URL, path or method. The profile context uses a device token for
+  a disposable test profile, so it can never act as an admin. The admin
+  context uses a web session and offers only job status. Tools are added
+  one route at a time; a write needs its own confirmation design (R21-10).
+  Results drop credentials, media URLs and file paths. A route joins the
+  read-only set only after a flow proves it writes nothing.

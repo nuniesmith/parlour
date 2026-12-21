@@ -1496,6 +1496,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "parlour-mcp"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "parlour-metadata"
 version = "0.1.0"
 dependencies = [
@@ -1534,6 +1544,7 @@ dependencies = [
  "parlour-db",
  "parlour-discord",
  "parlour-jobs",
+ "parlour-mcp",
  "parlour-metadata",
  "parlour-playback",
  "parlour-transcode",

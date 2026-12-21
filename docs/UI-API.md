@@ -32,7 +32,7 @@ Web requests use the session cookie. Account actions act on the signed-in user's
 - Requests builds paths from `base` and `moderation` in `routes/requests`. Discover expands movie or series. Submit uses POST; limits use GET/PUT. Approve, decline, retry and blocklist are distinct POST actions. Book approval posts a release hash and destination ID. Delivery status does not guarantee playback. See [Requests](REQUESTS.md).
 - Integrations expands the selected service (Radarr, Sonarr, Prowlarr or qBittorrent). Test uses POST on `/test`; check, save and remove use GET, PUT and DELETE on the service itself. A check contacts the provider. The recent-search helper separately lists, adds, clears and deletes individual entries. Search alone does not save history.
 - No unmatched method was found for the mapped clients. Native request moderation and recommendations are outside the device allowlist. Adding them would need an authorization decision, not just schema entries. The shelves projection is a model fixture, not evidence of a shipped native audiobook screen. Offline prototypes and third-party webhooks are outside this UI inventory.
-- For R21-09, isolate profile reads (identity, Home, search, item) from admin job status. Prove absence of writes before exposing tools. GET recommendations records impressions; planning can reserve resources. Keep these, playback reports and scan triggers out of the read-only set.
+- [MCP tools](MCP.md) expose only identity, Home, search and item as a profile, and job status as an admin. GET recommendations records impressions and planning can reserve resources, so both stay out of the read-only set with playback reports and scan triggers.
 
 ## Repeat the checks
 
