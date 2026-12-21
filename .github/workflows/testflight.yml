@@ -24,7 +24,9 @@ concurrency:
 jobs:
   upload:
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-latest
+    # Xcode 27 is only on GitHub's Xcode 27 image, not macos-latest (macOS 26,
+    # iOS 26.5 SDK). Uploads need the iOS 27 SDK from April 2027 (ITMS-90725).
+    runs-on: xcode-27
     environment: testflight
     timeout-minutes: 75
     defaults:
@@ -41,6 +43,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.14.3'
+      - name: Select Xcode 27.2
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          if (( ${sdk%%.*} < 27 )); then echo "::error::iOS SDK $sdk is older than 27 (ITMS-90725)."; exit 1; fi
       - name: Test and archive
         run: |
           brew install xcodegen
@@ -55,6 +63,10 @@ jobs:
             -archivePath build/Parlour.xcarchive CURRENT_PROJECT_VERSION="$number" CODE_SIGNING_ALLOWED=NO archive
           plist=build/Parlour.xcarchive/Products/Applications/Parlour.app/Info.plist
           test "$(plutil -extract CFBundleVersion raw "$plist")" = "$number"
+          sdk=$(plutil -extract DTSDKName raw "$plist")
+          if [[ ! "$sdk" =~ ^iphoneos([0-9]+) ]] || (( BASH_REMATCH[1] < 27 )); then
+            echo "::error::Archived with $sdk; App Store Connect needs iphoneos27 or later."; exit 1
+          fi
           test "$(plutil -extract UIApplicationSceneManifest.UISceneConfigurations.UIWindowSceneSessionRoleApplication.0.UISceneDelegateClassName raw "$plist")" = PhoneScene
       - name: Sign and upload for internal testing only
         env:
