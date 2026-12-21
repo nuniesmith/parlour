@@ -26,17 +26,17 @@ digest) and what you did.
 
 | Check | Host | Status | Evidence |
 |---|---|---|---|
-| Private route over Tailscale through Princess | Sullivan | Untested | |
-| No answer off the tailnet | Sullivan | Untested | |
-| Sessions show the client's own address | Sullivan | Untested | |
-| TMDB answers from the server | Sullivan | Untested | |
-| Saved request connections answer | Sullivan | Untested | |
-| NVENC (GeForce) | | Untested | |
-| VA-API (Intel) | | Untested | |
-| QSV (Intel, Tiger Lake or newer) | | Untested | |
-| VA-API (AMD) | | Untested | |
-| Fallback to the next backend | | Untested | |
-| Off-peak conversion reused during playback | Sullivan | Untested | |
+| Private route over Tailscale through Princess | Sullivan | Passed | 2026-12-21: name resolved to tailnet 100.118.181.48, `/healthz` 200, HSTS, CSP, nosniff and same-origin present. Run on Sullivan itself, not a separate client. |
+| No answer off the tailnet | Sullivan | Untested | Not run: running it on Sullivan would cut the SSH session. Check from a phone with Tailscale off. |
+| Sessions show the client's own address | Sullivan | Untested | 2026-12-21: no session was playing during the run. |
+| TMDB answers from the server | Sullivan | Passed | 2026-12-21: a movie search returned Big Buck Bunny (2008). |
+| Saved request connections answer | Sullivan | Untested | 2026-12-21: none are saved, so there is nothing to check. |
+| NVENC (GeForce) | Sullivan | Failed | 2026-12-21: test encode cannot load `libcuda.so.1`; the host has no `nvidia-smi`, so no NVIDIA driver is installed. Whether Sullivan has a GeForce is unconfirmed. |
+| VA-API (Intel) | Sullivan | Failed | 2026-12-21: host has `/dev/dri/renderD128`, but the container reports "No VA display found" for it. GPU vendor unconfirmed. |
+| QSV (Intel, Tiger Lake or newer) | Sullivan | Failed | 2026-12-21: same "No VA display found" error as VA-API. |
+| VA-API (AMD) | Sullivan | Failed | 2026-12-21: same error; one test covers both vendors until the GPU is identified. |
+| Fallback to the next backend | | Untested | Only software works on Sullivan, so there is nothing to fall back from. |
+| Off-peak conversion reused during playback | Sullivan | Untested | 2026-12-21: `PARLOUR_PRETRANSCODE_UTC` is unset; no off-peak jobs exist. |
 
 ## Private route and providers · R21-11
 
@@ -115,4 +115,26 @@ Intel, then VA-API on AMD. For each host, record:
 
 ## Results
 
-None recorded yet.
+### 2026-12-21 · Sullivan, run on the host
+
+Run by the owner over SSH on Sullivan with `scripts/private-checks.sh` at
+`926a27a`, signed in as the bootstrap admin. Container `parlour` from
+`ghcr.io/nuniesmith/parlour:main`, image ID `sha256:6946ceae…bf7c`, created
+2026-12-21 02:07 UTC; `parlour-db` on `postgres:17`. Host kernel Linux
+6.17.0-41-generic, FFmpeg 7.1.6-0+deb13u1 in the image.
+
+- **Route:** reached 100.118.181.48 (tailnet), `/healthz` 200. HSTS
+  (`max-age=31536000; includeSubDomains`), CSP, `nosniff` and
+  `same-origin` were present, so Parlour did not treat the request as LAN.
+- **Encoders:** software works (892 ms test, 137 Mpx/s) and is selected;
+  tone mapping uses zscale. NVENC fails on `libcuda.so.1`; QSV and VA-API
+  fail with "No VA display found for device /dev/dri/renderD128". The host
+  has `/dev/dri/card0` and `renderD128` but no `nvidia-smi`.
+- **Cache:** 50 GB limit (default); 888 GB free of 1965 GB; the 19:35 sweep
+  kept 7 copies, 14.9 GB.
+- **Off-peak:** no `pretranscode` or `trickplay` jobs; the window is unset.
+- **Playback quality:** no rows recorded.
+- **Conversion sample:** nothing was converting during the 10-minute
+  sample, so there is no speed or GPU-load reading.
+- **Providers:** TMDB answered; no request connections are saved.
+- **Off the tailnet:** not run.
