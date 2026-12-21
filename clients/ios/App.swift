@@ -106,6 +106,10 @@ final class Connection: NSObject, Transport {
         session.dataTask(with: request) { data, response, _ in
             switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
             case 200...299:
+                if path.contains("/artwork/poster?") {
+                    done(data?.base64EncodedString(), nil)
+                    return
+                }
                 done(String(decoding: data ?? Data(), as: UTF8.self), nil)
             case 401: done(nil, "Check your username, password or profile PIN.")
             case 429: done(nil, "Too many attempts. Wait before retrying.")
@@ -210,16 +214,19 @@ private final class Watch: UIViewController {
     }
 }
 
-@main
-final class App: UIResponder, UIApplicationDelegate {
+// Keep the Objective-C name in sync with the scene manifest in Info.plist.
+@objc(PhoneScene) final class PhoneScene: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
-    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        let window = UIWindow(frame: UIScreen.main.bounds)
-        let connection = Connection()
+    private let connection = Connection()
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
+        guard let scene = scene as? UIWindowScene else { return }
+        let window = UIWindow(windowScene: scene)
         window.rootViewController = PhoneControllerKt.phoneController(transport: connection)
         connection.root = window.rootViewController
         self.window = window
         window.makeKeyAndVisible()
-        return true
     }
 }
+
+@main
+final class App: UIResponder, UIApplicationDelegate {}

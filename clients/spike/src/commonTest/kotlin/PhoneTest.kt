@@ -3,9 +3,29 @@ import kotlinx.serialization.json.*
 import kotlin.test.*
 
 class PhoneTest {
+    @Test fun defaultToHttpsAndKeepExplicitSchemes() {
+        assertEquals("https://parlour.7gram.xyz", phoneOrigin(" parlour.7gram.xyz/ "))
+        assertEquals("https://host:8585", phoneOrigin("https://host:8585/"))
+        assertEquals("http://host", phoneOrigin("http://host"))
+    }
+
+    @Test fun onlySkipChoiceForOneUnprotectedViewer() = runTest {
+        val phone = Phone { _, _, _ ->
+            """{"profiles":[{"id":"a","name":"admin","has_pin":false},{"id":"b","name":"Sam","has_pin":true}]}"""
+        }
+        val viewers = phone.signIn("admin", "sample")
+        assertNull(viewers.automaticViewer())
+        assertNull(viewers.takeLast(1).automaticViewer())
+        assertEquals("a", viewers.take(1).automaticViewer()?.id)
+    }
+
     @Test fun profileSelectionPrecedesAuthenticatedHome() = runTest {
         val phone = Phone { path, body, token ->
-            if (path == "home") {
+            if (path == "items/v/artwork/poster?v=w300") {
+                assertNull(body)
+                assertEquals("fixture", token)
+                "YXJ0"
+            } else if (path == "home") {
                 assertNull(body)
                 assertEquals("fixture", token)
                 """{"recently_added":[{"id":"v","kind":"movie","title":"Harbour"}],"extra":true}"""
@@ -27,6 +47,7 @@ class PhoneTest {
         assertFailsWith<IllegalStateException> { phone.home() }
         phone.signIn("alex", "sample", viewer, "0123")
         assertEquals("Harbour", phone.home().recentlyAdded?.single()?.title)
+        assertEquals("YXJ0", phone.poster("v"))
     }
 
     @Test fun savedServerResumesAndReportsHls() = runTest {

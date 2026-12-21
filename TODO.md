@@ -2280,6 +2280,11 @@ the shared screens. The S tasks below stay as the iOS checklist.
     and iPad); build 1 uploaded 2026-12-20 to the internal Household group
     and installed on the owner's iPhone. Testing uses parlour.7gram.xyz; the
     separate review server was retired 2026-12-21.
+  - [x] Move window creation to `PhoneScene` after build 1's iOS 27 launch crash.
+  - [x] Default bare iOS server names to HTTPS and skip selection for a single PIN-free profile.
+  - [x] Show horizontal iOS Home shelves with posters and fallback covers.
+  - [x] Add main-branch internal TestFlight workflow (clients/ios/README.md).
+  - [ ] Configure GitHub's testflight environment and confirm the first CI upload reaches Household.
   - [ ] Owner's iPhone and iPad pass the What to Test list; replacement
     build reminder for about 2027-03-05 (build 1 expires about 2027-03-20).
 - [ ] S4 (M) Optional later: offline downloads via

@@ -1,0 +1,74 @@
+name: Household TestFlight
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'clients/ios/**'
+      - 'clients/spike/src/commonMain/**'
+      - 'clients/spike/src/iosMain/**'
+      - 'clients/spike/*.kts'
+      - 'clients/spike/gradle.properties'
+      - 'docs/mobile-api.yaml'
+      - '.github/workflows/testflight.yml'
+      - '!**/*.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: household-testflight
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    environment: testflight
+    timeout-minutes: 75
+    defaults:
+      run:
+        working-directory: clients/ios
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+      - name: Test and archive
+        run: |
+          brew install xcodegen
+          gradle -p ../spike jvmTest linkReleaseFrameworkIosArm64
+          xcodegen generate
+          # Start after manual builds 1 and 2. A rerun gets a new suffix.
+          number=$((GITHUB_RUN_NUMBER + 2))
+          if (( GITHUB_RUN_ATTEMPT > 1 )); then number="$number.$GITHUB_RUN_ATTEMPT"; fi
+          echo "BUILD_NUMBER=$number" >> "$GITHUB_ENV"
+          xcodebuild -scheme Parlour -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath build/Parlour.xcarchive CURRENT_PROJECT_VERSION="$number" CODE_SIGNING_ALLOWED=NO archive
+          plist=build/Parlour.xcarchive/Products/Applications/Parlour.app/Info.plist
+          test "$(plutil -extract CFBundleVersion raw "$plist")" = "$number"
+          test "$(plutil -extract UIApplicationSceneManifest.UISceneConfigurations.UIWindowSceneSessionRoleApplication.0.UISceneDelegateClassName raw "$plist")" = PhoneScene
+      - name: Sign and upload for internal testing only
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY_B64: ${{ secrets.ASC_PRIVATE_KEY_B64 }}
+        run: |
+          : "${ASC_KEY_ID:?Missing ASC_KEY_ID}" "${ASC_ISSUER_ID:?Missing ASC_ISSUER_ID}" "${ASC_PRIVATE_KEY_B64:?Missing ASC_PRIVATE_KEY_B64}"
+          umask 077
+          key="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$ASC_PRIVATE_KEY_B64" | base64 -D > "$key"
+          unset ASC_PRIVATE_KEY_B64
+          openssl pkey -in "$key" -noout
+          xcodebuild -exportArchive -archivePath build/Parlour.xcarchive \
+            -exportOptionsPlist Internal.plist -exportPath build/export -allowProvisioningUpdates \
+            -authenticationKeyPath "$key" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+          echo "Uploaded Parlour $BUILD_NUMBER for Apple processing." >> "$GITHUB_STEP_SUMMARY"
