@@ -3019,3 +3019,13 @@ with a word.
   and PINs per command. Never create a web session or grant admin rights.
   Keep replies ephemeral. A title search alone must not place a TMDB request;
   the viewer selects the exact ID. Books always need manual review (D104).
+
+## 2026-12-21 — iPhone distribution (S2)
+
+- **D106. The iPhone app ships through internal TestFlight only.**
+  Testers are App Store Connect team users, up to 100, with Tailscale on
+  their phones. No App Store listing, external testers or App Review:
+  Apple's reviewers must reach a server, and every Parlour server stays
+  tailnet-only, the test server included. Publishing later needs its own
+  decision first: a built-in demo mode that plays without a server, or a
+  public test server just for the review window.
