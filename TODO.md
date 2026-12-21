@@ -2274,14 +2274,14 @@ the shared screens. The S tasks below stay as the iOS checklist.
   *2026-12-21, D106:* internal TestFlight only. No App Store
   listing, external testers or App Review; servers stay on the
   tailnet.
-  - [x] [Device archive and internal TestFlight checklist](clients/ios/README.md),
-    [test server recipe](docs/STORE-DEMO.md) and [privacy draft](docs/PHONE-PRIVACY.md).
-  - [x] [Test server](docs/STORE-DEMO.md) deploy steps and provisioning script;
-    running on sullivan at `parlour-demo.7gram.xyz` and checked end to end
-    over the tailnet (sign-in, HLS, English captions, resume).
-  - [ ] Register the app, validate a signed build, upload to internal
-    TestFlight, add household testers and set reminders from the actual
-    upload date.
+  - [x] [Device archive and internal TestFlight checklist](clients/ios/README.md)
+    and [privacy draft](docs/PHONE-PRIVACY.md).
+  - [x] App registered as Parlour Client (`com.nuniesmith.parlour`, iPhone
+    and iPad); build 1 uploaded 2026-12-20 to the internal Household group
+    and installed on the owner's iPhone. Testing uses parlour.7gram.xyz; the
+    separate review server was retired 2026-12-21.
+  - [ ] Owner's iPhone and iPad pass the What to Test list; replacement
+    build reminder for about 2027-03-05 (build 1 expires about 2027-03-20).
 - [ ] S4 (M) Optional later: offline downloads via
   `AVAssetDownloadTask` — clean for Parlour's **unencrypted**
   HLS (no FairPlay complexity — don't import it); downloads
