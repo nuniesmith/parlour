@@ -66,6 +66,24 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
             finally { busy = false }
         }
     }
+    suspend fun enter(viewer: Viewer) {
+        val api = phone!!
+        if (restored) api.select(viewer, pin) else api.signIn(name, password, viewer, pin)
+        signed = true; password = ""; pin = ""
+        if (!restored) {
+            try {
+                if (!transport.store(origin, api.save())) error = "Could not save sign-in."
+                entries = transport.entries()
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { error = "Signed in for this session only." }
+        }
+        home = api.home()
+    }
+    suspend fun choose(viewers: List<Viewer>) {
+        require(viewers.isNotEmpty())
+        val only = viewers.automaticViewer()
+        if (only == null) profiles = viewers else enter(only)
+    }
     fun open(video: Video) = run {
         val detail = phone!!.detail(video.id)
         pages.add(Page(detail.title, detail.children.orEmpty(), detail))
@@ -149,17 +167,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                             if (viewer.hasPin) item { OutlinedTextField(pin, { pin = it }, Modifier.fillMaxWidth(), enabled = !busy,
                                 label = { Text("Profile PIN") }, singleLine = true, visualTransformation = PasswordVisualTransformation()) }
                             item { Button({ run {
-                                val api = phone!!
-                                if (restored) api.select(viewer, pin) else api.signIn(name, password, viewer, pin)
-                                signed = true; password = ""; pin = ""
-                                if (!restored) {
-                                    try {
-                                        if (!transport.store(origin, api.save())) error = "Could not save sign-in."
-                                        entries = transport.entries()
-                                    } catch (e: CancellationException) { throw e }
-                                    catch (_: Exception) { error = "Signed in for this session only." }
-                                }
-                                home = api.home()
+                                enter(viewer)
                             } }, Modifier.fillMaxWidth(), enabled = !busy && (!viewer.hasPin || pin.isNotEmpty())) { Text("Continue") } }
                         }
                         item { TextButton({ profiles = null; selected = null; pin = ""; password = ""; error = ""; restored = false; phone = null }, enabled = !busy) { Text("Back") } }
@@ -170,10 +178,10 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                         item { OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), enabled = !busy, label = { Text("Username") }, singleLine = true) }
                         item { OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), enabled = !busy, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation()) }
                         item { Button({ run {
-                            origin = origin.trim().trimEnd('/')
+                            origin = phoneOrigin(origin)
                             val api = connect(origin)
-                            profiles = api.signIn(name, password).also { require(it.isNotEmpty()) }
-                            phone = api
+                            phone = api; restored = false
+                            choose(api.signIn(name, password))
                         } }, Modifier.fillMaxWidth(), enabled = !busy && origin.isNotBlank() && name.isNotBlank() && password.isNotEmpty()) { Text("Continue") } }
                         if (entries.isNotEmpty()) item { Text("Saved servers", color = amber) }
                         items(entries) { address ->
@@ -183,8 +191,9 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                                     val active = resolvePhone(address, record) { transport.call(it, "server/identity") }
                                         ?: throw TransportError("No matching server is reachable.")
                                     val api = connect(active)
-                                    profiles = api.restore(record).also { require(it.isNotEmpty()) }
+                                    val viewers = api.restore(record)
                                     password = ""; origin = active; phone = api; restored = true
+                                    choose(viewers)
                                 } }, Modifier.weight(1f), enabled = !busy) { Text(address) }
                                 TextButton({
                                     if (!transport.store(address, null)) error = "Could not remove this sign-in."

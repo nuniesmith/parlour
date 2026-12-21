@@ -8,6 +8,10 @@ Use [the simulator host](../README.md#ios-s1) for local development.
 Before uploading, cold-launch the phone host twice on iOS 27 and check that
 Sign in appears both times. Build 1 crashed before displaying a window on
 iOS 27.2.1. The simulator now reads the release scene manifest from `Info.plist`.
+
+Enter a hostname without a scheme to use HTTPS. On fresh and saved sign-ins,
+one profile without a PIN opens Home directly. Check that multiple profiles
+still offer a choice and a protected profile still requires its PIN.
 Check that the archived app also names `PhoneScene` as its window delegate.
 
 ## Archive locally

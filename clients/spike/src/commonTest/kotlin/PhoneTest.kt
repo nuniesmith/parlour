@@ -3,6 +3,22 @@ import kotlinx.serialization.json.*
 import kotlin.test.*
 
 class PhoneTest {
+    @Test fun defaultToHttpsAndKeepExplicitSchemes() {
+        assertEquals("https://parlour.7gram.xyz", phoneOrigin(" parlour.7gram.xyz/ "))
+        assertEquals("https://host:8585", phoneOrigin("https://host:8585/"))
+        assertEquals("http://host", phoneOrigin("http://host"))
+    }
+
+    @Test fun onlySkipChoiceForOneUnprotectedViewer() = runTest {
+        val phone = Phone { _, _, _ ->
+            """{"profiles":[{"id":"a","name":"admin","has_pin":false},{"id":"b","name":"Sam","has_pin":true}]}"""
+        }
+        val viewers = phone.signIn("admin", "sample")
+        assertNull(viewers.automaticViewer())
+        assertNull(viewers.takeLast(1).automaticViewer())
+        assertEquals("a", viewers.take(1).automaticViewer()?.id)
+    }
+
     @Test fun profileSelectionPrecedesAuthenticatedHome() = runTest {
         val phone = Phone { path, body, token ->
             if (path == "home") {

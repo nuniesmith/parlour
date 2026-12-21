@@ -3,6 +3,13 @@ import parlour.api.*
 
 private val phoneWire = Json { ignoreUnknownKeys = true }
 
+internal fun phoneOrigin(input: String): String {
+    val address = input.trim().trimEnd('/')
+    return if ("://" in address) address else "https://$address"
+}
+
+internal fun List<Viewer>.automaticViewer() = singleOrNull()?.takeUnless { it.hasPin }
+
 class Phone(private val send: suspend (String, String?, String?) -> String) {
     private var token: String? = null
 
