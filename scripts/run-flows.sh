@@ -84,6 +84,11 @@ for name in "${flows[@]}"; do
   db="flow_${name}_${stamp}"
   docker exec "$PG_CONTAINER" psql -U "$PG_USER" -d postgres -qc "CREATE DATABASE \"$db\"" >/dev/null
   url="postgres://$PG_USER@127.0.0.1:$PG_PORT/$db"
+  if [[ "$name" == metadata_flow ]]; then
+    # Only the local provider stubs use this disposable key.
+    export PARLOUR_INTEGRATION_KEY
+    PARLOUR_INTEGRATION_KEY=$(openssl rand -base64 32)
+  fi
   started=$SECONDS
   if PARLOUR_TEST_DATABASE_URL="$url" \
     cargo test -p parlour-server --test "$name" -- --ignored --test-threads=1 \

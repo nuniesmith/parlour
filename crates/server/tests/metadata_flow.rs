@@ -23,6 +23,9 @@ use parlour_server::config::Config;
 use parlour_server::http::AppState;
 use serde_json::{json, Value};
 
+#[path = "metadata_flow/books.rs"]
+mod books;
+
 // ------------------------------------------------------------ stub TMDB
 
 async fn stub_search_movie(Query(q): Query<HashMap<String, String>>) -> Json<Value> {
@@ -98,10 +101,9 @@ async fn stub_tv(AxumPath(id): AxumPath<i64>) -> Json<Value> {
     }))
 }
 
-async fn stub_season(AxumPath((id, season)): AxumPath<(i64, i32)>) -> Json<Value> {
-    let _ = (id, season);
+async fn stub_season(AxumPath((_, season)): AxumPath<(i64, i32)>) -> Json<Value> {
     Json(json!({ "episodes": [
-        {"season_number": 1, "episode_number": 1, "name": "The Beginning",
+        {"season_number": season, "episode_number": 1, "name": if season == 2 { "The Return" } else { "The Beginning" },
          "overview": "It begins.", "air_date": "2020-03-01", "runtime": 42,
          "still_path": "/still301.jpg"}
     ]}))
@@ -287,6 +289,7 @@ async fn metadata_flow_end_to_end() {
         ..Default::default()
     };
     let tmdb = state.metadata.tmdb().unwrap();
+    let settings = state.metadata.clone();
     let app = parlour_server::http::router(state);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr: SocketAddr = listener.local_addr().unwrap();
@@ -750,6 +753,9 @@ async fn metadata_flow_end_to_end() {
         404
     );
     sqlx::query("WITH lib AS (INSERT INTO libraries(name,kind) VALUES('Request TV','shows') RETURNING id) INSERT INTO library_access(profile_id,library_id) SELECT $1,id FROM lib").bind(viewer).execute(&pool).await.unwrap();
+    let tv = root.join("tv");
+    sqlx::query("INSERT INTO library_paths(library_id,path) SELECT id,$1 FROM libraries WHERE name='Request TV'")
+        .bind(tv.to_str().unwrap()).execute(&pool).await.unwrap();
     let (_, accounts) = client
         .req(reqwest::Method::GET, limits, Some(&cookie), None)
         .await;
@@ -836,6 +842,7 @@ async fn metadata_flow_end_to_end() {
         )
     };
     assert_eq!(send("Download").send().await.unwrap().status(), 401);
+    make_media(&tv.join("Test Show/Season 2/Test Show - S02E01.mkv"));
     for (event, status) in [
         ("Grab", "processing"),
         ("DownloadFailed", "failed"),
@@ -862,7 +869,30 @@ async fn metadata_flow_end_to_end() {
         .req(reqwest::Method::GET, alerts, Some(&cookie), None)
         .await;
     assert_eq!(notices[0]["season"], 2);
-    assert_eq!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM jobs j JOIN libraries l ON l.id=j.library_id WHERE payload->>'trigger'='request' AND l.kind='shows'").fetch_one(&pool).await.unwrap(),1);
+    let scan = request_scan(&pool, "shows", &settings).await;
+    let job: uuid::Uuid = sqlx::query_scalar(
+        "SELECT id FROM jobs WHERE kind='fetch_metadata' AND payload->>'scan_job_id'=$1",
+    )
+    .bind(scan.to_string())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(parlour_jobs::claim_by_id(&pool, job).await.unwrap());
+    let claimed = parlour_jobs::get(&pool, job).await.unwrap().unwrap();
+    parlour_server::metadata::run_metadata_job_claimed(pool.clone(), claimed, &settings).await;
+    client.wait_job(&cookie, &job.to_string()).await;
+    let episode: uuid::Uuid = sqlx::query_scalar("SELECT id FROM media_items WHERE library_id=(SELECT library_id FROM jobs WHERE id=$1) AND season_number=2 AND episode_number=1")
+        .bind(scan).fetch_one(&pool).await.unwrap();
+    let (status, detail) = client
+        .req(
+            reqwest::Method::GET,
+            &format!("/api/v1/items/{episode}"),
+            Some(&cookie),
+            None,
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(detail["title"], "The Return");
     assert_eq!(
         client
             .req(
@@ -892,5 +922,25 @@ async fn metadata_flow_end_to_end() {
         json!([])
     );
 
+    books::check(&client, &cookie, &pool, &root, &settings).await;
     let _ = std::fs::remove_dir_all(&root);
+}
+
+async fn request_scan(
+    pool: &parlour_db::PgPool,
+    kind: &str,
+    settings: &parlour_server::metadata::MetadataSettings,
+) -> uuid::Uuid {
+    let scans: Vec<uuid::Uuid> = sqlx::query_scalar("SELECT j.id FROM jobs j JOIN libraries l ON l.id=j.library_id WHERE j.kind='scan_library' AND payload->>'trigger'='request' AND l.kind=$1")
+        .bind(kind).fetch_all(pool).await.unwrap();
+    assert_eq!(scans.len(), 1);
+    let id = scans[0];
+    parlour_server::catalog::run_scan_job(pool.clone(), id, settings.clone()).await;
+    let status: String = sqlx::query_scalar("SELECT status FROM jobs WHERE id=$1")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "succeeded");
+    id
 }
