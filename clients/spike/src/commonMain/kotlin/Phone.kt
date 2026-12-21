@@ -81,20 +81,40 @@ class Phone(private val send: suspend (String, String?, String?) -> String) {
  *  (the caption picker's Cancel, a failed open) reports nothing and
  *  counts no play. */
 class PlaybackReports(private val phone: Phone, private val plan: Plan) {
-    private val lock = kotlinx.coroutines.sync.Mutex()
     private var session: String? = null
+    private var stoppedByAdmin = false
 
-    suspend fun event(position: Long, stopped: Boolean) {
-        lock.lock()
-        try {
-            val current = session
-            if (current != null) phone.report(plan, position, current, stopped)
-            else if (!stopped) session = phone.report(plan, position)
-        } finally {
-            lock.unlock()
+    /** Reports one player event. Returns true once an admin has stopped
+     *  the session (R21-04): the player closes, offers no retry, and
+     *  nothing more is reported. A failed player asks the server first,
+     *  because a stop revokes the stream and looks like a media error. */
+    suspend fun event(position: Long, stopped: Boolean, failed: Boolean = false): Boolean {
+        if (stoppedByAdmin) return true
+        val current = session
+        if (current == null) {
+            if (!stopped) session = phone.report(plan, position)
+            return false
         }
+        if (!stopped || failed) {
+            try {
+                phone.report(plan, position, current)
+            } catch (_: StoppedByAdmin) {
+                // The server saved the position with its 409.
+                stoppedByAdmin = true
+                return true
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) {
+                if (!stopped) throw e // Still send the final stop after a failed probe.
+            }
+        }
+        if (stopped) phone.report(plan, position, current, true)
+        return false
     }
 }
+
+/** A progress report answered 409: an administrator stopped this
+ *  playback session and revoked its stream (R21-04). */
+class StoppedByAdmin : Exception("Playback was stopped by an administrator.")
 
 suspend fun resolvePhone(initial: String, record: String, probe: suspend (String) -> String): String? {
     val data = Json.parseToJsonElement(record).jsonObject

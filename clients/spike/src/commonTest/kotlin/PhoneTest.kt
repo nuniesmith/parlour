@@ -87,6 +87,34 @@ class PhoneTest {
         assertEquals(listOf("playback/start" to 5100L, "playback/progress" to 15100L, "playback/stopped" to 16900L), events)
     }
 
+    @Test fun adminStopWinsOverHeartbeatOrMediaFailure() = runTest {
+        for (mediaFirst in listOf(false, true)) {
+            val events = mutableListOf<String>()
+            val phone = Phone { path, body, _ ->
+                when (path) {
+                    "profiles" -> "[]"
+                    "items/v/playback-info?client=ios" ->
+                        """{"item_id":"v","file_id":"f","stream_kind":"hls","stream_url":"/api/v1/movie","resume_position_ms":5100,"subtitles":[]}"""
+                    "playback/start" -> { events.add(path); """{"session_id":"s"}""" }
+                    "playback/progress" -> {
+                        events.add(path)
+                        val report = Json.parseToJsonElement(body!!).jsonObject
+                        assertEquals("s", report.getValue("session_id").jsonPrimitive.content)
+                        assertEquals(15100L, report.getValue("position_ms").jsonPrimitive.long)
+                        throw StoppedByAdmin()
+                    }
+                    else -> fail("Unexpected report: $path")
+                }
+            }
+            phone.restore("""{"token":"fixture"}""")
+            val reports = PlaybackReports(phone, phone.plan("v"))
+            assertFalse(reports.event(5100, false))
+            assertTrue(reports.event(15100, stopped = mediaFirst, failed = mediaFirst))
+            assertTrue(reports.event(0, stopped = true))
+            assertEquals(listOf("playback/start", "playback/progress"), events)
+        }
+    }
+
     @Test fun leavingBeforePlaybackReportsNothing() = runTest {
         val events = mutableListOf<Pair<String, Long>>()
         val phone = Phone { path, body, _ ->

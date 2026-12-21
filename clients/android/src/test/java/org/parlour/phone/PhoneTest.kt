@@ -1,5 +1,6 @@
 package org.parlour.phone
 
+import StoppedByAdmin
 import android.graphics.Bitmap
 import androidx.core.view.drawToBitmap
 import androidx.compose.ui.test.*
@@ -30,6 +31,29 @@ class PhoneTest {
     }
 
     @Test fun signInBrowseAndSearch() = browse(false)
+
+    @Test fun stoppedPlaybackOnlyOffersExit() {
+        var exited = false
+        ui.setContent { AdminStopNotice { exited = true } }
+        screen("Playback was stopped by an administrator.", "admin-stop-${BuildConfig.FLAVOR}")
+        ui.onNodeWithText("Retry").assertDoesNotExist()
+        ui.onNodeWithText("Done").performClick()
+        ui.runOnIdle { org.junit.Assert.assertTrue(exited) }
+    }
+
+    @Test fun onlyProgressConflictMeansAdminStop() {
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(409).message("Conflict").body("".toResponseBody()).build()
+        }.build()
+        val api = Connection("https://example.org", client = client)
+        org.junit.Assert.assertThrows(StoppedByAdmin::class.java) {
+            kotlinx.coroutines.runBlocking { api.bytes("playback/progress") }
+        }
+        org.junit.Assert.assertThrows(HttpFailure::class.java) {
+            kotlinx.coroutines.runBlocking { api.bytes("playback/start") }
+        }
+    }
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-mdpi")
     fun remoteNavigation() {

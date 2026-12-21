@@ -6,6 +6,14 @@ All catalog, users, and transcoding live in the Rust server.
 A server entry holds several addresses, tried in order:
 **LAN -> Tailscale -> public** (see `docs/ARCHITECTURE.md` §3).
 
+## Admin Stop on native video players
+
+While playing on iOS, Android or Fire TV, stop the session from Now Playing
+on the web. Check both a buffered stream and one fetching new segments.
+The player should explain the admin stop without retrying on another address.
+Reopen the title and check the saved position. Separately interrupt the network
+without stopping the session: Android should still try another saved address.
+
 ## Android phone (N1–N3)
 
 Use JDK 21, Gradle 8.14.3 and Android SDK 35 with `ANDROID_HOME` set.
