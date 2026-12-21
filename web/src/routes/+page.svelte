@@ -44,6 +44,7 @@
   async function loadRows() {
     const { data } = await api<RecommendationRow[]>('/api/v1/recommendations');
     if (data) rows = data;
+    else shelvesFailed = true;
   }
   function heading(row: RecommendationRow) {
     switch (row.kind) {
@@ -56,19 +57,27 @@
   }
   let shelves = $state<AudioShelves | null>(null);
   let error = $state<string | null>(null);
+  let loadingShelves = $state(true);
+  let shelvesFailed = $state(false);
 
   async function loadShelves() {
     const { data } = await api<AudioShelves>('/api/v1/audiobooks/home');
     if (data) shelves = data;
+    else shelvesFailed = true;
   }
 
-  onMount(async () => {
-    if (rails.includes('recommendations')) void loadRows().catch(() => {});
-    const shelvesLoad = rails.some(isAudioRail) ? loadShelves() : Promise.resolve();
-    const { data, error: err } = await api<HomeData>('/api/v1/home');
-    if (data) home = data;
-    else error = err ?? 'Could not load home.';
-    await shelvesLoad;
+  onMount(() => {
+    void Promise.allSettled([
+      rails.includes('recommendations') && loadRows(),
+      rails.some(isAudioRail) && loadShelves(),
+    ]).then((results) => {
+      if (results.some((r) => r.status === 'rejected')) shelvesFailed = true;
+      loadingShelves = false;
+    });
+    void api<HomeData>('/api/v1/home').then(({ data, error: err }) => {
+      if (data) home = data;
+      else error = err ?? 'Could not load Home.';
+    }).catch(() => { error = 'Could not load Home. Check your connection and reload.'; });
   });
 
   function shelfHas(id: string): boolean {
@@ -93,12 +102,7 @@
     }
   }
 
-  // UI11: never a blank Home. An empty catalog gets the welcome;
-  // a catalog whose every visible rail is empty (or hidden in
-  // Preferences → Home Screen) says so instead of showing nothing.
-  const catalogEmpty = $derived(
-    !!home && home.continue_watching.length === 0 && home.recently_added.length === 0,
-  );
+  // UI11: a profile can have libraries and audio shelves but no videos.
   const anyRailShown = $derived(
     !!home &&
       rails.some((id) => {
@@ -124,21 +128,25 @@
 {:else if !home}
   <p class="dim">Loading…</p>
 {:else}
-  {#if catalogEmpty}
-    <h2>Welcome to Parlour</h2>
-    <p class="dim">
-      Nothing here yet. Once an admin adds a library and scans it, your movies and shows will show
-      up here.
-    </p>
-    {#if session.me?.user.is_admin}
-      <p><a class="btn primary" href="/admin/library">Add a library</a></p>
+  {#if !anyRailShown}
+    {#if loadingShelves}
+      <p class="dim">Loading…</p>
+    {:else if shelvesFailed}
+      <p class="error" role="alert">Could not load all Home rows. Reload to try again.</p>
+    {:else if !home.libraries.length}
+      <h2>Welcome to Parlour</h2>
+      {#if session.me?.user.is_admin}
+        <p class="dim">Add a library or give this profile access to an existing one.</p>
+        <p><a class="btn primary" href="/admin/library">Manage libraries</a></p>
+      {:else}
+        <p class="dim">Ask an administrator to share a library with this profile.</p>
+      {/if}
+    {:else}
+      <h2>Nothing to show on Home</h2>
+      <p class="dim">
+        Choose which rows to show in <a class="link" href="/settings/home">Preferences → Home Screen</a>.
+      </p>
     {/if}
-  {:else if !anyRailShown}
-    <h2>Nothing to show on Home</h2>
-    <p class="dim">
-      Every Home rail that has something in it is turned off for this profile. Choose which rails
-      to show in <a class="link" href="/settings/home">Preferences → Home Screen</a>.
-    </p>
   {/if}
   {#each rails as id (id)}
     {#if id === 'continue_watching'}

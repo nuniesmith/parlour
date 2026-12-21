@@ -15,7 +15,7 @@ define when to check each item. Device checks stay open after code merges.
 - [x] R21-02 P1 Bind import confirmation to the reviewed folder mapping.
 - [x] R21-03 P1 Keep canceled iOS playback out of history and recommendations.
 - [x] R21-04 P2 Handle admin Stop consistently on native players.
-- [ ] R21-05 P2 Make Home empty states match visible content.
+- [x] R21-05 P2 Make Home empty states match visible content.
 - [ ] R21-06 P2 Correct private testing and distribution instructions.
 - [ ] R21-07 P2 Test request completion through catalog discovery.
 - [ ] R21-08 P2 Document and verify UI/API coverage.

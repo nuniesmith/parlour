@@ -170,7 +170,7 @@
         ],
       });
     }
-    return out;
+    return out.filter((section) => section.id !== 'libraries' || section.items.length || !session.libraries.length);
   });
 
   let q = $state('');

@@ -13,9 +13,13 @@
     ebooks: 'Books',
     music: 'Music',
     podcasts: 'Podcasts',
+    livetv: 'Live TV',
+    radio: 'Radio',
   };
 
   function countLabel(lib: LibraryTile): string {
+    if (lib.kind === 'livetv') return 'Channels';
+    if (lib.kind === 'radio') return 'Stations';
     const n = lib.item_count;
     // POD6: a podcasts library counts the shows this profile can reach.
     if (lib.kind === 'shows' || lib.kind === 'podcasts') return n === 1 ? '1 show' : `${n} shows`;
