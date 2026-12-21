@@ -7,8 +7,10 @@ for X" moments. This checklist is the run.
 
 ## Before the week
 
-1. **Deploy Parlour on sullivan** (the production host, D4)
-   beside Emby: `docker compose up -d` with the real `.env`
+1. **Verify the existing deployment on Sullivan** (D4). Connect over
+   Tailscale to https://parlour.7gram.xyz through Princess. Keep it private;
+   the separate demo is retired. Confirm the configuration without
+   displaying secret values
    (database password, admin bootstrap, `TMDB_API_KEY`,
    `PARLOUR_TMDB_API_KEY` if set separately,
    `PARLOUR_EMBY_URL` + `PARLOUR_EMBY_API_KEY` for the import,

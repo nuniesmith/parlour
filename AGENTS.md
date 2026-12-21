@@ -17,20 +17,9 @@ architecture are fine; their code and branding are not.
   `docs/CUTOVER.md` (production deploy, pending).
 
 ## Where work happens
-- Canonical clone: **`~/parlour-work` on the host `oryx`**
-  (outside `~/github`, so the hourly gh-sync never touches
-  it). Develop there, in a branch per PR.
-- A **live test instance** runs from that same tree via
-  docker compose (project `parlour-work`, containers
-  `parlour-work-parlour-1` / `parlour-work-db-1`), reachable
-  at https://parlour.7gram.xyz (princess reverse-proxies to
-  oryx:8585). **Do not `docker compose down` that project,
-  do not edit its `.env`, and don't restart it unless the
-  task is deploying to it.** `.env` holds real secrets
-  (DB password, TMDB key, stream secret) — never print,
-  commit, or paste their values anywhere.
-- Test media lives in `~/parlour-media/` on oryx, mounted
-  read-only at `/media` in the container.
+- Household testing uses https://parlour.7gram.xyz over Tailscale only. Princess proxies to Sullivan. The separate demo was retired on 2026-12-21. Keep the server private and use disposable local data for automated tests.
+- Never run `docker compose down` on the live project or edit its `.env`. Restart only for an approved deployment. Never print, paste or commit secrets.
+- Apple distribution is internal Household TestFlight only (D106). Get approval before uploading a build.
 
 ## Verify before you call anything done
 - `cargo fmt --check`, `cargo clippy --workspace
