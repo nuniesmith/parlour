@@ -1,6 +1,7 @@
 package org.parlour.phone
 
 import Server
+import StoppedByAdmin
 import android.content.Context
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
@@ -45,6 +46,7 @@ class Connection(val base: String, val token: String? = null, private val client
         token?.let { request.header("Authorization", "Bearer $it") }
         body?.let { request.post(it.toString().toRequestBody("application/json".toMediaType())) }
         client.newCall(request.build()).execute().use {
+            if (path == "playback/progress" && it.code == 409) throw StoppedByAdmin()
             if (!it.isSuccessful) throw HttpFailure(it.code)
             it.body?.bytes() ?: byteArrayOf()
         }

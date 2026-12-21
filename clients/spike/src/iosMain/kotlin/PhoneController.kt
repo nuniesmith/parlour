@@ -35,6 +35,8 @@ interface Transport {
     fun load(address: String): String?
     fun store(address: String, record: String?): Boolean
     fun play(origin: String, plan: Plan, report: (Long, Boolean, Boolean) -> Unit)
+    /** Closes the open player, which then reports its stop. */
+    fun close()
 }
 
 private suspend fun Transport.call(origin: String, path: String, body: String? = null, token: String? = null) =
@@ -42,6 +44,7 @@ private suspend fun Transport.call(origin: String, path: String, body: String? =
         send(origin, path, body, token) { data, message ->
             if (continuation.isActive) {
                 if (data != null) continuation.resume(data)
+                else if (message == STOPPED_BY_ADMIN) continuation.resumeWith(Result.failure(StoppedByAdmin()))
                 else continuation.resumeWith(Result.failure(TransportError(message.orEmpty())))
             }
         }
@@ -140,11 +143,17 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
             transport.play(origin, plan) { position, stopped, failed ->
                 scope.launch {
                     order.withLock {
-                        try { reports.event(position, stopped) }
+                        if (!finished.isActive) return@withLock
+                        var admin = false
+                        try { admin = reports.event(position, stopped, failed) }
                         catch (e: CancellationException) { throw e }
                         catch (_: Exception) { error = "Could not save playback progress." }
+                        if (admin) {
+                            error = "Playback was stopped by an administrator."
+                            if (!stopped) transport.close()
+                        }
                         if (stopped && finished.isActive) {
-                            if (failed) error = "Playback failed. Check the connection and try again."
+                            if (failed && !admin) error = "Playback failed. Check the connection and try again."
                             finished.resume(Unit)
                         }
                     }
@@ -260,3 +269,6 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
 }
 
 private class TransportError(message: String) : Exception(message)
+
+/** What `App.swift` answers for a 409 on a playback report (R21-04). */
+private const val STOPPED_BY_ADMIN = "stopped-by-admin"

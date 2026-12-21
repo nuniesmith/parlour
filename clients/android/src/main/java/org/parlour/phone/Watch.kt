@@ -1,5 +1,6 @@
 package org.parlour.phone
 
+import StoppedByAdmin
 import android.media.MediaCodecList
 import android.net.ConnectivityManager
 import android.net.Network
@@ -105,6 +106,8 @@ fun Watch(accounts: Accounts, server: String, video: Video, exit: () -> Unit) {
     var loading by remember { mutableStateOf(true) }
     var current by remember { mutableStateOf<String?>(null) }
     var reportingError by remember { mutableStateOf(false) }
+    var adminStop by remember { mutableStateOf(false) }
+    val mediaError = remember(attempt) { CompletableDeferred<PlaybackException>() }
 
     fun recover() {
         val address = current
@@ -114,6 +117,7 @@ fun Watch(accounts: Accounts, server: String, video: Video, exit: () -> Unit) {
         } else error = "Playback stopped. Check your connection or choose another title."
     }
     LifecycleStartEffect(player) { onStopOrDispose { player.pause() } }
+    val pendingError by rememberUpdatedState(mediaError)
     DisposableEffect(player) {
         val network = object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
@@ -129,10 +133,7 @@ fun Watch(accounts: Accounts, server: String, video: Video, exit: () -> Unit) {
             }
             override fun onPlayerError(e: PlaybackException) {
                 position = player.currentPosition
-                if (e.errorCode in listOf(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-                        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
-                        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)) recover()
-                else error = "Cannot play this stream (${e.errorCodeName})."
+                pendingError.complete(e)
             }
         }
         player.addListener(listener)
@@ -160,15 +161,30 @@ fun Watch(accounts: Accounts, server: String, video: Video, exit: () -> Unit) {
                 player.prepare()
                 player.play()
                 while (true) {
-                    delay(10_000)
+                    // A revoked stream can fail before the heartbeat. Ask the
+                    // original session before ending it or switching origins.
+                    val failure = withTimeoutOrNull(10_000) { mediaError.await() }
                     try {
                         api.bytes("playback/progress", plan.report(player.currentPosition, session))
                         reportingError = false
                     } catch (_: IOException) { reportingError = true }
+                    catch (stop: StoppedByAdmin) {
+                        adminStop = true
+                        player.stop()
+                        reportingError = false
+                        return@LaunchedEffect
+                    }
+                    if (failure != null) {
+                        if (failure.errorCode in listOf(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+                                PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)) recover()
+                        else error = "Cannot play this stream (${failure.errorCodeName})."
+                        break
+                    }
                 }
             } finally {
                 val last = if (player.isReleased) position ?: start else player.currentPosition
-                withContext(NonCancellable) {
+                if (!adminStop) withContext(NonCancellable) {
                     try { api.bytes("playback/stopped", plan.report(last, session)) }
                     catch (_: IOException) { reportingError = true }
                     catch (_: HttpFailure) { reportingError = true }
@@ -177,6 +193,10 @@ fun Watch(accounts: Accounts, server: String, video: Video, exit: () -> Unit) {
         } catch (e: CancellationException) { throw e }
         catch (_: IOException) { recover() }
         catch (e: Exception) { player.pause(); error = message(e) }
+    }
+    if (adminStop) {
+        AdminStopNotice(exit)
+        return
     }
     Box(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
         AndroidView(factory = { PlayerView(it).apply {
@@ -194,5 +214,14 @@ fun Watch(accounts: Accounts, server: String, video: Video, exit: () -> Unit) {
                 Button({ error = null; failed = emptySet(); attempt++ }, Modifier.remoteFocus(true)) { Text("Retry") }
             }
         }
+    }
+}
+
+@Composable
+internal fun AdminStopNotice(exit: () -> Unit) {
+    Column(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Text("Playback was stopped by an administrator.", color = Color.White)
+        Button(exit, Modifier.remoteFocus(true)) { Text("Done") }
     }
 }

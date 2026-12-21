@@ -14,6 +14,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
 final class Connection: NSObject, Transport {
     private let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: .main)
     weak var root: UIViewController?
+    private weak var watching: Watch?
     private let keys: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                       kSecAttrService as String: "org.parlour.phone"]
 
@@ -54,6 +55,7 @@ final class Connection: NSObject, Transport {
             report(.init(value: plan.resumePositionMs), .init(value: true), .init(value: true)); return
         }
         let screen = Watch()
+        watching = screen
         screen.modalPresentationStyle = .fullScreen
         screen.report = { ms, stopped, failed in
             report(.init(value: ms), .init(value: stopped), .init(value: failed))
@@ -85,6 +87,9 @@ final class Connection: NSObject, Transport {
         root.present(menu, animated: true)
     }
 
+    /// R21-04: an admin stopped the session; close the player as if Done.
+    func close() { watching?.close() }
+
     func send(origin: String, path: String, body: String?, token: String?,
               done: @escaping (String?, String?) -> Void) {
         guard let url = URL(string: origin), url.scheme?.lowercased() == "https",
@@ -113,6 +118,8 @@ final class Connection: NSObject, Transport {
                 done(String(decoding: data ?? Data(), as: UTF8.self), nil)
             case 401: done(nil, "Check your username, password or profile PIN.")
             case 429: done(nil, "Too many attempts. Wait before retrying.")
+            // R21-04: keep in sync with STOPPED_BY_ADMIN in PhoneController.kt.
+            case 409 where path == "playback/progress": done(nil, "stopped-by-admin")
             default: done(nil, "Could not reach Parlour. Check the address and connection.")
             }
         }.resume()
@@ -204,6 +211,7 @@ private final class Watch: UIViewController {
     }
 
     @objc private func done() { finish(false) }
+    func close() { finish(false) }
     @objc private func fail() { finish(true) }
     private func finish(_ failed: Bool) {
         guard let callback = report else { return }
