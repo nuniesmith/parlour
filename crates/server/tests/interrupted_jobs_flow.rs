@@ -84,7 +84,7 @@ async fn a_restart_fails_running_jobs_and_leaves_the_rest_alone() {
     let queued = parlour_jobs::enqueue(&pool, JobKind::FetchMetadata, Some(library_id), json!({}))
         .await
         .expect("enqueue queued");
-    let succeeded = parlour_jobs::enqueue(&pool, JobKind::GenerateArtwork, None, json!({}))
+    let succeeded = parlour_jobs::enqueue(&pool, JobKind::DownloadArtwork, None, json!({}))
         .await
         .expect("enqueue succeeded");
     assert!(parlour_jobs::claim_by_id(&pool, succeeded)
@@ -162,4 +162,46 @@ async fn a_restart_fails_running_jobs_and_leaves_the_rest_alone() {
         .await
         .expect("claim next");
     assert_eq!(next.map(|job| job.id), Some(queued));
+
+    // Review L6: a job keeps its first errors and always its latest.
+    let noisy = parlour_jobs::enqueue(&pool, JobKind::ScanLibrary, Some(library_id), json!({}))
+        .await
+        .expect("enqueue noisy");
+    for n in 0..150 {
+        parlour_jobs::add_error(&pool, noisy, None, &format!("error {n}"))
+            .await
+            .expect("add error");
+    }
+    parlour_jobs::fail(&pool, noisy, "the last straw")
+        .await
+        .expect("fail");
+    let errors = row(&pool, noisy).await.errors;
+    let errors = errors.as_array().expect("array");
+    assert_eq!(errors.len(), parlour_jobs::MAX_ERRORS as usize);
+    assert_eq!(errors[0]["message"], "error 0");
+    assert_eq!(errors[98]["message"], "error 98");
+    assert_eq!(errors[99]["message"], "the last straw");
+
+    // Review L6: finished jobs go after 30 days; others stay however old.
+    sqlx::query("UPDATE jobs SET created_at = now() - interval '40 days', finished_at = now() - interval '31 days' WHERE id IN ($1, $2)")
+        .bind(succeeded)
+        .bind(failed)
+        .execute(&pool)
+        .await
+        .expect("age finished jobs");
+    sqlx::query("UPDATE jobs SET created_at = now() - interval '40 days' WHERE id = $1")
+        .bind(queued)
+        .execute(&pool)
+        .await
+        .expect("age queued job");
+    let deleted = parlour_jobs::purge_finished_older_than(&pool, parlour_jobs::RETENTION_DAYS)
+        .await
+        .expect("purge");
+    assert_eq!(deleted, 2, "the two finished jobs older than 30 days");
+    let left: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM jobs ORDER BY created_at")
+        .fetch_all(&pool)
+        .await
+        .expect("ids");
+    assert!(left.contains(&queued) && left.contains(&noisy) && left.contains(&export));
+    assert!(!left.contains(&succeeded) && !left.contains(&failed));
 }

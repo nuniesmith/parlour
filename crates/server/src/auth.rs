@@ -283,18 +283,25 @@ pub async fn rename_user(
 /// A3: if the environment names a first admin and no users exist,
 /// create that admin (once — later boots ignore the variables).
 pub async fn bootstrap_admin(pool: &sqlx::PgPool, config: &Config) -> Result<(), AppError> {
+    let count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users")
+        .fetch_one(pool)
+        .await
+        .map_err(AppError::from)?;
     let (Some(username), Some(password)) = (&config.admin_user, &config.admin_password) else {
         if config.admin_user.is_some() != config.admin_password.is_some() {
             tracing::warn!(
                 "PARLOUR_ADMIN_USER and PARLOUR_ADMIN_PASSWORD must be set together; ignoring"
             );
         }
+        // Review L7: with no account there is no way to sign in.
+        if count.0 == 0 {
+            tracing::warn!(
+                "no accounts exist and no first admin is configured: set PARLOUR_ADMIN_USER \
+                 and PARLOUR_ADMIN_PASSWORD and restart to create one"
+            );
+        }
         return Ok(());
     };
-    let count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users")
-        .fetch_one(pool)
-        .await
-        .map_err(AppError::from)?;
     if count.0 > 0 {
         tracing::debug!("users exist; admin bootstrap variables ignored");
         return Ok(());

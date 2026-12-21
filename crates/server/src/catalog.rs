@@ -734,22 +734,29 @@ pub async fn run_detect_job_claimed(pool: &parlour_db::PgPool, job: parlour_jobs
 }
 
 /// UI4 retention: drop activity older than 90 days, and (T24) the
-/// playback quality measurements with it. The counts land in the job's
-/// result so the Jobs page shows what it did.
+/// playback quality measurements with it, and (review L6) jobs that
+/// finished more than 30 days ago. The counts land in the job's result
+/// so the Jobs page shows what it did.
 async fn run_purge_activity_job(pool: &parlour_db::PgPool, job: parlour_jobs::Job) {
     let purged = async {
         let deleted =
             crate::activity::purge_older_than(pool, crate::activity::RETENTION_DAYS).await?;
         let quality_deleted =
             crate::qoe::purge_older_than(pool, crate::qoe::RETENTION_DAYS).await?;
-        Ok::<_, sqlx::Error>((deleted, quality_deleted))
+        let jobs_deleted =
+            parlour_jobs::purge_finished_older_than(pool, parlour_jobs::RETENTION_DAYS).await?;
+        Ok::<_, sqlx::Error>((deleted, quality_deleted, jobs_deleted))
     };
     match purged.await {
-        Ok((deleted, quality_deleted)) => {
+        Ok((deleted, quality_deleted, jobs_deleted)) => {
             let _ = parlour_jobs::set_result(
                 pool,
                 job.id,
-                serde_json::json!({ "deleted": deleted, "quality_deleted": quality_deleted }),
+                serde_json::json!({
+                    "deleted": deleted,
+                    "quality_deleted": quality_deleted,
+                    "jobs_deleted": jobs_deleted,
+                }),
             )
             .await;
             let _ = parlour_jobs::complete(pool, job.id).await;
@@ -833,8 +840,44 @@ async fn nightly_tick(pool: &parlour_db::PgPool, backup: Option<&crate::backup::
     }
 }
 
+/// Watch the library folders in `wanted` and stop watching the others.
+/// Review L13: a folder that can't be watched (missing, unreadable, or
+/// out of inotify watches) is logged once and tried again at each
+/// reload, so it is watched as soon as it works; until then its new
+/// files wait for the nightly scan.
+fn sync_watches(
+    watcher: &mut impl notify::Watcher,
+    wanted: &HashSet<String>,
+    watched: &mut HashSet<String>,
+    failed: &mut HashSet<String>,
+) {
+    use notify::RecursiveMode;
+    for p in wanted.difference(&watched.clone()) {
+        match watcher.watch(std::path::Path::new(p), RecursiveMode::Recursive) {
+            Ok(()) => {
+                watched.insert(p.clone());
+                if failed.remove(p) {
+                    tracing::info!(path = %p, "now watching a library folder");
+                }
+            }
+            Err(e) => {
+                if failed.insert(p.clone()) {
+                    tracing::warn!(
+                        path = %p, error = %e,
+                        "could not watch a library folder; new files there wait for the nightly scan"
+                    );
+                }
+            }
+        }
+    }
+    for p in watched.difference(wanted).cloned().collect::<Vec<_>>() {
+        let _ = watcher.unwatch(std::path::Path::new(&p));
+        watched.remove(&p);
+    }
+    failed.retain(|p| wanted.contains(p));
+}
+
 fn watcher_loop(pool: parlour_db::PgPool, handle: tokio::runtime::Handle) {
-    use notify::{RecursiveMode, Watcher};
     let (tx, rx) = std::sync::mpsc::channel::<PathBuf>();
     let mut watcher =
         match notify::recommended_watcher(move |res: Result<notify::Event, notify::Error>| {
@@ -855,6 +898,7 @@ fn watcher_loop(pool: parlour_db::PgPool, handle: tokio::runtime::Handle) {
         };
 
     let mut watched: HashSet<String> = HashSet::new();
+    let mut failed: HashSet<String> = HashSet::new();
     let mut last_reload = std::time::Instant::now() - Duration::from_secs(120);
     let mut pending: HashSet<PathBuf> = HashSet::new();
 
@@ -864,15 +908,7 @@ fn watcher_loop(pool: parlour_db::PgPool, handle: tokio::runtime::Handle) {
             last_reload = std::time::Instant::now();
             let paths = handle.block_on(library_paths(&pool));
             let wanted: HashSet<String> = paths.iter().map(|(_, p)| p.clone()).collect();
-            if wanted != watched {
-                for p in &wanted {
-                    let _ = watcher.watch(std::path::Path::new(p), RecursiveMode::Recursive);
-                }
-                for p in watched.difference(&wanted) {
-                    let _ = watcher.unwatch(std::path::Path::new(p));
-                }
-                watched = wanted;
-            }
+            sync_watches(&mut watcher, &wanted, &mut watched, &mut failed);
         }
 
         match rx.recv_timeout(Duration::from_secs(1)) {
@@ -921,6 +957,33 @@ fn watcher_loop(pool: parlour_db::PgPool, handle: tokio::runtime::Handle) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_folder_that_cannot_be_watched_is_tried_again() {
+        use std::collections::HashSet;
+        let root = std::env::temp_dir().join(format!("parlour-watch-{}", uuid::Uuid::new_v4()));
+        let missing = root.join("films").to_string_lossy().into_owned();
+        let mut watcher =
+            notify::recommended_watcher(|_: notify::Result<notify::Event>| {}).unwrap();
+        let wanted: HashSet<String> = [missing.clone()].into();
+        let (mut watched, mut failed) = (HashSet::new(), HashSet::new());
+
+        super::sync_watches(&mut watcher, &wanted, &mut watched, &mut failed);
+        assert!(
+            watched.is_empty(),
+            "a missing folder is not counted as watched"
+        );
+        assert!(failed.contains(&missing));
+
+        std::fs::create_dir_all(&missing).unwrap();
+        super::sync_watches(&mut watcher, &wanted, &mut watched, &mut failed);
+        assert!(watched.contains(&missing), "the next reload watches it");
+        assert!(failed.is_empty());
+
+        super::sync_watches(&mut watcher, &HashSet::new(), &mut watched, &mut failed);
+        assert!(watched.is_empty(), "a removed library is unwatched");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     use super::is_change;
     use notify::event::{AccessKind, AccessMode, CreateKind, ModifyKind, RemoveKind};
     use notify::EventKind;
