@@ -51,6 +51,8 @@ zip.workspace = true
 libc = "0.2"
 
 [dev-dependencies]
+# R21-09: mcp_flow drives the MCP tools against this server.
+parlour-mcp = { path = "../mcp" }
 # LTV3's flow serves a gzip-encoded playlist.
 flate2.workspace = true
 tower = { version = "0.5", features = ["util"] }

@@ -12,6 +12,7 @@ members = [
     "crates/integrations",
     "crates/jobs",
     "crates/discord",
+    "crates/mcp",
 ]
 
 [workspace.package]

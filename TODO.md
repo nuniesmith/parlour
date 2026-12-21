@@ -19,7 +19,7 @@ define when to check each item. Device checks stay open after code merges.
 - [x] R21-06 P2 Correct private testing and distribution instructions.
 - [x] R21-07 P2 Test request completion through catalog discovery.
 - [x] R21-08 P2 Document and verify [UI/API coverage](docs/UI-API.md).
-- [ ] R21-09 Add read-only MCP checks for a test profile.
+- [x] R21-09 Add read-only [MCP checks](docs/MCP.md) for a test profile.
 - [ ] R21-10 Add confirmed MCP playback and scan trials.
 - [ ] R21-11 Record private environment and hardware checks.
 - [ ] R21-12 Record household device results separately by platform.
