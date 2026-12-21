@@ -174,6 +174,15 @@ async fn playback_flow() {
     let season = fixtures.join("Test Show").join("Season 1");
     make_mkv_with_subs(&season, "Test Show S01E01.mkv", &srt);
     make_mkv_with_subs(&season, "Test Show S01E02.mkv", &srt);
+    // Review L4: an older SRT, in Windows-1252 rather than UTF-8.
+    let sidecar = fixtures
+        .join("Direct Movie (2020)")
+        .join("Direct Movie (2020).en.srt");
+    std::fs::write(
+        &sidecar,
+        b"1\n00:00:00,000 --> 00:00:02,000\nCaf\xe9 cr\xe8me\n",
+    )
+    .unwrap();
 
     let mut vars = std::collections::HashMap::new();
     vars.insert("PARLOUR_DATABASE_URL".to_string(), db_url.clone());
@@ -434,6 +443,59 @@ async fn playback_flow() {
         "vtt: {}",
         String::from_utf8_lossy(&vtt)
     );
+
+    // --- Review L4: a sidecar's WebVTT. The FFmpeg the server runs notes
+    // each extraction of the sidecar and takes a second over it.
+    let runs = fixtures.join("sidecar-runs");
+    let script = fixtures.join("ffmpeg-counting");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\ncase \"$*\" in *en.srt*) echo run >> '{}'; sleep 1;; esac\nexec ffmpeg \"$@\"\n",
+            runs.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    std::env::set_var("PARLOUR_FFMPEG", &script);
+    let extractions = || {
+        std::fs::read_to_string(&runs)
+            .map(|s| s.lines().count())
+            .unwrap_or(0)
+    };
+    let movie_subs = info["subtitles"].as_array().unwrap();
+    assert_eq!(movie_subs.len(), 1, "{info}");
+    assert_eq!(movie_subs[0]["source"], "sidecar");
+    let sidecar_url = movie_subs[0]["url"].as_str().unwrap().to_string();
+    // Four viewers ask at once: one extraction, and all four get it,
+    // read as Windows-1252.
+    let fetched = tokio::join!(
+        app.raw(&sidecar_url, None),
+        app.raw(&sidecar_url, None),
+        app.raw(&sidecar_url, None),
+        app.raw(&sidecar_url, None),
+    );
+    for (status, vtt, _) in [fetched.0, fetched.1, fetched.2, fetched.3] {
+        let vtt = String::from_utf8(vtt).unwrap();
+        assert_eq!(status, 200, "{vtt}");
+        assert!(vtt.contains("Café crème"), "{vtt}");
+    }
+    assert_eq!(extractions(), 1, "concurrent requests share one run");
+    // The sidecar is edited in place: the next request makes a new copy,
+    // and the one after serves it.
+    std::fs::write(&sidecar, b"1\n00:00:00,000 --> 00:00:02,000\nSecond take\n").unwrap();
+    for _ in 0..2 {
+        let (status, vtt, _) = app.raw(&sidecar_url, None).await;
+        let vtt = String::from_utf8(vtt).unwrap();
+        assert_eq!(status, 200, "{vtt}");
+        assert!(vtt.contains("Second take"), "{vtt}");
+    }
+    assert_eq!(
+        extractions(),
+        2,
+        "an edited sidecar is extracted again, once"
+    );
+    std::env::remove_var("PARLOUR_FFMPEG");
 
     let playlist_url = ep_info["stream_url"].as_str().unwrap().to_string();
     let mut playlist = Vec::new();

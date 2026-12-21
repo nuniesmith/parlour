@@ -5822,7 +5822,7 @@ them. Those tracked elsewhere:
   - **Fix:** name the show by its library and title.
   - *Done 2026-12-21:* both errors name the episode's guid and the
     show's library.
-- [ ] Review L4 (M): **subtitle extraction runs inside the request.**
+- [x] Review L4 (M): **subtitle extraction runs inside the request.**
   - **Now:** each concurrent request for the same uncached track
     starts its own FFmpeg. No charset is given for a non-UTF-8 SRT.
     A cached VTT goes stale when its sidecar changes in place, since
@@ -5832,6 +5832,11 @@ them. Those tracked elsewhere:
       fits);
     - a charset guess for non-UTF-8 SRT;
     - the sidecar's size and mtime in the key.
+  - *Done 2026-12-21 (D112):* concurrent requests for a track wait for
+    one extraction; a sidecar that is not UTF-8 is read as Windows-1252
+    instead of failing with 500; a copy older than its sidecar is made
+    again. The key stays the track id (D112 says why), and an extraction
+    is stopped after 10 minutes. `playback_flow` covers all three.
 - [ ] Review L5 (S): **subtitle format classification.**
   - **Now:** `.sub` counts as text, whether it's VobSub (pictures) or
     MicroDVD (text). `.sbv` is scanned but hidden. `.idx` and `.sup`
