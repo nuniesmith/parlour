@@ -66,9 +66,19 @@ jobs:
           umask 077
           key="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
           trap 'rm -f "$key"' EXIT
-          printf '%s' "$ASC_PRIVATE_KEY_B64" | base64 -D > "$key"
+          # Accept the base64 of the .p8 file or the .p8 text itself.
+          if [[ "$ASC_PRIVATE_KEY_B64" == *"BEGIN PRIVATE KEY"* ]]; then
+            form="raw .p8 text"
+            printf '%s\n' "$ASC_PRIVATE_KEY_B64" | tr -d '\r' > "$key"
+          else
+            form="base64"
+            printf '%s' "$ASC_PRIVATE_KEY_B64" | tr -d '\r\n\t ' | base64 -D > "$key"
+          fi
           unset ASC_PRIVATE_KEY_B64
-          openssl pkey -in "$key" -noout
+          if ! grep -q 'BEGIN PRIVATE KEY' "$key" || ! openssl pkey -in "$key" -noout 2>/dev/null; then
+            echo "::error::ASC_PRIVATE_KEY_B64 ($form, $(wc -c < "$key" | tr -d ' ') decoded bytes) is not an App Store Connect .p8 key. Paste the output of: base64 -i AuthKey_KEYID.p8"
+            exit 1
+          fi
           xcodebuild -exportArchive -archivePath build/Parlour.xcarchive \
             -exportOptionsPlist Internal.plist -exportPath build/export -allowProvisioningUpdates \
             -authenticationKeyPath "$key" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
