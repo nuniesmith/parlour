@@ -5882,11 +5882,16 @@ them. Those tracked elsewhere:
   - *Done 2026-12-21 (D110):* CI runs `npm run check`; `nightly.yml`
     runs `cargo audit` and every flow on Postgres 17 each day; the image
     has a `curl` health check.
-- [ ] Review L10 (S): **web player polish (what T22 left).**
+- [x] Review L10 (S): **web player polish (what T22 left).**
   - Picture-in-picture.
   - The keyboard page's live-player keys.
   - Page titles for Live TV, podcasts, devices and listening, which
     are missing from `web/src/routes/+layout.svelte`'s title maps.
+  - *Done 2026-12-21:* both players have a picture-in-picture button and
+    `P`, where the browser offers it (`lib/pip.ts`); Web Settings →
+    Keyboard lists the live player's keys and `P`; the admin Live TV and
+    Podcasts pages (and their sub-pages) and the Listening and Devices
+    settings have their titles.
 - [x] Review L11 (M): **search scope.** Search finds top-level items
   and people only (`discover.rs:220`). Add episodes, podcasts,
   channels and stations.

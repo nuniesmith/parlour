@@ -23,6 +23,8 @@
     '/admin/users': 'Users',
     '/admin/library': 'Library',
     '/admin/library/emby-import': 'Emby import',
+    '/admin/podcasts': 'Podcasts',
+    '/admin/livetv': 'Live TV',
     '/admin/metadata': 'Metadata',
     '/admin/streaming': 'Streaming',
     '/admin/integrations': 'Integrations',
@@ -37,8 +39,10 @@
     '/settings/home': 'Home Screen',
     '/settings/playback': 'Playback',
     '/settings/subtitles': 'Subtitles',
+    '/settings/listening': 'Listening',
     '/settings/profile': 'Profile',
     '/settings/account': 'Account',
+    '/settings/devices': 'Devices',
   };
 
   // Top-bar title. Item and player pages carry their own heading
@@ -54,7 +58,9 @@
     }
     if (path === '/web-settings') return 'Web Settings';
     if (path === '/admin' || path.startsWith('/admin/')) {
-      return ADMIN_TITLES[path] ?? 'Server';
+      // A sub-page (`/admin/livetv/guide`, `/admin/podcasts/{id}`) is
+      // titled by its section.
+      return ADMIN_TITLES[path] ?? ADMIN_TITLES[path.split('/').slice(0, 3).join('/')] ?? 'Server';
     }
     if (path.startsWith('/library/')) {
       return session.libraries.find((l) => l.id === page.params.id)?.name ?? 'Library';
