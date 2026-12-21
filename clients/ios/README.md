@@ -18,6 +18,32 @@ On Home, swipe through Continue watching, Next up and Recently added. Empty
 shelves stay hidden. Check that both poster artwork and text-only covers open
 the title details and that Movies and Shows open their libraries.
 
+## Automatic internal builds
+
+Before merging, create a `testflight` GitHub environment under Settings →
+Environments. Restrict deployments to the `main` branch only. Add these
+environment secrets from App Store Connect → Users and Access → Integrations
+→ App Store Connect API → Team Keys. Use a dedicated team key with access to
+automatic signing (Admin works). Apple only offers the private key once.
+
+- `ASC_KEY_ID`: the key ID for the downloaded key.
+- `ASC_ISSUER_ID`: the team's issuer UUID, not the Apple team ID.
+- `ASC_PRIVATE_KEY_B64`: on macOS run `base64 -i ~/Downloads/AuthKey_YOURKEYID.p8 | pbcopy`
+  and paste directly into GitHub. Treat this like the original private key.
+
+Household TestFlight runs on main pushes affecting the iOS host, shared or
+iOS Kotlin, Gradle configuration, mobile schema or workflow. Markdown is
+excluded. For a fresh build use Actions → Household TestFlight → Run workflow
+on main. Use this instead of a parallel manual upload: the workflow numbers
+builds from its run counter plus two, after manual builds 1 and 2. Reruns
+append the attempt number. Do not rerun old commits after a newer upload.
+
+GitHub success means Apple accepted the upload, not that processing passed.
+The existing Amp subscription **Parlour build processing** handles What to
+Test, Household assignment and the install link after processing. Keep that
+subscription enabled or perform step 1 under Release a build manually after
+processing, without uploading again. No server credentials or VPN are needed.
+
 ## Archive locally
 
 On an Apple Silicon Mac with JDK 21, Gradle 8.14.3, XcodeGen and Xcode,
@@ -46,10 +72,10 @@ xcodebuild -scheme Parlour -configuration Release -destination 'generic/platform
   -archivePath build/Parlour-"${BUILD_NUMBER:?}".xcarchive \
   CURRENT_PROJECT_VERSION="$BUILD_NUMBER" CODE_SIGNING_ALLOWED=NO archive
 xcodebuild -exportArchive -archivePath build/Parlour-"$BUILD_NUMBER".xcarchive \
-  -exportOptionsPlist export.plist -exportPath build/export-"$BUILD_NUMBER" "${A[@]}"
+  -exportOptionsPlist Internal.plist -exportPath build/export-"$BUILD_NUMBER" "${A[@]}"
 ```
 
-`export.plist` sets `method` to `app-store-connect`, `destination` to
+`Internal.plist` restricts builds to internal testing and sets `method` to `app-store-connect`, `destination` to
 `upload`, `signingStyle` to `automatic` and `teamID` to `KURKXTF337`. The export
 uploads, so run it only for a build you mean to ship. Apple allows about 20
 uploads per app per day. Do not use the simulator Keychain entitlement.
