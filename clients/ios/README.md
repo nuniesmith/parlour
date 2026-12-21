@@ -29,7 +29,8 @@ automatic signing (Admin works). Apple only offers the private key once.
 - `ASC_KEY_ID`: the key ID for the downloaded key.
 - `ASC_ISSUER_ID`: the team's issuer UUID, not the Apple team ID.
 - `ASC_PRIVATE_KEY_B64`: on macOS run `base64 -i ~/Downloads/AuthKey_YOURKEYID.p8 | pbcopy`
-  and paste directly into GitHub. Treat this like the original private key.
+  and paste directly into GitHub. Pasting the `.p8` file's text, including its
+  BEGIN and END lines, also works. Treat either like the original private key.
 
 Household TestFlight runs on main pushes affecting the iOS host, shared or
 iOS Kotlin, Gradle configuration, mobile schema or workflow. Markdown is
