@@ -18,17 +18,18 @@ xcodebuild -scheme Parlour -destination 'generic/platform=iOS' \
   -archivePath build/Parlour.xcarchive CODE_SIGNING_ALLOWED=NO archive
 ```
 
-For a signed archive, use a Mac signed in to the developer team. Confirm the
-registered bundle ID matches the App Store Connect record. Set `APPLE_TEAM_ID`,
-`BUNDLE_ID` and an unused numeric `BUILD_NUMBER` locally. Replace the last
-command above with:
+For a signed archive, use a Mac with the team's App Store Connect key or an
+Xcode account for team `KURKXTF337`. The bundle ID `com.nuniesmith.parlour` and
+the team are set in `project.yml`. Pick an unused numeric `BUILD_NUMBER` and
+replace the last command above with:
 
 ```sh
 xcodebuild -scheme Parlour -destination 'generic/platform=iOS' \
   -archivePath build/Parlour-"${BUILD_NUMBER:?}".xcarchive \
-  DEVELOPMENT_TEAM="${APPLE_TEAM_ID:?}" PRODUCT_BUNDLE_IDENTIFIER="${BUNDLE_ID:?}" \
   CURRENT_PROJECT_VERSION="$BUILD_NUMBER" -allowProvisioningUpdates archive
 ```
+
+The app runs on iPhone and iPad (all four orientations on iPad).
 
 Neither command uploads. Validate the signed archive in Organizer with an
 Apple-supported submission SDK. Check provisioning, privacy reports and required
