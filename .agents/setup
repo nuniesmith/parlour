@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+echo 'Checking PostgreSQL 17'
+if [[ ! -x /usr/lib/postgresql/17/bin/postgres ]]; then
+    time sudo apt-get update -qq
+    time sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends postgresql-17
+fi
+.agents/resume
+if ! sudo -u postgres psql -Atc "SELECT 1 FROM pg_roles WHERE rolname = 'user'" | grep -qx 1; then
+    sudo -u postgres createuser --createdb user
+fi
+
+echo 'Preparing stable Rust and locked crates'
+export PATH="$HOME/.cargo/bin:$PATH"
+if ! command -v rustup >/dev/null; then
+    time curl --compressed -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --component clippy,rustfmt
+    source "$HOME/.cargo/env"
+fi
+time cargo fetch --locked --target "$(rustc -vV | awk '/^host:/ {print $2}')"
+
+echo 'Preparing web dependencies'
+stamp=web/node_modules/.orb-install
+inputs=$(sha256sum web/package{,-lock}.json; node -v; npm -v)
+if [[ ! -x web/node_modules/.bin/vite || ! -f $stamp || $(<"$stamp") != "$inputs" ]]; then
+    time npm ci --prefix web --prefer-offline --no-audit --no-fund
+    printf '%s\n' "$inputs" > "$stamp"
+fi

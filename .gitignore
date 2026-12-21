@@ -21,3 +21,5 @@ Cargo.lock.orig
 
 # Runtime cache the flow tests leave in the crate folder
 /crates/server/cache
+
+.amp/portals/*
