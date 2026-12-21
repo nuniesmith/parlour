@@ -11,7 +11,7 @@ for one developer with AI assistance, not promises.
 Work top-down. [Acceptance criteria and evidence](docs/REVIEW-2026-12-21.md)
 define when to check each item. Device checks stay open after code merges.
 
-- [ ] R21-01 P1 Restore the router flow and run it in CI.
+- [x] R21-01 P1 Restore the router flow and run it in CI.
 - [ ] R21-02 P1 Bind import confirmation to the reviewed folder mapping.
 - [ ] R21-03 P1 Keep canceled iOS playback out of history and recommendations.
 - [ ] R21-04 P2 Handle admin Stop consistently on native players.
