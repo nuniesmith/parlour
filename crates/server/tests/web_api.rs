@@ -363,6 +363,110 @@ async fn web_api_flow() {
     assert_eq!(users[0]["username"], "jordan");
     assert_eq!(users[0]["profile_count"], 1);
 
+    // Review L14: pages. Add titles that tie on every sort key, and
+    // ones with no year or rating, so a page boundary falls inside ties.
+    let library = uuid::Uuid::parse_str(&library_id).unwrap();
+    for (n, (title, year, rating, days_ago)) in [
+        ("Gamma", Some(2002), Some(7.0), 3),
+        ("Gamma", Some(2002), Some(7.0), 3),
+        ("Gamma", None, None, 3),
+        ("Delta", Some(2002), None, 3),
+        ("Echo", None, Some(7.0), 1),
+        ("Echo", Some(1999), Some(9.5), 1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        sqlx::query(
+            "INSERT INTO media_items (library_id, kind, stable_key, title, sort_title, year,
+                                      vote_average, created_at)
+             VALUES ($1, 'movie', $2, $3, $3, $4, $5,
+                     date_trunc('second', now()) - make_interval(days => $6))",
+        )
+        .bind(library)
+        .bind(format!("page-fixture-{n}"))
+        .bind(title)
+        .bind(year)
+        .bind(rating)
+        .bind(days_ago)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let ids = |v: &Value| -> Vec<String> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    for sort in ["title", "added", "year", "rating"] {
+        let path = format!("/api/v1/libraries/{library_id}/items?sort={sort}");
+        let (_, all) = app.req(reqwest::Method::GET, &path, None).await;
+        let all = ids(&all);
+        assert_eq!(all.len(), 9, "{sort}");
+        let mut paged: Vec<String> = Vec::new();
+        loop {
+            let after = paged
+                .last()
+                .map(|id| format!("&after={id}"))
+                .unwrap_or_default();
+            let (status, page) = app
+                .req(
+                    reqwest::Method::GET,
+                    &format!("{path}&limit=2{after}"),
+                    None,
+                )
+                .await;
+            assert_eq!(status, 200, "{sort}: {page}");
+            let page = ids(&page);
+            assert!(page.len() <= 2);
+            let done = page.len() < 2;
+            paged.extend(page);
+            if done {
+                break;
+            }
+        }
+        assert_eq!(paged, all, "sort={sort}: pages join up to the full list");
+    }
+    let (_, by_year) = app
+        .req(
+            reqwest::Method::GET,
+            &format!("/api/v1/libraries/{library_id}/items?sort=year"),
+            None,
+        )
+        .await;
+    let years: Vec<Option<i64>> = by_year
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["year"].as_i64())
+        .collect();
+    assert_eq!(years[0], Some(2002), "{years:?}");
+    assert_eq!(&years[7..], [None, None], "missing years come last");
+    let (_, by_rating) = app
+        .req(
+            reqwest::Method::GET,
+            &format!("/api/v1/libraries/{library_id}/items?sort=rating&limit=1"),
+            None,
+        )
+        .await;
+    assert_eq!(by_rating[0]["vote_average"], 9.5);
+    for bad in [
+        "limit=0",
+        "limit=501",
+        &format!("limit=2&after={}", uuid::Uuid::new_v4()),
+    ] {
+        let (status, _) = app
+            .req(
+                reqwest::Method::GET,
+                &format!("/api/v1/libraries/{library_id}/items?{bad}"),
+                None,
+            )
+            .await;
+        assert_eq!(status, 400, "{bad}");
+    }
+
     let _ = std::fs::remove_dir_all(&fixtures);
     server.abort();
 }

@@ -3085,3 +3085,13 @@ with a word.
     under the optional Discord bot), each with its reason.
   - The image's health check curls `/healthz` on 127.0.0.1, so it
     assumes the default `PARLOUR_BIND` or a loopback address.
+- **D111. Library listings page by the last item, not by a cursor
+  (review L14).** `GET /libraries/{id}/items` takes `limit` (1–500) and
+  `after`, the ID of the previous page's last item. The response stays a
+  plain array, so clients that never send `limit` (the web page, which
+  builds its filter lists from the whole library, and current apps) keep
+  getting everything. Every sort is ordered by (key, sort title, id): the
+  key reverses descending sorts and puts missing years and ratings last,
+  so a page boundary inside ties neither skips nor repeats a title. A page
+  shorter than `limit` is the last. An `after` the profile cannot see is
+  refused with 400, and the client starts again.
