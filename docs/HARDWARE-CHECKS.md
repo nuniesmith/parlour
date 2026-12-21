@@ -31,10 +31,10 @@ digest) and what you did.
 | Sessions show the client's own address | Sullivan | Untested | 2026-12-21: no session was playing during the run. |
 | TMDB answers from the server | Sullivan | Passed | 2026-12-21: a movie search returned Big Buck Bunny (2008). |
 | Saved request connections answer | Sullivan | Untested | 2026-12-21: none are saved, so there is nothing to check. |
-| NVENC (GeForce) | Sullivan | Failed | 2026-12-21: test encode cannot load `libcuda.so.1`; the host has no `nvidia-smi`, so no NVIDIA driver is installed. Whether Sullivan has a GeForce is unconfirmed. |
-| VA-API (Intel) | Sullivan | Failed | 2026-12-21: host has `/dev/dri/renderD128`, but the container reports "No VA display found" for it. GPU vendor unconfirmed. |
-| QSV (Intel, Tiger Lake or newer) | Sullivan | Failed | 2026-12-21: same "No VA display found" error as VA-API. |
-| VA-API (AMD) | Sullivan | Failed | 2026-12-21: same error; one test covers both vendors until the GPU is identified. |
+| NVENC (GeForce) | Sullivan | Unavailable | 2026-12-21: the card is a GeForce GT 710 (GK208B, Kepler) on `nouveau`. NVIDIA's last Kepler driver is 470; the offered 580–595 drivers don't support it, and the image's FFmpeg 7.1 needs a newer NVENC API than 470 provides. Needs a newer card. |
+| VA-API (Intel) | Sullivan | Unavailable | 2026-12-21: no Intel GPU; `/dev/dri` belongs to the GT 710 and is not passed to the container. |
+| QSV (Intel, Tiger Lake or newer) | Sullivan | Unavailable | 2026-12-21: no Intel GPU. |
+| VA-API (AMD) | Sullivan | Unavailable | 2026-12-21: no AMD GPU. |
 | Fallback to the next backend | | Untested | Only software works on Sullivan, so there is nothing to fall back from. |
 | Off-peak conversion reused during playback | Sullivan | Untested | 2026-12-21: `PARLOUR_PRETRANSCODE_UTC` is unset; no off-peak jobs exist. |
 
@@ -138,3 +138,9 @@ Run by the owner over SSH on Sullivan with `scripts/private-checks.sh` at
   sample, so there is no speed or GPU-load reading.
 - **Providers:** TMDB answered; no request connections are saved.
 - **Off the tailnet:** not run.
+
+**GPU follow-up, same day.** `lspci` shows one GPU: an NVIDIA GeForce GT 710
+(GK208B, `10de:128b`, MSI `1462:8c93`) using `nouveau`. The container has
+no devices and no `/dev/dri`. No current NVIDIA driver supports Kepler, and
+`nouveau` has no video encoding, so no hardware encoder can work on Sullivan
+with this card. Software encoding at 137 Mpx/s is the only path.
