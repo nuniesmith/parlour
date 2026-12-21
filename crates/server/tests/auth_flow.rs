@@ -200,6 +200,60 @@ async fn full_auth_flow() {
         .await;
     assert_eq!(status, 404, "inaccessible library is a 404, never a 403");
 
+    // M11: a grant can be revoked, and the library is a 404 again
+    // from the next request on. Movies, granted the same way, stays.
+    let private_access = format!("/api/v1/admin/libraries/{private_id}/access");
+    let (status, _, _) = client
+        .req(
+            Method::POST,
+            &private_access,
+            Some(&admin),
+            Some(json!({"profile_id": kayla_id})),
+        )
+        .await;
+    assert_eq!(status, 204);
+    let private_url = format!("/api/v1/libraries/{private_id}");
+    let (status, _, _) = client
+        .req(Method::GET, &private_url, Some(&admin), None)
+        .await;
+    assert_eq!(status, 200, "granted library is visible");
+    let (status, grants, _) = client
+        .req(
+            Method::GET,
+            "/api/v1/admin/library-access",
+            Some(&admin),
+            None,
+        )
+        .await;
+    assert_eq!(status, 200);
+    let names: Vec<&str> = grants
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|g| g["profile_id"] == kayla_id.as_str())
+        .map(|g| g["library_name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Movies", "Private"], "{grants}");
+    let revoke = format!("{private_access}/{kayla_id}");
+    let (status, _, _) = client
+        .req(Method::DELETE, &revoke, Some(&admin), None)
+        .await;
+    assert_eq!(status, 204);
+    let (status, _, _) = client
+        .req(Method::GET, &private_url, Some(&admin), None)
+        .await;
+    assert_eq!(status, 404, "revoked library is refused");
+    let (status, libs, _) = client
+        .req(Method::GET, "/api/v1/libraries", Some(&admin), None)
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(libs.as_array().unwrap().len(), 1, "{libs}");
+    assert_eq!(libs[0]["name"], "Movies");
+    let (status, _, _) = client
+        .req(Method::DELETE, &revoke, Some(&admin), None)
+        .await;
+    assert_eq!(status, 404, "revoking twice finds no grant");
+
     // Back to the admin's own profile for the rest.
     let (status, _, _) = client
         .req(

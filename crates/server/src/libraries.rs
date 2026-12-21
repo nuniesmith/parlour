@@ -20,7 +20,7 @@
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -575,6 +575,60 @@ async fn grant_access(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// One grant, for the admin list (review M11).
+#[derive(Serialize, FromRow)]
+struct AccessDto {
+    library_id: Uuid,
+    library_name: String,
+    profile_id: Uuid,
+    profile_name: String,
+    username: String,
+    max_rating: Option<String>,
+}
+
+/// Admin: every grant, so one can be found and revoked.
+async fn list_access(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+) -> Result<Json<Vec<AccessDto>>, AppError> {
+    let rows = sqlx::query_as::<_, AccessDto>(
+        "SELECT a.library_id, l.name AS library_name, a.profile_id,
+                p.name AS profile_name, u.username, a.max_rating
+         FROM library_access a
+         JOIN libraries l ON l.id = a.library_id
+         JOIN profiles p ON p.id = a.profile_id
+         JOIN users u ON u.id = p.user_id
+         ORDER BY l.name, u.username, p.name",
+    )
+    .fetch_all(&state.pool)
+    .await
+    .map_err(AppError::from)?;
+    Ok(Json(rows))
+}
+
+/// Revoke a profile's access to a library (review M11). Every query
+/// joins `library_access`, and stream tokens re-check it on each
+/// request (T9, D86), so the library is a 404 to the profile from the
+/// next request on.
+async fn revoke_access(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    Path((id, profile_id)): Path<(String, String)>,
+) -> Result<StatusCode, AppError> {
+    let id = parse_id(&id)?;
+    let profile_id = parse_id(&profile_id)?;
+    let done = sqlx::query("DELETE FROM library_access WHERE library_id = $1 AND profile_id = $2")
+        .bind(id)
+        .bind(profile_id)
+        .execute(&state.pool)
+        .await
+        .map_err(AppError::from)?;
+    if done.rows_affected() == 0 {
+        return Err(AppError::NotFound("no such grant".into()));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/libraries", get(list_libraries))
@@ -589,7 +643,12 @@ pub fn routes() -> Router<AppState> {
                 .patch(update_library)
                 .delete(delete_library),
         )
+        .route("/api/v1/admin/library-access", get(list_access))
         .route("/api/v1/admin/libraries/{id}/access", post(grant_access))
+        .route(
+            "/api/v1/admin/libraries/{id}/access/{profile_id}",
+            delete(revoke_access),
+        )
         .route(
             "/api/v1/admin/libraries/{id}/write-sidecars",
             put(set_write_sidecars),

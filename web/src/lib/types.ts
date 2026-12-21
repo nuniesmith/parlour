@@ -1031,6 +1031,16 @@ export interface PodcastSettings extends PodcastSettingsValues {
 
 /** D41 (POD5): a profile as Server → Users lists it, with the
  *  permissions only an admin sets. */
+/** One library grant, for Server → Users (review M11). */
+export interface LibraryGrant {
+  library_id: string;
+  library_name: string;
+  profile_id: string;
+  profile_name: string;
+  username: string;
+  max_rating: string | null;
+}
+
 export interface AdminProfile {
   id: string;
   user_id: string;

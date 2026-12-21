@@ -5767,13 +5767,17 @@ them. Those tracked elsewhere:
     (Appendix A).
   - **Next:** a design first, for how editions and parts are stored,
     and a DECISIONS entry.
-- [ ] Review M11 (S): **grants can't be revoked.**
+- [x] Review M11 (S): **grants can't be revoked.**
   - **Now:** there is only `POST /api/v1/admin/libraries/{id}/access`
     (`libraries.rs:592`).
   - **Fix:** a `DELETE` beside it, and a remove button on the
     library's access list. From then on, requests to that library are
     refused.
   - **Test:** a flow that grants, revokes, and is refused.
+  - *Done 2026-12-20:* `GET /api/v1/admin/library-access` lists every
+    grant, `DELETE /api/v1/admin/libraries/{id}/access/{profile_id}`
+    removes one, and Server → Users shows the list with Remove.
+    Re-granting from the UI still clears a cap (REVIEW-2026-12-03 M3).
 - [ ] Review M12 (M): **export holds every carried row in memory.**
   - **Next:** measure on a large library first, then stream the rows
     into the bundle if it matters.
