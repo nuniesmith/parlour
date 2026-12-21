@@ -47,9 +47,12 @@ processing, without uploading again. No server credentials or VPN are needed.
 
 ## Archive locally
 
-On an Apple Silicon Mac with JDK 21, Gradle 8.14.3, XcodeGen and Xcode,
+On an Apple Silicon Mac with JDK 21, Gradle 8.14.3, XcodeGen and Xcode 27,
 run from `clients/ios` after every Kotlin or API change. XcodeGen links the
-static device framework, so Xcode alone does not rebuild Kotlin.
+static device framework, so Xcode alone does not rebuild Kotlin. From April
+2027 App Store Connect refuses builds made with an iOS SDK older than 27
+(ITMS-90725); the TestFlight workflow runs on GitHub's `xcode-27` image with
+Xcode 27.2 and fails an archive built with an older SDK.
 
 ```sh
 gradle -p ../spike jvmTest linkReleaseFrameworkIosArm64
