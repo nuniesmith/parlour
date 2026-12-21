@@ -2301,6 +2301,10 @@ the shared screens. The S tasks below stay as the iOS checklist.
   - [x] Configure GitHub's testflight environment and confirm the first CI upload reaches Household (build 5).
   - [x] Carry the stream token on every HLS playlist address; build 5 failed every
     play because segments resolved without it (401).
+  - [ ] Build with the iOS 27 SDK before April 2027 (ITMS-90725). The
+    TestFlight workflow uses `macos-latest`'s default Xcode, which built
+    with iOS 26.5. Select Xcode 27 explicitly once the runner image has it,
+    and fail the job if `xcodebuild -version` reports an older one.
   - [ ] Owner's iPhone and iPad pass the What to Test list; replacement
     build reminder for about 2027-03-05 (build 1 expires about 2027-03-20).
 - [ ] S4 (M) Optional later: offline downloads via
