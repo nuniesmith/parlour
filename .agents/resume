@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if ! sudo pg_ctlcluster 17 main status >/dev/null; then
+    sudo pg_ctlcluster 17 main start
+fi
