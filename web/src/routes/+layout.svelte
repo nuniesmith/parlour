@@ -207,7 +207,11 @@
              page along to the next episode (SEG6, `$lib/viewKey`). -->
         {#key viewKey(page.url.pathname)}
           <RequestAlerts />
-          {@render children()}
+          {#if page.url.pathname === '/' && !session.me?.active_profile}
+            <p class="dim">Loading…</p>
+          {:else}
+            {@render children()}
+          {/if}
         {/key}
       </main>
     </div>

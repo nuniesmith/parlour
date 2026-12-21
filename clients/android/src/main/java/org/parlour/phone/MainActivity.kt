@@ -240,8 +240,9 @@ private fun Phone(accounts: Accounts) {
                             }
                         }
                     }
-                    listOf("Continue watching" to data.continueWatching, "Next up" to data.nextUp,
-                        "Recently added" to data.recentlyAdded).forEach { (label, videos) ->
+                    val rows = listOf("Continue watching" to data.continueWatching, "Next up" to data.nextUp,
+                        "Recently added" to data.recentlyAdded)
+                    rows.forEach { (label, videos) ->
                         if (!videos.isNullOrEmpty()) item {
                             Text(label, style = MaterialTheme.typography.titleLarge)
                             val selectedIndex = if (page.returnRow == label) page.returnIndex else -1
@@ -253,7 +254,9 @@ private fun Phone(accounts: Accounts) {
                             }
                         }
                     }
-                    if (data.items?.isEmpty() == true || libraries?.isEmpty() == true) item { Text("No titles found.") }
+                    if (libraries.isNullOrEmpty() && data.items.isNullOrEmpty() && rows.all { it.second.isNullOrEmpty() }) {
+                        item { Text("No titles found.") }
+                    }
                     itemsIndexed(data.items.orEmpty()) { i, video ->
                         Tile(active, video, initial = i == page.returnIndex) { open(video, i) }
                     }

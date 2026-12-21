@@ -454,8 +454,11 @@ should show the same anatomy with *its* reasons
     poster. Other rows are unchanged.
   - *Empty states*: Home said nothing at all when every rail
     with content was hidden — it now says so and links to
-    Preferences → Home Screen; an admin on an empty server
-    gets an Add a library button. Server → Library and
+    Preferences → Home Screen. Home waits for profile selection and
+    counts library tiles and audio shelves even without video. With no
+    accessible libraries, admins get Manage libraries and other users
+    get sharing guidance. Loading and failed rows are distinct from
+    empty results. Server → Library and
     Users no longer show bare table headers for no
     libraries / no invites, and Library access says to add a
     library first when there is none.

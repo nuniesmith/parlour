@@ -38,12 +38,14 @@ export async function loadSession(): Promise<SessionState> {
   session.me = mine.data;
   const [profiles, libraries, feedback] = await Promise.all([
     api<Profile[]>('/api/v1/profiles'),
-    api<Library[]>('/api/v1/libraries'),
+    mine.data.active_profile ? api<Library[]>('/api/v1/libraries') : null,
     mine.data.active_profile ? api<Record<string, Signal>>('/api/v1/feedback').catch(() => null) : null,
   ]);
-  if (session.me?.active_profile?.id === mine.data.active_profile?.id) session.feedback = feedback?.data ?? {};
+  if (session.me?.active_profile?.id === mine.data.active_profile?.id) {
+    session.feedback = feedback?.data ?? {};
+    session.libraries = libraries?.data ?? [];
+  }
   session.profiles = profiles.data ?? [];
-  session.libraries = libraries.data ?? [];
   session.loaded = true;
   return session.me.active_profile ? 'ready' : 'pick-profile';
 }

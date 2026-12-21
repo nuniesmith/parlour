@@ -77,7 +77,7 @@ class PhoneTest {
                 "server/addresses" -> "{}"
                 "home" -> {
                     check(request.header("Authorization") == "Bearer fixture")
-                    """{"libraries":[{"name":"Movies","id":"m","kind":"movies"}],"recently_added":[$movie,{"id":"d","kind":"movie","title":"Drift"}]}"""
+                    """{"libraries":[{"name":"Movies","id":"m","kind":"movies"}],"items":[],"recently_added":[$movie,{"id":"d","kind":"movie","title":"Drift"}]}"""
                 }
                 "libraries/m/items" -> "[$movie]"
                 "items/a" -> """{"id":"a","kind":"movie","title":"Breakwater","year":2025,"overview":"A lighthouse keeper returns to Lake Superior."}"""
@@ -110,6 +110,7 @@ class PhoneTest {
             ui.onNodeWithText("Alex").assertIsFocused()
             press(Key.DirectionCenter)
             screen("Movies", "tv-home")
+            ui.onNodeWithText("No titles found.").assertDoesNotExist()
             ui.onNodeWithText("Movies").assertIsFocused()
             press(Key.DirectionDown)
             screen("Breakwater", "tv-first")
@@ -128,6 +129,7 @@ class PhoneTest {
         screen("Alex", "profiles")
         ui.onNodeWithText("Alex").performClick()
         screen("Movies", "home")
+        ui.onNodeWithText("No titles found.").assertDoesNotExist()
         ui.onNodeWithText("Movies").performClick()
         screen("movie · 2025", "library")
         ui.onNodeWithText("Breakwater").performClick()
