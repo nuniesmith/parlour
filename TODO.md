@@ -2271,11 +2271,17 @@ the shared screens. The S tasks below stay as the iOS checklist.
   facts: 100 internal / 10,000 external testers, **builds
   expire after 90 days** — put a refresh reminder on the
   calendar, don't discover it on the road.
-  - [x] [Device archive, listing draft and TestFlight checklist](clients/ios/README.md),
-    [demo recipe](docs/STORE-DEMO.md) and [privacy draft](docs/PHONE-PRIVACY.md).
-  - [x] [Review server](docs/STORE-DEMO.md) deploy steps and provisioning script.
-  - [ ] Clear name, host the demo, publish privacy and support links, capture
-    screenshots, validate signed build and set reminders from actual upload date.
+  *2026-12-21, D106:* internal TestFlight only. No App Store
+  listing, external testers or App Review; servers stay on the
+  tailnet.
+  - [x] [Device archive and internal TestFlight checklist](clients/ios/README.md),
+    [test server recipe](docs/STORE-DEMO.md) and [privacy draft](docs/PHONE-PRIVACY.md).
+  - [x] [Test server](docs/STORE-DEMO.md) deploy steps and provisioning script;
+    running on sullivan at `parlour-demo.7gram.xyz` and checked end to end
+    over the tailnet (sign-in, HLS, English captions, resume).
+  - [ ] Register the app, validate a signed build, upload to internal
+    TestFlight, add household testers and set reminders from the actual
+    upload date.
 - [ ] S4 (M) Optional later: offline downloads via
   `AVAssetDownloadTask` — clean for Parlour's **unencrypted**
   HLS (no FairPlay complexity — don't import it); downloads

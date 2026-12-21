@@ -1,6 +1,8 @@
-# Parlour for iPhone: TestFlight and App Review
+# Parlour for iPhone: internal TestFlight
 
 This target packages the phone client, not the car or offline prototypes.
+It ships through **internal TestFlight only** (D106): no App Store listing,
+no external testers and no App Review, so every server stays on the tailnet.
 Use [the simulator host](../README.md#ios-s1) for local development.
 
 ## Archive locally
@@ -33,35 +35,34 @@ Apple-supported submission SDK. Check provisioning, privacy reports and required
 reason APIs for the linked Kotlin/Compose runtime. Confirm encryption answers
 against the final binary. Do not use the simulator Keychain entitlement.
 
-## Store copy and access
+## Testers
 
-- Name pending clearance: Parlour. Subtitle: Video from your own server.
-- Description: Browse movies and series on your Parlour server. Pick a profile,
-  resume a video and choose subtitles. Requires an existing account on a
-  reachable HTTPS Parlour server. No media or subscription is included.
-- Keywords: media server,movies,series,streaming,subtitles
-- Capture Home, title details and playback on an accepted iPhone display size
-  using only [review media](../../docs/STORE-DEMO.md). Remove personal addresses.
-- Publish a support URL and [privacy page](../../docs/PHONE-PRIVACY.md). Confirm
-  the publisher contact, retention, demo logging and App Privacy answers. Make
-  the policy accessible in the app before submitting. Finish name clearance,
-  content rights and age rating before publication.
-- Review notes: Enter the supplied HTTPS server address and sign in with the
-  review account. Choose Review, then Movies → Parlour Test Pattern → Play.
-  Choose English. Tap Done and reopen the movie to check resume. Supply access
-  privately in App Store Connect, including the server URL, not in public copy.
+Internal testers are users of the App Store Connect team, up to 100. Add each
+household tester with the most limited role that allows TestFlight access, and
+give them access to this app only. Their iPhone needs the Tailscale app, signed
+in to the tailnet, because every Parlour address is tailnet-only. Testers sign
+in with their own Parlour account. For a clean check, use the `review` account
+on the [test server](../../docs/STORE-DEMO.md).
 
-## TestFlight before release
+## Release a build
 
 1. With upload approval, distribute the validated archive to App Store Connect.
-   Wait for processing, resolve compliance and assign an internal group (up to
-   100 eligible App Store Connect users). External testing supports up to 10,000
-   testers and may require Beta App Review. Get approval before invitations or review.
+   Wait for processing, answer export compliance and add the build to the
+   internal group. Internal builds need no Beta App Review.
 2. On upload day, schedule a replacement build for day 75 with a second alert
    on day 85. Verify the expiry in TestFlight. Builds expire after 90 days.
 3. What to Test: sign in, relaunch, reopen a saved server, choose a profile,
    play with captions and check resume on another device. Try the [network
    check](../README.md#ios-network-check-s3) and Forget. Report the iOS version,
    device and playback time without credentials or signed URLs.
-4. Check crashes and feedback, repeat on the oldest supported household phone,
-   then select the tested build for App Review only after owner approval.
+4. Check crashes and feedback in TestFlight, and repeat on the oldest
+   supported household phone before telling the household to update.
+
+## Publishing later
+
+App Review and external TestFlight both need a server Apple's reviewers can
+reach, which a tailnet-only server is not. Publishing needs a new decision
+first (D106): a built-in demo mode, or a public test server for the review
+window. The [privacy draft](../../docs/PHONE-PRIVACY.md) is kept for that, along
+with this listing draft: name Parlour, pending clearance; subtitle "Video from
+your own server"; keywords media server, movies, series, streaming, subtitles.

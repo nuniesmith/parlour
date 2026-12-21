@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Provision a fresh store review server (docs/STORE-DEMO.md): one Movies
+# Provision a fresh test server (docs/STORE-DEMO.md): one Movies
 # library, a non-admin reviewer with a PIN-free "Review" profile that
 # sees only Movies, then checks what the reviewer can and can't reach.
 #

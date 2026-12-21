@@ -1,10 +1,21 @@
-# Store review server (N5 and S2)
+# Test server (S2, N5)
+
+A disposable Parlour for testing the phone apps with a known account and
+title, without touching a household library. It is tailnet-only, like every
+7gram name: the iPhone app ships through internal TestFlight (D106), so no
+Apple reviewer needs it. Publishing to a store would need a public review
+server first, which D106 leaves to a later decision.
+
+On sullivan it is the opt-in `parlour-demo` Compose profile, proxied by
+princess at `https://parlour-demo.7gram.xyz`. Its secrets live in sullivan's
+`.env` as `PARLOUR_DEMO_*`; the reviewer is `review` with a PIN-free Review
+profile.
 
 Use a separate HTTPS deployment with a fresh database, storage, secrets and
 hostname. Do not expose a household server, reuse its database or attach real
 libraries. Disable external metadata, requests and integrations. Use a separate
 administrator for setup. Give a non-admin reviewer only a PIN-free Review profile
-and read access to Movies. Keep the server available throughout review.
+and read access to Movies.
 
 Run in an empty demo media directory with FFmpeg. This produces a synthetic
 test pattern, quiet tone and caption without a third-party film or soundtrack.
@@ -29,7 +40,8 @@ volumes are new. `demo.env` holds only:
   `PARLOUR_ADMIN_PASSWORD`, all new random values;
 - `PARLOUR_MEDIA_PATH` set to the demo media directory;
 - `PARLOUR_COOKIE_SECURE=true` and `PARLOUR_URL_PUBLIC` set to the demo's
-  HTTPS address, with no LAN or tailnet address.
+  HTTPS name (on the tailnet, despite the variable's name), with no LAN or
+  tailnet address.
 
 Leave out every metadata, Emby, integration, webhook and backup key.
 
@@ -37,7 +49,8 @@ Leave out every metadata, Emby, integration, webhook and backup key.
 docker compose -p parlour-demo --env-file demo.env up -d
 ```
 
-Put it behind an HTTPS reverse proxy on its own hostname. Then provision it,
+Put it behind an HTTPS reverse proxy on its own hostname, reachable only
+from the tailnet. Then provision it,
 passing credentials as environment variables, never as arguments:
 
 ```sh
@@ -50,10 +63,10 @@ The script refuses a server that already has a library. It creates Movies on
 Review without a PIN, grants Movies alone and checks that admin routes answer
 404 to the reviewer. It prints the titles and the advertised addresses.
 
-## Before each review
+## Before each test round
 
-From outside the LAN, sign in on an iPhone, choose Review, play with English
+From an iPhone on the tailnet, sign in, choose Review, play with English
 captions, seek, stop after two minutes and check resume. Confirm the printed
-addresses belong only to the demo. Reset progress between reviews, rotate
-credentials afterward and revoke test devices in Settings → Devices. Send
-credentials only through private review fields.
+addresses belong only to the demo. Reset progress between rounds and revoke
+test devices in Settings → Devices. Never paste the credentials into chat,
+issues or pull requests.
