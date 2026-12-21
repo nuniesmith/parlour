@@ -5837,11 +5837,18 @@ them. Those tracked elsewhere:
     instead of failing with 500; a copy older than its sidecar is made
     again. The key stays the track id (D112 says why), and an extraction
     is stopped after 10 minutes. `playback_flow` covers all three.
-- [ ] Review L5 (S): **subtitle format classification.**
+- [x] Review L5 (S): **subtitle format classification.**
   - **Now:** `.sub` counts as text, whether it's VobSub (pictures) or
     MicroDVD (text). `.sbv` is scanned but hidden. `.idx` and `.sup`
     aren't scanned.
   - **Fix:** tell `.sub` by its content, or by an `.idx` beside it.
+  - *Done 2026-12-21 (D113):* a `.sub` with an `.idx` beside it is one
+    VobSub track, listed by the `.idx`; a `.sub` alone is MicroDVD,
+    SubViewer or VobSub by its first bytes; `.sup` is PGS. Existing rows
+    take the format on the next scan. `.sbv` is no longer scanned, since
+    FFmpeg can't read it. Picture sidecars are listed but not offered in
+    the picture-subtitle note, which only embedded tracks can honour.
+    `catalog_flow` covers it.
 - [x] Review L6 (S): **jobs table hygiene.**
   - **Now:** nothing deletes from `jobs`, `errors` grows without
     bound, and four job kinds are never queued.

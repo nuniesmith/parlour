@@ -176,7 +176,7 @@ async fn full_catalog_flow() {
         .await
         .expect("bootstrap");
 
-    let state = AppState::new(pool, None, false);
+    let state = AppState::new(pool.clone(), None, false);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -363,6 +363,121 @@ async fn full_catalog_flow() {
     sidecar_langs.sort();
     assert_eq!(sidecar_langs, ["fr"], "{subs:?}");
     assert_eq!(subs.len(), 2, "the embedded track stays: {subs:?}");
+
+    // Review L5: `.sub` is told by what it holds. MicroDVD text plays; a
+    // VobSub pair is one picture track, read through its `.idx`; `.sbv`,
+    // which FFmpeg can't read, isn't listed. A `.sub` listed before L5
+    // (stored as `sub`) takes its real format on the next scan.
+    std::fs::write(
+        movie_dir.join("Test Movie (2021).de.sub"),
+        "{0}{36}Zeile eins.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        movie_dir.join("Test Movie (2021).es.idx"),
+        "# VobSub index file, v7\n",
+    )
+    .unwrap();
+    std::fs::write(
+        movie_dir.join("Test Movie (2021).es.sub"),
+        b"\x00\x00\x01\xBA",
+    )
+    .unwrap();
+    std::fs::write(
+        movie_dir.join("Test Movie (2021).it.sub"),
+        b"\x00\x00\x01\xBA",
+    )
+    .unwrap();
+    std::fs::write(
+        movie_dir.join("Test Movie (2021).ko.sbv"),
+        "0:00:00.000,0:00:01.000\nHi\n",
+    )
+    .unwrap();
+    scan_and_wait(&client, &admin, &movies_id).await;
+    sqlx::query("UPDATE subtitle_tracks SET format = 'sub' WHERE path LIKE '%.it.sub'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    scan_and_wait(&client, &admin, &movies_id).await;
+    let (_, detail) = client
+        .req(
+            Method::GET,
+            &format!("/api/v1/items/{movie_id}"),
+            Some(&admin),
+            None,
+        )
+        .await;
+    let mut sidecars: Vec<(String, String)> = detail["files"][0]["subtitles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["source"] == "sidecar")
+        .map(|s| {
+            let path = s["path"].as_str().unwrap();
+            let name = path.rsplit('/').next().unwrap().to_string();
+            (name, s["format"].as_str().unwrap().to_string())
+        })
+        .collect();
+    sidecars.sort();
+    let expect = |n: &str, f: &str| (format!("Test Movie (2021).{n}"), f.to_string());
+    assert_eq!(
+        sidecars,
+        [
+            expect("de.sub", "microdvd"),
+            expect("es.idx", "vobsub"),
+            expect("fr.srt", "srt"),
+            expect("it.sub", "vobsub"),
+        ]
+    );
+    // Only text gets a WebVTT address, and the MicroDVD one serves; picture
+    // sidecars can't be drawn in, so there's no note offering it.
+    let (status, info) = client
+        .req(
+            Method::GET,
+            &format!("/api/v1/items/{movie_id}/playback-info?client=web&network=lan"),
+            Some(&admin),
+            None,
+        )
+        .await;
+    assert_eq!(status, 200, "{info}");
+    let offered = |lang: &str| {
+        info["subtitles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["source"] == "sidecar" && s["language"] == lang)
+            .cloned()
+            .unwrap_or_else(|| panic!("{lang}: {info}"))
+    };
+    for lang in ["es", "it"] {
+        let sub = offered(lang);
+        assert_eq!(sub["text"], false, "{sub}");
+        assert!(sub["url"].is_null(), "{sub}");
+        assert_eq!(sub["burnable"], false, "{sub}");
+    }
+    assert!(
+        !info["warnings"].to_string().contains("VobSub"),
+        "{}",
+        info["warnings"]
+    );
+    let german = offered("de");
+    assert_eq!(german["text"], true, "{german}");
+    let res = client
+        .http
+        .get(format!(
+            "{}{}",
+            client.base,
+            german["url"].as_str().unwrap()
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let vtt = res.text().await.unwrap();
+    assert!(
+        vtt.starts_with("WEBVTT") && vtt.contains("Zeile eins."),
+        "{vtt}"
+    );
 
     // Shows: series -> season -> episode (C5).
     let (status, items) = client

@@ -16,7 +16,52 @@ pub const VIDEO_EXTENSIONS: &[&str] = &[
     "mkv", "mp4", "m4v", "avi", "mov", "webm", "ts", "m2ts", "mpg", "mpeg", "wmv", "flv",
 ];
 
-pub const SUBTITLE_EXTENSIONS: &[&str] = &["srt", "vtt", "ass", "ssa", "sub", "sbv"];
+/// Review L5 (D113): `.idx` is a VobSub pair's index (its pictures are in
+/// the `.sub` beside it) and `.sup` is PGS. `.sbv` is not scanned:
+/// FFmpeg can't read it.
+pub const SUBTITLE_EXTENSIONS: &[&str] = &["srt", "vtt", "ass", "ssa", "sub", "idx", "sup"];
+
+/// Review L5 (D113): the format a sidecar is stored with, which says
+/// whether it is text or pictures. `None` for a file that isn't a track
+/// of its own: the `.sub` of a VobSub pair, listed by its `.idx`.
+///
+/// A `.sub` alone is MicroDVD or SubViewer text, or VobSub pictures
+/// without their index; its first bytes tell which.
+fn sidecar_format(path: &Path, ext: &str) -> Option<String> {
+    let format = match ext {
+        "idx" => "vobsub",
+        "sup" => "pgs",
+        "sub" => {
+            if ["idx", "IDX"]
+                .iter()
+                .any(|e| path.with_extension(e).is_file())
+            {
+                return None;
+            }
+            let mut head = [0u8; 512];
+            let n = std::fs::File::open(path)
+                .and_then(|mut f| std::io::Read::read(&mut f, &mut head))
+                .unwrap_or(0);
+            let head = &head[..n];
+            // UTF-16 text has zero bytes too; drop them to read it.
+            let utf16 = head.starts_with(b"\xFF\xFE") || head.starts_with(b"\xFE\xFF");
+            let text: Vec<u8> = if utf16 {
+                head[2..].iter().copied().filter(|&b| b != 0).collect()
+            } else {
+                head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head).to_vec()
+            };
+            if !utf16 && head.contains(&0) {
+                "vobsub"
+            } else if text.trim_ascii_start().starts_with(b"{") {
+                "microdvd"
+            } else {
+                "subviewer"
+            }
+        }
+        other => other,
+    };
+    Some(format.to_string())
+}
 
 #[derive(Debug, Clone)]
 pub struct DiscoveredVideo {
@@ -192,6 +237,9 @@ pub fn walk_library(root: &Path) -> WalkResult {
                 if is_sample(&rel) || is_extra(&rel) {
                     continue;
                 }
+                let Some(format) = sidecar_format(&path, &ext) else {
+                    continue;
+                };
                 let (stem, language, forced, sdh) = split_sidecar_name(&name);
                 let dir_rel = rel.rsplit_once('/').map(|(d, _)| d.to_string());
                 let video_stem_rel = match dir_rel {
@@ -202,7 +250,7 @@ pub fn walk_library(root: &Path) -> WalkResult {
                     abs_path: path.to_string_lossy().to_string(),
                     rel_path: rel,
                     video_stem_rel,
-                    format: ext,
+                    format,
                     language,
                     is_forced: forced,
                     is_sdh: sdh,
@@ -277,6 +325,50 @@ mod tests {
         );
         // `und` names no language, so it stays in the stem.
         assert_eq!(split("Movie.und.srt").1, None);
+    }
+
+    /// Review L5: a sidecar's format comes from what it holds.
+    #[test]
+    fn sidecar_formats_are_read_from_their_contents() {
+        let dir = std::env::temp_dir().join(format!("parlour-subfmt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let files: &[(&str, &[u8])] = &[
+            ("Film.mkv", b"x"),
+            ("Film.en.sub", b"{1}{48}Hello\n"),
+            (
+                "Film.fr.sub",
+                b"\xEF\xBB\xBF[INFORMATION]\n00:00:01.00,00:00:02.00\nSalut\n",
+            ),
+            ("Film.de.sub", b"\xFF\xFE{\x001\x00}\x00"),
+            ("Film.it.sub", b"\x00\x00\x01\xBA\x44\x00\x04\x00"),
+            // A VobSub pair: one track, read through its index.
+            ("Film.es.idx", b"# VobSub index file, v7\n"),
+            ("Film.es.sub", b"\x00\x00\x01\xBA"),
+            ("Film.ja.sup", b"PG\x00\x00"),
+            ("Film.ko.sbv", b"0:00:01.000,0:00:02.000\nHi\n"),
+        ];
+        for (name, bytes) in files {
+            std::fs::write(dir.join(name), bytes).unwrap();
+        }
+        let result = walk_library(&dir);
+        let formats: Vec<(&str, &str)> = result
+            .sidecars
+            .iter()
+            .map(|s| (s.rel_path.as_str(), s.format.as_str()))
+            .collect();
+        assert_eq!(
+            formats,
+            [
+                ("Film.de.sub", "microdvd"),
+                ("Film.en.sub", "microdvd"),
+                ("Film.es.idx", "vobsub"),
+                ("Film.fr.sub", "subviewer"),
+                ("Film.it.sub", "vobsub"),
+                ("Film.ja.sup", "pgs"),
+            ]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

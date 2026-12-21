@@ -3109,3 +3109,16 @@ with a word.
   sidecar's old date (`rsync -a`, `touch -r`) is missed until the copy is
   swept. An extraction is stopped after 10
   minutes, so a stuck FFmpeg cannot hold a track's turn.
+- **D113. Sidecar subtitle formats come from the files (review L5).** The
+  scan stores what a sidecar holds, not its extension. A `.sub` with an
+  `.idx` beside it is one VobSub track, listed by the `.idx`, which is
+  the file FFmpeg opens. A `.sub` alone is VobSub when its first 512
+  bytes hold a zero byte (outside UTF-16 text), MicroDVD when its text
+  starts with `{`, and SubViewer otherwise; the server names that reader
+  to FFmpeg, which can't always tell from a short file. `.sup` is PGS. A
+  track listed before this keeps its row and takes the format on the
+  next scan. `.sbv` (YouTube's format) is no longer scanned, because
+  FFmpeg has no reader for it; existing `.sbv` tracks drop on the next
+  scan. Picture sidecars are listed with no address and can't be drawn
+  in (T5 draws only tracks inside the file), so the picture-subtitle
+  note counts only embedded tracks.
