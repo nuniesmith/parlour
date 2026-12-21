@@ -15,6 +15,7 @@
   import { onMount } from 'svelte';
   import { api } from '$lib/api';
   import ImportReport from '$lib/ImportReport.svelte';
+  import { importOptions, sameOptions, type ImportOptions } from '$lib/importOptions';
   import {
     asImportReport,
     formatBytes,
@@ -107,9 +108,15 @@
   let file = $state<File | null>(null);
   let uploading = $state(false);
   let checking = $state(false);
-  let current = $state<{ id: string; bytes: number; report: Report } | null>(null);
+  // R21-02: `options` is what the shown report was checked with. Apply
+  // sends exactly that, and waits while the folders say otherwise.
+  let current = $state<{ id: string; bytes: number; report: Report; options: ImportOptions } | null>(
+    null,
+  );
   let folders = $state<Record<string, string>>({});
   let applying = $state<Job | null>(null);
+  let submitting = $state(false);
+  const unchecked = $derived(!!current && !sameOptions(importOptions(folders), current.options));
   let importJobs = $state<Job[]>([]);
 
   async function loadImports() {
@@ -130,49 +137,50 @@
     if (!file) return;
     clear();
     uploading = true;
-    const { status, data, error: err } = await api<{ id: string; bytes: number; report: Report }>(
-      '/api/v1/admin/import',
-      { method: 'POST', headers: { 'content-type': 'application/zip' }, body: file },
-    );
-    uploading = false;
-    if (status === 201 && data) {
-      current = data;
-      folders = {};
-      applying = null;
-      await loadImports();
-    } else error = err ?? 'Could not read that file as a Parlour bundle.';
-  }
-
-  function options() {
-    const library_paths: Record<string, string[]> = {};
-    for (const [name, text] of Object.entries(folders)) {
-      const paths = (text ?? '')
-        .split('\n')
-        .map((p) => p.trim())
-        .filter(Boolean);
-      if (paths.length) library_paths[name] = paths;
+    try {
+      const { status, data, error: err } = await api<{ id: string; bytes: number; report: Report }>(
+        '/api/v1/admin/import',
+        { method: 'POST', headers: { 'content-type': 'application/zip' }, body: file },
+      );
+      if (status === 201 && data) {
+        current = { ...data, options: importOptions({}) };
+        folders = {};
+        applying = null;
+        await loadImports();
+      } else error = err ?? 'Could not read that file as a Parlour bundle.';
+    } catch {
+      error = 'Could not reach Parlour. Check the connection and upload again.';
+    } finally {
+      uploading = false;
     }
-    return { library_paths };
   }
 
   /** The dry run for an upload, as the server is now. */
   async function check(id: string, bytes: number, keepFolders: boolean) {
     clear();
     checking = true;
-    const { data, error: err } = await api<Report>(`/api/v1/admin/import/${id}/dry-run`, {
-      method: 'POST',
-      body: JSON.stringify(keepFolders ? options() : {}),
-    });
-    checking = false;
-    if (data) {
-      current = { id, bytes, report: data };
-      if (!keepFolders) folders = {};
-      applying = null;
-    } else error = err ?? 'Could not check that upload.';
+    // The folders as sent: edits made while this check runs stay unchecked.
+    const sent = importOptions(keepFolders ? folders : {});
+    try {
+      const { data, error: err } = await api<Report>(`/api/v1/admin/import/${id}/dry-run`, {
+        method: 'POST',
+        body: JSON.stringify(sent),
+      });
+      if (data) {
+        current = { id, bytes, report: data, options: sent };
+        if (!keepFolders) folders = {};
+        applying = null;
+      } else error = err ?? 'Could not check that upload.';
+    } catch {
+      error = 'Could not reach Parlour. Check the connection and check again.';
+    } finally {
+      checking = false;
+    }
   }
 
   async function apply() {
-    if (!current) return;
+    if (!current || submitting || checking || unchecked) return;
+    const { id, options } = current;
     const r = current.report;
     const locked = r.users.filter((u) => u.sign_in === 'locked').length;
     const lines = [
@@ -184,14 +192,24 @@
     if (r.conflicts_total) lines.push(`${r.conflicts_total} conflict(s) will be skipped.`);
     if (!confirm(lines.join('\n'))) return;
     clear();
-    const { status, data, error: err } = await api<Job>(
-      `/api/v1/admin/import/${current.id}/apply`,
-      { method: 'POST', body: JSON.stringify(options()) },
-    );
-    if (status === 202 && data) {
-      applying = data;
-      notice = 'Import started.';
-    } else error = err ?? 'Could not start the import.';
+    submitting = true;
+    try {
+      const { status, data, error: err } = await api<Job>(`/api/v1/admin/import/${id}/apply`, {
+        method: 'POST',
+        body: JSON.stringify(options),
+      });
+      if (status === 202 && data) {
+        applying = data;
+        notice = 'Import started.';
+      } else error = err ?? 'Could not start the import.';
+    } catch {
+      // The request may have reached the server: never resubmit blind.
+      error =
+        'Lost contact while starting the import. Check Server → Jobs before applying again; it may already be running.';
+      await loadImports().catch(() => {});
+    } finally {
+      submitting = false;
+    }
   }
 
   async function followApply() {
@@ -467,11 +485,19 @@
         >
         <button
           class="btn small primary"
-          disabled={checking || (applying !== null && applying.status !== 'failed')}
-          onclick={apply}>Apply import…</button
+          disabled={checking ||
+            submitting ||
+            unchecked ||
+            (applying !== null && applying.status !== 'failed')}
+          onclick={apply}>{submitting ? 'Starting…' : 'Apply import…'}</button
         >
         <button class="btn small" onclick={() => current && discard(current.id)}>Discard</button>
       </div>
+      {#if unchecked && !checking}
+        <p class="warn" role="status">
+          The folders changed since this report. Check again before applying.
+        </p>
+      {/if}
       {#if applying && (applying.status === 'queued' || applying.status === 'running')}
         <p class="dim" role="status">
           Applying…
