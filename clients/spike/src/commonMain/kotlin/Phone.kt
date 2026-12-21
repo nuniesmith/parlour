@@ -31,6 +31,8 @@ class Phone(private val send: suspend (String, String?, String?) -> String) {
 
     suspend fun home() = phoneWire.decodeFromString<Browse>(send("home", null, checkNotNull(token)))
 
+    suspend fun poster(id: String) = send("items/$id/artwork/poster?v=w300", null, checkNotNull(token))
+
     suspend fun save(): String = buildJsonObject {
         put("identity", Json.parseToJsonElement(send("server/identity", null, null)))
         put("addresses", Json.parseToJsonElement(send("server/addresses", null, checkNotNull(token))))

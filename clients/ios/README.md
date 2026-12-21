@@ -14,6 +14,10 @@ one profile without a PIN opens Home directly. Check that multiple profiles
 still offer a choice and a protected profile still requires its PIN.
 Check that the archived app also names `PhoneScene` as its window delegate.
 
+On Home, swipe through Continue watching, Next up and Recently added. Empty
+shelves stay hidden. Check that both poster artwork and text-only covers open
+the title details and that Movies and Shows open their libraries.
+
 ## Archive locally
 
 On an Apple Silicon Mac with JDK 21, Gradle 8.14.3, XcodeGen and Xcode,

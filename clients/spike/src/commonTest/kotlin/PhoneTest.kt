@@ -21,7 +21,11 @@ class PhoneTest {
 
     @Test fun profileSelectionPrecedesAuthenticatedHome() = runTest {
         val phone = Phone { path, body, token ->
-            if (path == "home") {
+            if (path == "items/v/artwork/poster?v=w300") {
+                assertNull(body)
+                assertEquals("fixture", token)
+                "YXJ0"
+            } else if (path == "home") {
                 assertNull(body)
                 assertEquals("fixture", token)
                 """{"recently_added":[{"id":"v","kind":"movie","title":"Harbour"}],"extra":true}"""
@@ -43,6 +47,7 @@ class PhoneTest {
         assertFailsWith<IllegalStateException> { phone.home() }
         phone.signIn("alex", "sample", viewer, "0123")
         assertEquals("Harbour", phone.home().recentlyAdded?.single()?.title)
+        assertEquals("YXJ0", phone.poster("v"))
     }
 
     @Test fun savedServerResumesAndReportsHls() = runTest {

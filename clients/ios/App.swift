@@ -106,6 +106,10 @@ final class Connection: NSObject, Transport {
         session.dataTask(with: request) { data, response, _ in
             switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
             case 200...299:
+                if path.contains("/artwork/poster?") {
+                    done(data?.base64EncodedString(), nil)
+                    return
+                }
                 done(String(decoding: data ?? Data(), as: UTF8.self), nil)
             case 401: done(nil, "Check your username, password or profile PIN.")
             case 429: done(nil, "Too many attempts. Wait before retrying.")
