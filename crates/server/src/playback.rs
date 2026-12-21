@@ -97,7 +97,19 @@ type HmacSha256 = Hmac<Sha256>;
 
 const TOKEN_TTL_SECS: i64 = 6 * 3600;
 const TEXT_SUBTITLE_FORMATS: &[&str] = &[
-    "srt", "subrip", "ass", "ssa", "vtt", "webvtt", "mov_text", "text", "sub",
+    "srt",
+    "subrip",
+    "ass",
+    "ssa",
+    "vtt",
+    "webvtt",
+    "mov_text",
+    "text",
+    "microdvd",
+    "subviewer",
+    // A `.sub` sidecar listed before L5 read its contents; the next scan
+    // stores what it is.
+    "sub",
 ];
 
 // ---------------------------------------------------------------------
@@ -1656,9 +1668,11 @@ async fn plan_playback(
     let default_subtitle_id = default_idx.map(|i| track_rows[i].id);
     // T2: the player says when picture subtitles won't be shown (T5
     // burns them in).
+    // Only a picture track inside the file can be drawn in (L5: picture
+    // sidecars are listed, but the note's offer doesn't hold for them).
     let pictures: Vec<&str> = track_rows
         .iter()
-        .filter(|t| !is_text_sub(t.format.as_deref()))
+        .filter(|t| !is_text_sub(t.format.as_deref()) && t.source == "embedded")
         .filter_map(|t| t.format.as_deref())
         .collect();
     let warnings: Vec<String> = match burn {
@@ -4003,11 +4017,12 @@ async fn subtitle_vtt(
         file_id: Uuid,
         source: String,
         stream_index: Option<i32>,
+        format: Option<String>,
         sub_path: Option<String>,
         media_path: String,
     }
     let track = sqlx::query_as::<_, TrackFile>(
-        "SELECT t.file_id, t.source, t.stream_index, t.path AS sub_path, f.path AS media_path
+        "SELECT t.file_id, t.source, t.stream_index, t.format, t.path AS sub_path, f.path AS media_path
          FROM subtitle_tracks t JOIN media_files f ON f.id = t.file_id
          WHERE t.id = $1",
     )
@@ -4055,6 +4070,11 @@ async fn subtitle_vtt(
                         .flatten()
                         .map(String::from),
                 );
+                // L5 (D113): the scan read which text a `.sub` holds; FFmpeg
+                // can't always tell from a short file.
+                if let Some(f @ ("microdvd" | "subviewer")) = track.format.as_deref() {
+                    args.extend(["-f".into(), f.into()]);
+                }
                 args.extend(["-i".into(), src.clone()]);
             }
             None => {

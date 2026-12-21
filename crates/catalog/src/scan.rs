@@ -334,6 +334,26 @@ async fn sync_sidecar_subtitles(
             .await?;
         }
     }
+    // Review L5 (D113): a track listed before its format was read from
+    // its contents (a `.sub` stored as `sub`) takes the format read now.
+    let (kept_paths, kept_formats): (Vec<&str>, Vec<&str>) = found
+        .iter()
+        .filter(|sc| have.contains(&sc.abs_path))
+        .map(|sc| (sc.abs_path.as_str(), sc.format.as_str()))
+        .unzip();
+    if !kept_paths.is_empty() {
+        sqlx::query(
+            "UPDATE subtitle_tracks t SET format = u.format
+             FROM UNNEST($2::text[], $3::text[]) AS u(path, format)
+             WHERE t.file_id = $1 AND t.source = 'sidecar' AND t.path = u.path
+               AND t.format IS DISTINCT FROM u.format",
+        )
+        .bind(file_id)
+        .bind(&kept_paths)
+        .bind(&kept_formats)
+        .execute(&mut *conn)
+        .await?;
+    }
     for sc in found.iter().filter(|sc| !have.contains(&sc.abs_path)) {
         sqlx::query(
             "INSERT INTO subtitle_tracks
