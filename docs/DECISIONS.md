@@ -3056,3 +3056,17 @@ with a word.
   cannot be stopped, so cancelling or a spent wait only stops following
   it. Import, moderation, downloads and anything that sends a message
   stay out.
+- **D109. Hardware encoding checks wait for a capable card (R21-11).**
+  The owner deferred the NVENC, VA-API, QSV and fallback rows on
+  2026-12-21. Sullivan's only GPU is a GeForce GT 710 (Kepler) on
+  `nouveau`: no current NVIDIA driver supports it, the image's FFmpeg
+  needs a newer NVENC API than the last Kepler driver, and there is no
+  Intel or AMD GPU. Sullivan encodes in software (137 Mpx/s measured).
+  This corrects D48's premise that Sullivan's GeForce can run NVENC; the
+  build order and backends stay. The rows reopen when a card with NVENC
+  (GTX 16-series or newer) or Intel Arc or AMD graphics is installed, and
+  The owner also deferred the two phone checks the same day: that the
+  site does not load with Tailscale off, and that Now Playing shows the
+  client's own address. Both run from a phone in a few minutes and need
+  no code. Off-peak reuse is not deferred; it needs
+  `PARLOUR_PRETRANSCODE_UTC`, which Sullivan does not set.
