@@ -5,6 +5,11 @@ It ships through **internal TestFlight only** (D106): no App Store listing,
 no external testers and no App Review, so every server stays on the tailnet.
 Use [the simulator host](../README.md#ios-s1) for local development.
 
+Before uploading, cold-launch the phone host twice on iOS 27 and check that
+Sign in appears both times. Build 1 crashed before displaying a window on
+iOS 27.2.1. The simulator now reads the release scene manifest from `Info.plist`.
+Check that the archived app also names `PhoneScene` as its window delegate.
+
 ## Archive locally
 
 On an Apple Silicon Mac with JDK 21, Gradle 8.14.3, XcodeGen and Xcode,

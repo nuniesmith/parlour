@@ -4,4 +4,13 @@
     <key>CADisableMinimumFrameDurationOnPhone</key><true/>
     <!-- HTTPS through the system only: no export-compliance question per build. -->
     <key>ITSAppUsesNonExemptEncryption</key><false/>
+    <key>UIApplicationSceneManifest</key><dict>
+        <key>UIApplicationSupportsMultipleScenes</key><false/>
+        <key>UISceneConfigurations</key><dict>
+            <key>UIWindowSceneSessionRoleApplication</key><array><dict>
+                <key>UISceneConfigurationName</key><string>Default</string>
+                <key>UISceneDelegateClassName</key><string>PhoneScene</string>
+            </dict></array>
+        </dict>
+    </dict>
 </dict></plist>

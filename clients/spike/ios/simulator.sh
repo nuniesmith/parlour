@@ -22,6 +22,10 @@ plutil -insert CFBundleExecutable -string Parlour "$plist"
 plutil -insert CFBundlePackageType -string APPL "$plist"
 plutil -insert UILaunchScreen -dictionary "$plist"
 plutil -insert CADisableMinimumFrameDurationOnPhone -bool true "$plist"
+if [ "$target" = phone ]; then
+    manifest=$(plutil -extract UIApplicationSceneManifest json -o - ../ios/Info.plist)
+    plutil -insert UIApplicationSceneManifest -json "$manifest" "$plist"
+fi
 if [ "$target" = spike ]; then
     plutil -insert UIBackgroundModes -json '["audio"]' "$plist"
     plutil -insert UIApplicationSceneManifest -json '{"UIApplicationSupportsMultipleScenes":true,"UISceneConfigurations":{
