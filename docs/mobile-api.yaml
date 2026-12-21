@@ -1,8 +1,13 @@
 openapi: 3.0.3
-info: {title: Parlour mobile read projections, version: 0.1.0}
+info:
+  title: Parlour mobile projections
+  version: 0.2.0
+  description: Household video clients and the shared shelves fixture. Responses project only fields clients consume. Media URLs come from the plan.
+security: [{device: []}]
 paths:
   /api/v1/server/identity:
     get:
+      security: []
       responses:
         '200':
           description: Stable database identity
@@ -18,6 +23,138 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ServerAddresses'}
+  /api/v1/auth/devices/sign-in:
+    post:
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password, label]
+              properties:
+                username: {type: string}
+                password: {type: string, format: password}
+                label: {type: string}
+                profile_id: {type: string, format: uuid}
+                pin: {type: string, format: password}
+      responses:
+        '200':
+          description: Choose a profile. No token yet.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Login'}}}
+        '201':
+          description: Selected profile. Store the returned device token.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Login'}}}
+        '401': {description: Invalid credentials or PIN}
+        '429': {description: Sign-in temporarily locked}
+  /api/v1/profiles:
+    get:
+      responses:
+        '200':
+          description: Profiles on this account
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Viewer'}}}}
+  /api/v1/profiles/{id}/select:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, properties: {pin: {type: string, format: password}}}
+      responses:
+        '200':
+          description: Rebind this token to the chosen profile
+          content: {application/json: {schema: {$ref: '#/components/schemas/Viewer'}}}
+        '401': {description: Invalid token or PIN}
+        '404': {description: Unknown or foreign profile}
+        '429': {description: PIN temporarily locked}
+  /api/v1/home:
+    get:
+      responses:
+        '200':
+          description: Visible libraries and video rows
+          content: {application/json: {schema: {$ref: '#/components/schemas/Browse'}}}
+  /api/v1/search:
+    get:
+      parameters: [{name: q, in: query, required: true, schema: {type: string}}]
+      responses:
+        '200':
+          description: Profile-filtered results
+          content: {application/json: {schema: {$ref: '#/components/schemas/Browse'}}}
+  /api/v1/libraries/{id}/items:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      responses:
+        '200':
+          description: Titles in a granted library
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Video'}}}}
+  /api/v1/items/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      responses:
+        '200':
+          description: Visible item and children
+          content: {application/json: {schema: {$ref: '#/components/schemas/Video'}}}
+  /api/v1/items/{id}/artwork/{kind}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      parameters:
+        - {name: kind, in: path, required: true, schema: {type: string, example: poster}}
+        - {name: v, in: query, schema: {type: string, example: w300}}
+      responses:
+        '200':
+          description: Artwork bytes
+          content: {'image/*': {schema: {type: string, format: binary}}}
+  /api/v1/items/{id}/playback-info:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      parameters: [{name: client, in: query, required: true, schema: {type: string, enum: [ios, android]}}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [caps]
+              properties:
+                caps:
+                  type: object
+                  properties:
+                    direct: {type: array, items: {$ref: '#/components/schemas/CodecSet'}}
+                    hls: {$ref: '#/components/schemas/CodecSet'}
+                    max_width: {type: integer}
+                    max_height: {type: integer}
+                    hardware_hevc: {type: boolean}
+                    ten_bit: {type: array, items: {type: string}}
+                    hdr: {type: array, items: {type: string}}
+      responses:
+        '200':
+          description: Plan and signed media URLs. Does not report a play.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Plan'}}}
+        '400': {description: Invalid capability report}
+        '401': {description: Invalid or revoked credential}
+        '404': {description: Item unavailable to this profile}
+        '422': {description: No playable format}
+        '503': {description: Insufficient capacity or unavailable service}
+  /api/v1/playback/start:
+    post:
+      requestBody: {$ref: '#/components/requestBodies/Report'}
+      responses:
+        '200':
+          description: Session created
+          content: {application/json: {schema: {$ref: '#/components/schemas/Started'}}}
+  /api/v1/playback/progress:
+    post:
+      requestBody: {$ref: '#/components/requestBodies/Report'}
+      responses:
+        '204': {description: Video progress saved}
+        '409': {description: Administrator stopped playback. Exit without another report.}
+  /api/v1/playback/stopped:
+    post:
+      requestBody: {$ref: '#/components/requestBodies/Report'}
+      responses:
+        '204': {description: Video session closed}
   /api/v1/audiobooks/home:
     get:
       security: [{device: []}]
@@ -28,9 +165,33 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Shelves'}
 components:
+  parameters:
+    Id: {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+  requestBodies:
+    Report:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [item_id, file_id, position_ms]
+            properties:
+              item_id: {type: string, format: uuid}
+              file_id: {type: string, format: uuid}
+              position_ms: {type: integer, format: int64}
+              duration_ms: {type: integer, format: int64}
+              transcode_id: {type: string, format: uuid}
+              session_id: {type: string, format: uuid, description: Echo the start response on progress and stopped.}
+              client_name: {type: string}
   securitySchemes:
     device: {type: http, scheme: bearer}
   schemas:
+    CodecSet:
+      type: object
+      properties:
+        container: {type: string, description: Direct formats only}
+        video: {type: array, items: {type: string}}
+        audio: {type: array, items: {type: string}}
     Viewer:
       type: object
       required: [id, name, has_pin]

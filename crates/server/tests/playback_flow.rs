@@ -343,7 +343,7 @@ async fn playback_flow() {
         .await
         .unwrap();
     let bearer = signed["token"].as_str().unwrap();
-    let phone: Value = app
+    let response = app
         .client
         .post(format!(
             "{base}/api/v1/items/{movie_id}/playback-info?client=android"
@@ -354,12 +354,9 @@ async fn playback_flow() {
           "hls":{"video":["h264"],"audio":["aac"]}}}))
         .send()
         .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .json()
-        .await
         .unwrap();
+    assert_eq!(response.status(), 200);
+    let phone: Value = response.json().await.unwrap();
     assert_eq!(phone["decided_from"], "report");
     assert_eq!(phone["action"], "DirectPlay");
     let path = phone["stream_url"].as_str().unwrap();
@@ -371,7 +368,7 @@ async fn playback_flow() {
         .unwrap();
     assert_eq!(response.status().as_u16(), 200);
     let mut report = json!({"item_id":movie_id,"file_id":phone["file_id"],"position_ms":0});
-    for event in ["start", "progress", "stopped"] {
+    for (event, expected) in [("start", 200), ("progress", 204), ("stopped", 204)] {
         let response = app
             .client
             .post(format!("{base}/api/v1/playback/{event}"))
@@ -380,11 +377,7 @@ async fn playback_flow() {
             .send()
             .await
             .unwrap();
-        assert!(
-            response.status().is_success(),
-            "{event}: {}",
-            response.status()
-        );
+        assert_eq!(response.status().as_u16(), expected, "{event}");
         if event == "start" {
             report["session_id"] = response.json::<Value>().await.unwrap()["session_id"].clone();
             assert!(report["session_id"].is_string());
