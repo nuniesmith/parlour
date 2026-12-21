@@ -3095,3 +3095,17 @@ with a word.
   so a page boundary inside ties neither skips nor repeats a title. A page
   shorter than `limit` is the last. An `after` the profile cannot see is
   refused with 400, and the client starts again.
+- **D112. Subtitle copies: one run per track, a Windows-1252 guess, and
+  freshness by date (review L4).** Requests for a track's WebVTT take
+  turns per track, so the first makes the copy and the rest serve it. A
+  sidecar whose bytes are not UTF-8 (and has no UTF-16 mark) is read as
+  Windows-1252, which covers older Western SRT files; another legacy
+  encoding, such as Cyrillic Windows-1251, comes out as the wrong letters
+  rather than an error. A sidecar's copy is made again when the sidecar
+  changed after the copy was made. The review asked for the sidecar's
+  size and date in the cache key; the key stays the track id because the
+  cache manager reads it as the copy's owner, and a stamped name would
+  leave the old copies behind until a sweep. An edit that keeps the
+  sidecar's old date (`rsync -a`, `touch -r`) is missed until the copy is
+  swept. An extraction is stopped after 10
+  minutes, so a stuck FFmpeg cannot hold a track's turn.

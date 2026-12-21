@@ -421,6 +421,9 @@ pub struct PlaybackState {
     /// T21 (D58): the cache manager that keeps the copies above within
     /// their budget.
     pub cache: crate::cache::CacheState,
+    /// Review L4 (D112): one turn per subtitle track, so concurrent
+    /// requests for an uncached track wait for one extraction.
+    subtitle_turns: Mutex<HashMap<Uuid, std::sync::Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl PlaybackState {
@@ -441,7 +444,17 @@ impl PlaybackState {
             remux_abandoned: Mutex::new(REMUX_ABANDONED),
             live: crate::live_runner::LiveRuns::new(std::path::Path::new("cache")),
             cache: crate::cache::CacheState::new(),
+            subtitle_turns: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// The lock a request for `track`'s WebVTT holds while it checks
+    /// and makes the cached copy. Locks no request holds are dropped on
+    /// the way, so the map only lists tracks being asked for now.
+    fn subtitle_turn(&self, track: Uuid) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+        let mut turns = self.subtitle_turns.lock().unwrap();
+        turns.retain(|_, turn| std::sync::Arc::strong_count(turn) > 1);
+        turns.entry(track).or_default().clone()
     }
 
     pub fn configure(&mut self, cache_dir: PathBuf, secret: Option<String>) {
@@ -3901,13 +3914,50 @@ async fn mark(
 // ---------------------------------------------------------------------
 // P6: subtitle extraction to WebVTT
 
+/// The longest a subtitle extraction may run. Pulling a track out of a
+/// large file reads the whole file.
+const SUBTITLE_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// Review L4 (D112): the input options for a sidecar whose bytes are not
+/// UTF-8. FFmpeg refuses such a text subtitle, so it is read as
+/// Windows-1252, the usual encoding of older Western SRT files. A file
+/// with a UTF-16 byte order mark is left to FFmpeg, which reads it.
+fn sidecar_charset(bytes: &[u8]) -> Option<[&'static str; 2]> {
+    let utf16 = bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]);
+    (!utf16 && std::str::from_utf8(bytes).is_err()).then_some(["-sub_charenc", "CP1252"])
+}
+
+/// Review L4 (D112): whether the copy at `cache_file` can be served: it
+/// exists and, for a sidecar, was made after the sidecar last changed.
+/// A sidecar that can't be read keeps the copy it had.
+async fn subtitle_cached(cache_file: &std::path::Path, sidecar: Option<&str>) -> bool {
+    let Ok(made) = tokio::fs::metadata(cache_file)
+        .await
+        .and_then(|m| m.modified())
+    else {
+        return false;
+    };
+    let Some(sidecar) = sidecar else {
+        return true;
+    };
+    match tokio::fs::metadata(sidecar)
+        .await
+        .and_then(|m| m.modified())
+    {
+        Ok(changed) => made >= changed,
+        Err(_) => true,
+    }
+}
+
 /// Run `program args… <temp file>` and, only when it succeeds, move the
 /// temp file to `cache_file`. A run that fails, or a server stopped
 /// mid-run, never leaves a partial file at `cache_file` for the next
 /// request to serve as if it were whole, and a second request racing
 /// the first never reads a file still being written. A request dropped
 /// mid-run (the viewer went away) stops the run with it; the cache scan
-/// removes the part file once it is stale (T21).
+/// removes the part file once it is stale (T21). A run that takes longer
+/// than [`SUBTITLE_LIMIT`] is stopped, so it can't hold the track's
+/// turn (L4) for ever.
 async fn extract_to_cache(
     program: &str,
     args: &[String],
@@ -3916,21 +3966,25 @@ async fn extract_to_cache(
     let mut part = cache_file.as_os_str().to_owned();
     part.push(format!(".{}.part", Uuid::new_v4().simple()));
     let part = PathBuf::from(part);
-    let status = tokio::process::Command::new(program)
-        .args(args)
-        .arg(&part)
-        .stdin(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .status()
-        .await;
+    let status = tokio::time::timeout(
+        SUBTITLE_LIMIT,
+        tokio::process::Command::new(program)
+            .args(args)
+            .arg(&part)
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .status(),
+    )
+    .await;
     let result = match status {
-        Ok(s) if s.success() => tokio::fs::rename(&part, cache_file)
+        Ok(Ok(s)) if s.success() => tokio::fs::rename(&part, cache_file)
             .await
             .map_err(|e| AppError::Internal(e.to_string())),
-        Ok(s) => Err(AppError::Internal(format!(
+        Ok(Ok(s)) => Err(AppError::Internal(format!(
             "subtitle extraction exited {s}"
         ))),
-        Err(e) => Err(AppError::Internal(e.to_string())),
+        Ok(Err(e)) => Err(AppError::Internal(e.to_string())),
+        Err(_) => Err(AppError::Internal("subtitle extraction timed out".into())),
     };
     if result.is_err() {
         let _ = tokio::fs::remove_file(&part).await;
@@ -3971,25 +4025,48 @@ async fn subtitle_vtt(
         .join(format!("{track_id}.vtt"));
     // T13 (R5): no sweep deletes it between making and reading it.
     let _claim = crate::cache::claim(&app, &cache_file);
-    if !cache_file.exists() {
+    let sidecar = match track.source.as_str() {
+        "sidecar" => Some(
+            track
+                .sub_path
+                .clone()
+                .ok_or_else(|| AppError::NotFound("not found".into()))?,
+        ),
+        _ => None,
+    };
+    // L4 (D112): one request at a time makes a track's copy; the others
+    // wait for it and serve what it made.
+    let turn = app.playback.subtitle_turn(track_id);
+    let held = turn.lock().await;
+    if !subtitle_cached(&cache_file, sidecar.as_deref()).await {
         tokio::fs::create_dir_all(cache_file.parent().unwrap())
             .await
             .map_err(|e| AppError::Internal(e.to_string()))?;
         let ffmpeg = std::env::var("PARLOUR_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
-        let mut args: Vec<String> = vec!["-y".into(), "-v".into(), "error".into(), "-i".into()];
-        match track.source.as_str() {
-            "sidecar" => {
-                let src = track
-                    .sub_path
-                    .clone()
-                    .ok_or_else(|| AppError::NotFound("not found".into()))?;
-                args.push(src);
+        let mut args: Vec<String> = vec!["-y".into(), "-v".into(), "error".into()];
+        match &sidecar {
+            Some(src) => {
+                let bytes = tokio::fs::read(src)
+                    .await
+                    .map_err(|_| AppError::NotFound("file".into()))?;
+                args.extend(
+                    sidecar_charset(&bytes)
+                        .into_iter()
+                        .flatten()
+                        .map(String::from),
+                );
+                args.extend(["-i".into(), src.clone()]);
             }
-            _ => {
+            None => {
                 let idx = track
                     .stream_index
                     .ok_or_else(|| AppError::NotFound("not found".into()))?;
-                args.extend([track.media_path.clone(), "-map".into(), format!("0:{idx}")]);
+                args.extend([
+                    "-i".into(),
+                    track.media_path.clone(),
+                    "-map".into(),
+                    format!("0:{idx}"),
+                ]);
             }
         }
         args.extend(["-f".into(), "webvtt".into()]);
@@ -3998,6 +4075,7 @@ async fn subtitle_vtt(
     let bytes = tokio::fs::read(&cache_file)
         .await
         .map_err(|_| AppError::NotFound("file".into()))?;
+    drop(held);
     crate::cache::touch(&app, &cache_file);
     Ok(([(header::CONTENT_TYPE, "text/vtt; charset=utf-8")], bytes).into_response())
 }
@@ -4145,6 +4223,19 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&cache_file).unwrap(), "WEBVTT\n");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Review L4: only a sidecar FFmpeg would refuse is given a charset.
+    #[test]
+    fn only_a_sidecar_that_is_not_utf8_gets_a_charset() {
+        assert_eq!(sidecar_charset("Café crème".as_bytes()), None);
+        assert_eq!(
+            sidecar_charset(b"Caf\xe9 cr\xe8me"),
+            Some(["-sub_charenc", "CP1252"])
+        );
+        // UTF-16 with its mark is not UTF-8, but FFmpeg reads it.
+        assert_eq!(sidecar_charset(b"\xff\xfe1\x00\n\x00"), None);
+        assert_eq!(sidecar_charset(b"\xfe\xff\x001\x00\n"), None);
     }
 
     /// Review 2026-12-13 (R2): a request dropped mid-run (the viewer went
