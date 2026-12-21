@@ -161,7 +161,7 @@ radio: FM stations as audio-only live sources, added 2026-12-02) is a
 address, from radio-browser.info or from M3U playlists, each
 profile's own favourites, and "now playing" from the stream's ICY
 title (`docs/LIVE-TV.md` Part 3). What remains is the review/fix loop
-and the oryx test deploy. Steps: TODO.md,
+and private testing on Sullivan through Princess over Tailscale. Steps: TODO.md,
 Phase 13.
 
 ## Next, in order (decided 2026-12-12, D49)

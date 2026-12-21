@@ -16,7 +16,7 @@ define when to check each item. Device checks stay open after code merges.
 - [x] R21-03 P1 Keep canceled iOS playback out of history and recommendations.
 - [x] R21-04 P2 Handle admin Stop consistently on native players.
 - [x] R21-05 P2 Make Home empty states match visible content.
-- [ ] R21-06 P2 Correct private testing and distribution instructions.
+- [x] R21-06 P2 Correct private testing and distribution instructions.
 - [ ] R21-07 P2 Test request completion through catalog discovery.
 - [ ] R21-08 P2 Document and verify UI/API coverage.
 - [ ] R21-09 Add read-only MCP checks for a test profile.
@@ -100,7 +100,7 @@ open questions (DECISIONS.md D36(b), D46–D60), among them:
    table) are done (2026-12-13), and T29 (the probe's new facts),
    T30 (the stall watchdog), T2 (the plan), T3's CPU path, T13
    (the segment cache) and T12 (the ahead window) (2026-12-14). Next:
-   - verify T3's cold start, seek and concurrency limit on oryx.
+   - verify T3's cold start, seek and concurrency limit on Sullivan.
 3. Stages C and D (NVENC, the other GPUs, the full ladder).
 4. Recommendations (REC1–REC7) and the mobile app (KMP0, then
    Phase 3).
@@ -425,7 +425,7 @@ shares its uplink.
 |---|---|---|
 | 0 | T18, T19 | No |
 | A | T20, T21, T22, T23, T24 | No |
-| B | T25; T1 (software); T10; T29; T30; T2; T3 (software, 1–2 rungs built, oryx check pending); T13; T12 | No |
+| B | T25; T1 (software); T10; T29; T30; T2; T3 (software, 1–2 rungs built, Sullivan check pending); T13; T12 | No |
 | C | T26 (NVENC, then VAAPI, then QSV: D48); T1 (hardware); T11; T6; T27 | Yes |
 | D | T3 (the full ladder); T15; T16; T7; T8 | Yes |
 | E (not yet placed) | T4; T5; T14; T17; T28 | Yes |
@@ -1638,7 +1638,7 @@ enough to start from, and their PRs add the rest. A value marked
     - DECISIONS: the level table, the frame-rate rule, and the HDR
       refusal if T2 hasn't recorded it;
     - FLOW-TESTS, for the new flow.
-  - [ ] **Verify on oryx's CPU:** a file the browser can't decode
+  - [ ] **Verify on Sullivan's CPU:** a file the browser can't decode
     plays at 2 rungs. It starts in under 5 s cold (S-6 point 5),
     seeks in about 3 s, and two sessions stay ahead of real time.
     Lower the two-job limit if they don't.
@@ -2134,10 +2134,8 @@ streaming stages. D57 sets profile switching (N10).
   Shaka/hls.js, dev-install via Vega CLI — no adb, no APKs,
   cleartext-LAN needs explicit config). Starts only if a Vega
   device is actually owned (D12). Do not estimate it as a port.
-- [ ] N5 (M) Store prep (only when publishing — see DECISIONS):
-  Amazon developer account, reviewer demo server with
-  public-domain media + test account, privacy policy page, store
-  assets, name-clearance check finished first
+- [ ] N5 Verify Android and Fire TV on household devices over Tailscale
+  through Princess to Sullivan. Store distribution is out of scope.
 - [ ] N6 (S) Optional later: offline downloads in the **phone**
   build only (truck use); TV build stays streaming-only
 
@@ -2284,11 +2282,7 @@ the shared screens. The S tasks below stay as the iOS checklist.
   default under-buffers on cellular,
   `automaticallyWaitsToMinimizeStalling = true` for VoD.
   [Network check](clients/README.md#ios-network-check-s3): keep automatic buffering pending cellular evidence.
-- [ ] S2 (S) TestFlight → App Store prep (same demo-server +
-  privacy-policy assets as N5, Apple flavour). TestFlight
-  facts: 100 internal / 10,000 external testers, **builds
-  expire after 90 days** — put a refresh reminder on the
-  calendar, don't discover it on the road.
+- [ ] S2 (S) Household TestFlight checks. Builds expire after 90 days.
   *2026-12-21, D106:* internal TestFlight only. No App Store
   listing, external testers or App Review; servers stay on the
   tailnet.
@@ -2299,6 +2293,8 @@ the shared screens. The S tasks below stay as the iOS checklist.
     and installed on the owner's iPhone. Testing uses parlour.7gram.xyz; the
     separate review server was retired 2026-12-21.
   - [x] Move window creation to `PhoneScene` after build 1's iOS 27 launch crash.
+  - [x] Build 2 launched and connected on the owner's iPhone. This covers
+    neither later playback changes nor iPad testing.
   - [x] Default bare iOS server names to HTTPS and skip selection for a single PIN-free profile.
   - [x] Show horizontal iOS Home shelves with posters and fallback covers.
   - [x] Add main-branch internal TestFlight workflow (clients/ios/README.md).
@@ -2617,7 +2613,7 @@ does NOT depend on Phase 2 transcoding.
   `sidecar_flow` and still passes; both on a throwaway Postgres, not
   the live instance or a real host move.
 - **Done when:** the whole server state survives a host
-  move — bundle out on oryx, bundle in on a fresh install,
+  move — bundle out on the source host, bundle in on a fresh install,
   same users/profiles/watch history — and copying a movie
   folder to a new drive carries its Parlour metadata with it.
 
@@ -3587,8 +3583,8 @@ non-goal in D13 and ARCHITECTURE §11. What D42 settles:
 **Placement.** After Phase 12 and before the full review pass, so the
 review covers it. The iOS deployment gate does not block it. The
 remaining work after LTV0 is the build (LTV1–LTV10; LTV10, internet
-radio, was added on 2026-12-02), the review/fix loop, and the oryx
-test deploy.
+radio, was added on 2026-12-02), the review/fix loop, and private
+testing on Sullivan.
 
 **Grounding.** The feature surface was read from Dispatcharr's public
 docs (README; docs pages *M3U & EPG Manager*, *Channels*, *System*,

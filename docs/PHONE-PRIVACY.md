@@ -16,5 +16,5 @@ Revoke the device in the server’s web Settings → Devices to invalidate its t
 Removing a saved entry does not delete server records. Your server administrator
 controls retention and can help with access, correction or deletion requests.
 
-For app privacy questions or requests about the review server, use the App
-Support link on the App Store listing. Do not include passwords, PINs or playback URLs.
+Send app privacy questions through Household TestFlight feedback.
+Do not include passwords, PINs or playback URLs.

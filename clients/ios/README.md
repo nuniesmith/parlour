@@ -110,11 +110,9 @@ was uploaded 2026-12-20 and expires around 2027-03-20.
 4. Check crashes and feedback in TestFlight, and repeat on the oldest
    supported household phone before telling the household to update.
 
-## Publishing later
+## Household verification
 
-App Review and external TestFlight both need a server Apple's reviewers can
-reach, which a tailnet-only server is not. Publishing needs a new decision
-first (D106): a built-in demo mode, or a public review server for the review
-window. The [privacy draft](../../docs/PHONE-PRIVACY.md) is kept for that, along
-with this listing draft: name Parlour, pending clearance; subtitle "Video from
-your own server"; keywords media server, movies, series, streaming, subtitles.
+Use https://parlour.7gram.xyz over Tailscale through Princess to Sullivan.
+The separate demo was retired on 2026-12-21. Build 2 launched and connected
+on the owner's iPhone. Record playback results against the build tested;
+that launch check does not cover later changes or iPad.

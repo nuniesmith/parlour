@@ -3,7 +3,12 @@
 Thin clients only: connect to a Parlour server, browse, play.
 All catalog, users, and transcoding live in the Rust server.
 
-A server entry holds several addresses, tried in order:
+For household tests connect to Tailscale and use https://parlour.7gram.xyz
+through Princess to Sullivan. There is no separate demo or public endpoint.
+Use internal Household TestFlight only on Apple devices. iPad, Android and
+Fire TV hardware checks remain open.
+
+The general client supports several addresses, tried in order:
 **LAN -> Tailscale -> public** (see `docs/ARCHITECTURE.md` §3).
 
 ## Admin Stop on native video players
@@ -24,7 +29,7 @@ It installs separately from the offline `:android` audio prototype.
 Install the matching server first. Enter its HTTPS origin without a path,
 sign in and select a profile. The phone remembers one account per origin.
 Forget removes the local copy; revoke the sign-in in web Settings → Devices.
-Set HTTPS LAN, tailnet and public addresses before signing in. The phone
+Use only the private HTTPS address for household tests. The phone
 skips HTTP entries, even on a private network. Sign in again after changing
 the address list. No Google Play Services dependency is required.
 
