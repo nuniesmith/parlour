@@ -8,6 +8,18 @@ on:
 jobs:
   rust:
     runs-on: ubuntu-latest
+    services:
+      # A throwaway database for the router walk (R21-01). Nothing else
+      # uses it, so every run starts from an empty database.
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: router_walk
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s
+          --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -19,6 +31,10 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace
+      - name: Router walk (every route is guarded)
+        env:
+          PARLOUR_TEST_DATABASE_URL: postgres://postgres@localhost:5432/router_walk
+        run: cargo test -p parlour-server --test router_walk_flow -- --ignored --exact every_route_is_guarded
       - name: Check optional Discord commands
         run: cargo check -p parlour-server --features discord --tests --bins
 

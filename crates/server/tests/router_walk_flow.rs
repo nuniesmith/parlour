@@ -23,6 +23,7 @@ const OPEN: &[(&str, &str)] = &[
     ("GET", "/api/v1/version"),               // the sign-in page
     ("POST", "/api/v1/auth/login"),           // signing in
     ("POST", "/api/v1/auth/devices/sign-in"), // an app signing in (A1's limits)
+    ("GET", "/api/v1/server/identity"),       // N11: apps match addresses before signing in
     ("POST", "/api/v1/auth/logout"),          // ends whatever session there is
     ("GET", "/api/v1/invites/{token}"),       // the invite page checks its link
     ("POST", "/api/v1/invites/accept"),       // accepting one
@@ -40,69 +41,83 @@ const METHODS: &[&str] = &["get", "post", "put", "patch", "delete"];
 
 /// Every `(METHOD, path)` the source registers with `.route(`.
 fn routes() -> Vec<(String, String)> {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
     let mut out = Vec::new();
     let mut calls = 0;
-    for entry in std::fs::read_dir(&dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_none_or(|e| e != "rs") {
-            continue;
-        }
-        let src = std::fs::read_to_string(&path).unwrap();
-        for (at, _) in src.match_indices(".route(") {
-            let rest = &src[at + ".route(".len()..];
-            let rest = rest.trim_start();
-            // Not a router call (e.g. `RemuxSound::route()`).
-            let Some(rest) = rest.strip_prefix('"') else {
-                continue;
-            };
-            calls += 1;
-            let end = rest.find('"').unwrap();
-            let route = &rest[..end];
-            // Stub servers inside unit tests aren't Parlour's routes.
-            if !(route.starts_with("/api/") || route == "/healthz") {
+    // Nested modules too (`import/mod.rs`, `export/mod.rs`…).
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
                 continue;
             }
-            // The method router: up to the `)` closing `.route(`.
-            let mut depth = 1;
-            let mut close = 0;
-            for (i, c) in rest[end..].char_indices() {
-                match c {
-                    '(' => depth += 1,
-                    ')' => {
-                        depth -= 1;
-                        if depth == 0 {
-                            close = end + i;
-                            break;
-                        }
-                    }
-                    _ => {}
-                }
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
             }
-            let methods = &rest[end + 1..close];
-            let before = out.len();
-            // Each `get(`, `post(`… at the top level of the router.
-            let mut depth = 0;
-            let mut word = String::new();
-            for c in methods.chars() {
-                match c {
-                    '(' => {
-                        if depth == 0 && METHODS.contains(&word.as_str()) {
-                            out.push((word.to_uppercase(), route.to_string()));
-                        }
-                        depth += 1;
-                        word.clear();
-                    }
-                    ')' => {
-                        depth -= 1;
-                        word.clear();
-                    }
-                    c if c.is_ascii_alphanumeric() || c == '_' => word.push(c),
-                    _ => word.clear(),
+            let src = std::fs::read_to_string(&path).unwrap();
+            for (at, _) in src.match_indices(".route(") {
+                let rest = &src[at + ".route(".len()..];
+                let rest = rest.trim_start();
+                // Not a router call (e.g. `RemuxSound::route()`).
+                let Some(rest) = rest.strip_prefix('"') else {
+                    continue;
+                };
+                calls += 1;
+                let end = rest.find('"').unwrap();
+                let route = &rest[..end];
+                // Stub servers inside unit tests (such as the fake
+                // Sonarr's `/api/v3/…` in `requests/`) aren't Parlour's routes.
+                if !(route.starts_with("/api/v1/") || route == "/healthz") {
+                    continue;
                 }
+                // The method router: up to the `)` closing `.route(`.
+                let mut depth = 1;
+                let mut close = 0;
+                for (i, c) in rest[end..].char_indices() {
+                    match c {
+                        '(' => depth += 1,
+                        ')' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                close = end + i;
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                let methods = &rest[end + 1..close];
+                let before = out.len();
+                // Each `get(`, `post(`… at the top level of the router.
+                let mut depth = 0;
+                let mut word = String::new();
+                for c in methods.chars() {
+                    match c {
+                        '(' => {
+                            if depth == 0 && METHODS.contains(&word.as_str()) {
+                                out.push((word.to_uppercase(), route.to_string()));
+                            }
+                            depth += 1;
+                            word.clear();
+                        }
+                        ')' => {
+                            depth -= 1;
+                            word.clear();
+                        }
+                        c if c.is_ascii_alphanumeric() || c == '_' => word.push(c),
+                        _ => word.clear(),
+                    }
+                }
+                assert!(out.len() > before, "no method read for {route}");
             }
-            assert!(out.len() > before, "no method read for {route}");
         }
+    }
+    for nested in ["/api/v1/admin/import/{id}/apply", "/api/v1/admin/export"] {
+        assert!(
+            out.iter().any(|(_, r)| r == nested),
+            "{nested} not collected: are nested modules read?"
+        );
     }
     assert!(
         calls >= 150,
