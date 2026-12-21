@@ -9,6 +9,22 @@
     { keys: ['Shift + ←'], action: 'Back 30 seconds' },
     { keys: ['M'], action: 'Mute or unmute' },
     { keys: ['F'], action: 'Enter or leave full screen' },
+    { keys: ['P'], action: 'Picture in picture, where the browser offers it' },
+  ];
+  // Review L10: the live player's own keys (`watch/live/[id]`).
+  const live: { keys: string[]; action: string }[] = [
+    { keys: ['Space', 'K'], action: 'Play or pause' },
+    { keys: ['→'], action: 'Forward 5 seconds in the live window' },
+    { keys: ['←'], action: 'Back 5 seconds in the live window' },
+    { keys: ['Shift + →'], action: 'Forward 10 seconds in the live window' },
+    { keys: ['Shift + ←'], action: 'Back 10 seconds in the live window' },
+    { keys: ['L'], action: 'Go back to live' },
+    { keys: ['Page Up', 'Channel Up'], action: 'Next channel' },
+    { keys: ['Page Down', 'Channel Down'], action: 'Previous channel' },
+    { keys: ['I'], action: 'Show or hide now and next' },
+    { keys: ['M'], action: 'Mute or unmute' },
+    { keys: ['F'], action: 'Enter or leave full screen' },
+    { keys: ['P'], action: 'Picture in picture, where the browser offers it' },
   ];
   const everywhere: { keys: string[]; action: string }[] = [
     { keys: ['/'], action: 'Jump to search (the Search page’s own box when you’re on it)' },
@@ -40,6 +56,7 @@
 {/snippet}
 
 {@render table('While watching', player)}
+{@render table('While watching live TV', live)}
 {@render table('Everywhere', everywhere)}
 
 <style>

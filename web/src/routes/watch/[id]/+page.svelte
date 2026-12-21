@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { canPip, togglePip } from '$lib/pip';
   import { onMount, onDestroy, tick } from 'svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
@@ -156,6 +157,20 @@
   let wrap = $state<HTMLDivElement | null>(null);
   let fullscreen = $state(false);
   const canFullscreen = document.fullscreenEnabled;
+  // L10: in a floating window (picture-in-picture).
+  let pip = $state(false);
+  $effect(() => {
+    const v = video;
+    if (!v) return;
+    const enter = () => (pip = true);
+    const leave = () => (pip = false);
+    v.addEventListener('enterpictureinpicture', enter);
+    v.addEventListener('leavepictureinpicture', leave);
+    return () => {
+      v.removeEventListener('enterpictureinpicture', enter);
+      v.removeEventListener('leavepictureinpicture', leave);
+    };
+  });
   // The full-screen button fades with the browser's own controls: shown
   // while paused, and for a few seconds after playback starts or after
   // pointer / focus activity in the player.
@@ -972,6 +987,9 @@
       case 'KeyF':
         toggleFullscreen();
         break;
+      case 'KeyP':
+        if (canPip) togglePip(video);
+        break;
     }
   }
 
@@ -1175,22 +1193,41 @@
         />
       {/if}
     </div>
-    {#if canFullscreen}
-      <button
-        type="button"
-        class="fs"
-        onclick={toggleFullscreen}
-        aria-label={fullscreen ? 'Leave full screen' : 'Full screen'}
-        title={fullscreen ? 'Leave full screen (F)' : 'Full screen (F)'}
-      >
-        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-          {#if fullscreen}
-            <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
-          {:else}
-            <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
-          {/if}
-        </svg>
-      </button>
+    {#if canPip || canFullscreen}
+      <div class="corner">
+        {#if canPip}
+          <button
+            type="button"
+            class="fs"
+            onclick={() => video && togglePip(video)}
+            aria-label={pip ? 'Leave picture in picture' : 'Picture in picture'}
+            aria-pressed={pip}
+            title={pip ? 'Leave picture in picture (P)' : 'Picture in picture (P)'}
+          >
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+              <rect x="3" y="5" width="18" height="14" rx="2" />
+              <rect x="12" y="11" width="7" height="6" rx="1" class="fill" />
+            </svg>
+          </button>
+        {/if}
+        {#if canFullscreen}
+          <button
+            type="button"
+            class="fs"
+            onclick={toggleFullscreen}
+            aria-label={fullscreen ? 'Leave full screen' : 'Full screen'}
+            title={fullscreen ? 'Leave full screen (F)' : 'Full screen (F)'}
+          >
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+              {#if fullscreen}
+                <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
+              {:else}
+                <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+              {/if}
+            </svg>
+          </button>
+        {/if}
+      </div>
     {/if}
   </div>
 
@@ -1241,7 +1278,9 @@
   {/if}
 
   <p class="dim keys">
-    Keys: space play/pause · ←/→ seek 10s (shift 30s) · F fullscreen · M mute
+    Keys: space play/pause · ←/→ seek 10s (shift 30s) · F fullscreen · M mute{canPip
+      ? ' · P picture in picture'
+      : ''}
   </p>
   <p><a class="btn" href={`/item/${detail.id}`}>← Back to details</a></p>
 {/if}
@@ -1353,10 +1392,14 @@
     border-radius: 0.6rem;
     padding: 0.45rem 0.9rem;
   }
-  .fs {
+  .corner {
     position: absolute;
     top: 0.75rem;
     right: 0.75rem;
+    display: flex;
+    gap: 0.5rem;
+  }
+  .fs {
     display: grid;
     place-items: center;
     width: 2.6rem;
@@ -1378,6 +1421,10 @@
     stroke-width: 2;
     stroke-linecap: round;
     stroke-linejoin: round;
+  }
+  .fs svg .fill {
+    fill: currentColor;
+    stroke: none;
   }
   .player-wrap.idle .fs:not(:focus-visible) {
     opacity: 0;

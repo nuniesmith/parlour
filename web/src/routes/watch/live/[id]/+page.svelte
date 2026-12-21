@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tv } from '$lib/tv';
+  import { canPip, togglePip } from '$lib/pip';
   import { TV_BUFFER } from '$lib/recovery';
   // The live player (LTV7): a channel, played from LTV6's live HLS.
   //
@@ -99,6 +100,20 @@
   let guideTimer: ReturnType<typeof setTimeout> | null = null;
   let fullscreen = $state(false);
   const canFullscreen = document.fullscreenEnabled;
+  // L10: in a floating window (picture-in-picture).
+  let pip = $state(false);
+  $effect(() => {
+    const v = video;
+    if (!v) return;
+    const enter = () => (pip = true);
+    const leave = () => (pip = false);
+    v.addEventListener('enterpictureinpicture', enter);
+    v.addEventListener('leavepictureinpicture', leave);
+    return () => {
+      v.removeEventListener('enterpictureinpicture', enter);
+      v.removeEventListener('leavepictureinpicture', leave);
+    };
+  });
   let idle = $state(false);
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -447,6 +462,9 @@
       case 'KeyF':
         toggleFullscreen();
         break;
+      case 'KeyP':
+        if (canPip) togglePip(video);
+        break;
     }
   }
 
@@ -650,6 +668,16 @@
         <span class="sr-only">Volume</span>
         <input type="range" min="0" max="1" step="0.05" bind:value={volume} />
       </label>
+      {#if canPip}
+        <button
+          type="button"
+          class="ctl"
+          onclick={() => video && togglePip(video)}
+          aria-label={pip ? 'Leave picture in picture' : 'Picture in picture'}
+          aria-pressed={pip}
+          title={pip ? 'Leave picture in picture (P)' : 'Picture in picture (P)'}>⧉</button
+        >
+      {/if}
       {#if canFullscreen}
         <button
           type="button"
@@ -664,7 +692,7 @@
 
   <p class="dim keys">
     Keys: space play/pause · ←/→ back/forward 5s in the live window · L go live · Page Up/Down change
-    channel · I now and next · F full screen · M mute
+    channel · I now and next · F full screen · M mute{canPip ? ' · P picture in picture' : ''}
   </p>
   <p>
     <a class="btn" href={channel ? `/livetv?library=${channel.library_id}` : '/livetv'}>← Channels</a>
