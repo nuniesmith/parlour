@@ -723,5 +723,53 @@ async fn video_facts_flow() {
     .unwrap();
     assert_eq!(stuck, (current, None, Some(8)));
 
+    // M6: a changed file's writes are one transaction. When one fails,
+    // the file keeps its old size and streams, and the next scan probes
+    // it again instead of taking it for unchanged and empty.
+    let stuck_file = media.join("Stuck Film (2020)/Stuck Film (2020).mkv");
+    std::fs::write(&stuck_file, b"a longer, changed film").unwrap();
+    let stuck_state = || async {
+        sqlx::query_as::<_, (i64, i64)>(
+            "SELECT f.size_bytes, (SELECT count(*) FROM media_streams s WHERE s.file_id = f.id)
+             FROM media_files f WHERE f.relative_path LIKE '%Stuck Film (2020).mkv'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    let (old_size, streams) = stuck_state().await;
+    assert!(streams > 0);
+    sqlx::query(
+        "CREATE FUNCTION m6_refuse() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN RAISE EXCEPTION 'm6: refused'; END $$",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "CREATE TRIGGER m6_refuse BEFORE INSERT ON media_streams
+         FOR EACH ROW EXECUTE FUNCTION m6_refuse()",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let failed = scan().await;
+    sqlx::query("DROP TRIGGER m6_refuse ON media_streams")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(failed.is_err(), "the refused insert fails the scan");
+    assert_eq!(
+        stuck_state().await,
+        (old_size, streams),
+        "nothing half-written"
+    );
+    let report = scan().await.expect("scan");
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(report.probed_files, 1, "the changed file is probed again");
+    let (new_size, streams_now) = stuck_state().await;
+    assert_eq!(new_size, b"a longer, changed film".len() as i64);
+    assert!(streams_now > 0);
+
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -5696,7 +5696,7 @@ route for running the flow tests, and the LTV9/LTV10 discrepancies.
 
   The spec goes in IMPORT-EXPORT.md. A flow checks that a bundle
   carries no IP and that a re-import adds no row.
-- [ ] Review M6 (S, added 2026-12-12; REVIEW-2026-12-11 M6): **one
+- [x] Review M6 (S, added 2026-12-12; REVIEW-2026-12-11 M6): **one
   transaction per file in the scanner.** For a new or changed file,
   the scanner upserts the `media_files` row with the new size and
   mtime (`catalog/src/scan.rs:568-591`). It then deletes and
@@ -5711,6 +5711,10 @@ route for running the flow tests, and the LTV9/LTV10 discrepancies.
 
   Test: a flow makes one file's stream insert fail (a test trigger
   can refuse it) and sees the file re-probed at the next scan.
+  *Done 2026-12-20:* a new or changed file's row, streams and subtitle
+  tracks are written in one transaction; `video_facts_flow` refuses a
+  stream insert by trigger and checks the file keeps its old state and
+  is probed again.
 - [ ] Tests: decision-engine tables (T2), matcher fixtures from
   the *real* library's folder names, API tests per milestone;
   CI keeps fmt + clippy `-D warnings` + tests mandatory
