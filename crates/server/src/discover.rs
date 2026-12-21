@@ -14,7 +14,10 @@
 //! it ignores what has been watched, so a rewatch rolls on too.
 //!
 //! `GET /api/v1/search?q=` — Postgres full-text over item titles
-//! plus person matches (cast) with the items they appear in.
+//! plus person matches (cast) with the items they appear in, and (L11,
+//! D114) TV episodes by title, podcast shows by title or author, and
+//! Live TV channels and radio stations by name, each under the access
+//! rule its own list uses.
 //!
 //! `/api/v1/search/recent` (UI9) — the active profile's recent
 //! searches: `GET` lists them newest first, `POST {query}` records
@@ -378,10 +381,46 @@ struct PersonHit {
     items: Vec<ItemDto>,
 }
 
-#[derive(Debug, Serialize)]
+/// Review L11 (D114): a podcast show, as a search result.
+#[derive(Debug, Serialize, FromRow)]
+struct PodcastHit {
+    id: Uuid,
+    title: String,
+    author: Option<String>,
+    #[serde(skip)]
+    image_path: Option<String>,
+    /// Parlour's cached artwork (POD6), `null` when none is cached.
+    #[sqlx(skip)]
+    artwork_url: Option<String>,
+}
+
+/// Review L11 (D114): a Live TV channel or radio station, as a search
+/// result. Both are channels (LTV1); the library's kind tells them
+/// apart.
+#[derive(Debug, Serialize, FromRow)]
+struct ChannelHit {
+    #[serde(skip)]
+    kind: String,
+    id: Uuid,
+    library_id: Uuid,
+    number: Option<String>,
+    name: String,
+    #[serde(skip)]
+    logo_path: Option<String>,
+    #[sqlx(skip)]
+    logo_url: Option<String>,
+}
+
+#[derive(Debug, Serialize, Default)]
 struct SearchDto {
     items: Vec<ItemDto>,
     people: Vec<PersonHit>,
+    /// Review L11 (D114): TV episodes by their own title, each with its
+    /// show's title and poster as Next Up has them.
+    episodes: Vec<NextUpDto>,
+    podcasts: Vec<PodcastHit>,
+    channels: Vec<ChannelHit>,
+    stations: Vec<ChannelHit>,
 }
 
 async fn search(
@@ -394,10 +433,7 @@ async fn search(
     };
     let query = q.q.trim().to_string();
     if query.len() < 2 {
-        return Ok(Json(SearchDto {
-            items: Vec::new(),
-            people: Vec::new(),
-        }));
+        return Ok(Json(SearchDto::default()));
     }
     let like = format!("%{query}%");
     let items = sqlx::query_as::<_, ItemDto>(
@@ -453,7 +489,91 @@ async fn search(
         .map_err(AppError::from)?;
     }
 
-    Ok(Json(SearchDto { items, people }))
+    let episodes = sqlx::query_as::<_, NextUpDto>(
+        "SELECT i.id, i.library_id, i.parent_id, i.kind, i.title, i.sort_title,
+                i.year, i.season_number, i.episode_number, i.overview, i.content_rating,
+                i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider,
+                EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id AND im.kind = 'poster'
+                        AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_poster,
+                sr.title AS series_title,
+                (SELECT c.id FROM media_items c
+                  WHERE c.id IN (sr.id, i.id)
+                    AND EXISTS (SELECT 1 FROM images im
+                                 WHERE im.item_id = c.id AND im.kind = 'poster'
+                                   AND im.path <> '' AND im.path NOT LIKE 'pending:%')
+                  ORDER BY (c.id = sr.id) DESC LIMIT 1) AS poster_item_id,
+                i.created_at, i.updated_at
+         FROM media_items i
+         JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $1
+           AND parlour_rating_allows(a.max_rating, i.id)
+         LEFT JOIN media_items se ON se.id = i.parent_id
+         LEFT JOIN media_items sr ON sr.id = se.parent_id
+         WHERE i.kind = 'episode'
+           AND (to_tsvector('english', i.title) @@ plainto_tsquery('english', $2)
+                OR i.title ILIKE $3)
+         ORDER BY sr.sort_title, i.season_number, i.episode_number, i.id
+         LIMIT 30",
+    )
+    .bind(profile_id)
+    .bind(&query)
+    .bind(&like)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(AppError::from)?;
+
+    // POD1's grant and D41's explicit flag, as the podcast list has them.
+    let mut podcasts = sqlx::query_as::<_, PodcastHit>(
+        "SELECT p.id, p.title, p.author, p.image_path
+         FROM podcasts p
+         JOIN library_access a ON a.library_id = p.library_id AND a.profile_id = $1
+         JOIN profiles pr ON pr.id = $1
+         WHERE (NOT p.explicit OR pr.allow_explicit)
+           AND (p.title ILIKE $2 OR p.author ILIKE $2)
+         ORDER BY p.sort_title, p.id
+         LIMIT 20",
+    )
+    .bind(profile_id)
+    .bind(&like)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(AppError::from)?;
+    for p in &mut podcasts {
+        p.artwork_url =
+            parlour_catalog::podcast_artwork::artwork_route(p.id, p.image_path.as_deref());
+    }
+
+    // LTV6's rule, as the channel and station lists have it: a grant to
+    // the library and the channel not hidden, or an admin.
+    let mut found = sqlx::query_as::<_, ChannelHit>(
+        "SELECT l.kind, c.id, c.library_id, c.number, c.name, c.logo_path
+         FROM livetv_channels c
+         JOIN libraries l ON l.id = c.library_id AND l.kind IN ('livetv', 'radio')
+         WHERE c.name ILIKE $3
+           AND ($2 OR (NOT c.hidden AND EXISTS (
+                SELECT 1 FROM library_access a
+                WHERE a.library_id = c.library_id AND a.profile_id = $1)))
+         ORDER BY c.name, c.id
+         LIMIT 40",
+    )
+    .bind(profile_id)
+    .bind(user.is_admin)
+    .bind(&like)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(AppError::from)?;
+    for c in &mut found {
+        c.logo_url = parlour_catalog::livetv_channels::logo_route(c.id, c.logo_path.as_deref());
+    }
+    let (stations, channels) = found.into_iter().partition(|c| c.kind == "radio");
+
+    Ok(Json(SearchDto {
+        items,
+        people,
+        episodes,
+        podcasts,
+        channels,
+        stations,
+    }))
 }
 
 /// Recent searches kept per profile (UI9).

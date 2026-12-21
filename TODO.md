@@ -5887,9 +5887,13 @@ them. Those tracked elsewhere:
   - The keyboard page's live-player keys.
   - Page titles for Live TV, podcasts, devices and listening, which
     are missing from `web/src/routes/+layout.svelte`'s title maps.
-- [ ] Review L11 (M): **search scope.** Search finds top-level items
+- [x] Review L11 (M): **search scope.** Search finds top-level items
   and people only (`discover.rs:220`). Add episodes, podcasts,
   channels and stations.
+  *Done 2026-12-21 (D114):* `GET /search` adds `episodes`, `podcasts`,
+  `channels` and `stations`, each under its own list's access rule; the
+  web search page shows them, and a station opens the radio page on it.
+  The apps keep reading `items` only. `search_flow` covers the rules.
 - [x] Review L12 (S): **stream tokens live 6 h** (`playback.rs:98`).
   Shorter, with refresh. Goes with T9. *Done 2026-12-16 by T9 (D86),
   another way:* the life stays 6 h, but every request re-checks the

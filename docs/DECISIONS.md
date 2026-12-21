@@ -3122,3 +3122,16 @@ with a word.
   scan. Picture sidecars are listed with no address and can't be drawn
   in (T5 draws only tracks inside the file), so the picture-subtitle
   note counts only embedded tracks.
+- **D114. Search reaches episodes, podcasts, channels and stations
+  (review L11).** `GET /search` keeps `items` (top-level titles) and
+  `people`, and adds four lists, so existing clients are unchanged:
+  `episodes` (TV episodes by their own title, up to 30, with the show's
+  title and poster as Next Up has them), `podcasts` (shows by title or
+  author, up to 20), and `channels` and `stations` (Live TV and radio
+  channels by name, up to 40 together). Each list uses the rule its own
+  page uses: the library grant and rating limit for episodes; the grant
+  and the profile's explicit setting for podcasts (D41); the grant and
+  not hidden, or an admin, for channels and stations (LTV6). Podcast
+  episodes, audiobook chapters and guide programmes are not searched.
+  The phone and TV apps show `items` only; their search screens can add
+  the rest later.

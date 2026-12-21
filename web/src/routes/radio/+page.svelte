@@ -12,7 +12,7 @@
   // minute), then the bar offers "Try again". ★ is this profile's own.
   // `?library=` picks the radio library when the profile has several.
   // Logos come from Parlour's cache only.
-  import { onDestroy } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import { page } from '$app/state';
   import Hls from 'hls.js';
   import { api } from '$lib/api';
@@ -81,6 +81,15 @@
     stations = null;
     group = '';
     void load();
+  });
+
+  // A search result (L11) opens the list on its station, ready to play.
+  let found: string | null = null;
+  $effect(() => {
+    const want = page.url.searchParams.get('station');
+    if (!stations || !want || found === want) return;
+    found = want;
+    void tick().then(() => document.getElementById(`station-${want}`)?.focus());
   });
 
   // What stations play changes as people listen: reload every minute.
@@ -306,6 +315,7 @@
     <button
       type="button"
       class="tune"
+      id={`station-${s.id}`}
       onclick={() => void tune(s)}
       aria-label={`Listen to ${s.name}`}
     >

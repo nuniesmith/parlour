@@ -14,17 +14,38 @@
     recordSearch,
   } from '$lib/recentSearches.svelte';
   import { session } from '$lib/session.svelte';
-  import type { Item } from '$lib/types';
+  import type { Item, RailItem } from '$lib/types';
 
   interface PersonHit {
     id: string;
     name: string;
     items: Item[];
   }
+  interface PodcastHit {
+    id: string;
+    title: string;
+    author: string | null;
+    artwork_url: string | null;
+  }
+  interface ChannelHit {
+    id: string;
+    library_id: string;
+    number: string | null;
+    name: string;
+    logo_url: string | null;
+  }
   interface SearchData {
     items: Item[];
     people: PersonHit[];
+    episodes: RailItem[];
+    podcasts: PodcastHit[];
+    channels: ChannelHit[];
+    stations: ChannelHit[];
   }
+
+  const found = (r: SearchData) =>
+    r.items.length + r.people.length + r.episodes.length + r.podcasts.length +
+    r.channels.length + r.stations.length;
 
   let q = $state('');
   let results = $state<SearchData | null>(null);
@@ -98,7 +119,7 @@
 </script>
 
 <form class="field search-box" role="search" onsubmit={onSubmit}>
-  <label for="q">Title or person</label>
+  <label for="q">Title, person, channel or station</label>
   <input
     id="q"
     type="search"
@@ -138,7 +159,7 @@
   {#if searching}
     <p class="dim">Searching…</p>
   {:else if results}
-    {#if results.items.length === 0 && results.people.length === 0}
+    {#if found(results) === 0}
       <p class="dim">No matches for "{q}".</p>
     {/if}
     {#if results.items.length}
@@ -148,15 +169,130 @@
         {/each}
       </div>
     {/if}
+    {#if results.episodes.length}
+      <Rail title="Episodes" items={results.episodes} />
+    {/if}
     {#each results.people as person (person.id)}
       <Rail title={person.name} items={person.items} />
     {/each}
+    {#if results.podcasts.length}
+      <section aria-labelledby="podcasts-heading">
+        <h2 id="podcasts-heading">Podcasts</h2>
+        <ul class="hits">
+          {#each results.podcasts as p (p.id)}
+            <li>
+              <a href={`/podcast/${p.id}`}>
+                <span class="logo">
+                  {#if p.artwork_url}<img src={p.artwork_url} alt="" loading="lazy" />{:else}<span aria-hidden="true">{p.title.charAt(0)}</span>{/if}
+                </span>
+                <span class="name">
+                  {p.title}
+                  {#if p.author}<span class="sub dim">{p.author}</span>{/if}
+                </span>
+              </a>
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
+    {#if results.channels.length}
+      <section aria-labelledby="channels-heading">
+        <h2 id="channels-heading">Live TV</h2>
+        <ul class="hits">
+          {#each results.channels as ch (ch.id)}
+            <li>
+              <a href={`/watch/live/${ch.id}`} aria-label={`Watch ${ch.number ?? ''} ${ch.name}`.trim()}>
+                <span class="logo">
+                  {#if ch.logo_url}<img src={ch.logo_url} alt="" loading="lazy" />{:else}<span aria-hidden="true">{ch.name.charAt(0)}</span>{/if}
+                </span>
+                <span class="name">{#if ch.number}<span class="num dim">{ch.number}</span>{/if}{ch.name}</span>
+              </a>
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
+    {#if results.stations.length}
+      <section aria-labelledby="stations-heading">
+        <h2 id="stations-heading">Radio</h2>
+        <ul class="hits">
+          {#each results.stations as st (st.id)}
+            <li>
+              <a href={`/radio?library=${st.library_id}&station=${st.id}`}>
+                <span class="logo">
+                  {#if st.logo_url}<img src={st.logo_url} alt="" loading="lazy" />{:else}<span aria-hidden="true">{st.name.charAt(0)}</span>{/if}
+                </span>
+                <span class="name">{st.name}</span>
+              </a>
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
   {/if}
 </div>
 
 <style>
   .search-box {
     max-width: 34rem;
+  }
+  .results h2 {
+    margin: 1.4rem 0 0.5rem;
+    font-size: 1.05rem;
+  }
+  .hits {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+    gap: 0.5rem;
+  }
+  .hits a {
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+    padding: 0.45rem 0.6rem;
+    border-radius: 8px;
+    background: var(--bg-card);
+    color: var(--text);
+    text-decoration: none;
+    min-height: 3.2rem;
+  }
+  .hits a:hover,
+  .hits a:focus-visible {
+    background: var(--bg-hover, var(--line));
+  }
+  .hits .logo {
+    flex: none;
+    width: 2.4rem;
+    height: 2.4rem;
+    border-radius: 6px;
+    background: var(--line);
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    font-weight: 600;
+  }
+  .hits .logo img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+  .hits .name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .hits .num {
+    margin-right: 0.45rem;
+  }
+  .hits .sub {
+    display: block;
+    font-size: 0.85rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .recent {
     max-width: 34rem;
