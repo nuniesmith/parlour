@@ -21,7 +21,7 @@ define when to check each item. Device checks stay open after code merges.
 - [x] R21-08 P2 Document and verify [UI/API coverage](docs/UI-API.md).
 - [x] R21-09 Add read-only [MCP checks](docs/MCP.md) for a test profile.
 - [x] R21-10 Add confirmed MCP playback and scan trials.
-- [ ] R21-11 Record private environment and hardware checks. The [record and collector](docs/HARDWARE-CHECKS.md) are ready; evidence from Sullivan is owed.
+- [ ] R21-11 Record private environment and hardware checks. Sullivan's run is [recorded](docs/HARDWARE-CHECKS.md); hardware rows deferred (D109). Owed: off-tailnet refusal and the session's client address.
 - [ ] R21-12 Record household device results separately by platform.
 
 **Current position:** Phase 0 ✅ and Phase 1 **code** ✅ done

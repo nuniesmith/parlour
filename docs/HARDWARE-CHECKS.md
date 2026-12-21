@@ -6,6 +6,7 @@ Automated fixtures are in [FLOW-TESTS](FLOW-TESTS.md) and never count as
 evidence here. A check stays **untested** until a dated result below
 shows it ran. Missing or failed hardware is not a pass. R21-11 closes
 only with evidence for each row or the owner's written deferral of it.
+D109 defers the hardware rows until Sullivan has a card that can encode.
 
 Collect evidence with `scripts/private-checks.sh` from a machine on the
 tailnet. It sends only GET requests and prints Markdown without
@@ -31,11 +32,11 @@ digest) and what you did.
 | Sessions show the client's own address | Sullivan | Untested | 2026-12-21: no session was playing during the run. |
 | TMDB answers from the server | Sullivan | Passed | 2026-12-21: a movie search returned Big Buck Bunny (2008). |
 | Saved request connections answer | Sullivan | Untested | 2026-12-21: none are saved, so there is nothing to check. |
-| NVENC (GeForce) | Sullivan | Unavailable | 2026-12-21: the card is a GeForce GT 710 (GK208B, Kepler) on `nouveau`. NVIDIA's last Kepler driver is 470; the offered 580–595 drivers don't support it, and the image's FFmpeg 7.1 needs a newer NVENC API than 470 provides. Needs a newer card. |
-| VA-API (Intel) | Sullivan | Unavailable | 2026-12-21: no Intel GPU; `/dev/dri` belongs to the GT 710 and is not passed to the container. |
-| QSV (Intel, Tiger Lake or newer) | Sullivan | Unavailable | 2026-12-21: no Intel GPU. |
-| VA-API (AMD) | Sullivan | Unavailable | 2026-12-21: no AMD GPU. |
-| Fallback to the next backend | | Untested | Only software works on Sullivan, so there is nothing to fall back from. |
+| NVENC (GeForce) | Sullivan | Deferred (D109) | 2026-12-21: the card is a GeForce GT 710 (GK208B, Kepler) on `nouveau`. NVIDIA's last Kepler driver is 470; the offered 580–595 drivers don't support it, and the image's FFmpeg 7.1 needs a newer NVENC API than 470 provides. Needs a newer card. |
+| VA-API (Intel) | Sullivan | Deferred (D109) | 2026-12-21: no Intel GPU; `/dev/dri` belongs to the GT 710 and is not passed to the container. |
+| QSV (Intel, Tiger Lake or newer) | Sullivan | Deferred (D109) | 2026-12-21: no Intel GPU. |
+| VA-API (AMD) | Sullivan | Deferred (D109) | 2026-12-21: no AMD GPU. |
+| Fallback to the next backend | | Deferred (D109) | Only software works on Sullivan, so there is nothing to fall back from. |
 | Off-peak conversion reused during playback | Sullivan | Untested | 2026-12-21: `PARLOUR_PRETRANSCODE_UTC` is unset; no off-peak jobs exist. |
 
 ## Private route and providers · R21-11
