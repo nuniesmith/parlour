@@ -86,4 +86,31 @@ class PhoneTest {
         phone.report(plan, 16900, session, true)
         assertEquals(listOf("playback/start" to 5100L, "playback/progress" to 15100L, "playback/stopped" to 16900L), events)
     }
+
+    @Test fun leavingBeforePlaybackReportsNothing() = runTest {
+        val events = mutableListOf<Pair<String, Long>>()
+        val phone = Phone { path, body, _ ->
+            when (path) {
+                "auth/devices/sign-in" -> if ("profile_id" in body!!) """{"token":"fixture"}"""
+                    else """{"profiles":[{"id":"p","name":"Alex","has_pin":false}]}"""
+                "items/v/playback-info?client=ios" ->
+                    """{"item_id":"v","file_id":"f","stream_kind":"hls","stream_url":"/api/v1/movie","resume_position_ms":5100,"subtitles":[]}"""
+                else -> {
+                    events.add(path to Json.parseToJsonElement(body!!).jsonObject.getValue("position_ms").jsonPrimitive.long)
+                    """{"session_id":"s"}"""
+                }
+            }
+        }
+        phone.signIn("alex", "pw", phone.signIn("alex", "pw").single())
+        val plan = phone.plan("v")
+        // Cancel in the caption picker, twice: the player stops before it plays.
+        repeat(2) { PlaybackReports(phone, plan).event(5100, stopped = true) }
+        assertEquals(emptyList(), events)
+        // Playing: the player's first report starts the session.
+        val reports = PlaybackReports(phone, plan)
+        reports.event(5100, stopped = false)
+        reports.event(15100, stopped = false)
+        reports.event(16900, stopped = true)
+        assertEquals(listOf("playback/start" to 5100L, "playback/progress" to 15100L, "playback/stopped" to 16900L), events)
+    }
 }

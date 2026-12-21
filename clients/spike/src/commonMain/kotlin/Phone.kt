@@ -76,6 +76,26 @@ class Phone(private val send: suspend (String, String?, String?) -> String) {
     }
 }
 
+/** R21-03: one title's reports, in order. The session starts with the
+ *  player's first report that isn't a stop, so leaving before playback
+ *  (the caption picker's Cancel, a failed open) reports nothing and
+ *  counts no play. */
+class PlaybackReports(private val phone: Phone, private val plan: Plan) {
+    private val lock = kotlinx.coroutines.sync.Mutex()
+    private var session: String? = null
+
+    suspend fun event(position: Long, stopped: Boolean) {
+        lock.lock()
+        try {
+            val current = session
+            if (current != null) phone.report(plan, position, current, stopped)
+            else if (!stopped) session = phone.report(plan, position)
+        } finally {
+            lock.unlock()
+        }
+    }
+}
+
 suspend fun resolvePhone(initial: String, record: String, probe: suspend (String) -> String): String? {
     val data = Json.parseToJsonElement(record).jsonObject
     return Server(phoneWire.decodeFromJsonElement(data.getValue("identity")),

@@ -188,6 +188,8 @@ private final class Watch: UIViewController {
                 guard item.status == .readyToPlay else { return }
                 self.player.seek(to: CMTime(value: resume, timescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero)
                 self.player.play()
+                // R21-03: the first report starts the session, only once playback begins.
+                self.last = Date(); self.report?(resume, false, false)
                 self.clock = self.player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 5), queue: .main) { [weak self] time in
                     guard let self, time.seconds.isFinite else { return }
                     self.position = max(0, Int64(time.seconds * 1000))

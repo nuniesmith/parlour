@@ -134,13 +134,13 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     fun watch(video: Video) = run {
         val api = phone!!
         val plan = api.plan(video.id)
-        val session = api.report(plan, plan.resumePositionMs)
-        val reports = Mutex()
+        val reports = PlaybackReports(api, plan)
+        val order = Mutex()
         suspendCancellableCoroutine<Unit> { finished ->
             transport.play(origin, plan) { position, stopped, failed ->
                 scope.launch {
-                    reports.withLock {
-                        try { api.report(plan, position, session, stopped) }
+                    order.withLock {
+                        try { reports.event(position, stopped) }
                         catch (e: CancellationException) { throw e }
                         catch (_: Exception) { error = "Could not save playback progress." }
                         if (stopped && finished.isActive) {
