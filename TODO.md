@@ -5885,8 +5885,11 @@ them. Those tracked elsewhere:
 - [x] Review L13 (S): **a watch-registration error is dropped**
   (`catalog.rs:866`). Log it, and try again at the next scan.
   *Done 2026-12-21:* logged once and retried at each one-minute reload.
-- [ ] Review L14 (M): **`list_items` is unpaginated**
+- [x] Review L14 (M): **`list_items` is unpaginated**
   (`catalog.rs:80`). Keyset pagination, which the mobile app needs.
+  *Done 2026-12-21 (D111):* optional `limit` (1–500) and `after=<last
+  item id>` page in any sort; without `limit` the list is whole, so the
+  web page and current apps are unchanged.
 - [x] Review L15 (S): **two people racing on one invite** can both
   get an account. The loser's account stays
   (`invites.rs:192`). Create the account and use the invite in one

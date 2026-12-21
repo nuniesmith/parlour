@@ -73,10 +73,25 @@ struct ItemsQuery {
     rating: Option<String>,
     unwatched: Option<bool>,
     sort: Option<String>,
+    /// Review L14: at most this many items (1 to [`MAX_ITEMS_PAGE`]);
+    /// without it, every item.
+    limit: Option<i64>,
+    /// The last item of the previous page: the page starts after it, in
+    /// the same sort. A short page (fewer than `limit`) is the last.
+    after: Option<Uuid>,
 }
 
+/// The largest page `limit` may ask for.
+const MAX_ITEMS_PAGE: i64 = 500;
+
 /// Top-level items (movies, series) of a library the session's
-/// active profile can access.
+/// active profile can access, optionally one page at a time.
+///
+/// Every sort is an ascending (key, sort title, id) order, so a page
+/// can start strictly after the previous page's last item however many
+/// items share a year, rating, date or title. The key turns a
+/// descending sort into an ascending one and puts missing years and
+/// ratings last.
 async fn list_items(
     State(state): State<AppState>,
     user: AuthUser,
@@ -87,26 +102,60 @@ async fn list_items(
         return Err(AppError::BadRequest("select a profile first".into()));
     };
     let library_id = parse_id(&id)?;
+    if q.limit.is_some_and(|n| !(1..=MAX_ITEMS_PAGE).contains(&n)) {
+        return Err(AppError::BadRequest(format!(
+            "limit must be from 1 to {MAX_ITEMS_PAGE}"
+        )));
+    }
+    if let Some(after) = q.after {
+        let (visible,): (bool,) = sqlx::query_as(
+            "SELECT EXISTS (
+                 SELECT 1 FROM media_items i
+                 JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $2
+                   AND parlour_rating_allows(a.max_rating, i.id)
+                 WHERE i.id = $3 AND i.library_id = $1 AND i.parent_id IS NULL)",
+        )
+        .bind(library_id)
+        .bind(profile_id)
+        .bind(after)
+        .fetch_one(&state.pool)
+        .await
+        .map_err(AppError::from)?;
+        if !visible {
+            return Err(AppError::BadRequest(
+                "after names no item of this library; load the first page again".into(),
+            ));
+        }
+    }
     let rows = sqlx::query_as::<_, ItemDto>(
-        "SELECT i.id, i.library_id, i.parent_id, i.kind, i.title, i.sort_title,
+        "WITH keyed AS (
+             SELECT m.*,
+                    CASE $8::text
+                      WHEN 'added' THEN -extract(epoch FROM m.created_at)::float8
+                      WHEN 'year' THEN COALESCE(-m.year::float8, 'Infinity')
+                      WHEN 'rating' THEN COALESCE(-m.vote_average, 'Infinity')
+                      ELSE 0
+                    END AS sort_key
+             FROM media_items m
+             WHERE m.library_id = $1 AND m.parent_id IS NULL
+         )
+         SELECT i.id, i.library_id, i.parent_id, i.kind, i.title, i.sort_title,
                 i.year, i.season_number, i.episode_number, i.overview, i.content_rating,
                 i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider, EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id AND im.kind = 'poster' AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_poster, i.created_at, i.updated_at
-         FROM media_items i
+         FROM keyed i
          JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $2
            AND parlour_rating_allows(a.max_rating, i.id)
-         WHERE i.library_id = $1 AND i.parent_id IS NULL
-           AND ($3::text IS NULL OR i.kind = $3)
+         WHERE ($3::text IS NULL OR i.kind = $3)
            AND ($4::text IS NULL OR $4 = ANY(i.genres))
            AND ($5::integer IS NULL OR i.year = $5)
            AND ($6::text IS NULL OR i.content_rating = $6)
            AND (NOT $7::boolean OR NOT EXISTS (
                SELECT 1 FROM user_data u
                WHERE u.profile_id = $2 AND u.item_id = i.id AND u.played))
-         ORDER BY
-           CASE WHEN $8::text = 'added' THEN i.created_at END DESC,
-           CASE WHEN $8::text = 'year' THEN i.year END DESC NULLS LAST,
-           CASE WHEN $8::text = 'rating' THEN i.vote_average END DESC NULLS LAST,
-           i.sort_title",
+           AND ($9::uuid IS NULL OR (i.sort_key, i.sort_title, i.id) >
+                (SELECT k.sort_key, k.sort_title, k.id FROM keyed k WHERE k.id = $9))
+         ORDER BY i.sort_key, i.sort_title, i.id
+         LIMIT $10",
     )
     .bind(library_id)
     .bind(profile_id)
@@ -116,6 +165,8 @@ async fn list_items(
     .bind(&q.rating)
     .bind(q.unwatched.unwrap_or(false))
     .bind(&q.sort)
+    .bind(q.after)
+    .bind(q.limit)
     .fetch_all(&state.pool)
     .await
     .map_err(AppError::from)?;

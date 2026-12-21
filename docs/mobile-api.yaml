@@ -85,10 +85,16 @@ paths:
   /api/v1/libraries/{id}/items:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
+      parameters:
+        - {name: sort, in: query, schema: {type: string, enum: [title, added, year, rating]}}
+        - {name: limit, in: query, description: 'At most this many titles; without it, all of them.', schema: {type: integer, minimum: 1, maximum: 500}}
+        - {name: after, in: query, description: 'The last title of the previous page, with the same sort and filters. A page shorter than limit is the last.', schema: {type: string, format: uuid}}
       responses:
         '200':
-          description: Titles in a granted library
+          description: Titles in a granted library, in the sort's order
           content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Video'}}}}
+        '400':
+          description: limit is out of range, or after is not a title of this library
   /api/v1/items/{id}:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
