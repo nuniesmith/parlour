@@ -5748,8 +5748,9 @@ route for running the flow tests, and the LTV9/LTV10 discrepancies.
 - [ ] Tests: decision-engine tables (T2), matcher fixtures from
   the *real* library's folder names, API tests per milestone;
   CI keeps fmt + clippy `-D warnings` + tests mandatory
-- [ ] CI: add `cargo audit` + a Docker image build job once the
-  Dockerfile matters (Phase 1.1 F8)
+- [x] CI: add `cargo audit` + a Docker image build job once the
+  Dockerfile matters (Phase 1.1 F8). *Done: the image is built on main;
+  `cargo audit` runs nightly (review L9, D110).*
 - [ ] Backups: Postgres dump joins sullivan's existing backup run
   the day Parlour holds real watch state (Phase 1.2) — and the
   host backup script gets updated in the same change
@@ -5815,10 +5816,12 @@ them. Those tracked elsewhere:
 - [ ] Review M12 (M): **export holds every carried row in memory.**
   - **Next:** measure on a large library first, then stream the rows
     into the bundle if it matters.
-- [ ] Review L2 (S): **a paid feed's address can reach the log.**
+- [x] Review L2 (S): **a paid feed's address can reach the log.**
   - **Now:** an import error path formats the feed URL into the
     job's errors and the log (`import/apply.rs:1555`, `:1594`).
   - **Fix:** name the show by its library and title.
+  - *Done 2026-12-21:* both errors name the episode's guid and the
+    show's library.
 - [ ] Review L4 (M): **subtitle extraction runs inside the request.**
   - **Now:** each concurrent request for the same uncached track
     starts its own FFmpeg. No charset is given for a non-UTF-8 SRT.
@@ -5834,18 +5837,23 @@ them. Those tracked elsewhere:
     MicroDVD (text). `.sbv` is scanned but hidden. `.idx` and `.sup`
     aren't scanned.
   - **Fix:** tell `.sub` by its content, or by an `.idx` beside it.
-- [ ] Review L6 (S): **jobs table hygiene.**
+- [x] Review L6 (S): **jobs table hygiene.**
   - **Now:** nothing deletes from `jobs`, `errors` grows without
     bound, and four job kinds are never queued.
   - **Fix:**
     - delete finished jobs after a set time (*proposal:* 30 days);
     - cap `errors`;
     - drop the four kinds, or queue them.
-- [ ] Review L7 (S): **a first run without the admin variables is
+  - *Done 2026-12-21 (D110):* the nightly `purge_activity` job deletes
+    jobs finished over 30 days ago; a job keeps its first 99 errors and
+    its latest; `extract_subtitles`, `download_subtitles`,
+    `generate_artwork` and `reconcile_requests` are gone.
+- [x] Review L7 (S): **a first run without the admin variables is
   silent.**
   - **Now:** `bootstrap_admin` returns without a word when both
     variables are unset (`auth.rs:272-279`).
   - **Fix:** one `warn!` when `users` is empty.
+  - *Done 2026-12-21.*
 - [ ] Review L8 (S, docs): **placeholder crates, and ARCHITECTURE
   §10–§11.**
   - **Now:** `subtitles`, `integrations` and `discord` are still
@@ -5853,12 +5861,15 @@ them. Those tracked elsewhere:
     in `server` and `catalog`, not in `db`.
   - **Fix:** write §10–§11 for the layering the code has, or plan the
     move.
-- [ ] Review L9 (S): **CI gaps.**
+- [x] Review L9 (S): **CI gaps.**
   - `npm run check` in `ci.yml` (clean today: 0 errors and 0
     warnings over 286 files).
   - A scheduled run of the DB flows on Postgres 17.
   - `cargo audit`, also in Cross-cutting.
   - A `HEALTHCHECK` on `/healthz` in the Dockerfile.
+  - *Done 2026-12-21 (D110):* CI runs `npm run check`; `nightly.yml`
+    runs `cargo audit` and every flow on Postgres 17 each day; the image
+    has a `curl` health check.
 - [ ] Review L10 (S): **web player polish (what T22 left).**
   - Picture-in-picture.
   - The keyboard page's live-player keys.
@@ -5871,8 +5882,9 @@ them. Those tracked elsewhere:
   Shorter, with refresh. Goes with T9. *Done 2026-12-16 by T9 (D86),
   another way:* the life stays 6 h, but every request re-checks the
   account and the profile's access, so a token ends with the access.
-- [ ] Review L13 (S): **a watch-registration error is dropped**
+- [x] Review L13 (S): **a watch-registration error is dropped**
   (`catalog.rs:866`). Log it, and try again at the next scan.
+  *Done 2026-12-21:* logged once and retried at each one-minute reload.
 - [ ] Review L14 (M): **`list_items` is unpaginated**
   (`catalog.rs:80`). Keyset pagination, which the mobile app needs.
 - [x] Review L15 (S): **two people racing on one invite** can both

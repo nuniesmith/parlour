@@ -3070,3 +3070,18 @@ with a word.
   client's own address. Both run from a phone in a few minutes and need
   no code. Off-peak reuse is not deferred; it needs
   `PARLOUR_PRETRANSCODE_UTC`, which Sullivan does not set.
+- **D110. Housekeeping limits and the nightly checks (review L6, L9).**
+  - Finished jobs are deleted 30 days after they finish, by the nightly
+    `purge_activity` job; queued and running jobs are never deleted.
+    Nothing reads finished jobs older than seven days (failure notices).
+  - A job keeps at most 100 errors: its first 99 and always its latest,
+    so the reason it failed survives a noisy scan.
+  - Four job kinds that nothing queued or ran are removed; old rows of
+    those kinds still list and purge as text.
+  - `cargo audit` and every DB flow run nightly, not per pull request:
+    advisories appear without a code change, and the flows take most of
+    an hour. `.cargo/audit.toml` ignores only advisories in crates the
+    shipped server never builds (sqlx's unused SQLite driver; rustls 0.22
+    under the optional Discord bot), each with its reason.
+  - The image's health check curls `/healthz` on 127.0.0.1, so it
+    assumes the default `PARLOUR_BIND` or a loopback address.

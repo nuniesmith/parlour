@@ -1,0 +1,51 @@
+name: Nightly checks
+
+# Review L9: what is too slow or too changeable for every pull request.
+# New RustSec advisories appear without a code change, and the database
+# flows take most of an hour, so both run once a day and on demand.
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+      - name: Audit Cargo.lock against RustSec
+        run: cargo audit
+
+  flows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Start a throwaway Postgres 17
+        run: |
+          docker run -d --name flows-pg -e POSTGRES_USER=parlour -e POSTGRES_HOST_AUTH_METHOD=trust \
+            -p 127.0.0.1:55432:5432 --tmpfs /var/lib/postgresql/data postgres:17
+          # The image restarts the server once after init (docs/FLOW-TESTS.md).
+          for _ in $(seq 60); do
+            [ "$(docker logs flows-pg 2>&1 | grep -c 'ready to accept connections')" -ge 2 ] && exit 0
+            sleep 1
+          done
+          docker logs flows-pg; exit 1
+      - name: Run every flow, each on its own database
+        run: PG_CONTAINER=flows-pg PG_PORT=55432 scripts/run-flows.sh
+      - name: Keep the flow logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: flow-logs
+          path: target/flow-logs/
+          retention-days: 14

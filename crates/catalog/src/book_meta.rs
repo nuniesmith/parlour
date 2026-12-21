@@ -886,7 +886,7 @@ pub fn parse_opf(bytes: &[u8]) -> Result<BookFields, String> {
                     for a in e.attributes().flatten() {
                         let key = local(a.key.as_ref());
                         let value = a
-                            .unescape_value()
+                            .normalized_value(quick_xml::XmlVersion::Implicit1_0)
                             .map(|v| v.trim().to_lowercase())
                             .unwrap_or_default();
                         match key.as_str() {

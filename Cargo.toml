@@ -58,7 +58,7 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 # Kodi/Emby-style .nfo files beside the media (Phase 8, XFER6): a
 # streaming reader, so a trailing link or a second root is never read.
-quick-xml = "0.39"
+quick-xml = "0.41"
 
 [profile.release]
 lto = "thin"

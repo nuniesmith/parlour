@@ -3,8 +3,10 @@
 The `#[ignore]`d tests in `crates/server/tests/` are Parlour's
 end-to-end **flows**. Each one runs a real server in-process against a
 real Postgres, with every outside service (TMDB, feeds, tuners, radio
-stations) played by a local stub. CI doesn't run them, because they
-need a database, so they are local evidence for a PR.
+stations) played by a local stub. Pull-request CI runs only the router
+walk; the **Nightly checks** workflow (`.github/workflows/nightly.yml`)
+runs every flow with this script once a day and on demand, and keeps
+the logs as an artifact. A PR's own flows are still local evidence.
 
 Each flow needs **its own freshly created database**: flows seed fixed
 names and would collide if two shared one.

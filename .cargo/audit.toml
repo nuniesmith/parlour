@@ -1,0 +1,18 @@
+# cargo audit (review L9). Each ignored advisory names why it cannot
+# reach the server Parlour ships. Remove an entry once its fix lands.
+[advisories]
+ignore = [
+    # libsqlite3-sys: a Cargo.lock entry for sqlx's SQLite driver, which
+    # no crate enables, so it is never built. Parlour uses only Postgres.
+    "RUSTSEC-2026-0459",
+    # rustls 0.22 / rustls-webpki 0.102: only the optional Discord bot
+    # (`--features discord`, serenity 0.12) uses them; the published
+    # image is built without it. Drop these when serenity moves on.
+    "RUSTSEC-2026-0346",
+    "RUSTSEC-2026-0349",
+    "RUSTSEC-2026-0049",
+    "RUSTSEC-2026-0382",
+    "RUSTSEC-2026-0104",
+    "RUSTSEC-2026-0099",
+    "RUSTSEC-2026-0098",
+]
