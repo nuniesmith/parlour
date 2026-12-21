@@ -2304,6 +2304,43 @@ pub fn playlist_from_start(playlist: &str) -> String {
     }
 }
 
+/// A playlist as served to a token holder: every address in it, segment
+/// lines and `URI="…"` attributes, carries the token. A player resolves
+/// a relative address without the playlist's own query, so a player
+/// with no session cookie (the phone apps) was refused everything after
+/// the first playlist.
+pub(crate) fn tokened_playlist(playlist: &str, token: Option<&str>) -> String {
+    // Only a token's own characters are echoed into the playlist.
+    let Some(token) = token.filter(|t| {
+        t.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    }) else {
+        return playlist.to_string();
+    };
+    let tag = |uri: &str| {
+        let join = if uri.contains('?') { '&' } else { '?' };
+        format!("{uri}{join}token={token}")
+    };
+    let mut out = String::with_capacity(playlist.len() + 256);
+    for line in playlist.lines() {
+        let trimmed = line.trim();
+        if !trimmed.is_empty() && !trimmed.starts_with('#') {
+            out.push_str(&tag(trimmed));
+        } else if let Some((uri, tail)) = line
+            .split_once("URI=\"")
+            .and_then(|(head, rest)| Some((head, rest.split_once('"')?)))
+            .map(|(head, (uri, tail))| (format!("{head}URI=\"{}\"", tag(uri)), tail))
+        {
+            out.push_str(&uri);
+            out.push_str(tail);
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out
+}
+
 /// The playlist ffmpeg has written so far, once it lists a segment.
 async fn remux_playlist(dir: &std::path::Path) -> Option<String> {
     let text = tokio::fs::read_to_string(dir.join(REMUX_PLAYLIST))
@@ -2466,7 +2503,7 @@ async fn serve_remux(
             // A growing playlist must be asked for again, not reused.
             (header::CACHE_CONTROL, "no-cache"),
         ],
-        playlist_from_start(&text),
+        tokened_playlist(&playlist_from_start(&text), q.token.as_deref()),
     )
         .into_response())
 }
@@ -4484,5 +4521,42 @@ mod tests {
         // Once is enough, and anything that isn't a playlist is left be.
         assert_eq!(playlist_from_start(&served), served);
         assert_eq!(playlist_from_start("not a playlist"), "not a playlist");
+    }
+
+    #[test]
+    fn a_served_playlist_carries_the_token_on_every_address() {
+        let master = "#EXTM3U\n\
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",URI=\"audio/playlist.m3u8\",DEFAULT=YES\n\
+            #EXT-X-STREAM-INF:BANDWIDTH=1,CODECS=\"avc1.64001f,mp4a.40.2\",AUDIO=\"aud\"\n\
+            720p/playlist.m3u8\n";
+        let served = tokened_playlist(master, Some("ab-c.d_e"));
+        assert!(
+            served.contains("URI=\"audio/playlist.m3u8?token=ab-c.d_e\",DEFAULT=YES\n"),
+            "{served}"
+        );
+        assert!(
+            served.contains("\n720p/playlist.m3u8?token=ab-c.d_e\n"),
+            "{served}"
+        );
+        // Other quoted attributes are left be.
+        assert!(
+            served.contains("CODECS=\"avc1.64001f,mp4a.40.2\""),
+            "{served}"
+        );
+
+        let media = "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:6.0,\nseg-00000.m4s?x=1\n";
+        let served = tokened_playlist(media, Some("t.s"));
+        assert!(
+            served.contains("#EXT-X-MAP:URI=\"init.mp4?token=t.s\"\n"),
+            "{served}"
+        );
+        assert!(
+            served.contains("\nseg-00000.m4s?x=1&token=t.s\n"),
+            "{served}"
+        );
+
+        assert_eq!(tokened_playlist(media, None), media);
+        // A value that isn't a token's shape is never echoed back.
+        assert_eq!(tokened_playlist(media, Some("a\"\nseg")), media);
     }
 }

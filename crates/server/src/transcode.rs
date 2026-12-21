@@ -1341,7 +1341,10 @@ async fn serve(
                     Some(k) => hls::within_share(&out, k).ok_or_else(crate::uplink::no_share)?,
                     _ => out,
                 };
-                return Ok(playlist(hls::master_playlist(&listed)));
+                return Ok(playlist(crate::playback::tokened_playlist(
+                    &hls::master_playlist(&listed),
+                    q.token.as_deref(),
+                )));
             }
             let mut reg = app.transcodes.registry.lock().unwrap();
             if reg.sessions.get(&id).is_some_and(|s| s.run.is_none()) {
@@ -1355,10 +1358,9 @@ async fn serve(
                 .is_some_and(|r| !r.running);
             Ok(not_yet(queued))
         }
-        Asset::Playlist => Ok(playlist(hls::media_playlist(
-            out.duration_ms,
-            hls::INIT,
-            start_secs,
+        Asset::Playlist => Ok(playlist(crate::playback::tokened_playlist(
+            &hls::media_playlist(out.duration_ms, hls::INIT, start_secs),
+            q.token.as_deref(),
         ))),
         Asset::Init(place) => {
             let file = dir.join(folder_of(&out, place)).join(hls::INIT);
