@@ -5807,8 +5807,11 @@ them. Those tracked elsewhere:
   - *Counted 2026-12-22:* 803 show files are stored as films. The parser
     now reads the shapes of 794 of them (`S2024E05`, `S01 E05`,
     `Show Season 1/Episode 5`, and `Show - 101 - Title` in its season's
-    folder, D116) in new or changed files. Owed: moving existing titles
-    with their history, which needs the owner's yes.
+    folder, D116).
+  - *Existing titles, 2026-12-22 (D117):* the next scan moves those films
+    to their episodes with their history. Back up the database before
+    starting an image that has this. Still open: editions, parts, dates
+    and several episodes in one file, until the library needs them.
 - [x] Review M11 (S): **grants can't be revoked.**
   - **Now:** there is only `POST /api/v1/admin/libraries/{id}/access`
     (`libraries.rs:592`).

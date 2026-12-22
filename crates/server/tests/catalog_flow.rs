@@ -521,6 +521,142 @@ async fn full_catalog_flow() {
     assert_eq!(episodes[0]["episode_number"], 1);
     assert_eq!(episodes[0]["title"], "Pilot");
 
+    // D117: files an older parser took for films become episodes, with
+    // their history. The old state is put back by hand: one film holding
+    // two episodes, as a folder with a year made, and one whose episode
+    // is already there from another file, with history of its own.
+    let old_show = shows.join("Old Show (2019)");
+    for name in [
+        "Season 2023/Old Show - S2023E05 - Five.mkv",
+        "Season 2023/Old Show - S2023E05 - Five again.mkv",
+        "Season 2024/Old Show - S2024E01 - One.mkv",
+        "Season 2024/Old Show - S2024E02 - Two.mkv",
+    ] {
+        let to = old_show.join(name);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::copy(&episode, &to).unwrap();
+    }
+    scan_and_wait(&client, &admin, &shows_id).await;
+    sqlx::raw_sql(
+        "UPDATE media_items SET created_at = '2026-06-01' WHERE title = 'Old Show';
+         INSERT INTO media_items (library_id, kind, stable_key, title, sort_title, created_at)
+         SELECT id, 'movie', k, k, k, '2026-02-01' FROM libraries, unnest(ARRAY['pair', 'five']) k
+         WHERE kind = 'shows';
+         UPDATE media_files SET parse_version = 0;
+         UPDATE media_files SET item_id = (SELECT id FROM media_items WHERE stable_key = 'pair')
+         WHERE path LIKE '%S2024E0%';
+         UPDATE media_files SET item_id = (SELECT id FROM media_items WHERE stable_key = 'five'),
+                size_bytes = 1
+         WHERE path LIKE '%- Five.mkv';
+         DELETE FROM media_items WHERE kind = 'season' AND season_number = 2024;
+         UPDATE media_items SET title = 'Matched Title' WHERE title = 'Test Movie';
+         INSERT INTO media_segments (item_id, kind, start_ms, end_ms, source)
+         SELECT id, 'intro', 100, 900, 'manual' FROM media_items WHERE stable_key = 'pair';
+         INSERT INTO activity (kind, item_id, summary)
+         SELECT 'playback.started', id, 'old play' FROM media_items WHERE stable_key = 'pair';",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO user_data (profile_id, item_id, position_ms, duration_ms, played,
+                                is_favorite, play_count, last_played_at)
+         SELECT $1, i.id, v.position, 2000, v.played, v.favourite, v.plays, v.at::timestamptz
+         FROM (VALUES ('pair', 1234, false, true, 3, '2026-03-01'),
+                      ('five', 900, true, false, 1, '2026-03-03'),
+                      ('episode', 500, false, true, 2, '2026-03-02'))
+              v(what, position, played, favourite, plays, at)
+         JOIN media_items i ON i.stable_key = v.what
+              OR (v.what = 'episode' AND i.kind = 'episode' AND i.season_number = 2023)",
+    )
+    .bind(uuid::Uuid::parse_str(&profile_id).unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let job = scan_and_wait(&client, &admin, &shows_id).await;
+    let (moved,): (i32,) = sqlx::query_as(
+        "SELECT (detail->>'moved_files')::int FROM activity
+         WHERE kind = 'scan.completed' AND detail->>'job_id' = $1",
+    )
+    .bind(job["id"].as_str().unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(moved, 3);
+    type Moved = (
+        i32,
+        i32,
+        i64,
+        Option<i64>,
+        Option<bool>,
+        Option<bool>,
+        Option<i32>,
+        String,
+    );
+    let episodes = "SELECT i.season_number, i.episode_number,
+                (SELECT count(*) FROM media_files f WHERE f.item_id = i.id AND f.available),
+                u.position_ms, u.played, u.is_favorite, u.play_count,
+                to_char(i.created_at AT TIME ZONE 'UTC', 'YYYY-MM')
+         FROM media_items i LEFT JOIN user_data u ON u.item_id = i.id
+         WHERE i.kind = 'episode' AND i.season_number > 2000 ORDER BY 1, 2";
+    let expected: Vec<Moved> = vec![
+        // The later position; watched, favourite and plays from both.
+        (
+            2023,
+            5,
+            2,
+            Some(900),
+            Some(true),
+            Some(true),
+            Some(3),
+            "2026-02".into(),
+        ),
+        // The film's first file is the one that played.
+        (
+            2024,
+            1,
+            1,
+            Some(1234),
+            Some(false),
+            Some(true),
+            Some(3),
+            "2026-02".into(),
+        ),
+        (2024, 2, 1, None, None, None, None, "2026-02".into()),
+    ];
+    let found: Vec<Moved> = sqlx::query_as(episodes).fetch_all(&pool).await.unwrap();
+    assert_eq!(found, expected);
+    let (films, kept): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM media_items WHERE stable_key IN ('pair', 'five')),
+                (SELECT count(*) FROM media_items i
+                 JOIN activity a ON a.item_id = i.id AND a.summary = 'old play'
+                 JOIN media_segments s ON s.item_id = i.id AND s.source = 'manual'
+                 WHERE i.season_number = 2024 AND i.episode_number = 1)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((films, kept), (0, 1));
+
+    // Another scan changes nothing, and a real film whose name is read
+    // again keeps the title a provider gave it.
+    scan_and_wait(&client, &admin, &shows_id).await;
+    let found: Vec<Moved> = sqlx::query_as(episodes).fetch_all(&pool).await.unwrap();
+    assert_eq!(found, expected);
+    scan_and_wait(&client, &admin, &movies_id).await;
+    let (title, version): (String, i32) = sqlx::query_as(
+        "SELECT i.title, f.parse_version FROM media_items i
+         JOIN media_files f ON f.item_id = i.id WHERE i.kind = 'movie'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        (title.as_str(), version),
+        ("Matched Title", parlour_catalog::PARSE_VERSION)
+    );
+
     // Idempotent re-scan (C6): same items, no duplicates.
     scan_and_wait(&client, &admin, &movies_id).await;
     let (status, items) = client

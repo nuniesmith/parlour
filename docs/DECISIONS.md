@@ -3158,3 +3158,18 @@ with a word.
   as it was. The limit: a show numbered straight through, with more than
   100 episodes in one `Season 1` folder, would have its 101st read as
   episode 1. The library has none; `S01E101` names avoid it.
+- **D117. A film whose name gives an episode moves there, with its
+  history (review M7).** The owner agreed on 2026-12-22 that a scan may
+  correct titles already in the library. `media_files.parse_version`
+  makes a scan read an old name again, once. Only a film that becomes an
+  episode moves; other titles keep their item, so a provider's title is
+  never reset. The position, watched mark, plays, favourite, activity,
+  playback measurements, manual skip times and date added move in the
+  same transaction, and the film is deleted once it has no files. Where
+  the episode has history, the later position wins, a watched mark or
+  favourite on either stays, and plays are added. A film that held
+  several files gives its history to the first by path, the only one that
+  could play. Ratings don't move: only films and shows can be rated, and
+  a thumb on one episode says little about its show. The item's id
+  changes, so a player that has the old film open stops saving its
+  position until it is opened again.

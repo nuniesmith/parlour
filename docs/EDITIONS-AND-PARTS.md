@@ -1,8 +1,8 @@
 # Editions, parts and episode numbering: design (2026-12-22)
 
-Review M7. **This is a proposal.** Only the parser shapes marked "Parser
-reads it" below are built, and nothing else is decided until the owner
-answers the four questions and DECISIONS.md records them. Base: `7a4d649` on main.
+Review M7. **Editions, parts and dates are a proposal.** The parser shapes
+marked "Parser reads it" below and the move of existing films (question 4,
+D117) are built. Questions 1 to 3 wait for the owner. Base: `7a4d649` on main.
 
 **Recommendation:** keep one title per film or episode and let it hold
 several files. A viewer picks an edition; the server picks between
@@ -47,9 +47,8 @@ below.
 3. **What happens to a file in a Shows library that names no episode?**
    Recommended: leave it out of the library and list it for the admin.
    Today it becomes a film inside Shows.
-4. **May the next scan correct titles that already exist?** Recommended:
-   yes, moving their history (see "Existing titles"). Otherwise only new
-   or changed files are fixed.
+4. **May the next scan correct titles that already exist?** Answered
+   2026-12-22: yes, moving their history (see "Existing titles").
 
 ## What happens today
 
@@ -161,32 +160,36 @@ path". They move to one SQL function, so they can't disagree.
 
 ## Existing titles
 
-The scan skips files whose size and date haven't changed, so a better
-parser alone would fix nothing already in the library. A file whose
-`parse_version` is old has its name read again, without a new probe.
+**Built (D117), for films whose names give an episode.** The scan skips
+files whose size and date haven't changed, so a better parser alone would
+fix nothing already in the library. A file whose `parse_version` is old
+has its name read again, without a new probe.
 
-When that moves a file to another title and leaves the old one empty, the
-same transaction moves the old title's history and deletes it:
+When a film's file turns out to be an episode, one transaction moves the
+file and the film's history, and deletes the film once it has no files:
 
-- **Moved:** progress, favourites, ratings, playlist and collection
-  entries, playback measurements, activity, and skip times set by hand.
+- **Moved:** position, watched mark, play count, favourites, activity,
+  playback measurements, skip times set by hand, and the date added.
 - **Made again:** artwork, cast, matches and recommendations.
-- **Two histories meeting:** the latest position wins; a favourite on
-  either stays; plays are added. Parts count as watched only if the last
-  part was.
-- **One title splitting up** (*Daily Show*): the history goes to the
-  first file, the only one that could have played.
+- **Left behind:** ratings, because only films and shows can be rated.
+  Playlists and collections hold no films or episodes.
+- **Two histories meeting:** the later position wins; a watched mark or
+  favourite on either stays; plays are added.
+- **One film splitting up:** the history goes to the first file, the only
+  one that could have played.
 
-Take a backup before the first scan that does this. **An older backup
-restored afterwards** still holds the old titles: matched films are found
-by provider ID, but unmatched ones return as unavailable duplicates.
+**Back up the database before starting an image that has this.** The
+nightly scan or the file watcher can run the first such scan unasked. An
+older export restored afterwards still holds the old films: matched ones
+are found by provider ID, but unmatched ones return as unavailable
+duplicates.
 
 ## Build order
 
 Each step is one PR with tests on a fresh database.
 
-1. **Read names again, and fix the plain errors.** `parse_version`, the
-   move above, four-digit episodes, numeric folder names, and several
+1. **Read names again, and fix the plain errors.** `parse_version` and
+   the move above are built. Left: four-digit episodes, numeric folder names, and several
    episodes in one file. *Done when* a second scan changes nothing, and
    progress on a moved title survives.
 2. **Dates and running numbers**, and the list of files left out. *Done
