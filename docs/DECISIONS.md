@@ -3173,3 +3173,14 @@ with a word.
   a thumb on one episode says little about its show. The item's id
   changes, so a player that has the old film open stops saving its
   position until it is opened again.
+- **D118. A merge to main deploys to Sullivan.** Sullivan's daily update
+  skips the owner's own images and expects their CI to roll them out, but
+  Parlour's CI only published. So Sullivan stayed on the image of
+  2026-12-21 while later merges waited for an unrelated full deploy. Now
+  the publish job starts `update-parlour.yml` in `nuniesmith/sullivan`
+  with the commit it built, as LifeOS does on freddy. That dumps the
+  database (the newest 7 are kept), recreates only Parlour, and fails
+  unless it is healthy on that commit. It never rolls back by itself: an
+  older image refuses a database a newer one has migrated. A run whose
+  commit is no longer the head of main leaves the rollout to the newer
+  run. Each merge restarts Parlour, which interrupts anyone watching.
