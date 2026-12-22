@@ -1,13 +1,37 @@
 # Editions, parts and episode numbering: design (2026-12-22)
 
-Review M7. **This is a proposal.** Nothing here is built, and nothing is
-decided until the owner answers the four questions below and
-DECISIONS.md records them. Base: `7a4d649` on main.
+Review M7. **This is a proposal.** Only the parser shapes marked "Parser
+reads it" below are built, and nothing else is decided until the owner
+answers the four questions and DECISIONS.md records them. Base: `7a4d649` on main.
 
 **Recommendation:** keep one title per film or episode and let it hold
 several files. A viewer picks an edition; the server picks between
 copies of the same edition. Parts play as one film. Files that carry a
 date or a running number become episodes instead of films.
+
+## What the real library holds (counted 2026-12-22)
+
+177 films and 7,215 show files. **803 show files are stored as films**,
+each its own title, so they play but have no season, episode or Next Up:
+
+| Shape | Files | State |
+|---|---|---|
+| `Season 2024/Show - S2024E05 - Title` | 391 | Parser reads it |
+| `Show S01 E05 …`, `S01E 05` | 213 | Parser reads it |
+| `Show - Season 1/Show - 101 - Title` | 163 | Open: is 101 season 1 episode 1, or the 101st? |
+| `Show Season 1/Episode 5` | 26 | Parser reads it |
+| Others | 10 | No episode number seen |
+
+No year-first dates and no episode numbers of 1000 or more turned up.
+Two files hold several episodes. Twelve films name an edition, but no
+film has a second file. Six show titles have two files.
+
+**So the order changes:** the episode shapes above first, then moving
+existing titles to them with their history. Editions, parts, dates and
+four-digit episodes wait until the library has them. Files that name no
+episode stay visible, because leaving them out would hide playable
+files. This replaces question 3's recommendation and the build order
+below.
 
 ## Questions for the owner
 
