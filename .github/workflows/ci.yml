@@ -81,3 +81,29 @@ jobs:
             ghcr.io/nuniesmith/parlour:sha-${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # D118: sullivan runs what main publishes. This asks it to update
+      # Parlour alone, to exactly this commit (nuniesmith/sullivan
+      # update-parlour.yml), which backs up the database first.
+      #
+      # SULLIVAN_DEPLOY_TOKEN is a fine-grained PAT with Actions: write on
+      # nuniesmith/sullivan alone: GITHUB_TOKEN can't start a workflow in
+      # another repository. A missing token fails the job, because a silent
+      # skip would read as a deploy.
+      - name: Roll this commit out on sullivan
+        env:
+          GH_TOKEN: ${{ secrets.SULLIVAN_DEPLOY_TOKEN }}
+        run: |
+          # Runs for two quick merges can finish out of order, and an older
+          # image can't open a database a newer one migrated.
+          newest=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$newest" != "$GITHUB_SHA" ]; then
+            echo "main has moved on to ${newest:0:7}, whose own run rolls it out"
+            exit 0
+          fi
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::SULLIVAN_DEPLOY_TOKEN is not set, so sullivan keeps running the previous image"
+            exit 1
+          fi
+          gh workflow run update-parlour.yml --repo nuniesmith/sullivan -f revision="$GITHUB_SHA"
+          echo "Requested: $GITHUB_SERVER_URL/nuniesmith/sullivan/actions/workflows/update-parlour.yml"

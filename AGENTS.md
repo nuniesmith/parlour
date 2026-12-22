@@ -18,7 +18,7 @@ architecture are fine; their code and branding are not.
 
 ## Where work happens
 - Household testing uses https://parlour.7gram.xyz over Tailscale only. Princess proxies to Sullivan. The separate demo was retired on 2026-12-21. Keep the server private and use disposable local data for automated tests.
-- Never run `docker compose down` on the live project or edit its `.env`. Restart only for an approved deployment. Never print, paste or commit secrets.
+- Never run `docker compose down` on the live project or edit its `.env`. A merge to main deploys to Sullivan by itself (D118), so the owner's merge is the approval; don't restart it any other way without asking. Never print, paste or commit secrets.
 - Apple distribution is internal Household TestFlight only (D106). Get approval before uploading a build.
 
 ## Verify before you call anything done
