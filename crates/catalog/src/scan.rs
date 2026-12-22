@@ -12,6 +12,10 @@
 //!    [`PROBE_VERSION`]) is probed again, once (T29): its streams are
 //!    replaced, and the rest stands, since its bytes are the same
 //!    ([`reprobe_unchanged`]). ffprobe has a time limit (R8).
+//!    An unchanged file an older parser read (`parse_version` below
+//!    [`PARSE_VERSION`]) has its name read again, once. A film whose
+//!    name turns out to be an episode's moves there with its history
+//!    (D117, [`move_film_to_episode`]).
 //! 3. Items are upserted by `stable_key` (parsed series/season/
 //!    episode structure, or the movie grouping), so re-scanning
 //!    the same tree changes nothing: the scan is idempotent.
@@ -40,7 +44,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::parse::{normalize_key, parse_file_name, sort_title};
+use crate::parse::{normalize_key, parse_file_name, sort_title, PARSE_VERSION};
 use crate::probe::{probe_file, StreamProbe, SubtitleProbe, PROBE_LIMIT, PROBE_VERSION};
 use crate::walk::{walk_library, DiscoveredVideo, SidecarSubtitle};
 
@@ -54,6 +58,9 @@ pub struct ScanReport {
     /// (T29). They count as unchanged too.
     pub reprobed_files: i32,
     pub created_items: i32,
+    /// Files that moved from a film to the episode their name gives
+    /// (D117).
+    pub moved_files: i32,
     pub missing_files: i32,
     pub skipped_samples: i32,
     pub skipped_extras: i32,
@@ -73,6 +80,19 @@ pub struct ScanReport {
 fn mtime_utc(t: std::time::SystemTime) -> DateTime<Utc> {
     let dt: DateTime<Utc> = t.into();
     DateTime::from_timestamp_micros(dt.timestamp_micros()).unwrap_or(dt)
+}
+
+/// A video file the catalog already holds.
+#[derive(sqlx::FromRow)]
+struct KnownFile {
+    id: Uuid,
+    size_bytes: i64,
+    mtime: DateTime<Utc>,
+    probe_version: i32,
+    probe_failed: bool,
+    parse_version: i32,
+    item_id: Uuid,
+    item_kind: String,
 }
 
 struct ItemSpec<'a> {
@@ -232,6 +252,110 @@ async fn resolve_item(
     created += ins as i32;
     touched.insert(id);
     Ok((id, created))
+}
+
+/// Move a file from its film to `episode`, which its name now gives
+/// (D117). The film's history goes with the file that played: the first
+/// available one by path. The film is deleted once it has no files.
+///
+/// Where the episode has history too, the later position wins, a watched
+/// mark or favourite on either stays, and plays are added. Ratings and
+/// recommendations stay behind: only films and shows have them.
+async fn move_film_to_episode(
+    conn: &mut sqlx::PgConnection,
+    file_id: Uuid,
+    film: Uuid,
+    episode: Uuid,
+) -> Result<(), sqlx::Error> {
+    let (played,): (bool,) = sqlx::query_as(
+        "SELECT NOT EXISTS (
+             SELECT 1 FROM media_files f JOIN media_files o ON o.item_id = $2
+             WHERE f.id = $1 AND o.id <> f.id AND o.available
+               AND (o.relative_path, o.path) < (f.relative_path, f.path))",
+    )
+    .bind(file_id)
+    .bind(film)
+    .fetch_one(&mut *conn)
+    .await?;
+    sqlx::query("UPDATE media_files SET item_id = $2, updated_at = now() WHERE id = $1")
+        .bind(file_id)
+        .bind(episode)
+        .execute(&mut *conn)
+        .await?;
+    // It was in the library already, so it isn't newly added.
+    sqlx::query(
+        "UPDATE media_items i SET created_at = film.created_at
+         FROM media_items film, media_items e
+         LEFT JOIN media_items season ON season.id = e.parent_id
+         WHERE film.id = $1 AND e.id = $2
+           AND i.id IN (e.id, season.id, season.parent_id)
+           AND i.created_at > film.created_at",
+    )
+    .bind(film)
+    .bind(episode)
+    .execute(&mut *conn)
+    .await?;
+    if played {
+        sqlx::query(
+            "INSERT INTO user_data
+                 (profile_id, item_id, position_ms, duration_ms, played, is_favorite,
+                  play_count, last_played_at, created_at, updated_at)
+             SELECT profile_id, $2, position_ms, duration_ms, played, is_favorite,
+                    play_count, last_played_at, created_at, updated_at
+             FROM user_data WHERE item_id = $1
+             ON CONFLICT (profile_id, item_id) DO UPDATE SET
+                 position_ms = CASE
+                     WHEN EXCLUDED.last_played_at
+                          > COALESCE(user_data.last_played_at, '-infinity')
+                     THEN EXCLUDED.position_ms ELSE user_data.position_ms END,
+                 duration_ms = CASE
+                     WHEN EXCLUDED.last_played_at
+                          > COALESCE(user_data.last_played_at, '-infinity')
+                     THEN EXCLUDED.duration_ms ELSE user_data.duration_ms END,
+                 played = user_data.played OR EXCLUDED.played,
+                 is_favorite = user_data.is_favorite OR EXCLUDED.is_favorite,
+                 play_count = user_data.play_count + EXCLUDED.play_count,
+                 last_played_at = GREATEST(user_data.last_played_at, EXCLUDED.last_played_at),
+                 created_at = LEAST(user_data.created_at, EXCLUDED.created_at),
+                 updated_at = GREATEST(user_data.updated_at, EXCLUDED.updated_at)",
+        )
+        .bind(film)
+        .bind(episode)
+        .execute(&mut *conn)
+        .await?;
+        sqlx::query("DELETE FROM user_data WHERE item_id = $1")
+            .bind(film)
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query("UPDATE activity SET item_id = $2 WHERE item_id = $1")
+            .bind(film)
+            .bind(episode)
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query("UPDATE playback_qoe SET item_id = $2 WHERE item_id = $1")
+            .bind(film)
+            .bind(episode)
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query(
+            "UPDATE media_segments s SET item_id = $2
+             WHERE s.item_id = $1 AND s.source = 'manual' AND NOT EXISTS (
+                 SELECT 1 FROM media_segments h
+                 WHERE h.item_id = $2 AND h.kind = s.kind AND h.source = 'manual')",
+        )
+        .bind(film)
+        .bind(episode)
+        .execute(&mut *conn)
+        .await?;
+    }
+    sqlx::query(
+        "DELETE FROM media_items i WHERE i.id = $1
+           AND NOT EXISTS (SELECT 1 FROM media_files f WHERE f.item_id = i.id)",
+    )
+    .bind(film)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 /// The message for a root that walked cleanly but held no file the
@@ -540,16 +664,26 @@ pub async fn scan_library_with(
 
         // Fingerprint check (C3): unchanged -> no probe, just seen. One
         // an older probe read is probed again, once (T29).
-        let existing: Option<(Uuid, i64, DateTime<Utc>, i32, bool)> = sqlx::query_as(
-            "SELECT id, size_bytes, mtime, probe_version, probe_error IS NOT NULL
-             FROM media_files WHERE library_id = $1 AND path = $2",
+        let existing: Option<KnownFile> = sqlx::query_as(
+            "SELECT f.id, f.size_bytes, f.mtime, f.probe_version,
+                    f.probe_error IS NOT NULL AS probe_failed, f.parse_version,
+                    f.item_id, i.kind AS item_kind
+             FROM media_files f JOIN media_items i ON i.id = f.item_id
+             WHERE f.library_id = $1 AND f.path = $2",
         )
         .bind(library_id)
         .bind(&video.abs_path)
         .fetch_optional(pool)
         .await?;
-        if let Some((file_id, old_size, old_mtime, old_version, failed_before)) = existing {
-            if old_size == size && old_mtime == mtime {
+        // The film this file is under, when its name gives an episode.
+        let misfiled = existing
+            .as_ref()
+            .filter(|f| f.item_kind == "movie")
+            .filter(|_| parse_file_name(&video.rel_path).episode.is_some())
+            .map(|f| (f.id, f.item_id));
+        if let Some(known) = existing {
+            let file_id = known.id;
+            if known.size_bytes == size && known.mtime == mtime {
                 report.unchanged_files += 1;
                 sqlx::query(
                     "UPDATE media_files SET available = true, last_seen_at = now() WHERE id = $1",
@@ -557,10 +691,28 @@ pub async fn scan_library_with(
                 .bind(file_id)
                 .execute(pool)
                 .await?;
-                if old_version < PROBE_VERSION {
+                if known.parse_version < PARSE_VERSION {
+                    let episode = match misfiled {
+                        Some(_) => Some(resolve_item(pool, library_id, video, &mut touched).await?),
+                        None => None,
+                    };
+                    let mut tx = pool.begin().await?;
+                    if let Some((episode, created)) = episode {
+                        move_film_to_episode(&mut tx, file_id, known.item_id, episode).await?;
+                        report.created_items += created;
+                        report.moved_files += 1;
+                    }
+                    sqlx::query("UPDATE media_files SET parse_version = $2 WHERE id = $1")
+                        .bind(file_id)
+                        .bind(PARSE_VERSION)
+                        .execute(&mut *tx)
+                        .await?;
+                    tx.commit().await?;
+                }
+                if known.probe_version < PROBE_VERSION {
                     let reprobe = Reprobe {
                         file_id,
-                        failed_before,
+                        failed_before: known.probe_failed,
                         limit: probe_limit,
                         job_id,
                     };
@@ -618,17 +770,23 @@ pub async fn scan_library_with(
         // scan took it for unchanged. Now it keeps its old state and is
         // probed again.
         let mut tx = pool.begin().await?;
+        if let Some((file_id, film)) = misfiled {
+            move_film_to_episode(&mut tx, file_id, film, item_id).await?;
+            report.moved_files += 1;
+        }
         let (file_id,): (Uuid,) = sqlx::query_as(
             "INSERT INTO media_files
                  (item_id, library_id, path, relative_path, size_bytes, mtime,
-                  container, duration_ms, probe_error, probe_version, available, last_seen_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, true, now())
+                  container, duration_ms, probe_error, probe_version, parse_version,
+                  available, last_seen_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, true, now())
              ON CONFLICT (library_id, path) DO UPDATE
                  SET item_id = EXCLUDED.item_id, relative_path = EXCLUDED.relative_path,
                      size_bytes = EXCLUDED.size_bytes, mtime = EXCLUDED.mtime,
                      container = EXCLUDED.container, duration_ms = EXCLUDED.duration_ms,
                      probe_error = EXCLUDED.probe_error,
-                     probe_version = EXCLUDED.probe_version, available = true,
+                     probe_version = EXCLUDED.probe_version,
+                     parse_version = EXCLUDED.parse_version, available = true,
                      segments_detected_at = NULL, file_hash = NULL,
                      last_seen_at = now(), updated_at = now()
              RETURNING id",
@@ -643,6 +801,7 @@ pub async fn scan_library_with(
         .bind(duration_ms)
         .bind(&probe_error)
         .bind(PROBE_VERSION)
+        .bind(PARSE_VERSION)
         .fetch_one(&mut *tx)
         .await?;
 

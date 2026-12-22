@@ -695,6 +695,7 @@ async fn run_scan_job_claimed(
                     "probed_files": report.probed_files,
                     "reprobed_files": report.reprobed_files,
                     "created_items": report.created_items,
+                    "moved_files": report.moved_files,
                     "missing_files": report.missing_files,
                     "errors": report.errors.len(),
                 })),

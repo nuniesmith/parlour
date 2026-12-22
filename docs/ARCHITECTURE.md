@@ -1030,6 +1030,12 @@ The owner uses subtitles on most playback.
       file does.
     - The scan's report counts them apart: `reprobed_files`, with
       `probed_files` for new and changed files.
+  - **The parser's version.** `media_files.parse_version` does the same
+    for names, with `parlour_catalog::PARSE_VERSION`. An unchanged file
+    whose version is older has its name read again, once, without a
+    probe. A film whose name gives an episode moves there with its
+    history (D117); anything else keeps its item and title. The report
+    counts them as `moved_files`.
   - **A time limit.** Each ffprobe, and each audiobook cover
     extraction, runs for at most `PROBE_LIMIT` (60 s) and is then
     stopped (R8). That is a probe error, as a failed probe is.

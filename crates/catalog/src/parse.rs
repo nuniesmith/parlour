@@ -16,6 +16,15 @@
 //! stripping is a denylist of known tokens, so an unknown word is
 //! always treated as part of the title rather than swallowed.
 
+/// The parser's version, kept on each video file whose name it read
+/// (`media_files.parse_version`). A scan reads the name of an unchanged
+/// file again, once, while its version is below this one (D117). Bump it
+/// when a name that made a film now makes an episode.
+///
+/// - 1: M7's `S2024E05`, `S01 E05`, `Show Season 1/Episode 5` and
+///   `Show - 101 - Title`.
+pub const PARSE_VERSION: i32 = 1;
+
 /// What a file name says about the item it belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedName {
