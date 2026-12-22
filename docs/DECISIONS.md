@@ -3135,3 +3135,17 @@ with a word.
   episodes, audiobook chapters and guide programmes are not searched.
   The phone and TV apps show `items` only; their search screens can add
   the rest later.
+- **D115. The crates are documented as built, and the stubs go (review
+  L8).** The first layout planned a crate per subsystem. In the code,
+  each subsystem's request-time half grew in `server` beside the routes
+  and state it shares, and its scan-time half in `catalog`; `db` holds
+  only the pool and migrations, and each module keeps its own literal
+  SQL. ARCHITECTURE §10 now describes that layering and which crate may
+  use which, rather than planning a move: moving the queries into `db`
+  or splitting `server` would churn most of the codebase for no change
+  in behaviour. The `subtitles` and `integrations` crates were
+  placeholders nothing used, so they are removed; subtitle and
+  integration work lives where §10 says. `discord` stays as the
+  optional bot. A new crate is added when a part needs a boundary the
+  compiler enforces (as `playback` and `core` have no I/O), not to
+  match a subsystem's name.

@@ -237,12 +237,11 @@ review findings"). The owner places them.
 | `crates/db` | sqlx queries + migration runner | 1 |
 | `crates/catalog` | Scanner, ffprobe ingest, matching, Emby import | 1 |
 | `crates/metadata` | TMDB first, TVDB second | 1 |
-| `crates/playback` | Decision engine, sessions, streaming, watch state | 1–2 |
-| `crates/subtitles` | Index, extract, WebVTT, forced logic, burn-in | 1–2 |
+| `crates/playback` | Playback decisions, audio and subtitle picks (pure) | 1–2 |
 | `crates/jobs` | Postgres job queue + workers | 1 |
 | `crates/transcode` | FFmpeg plans, NVENC/QSV/VAAPI/software backends | 2 |
-| `crates/integrations` | *arr, Prowlarr, qBittorrent, requests | 4 |
 | `crates/discord` | Optional in-binary Discord bot | 4 |
+| `crates/mcp` | `parlour-mcp`, test tools over HTTP (D107) | — |
 | `web/` | SvelteKit UI — the first client | 1 |
 | `clients/android` | Kotlin/Media3 phone first; TV flavour later (D12) | 3 |
 | `clients/ios` | Swift/AVPlayer | 6 |
@@ -5866,13 +5865,19 @@ them. Those tracked elsewhere:
     variables are unset (`auth.rs:272-279`).
   - **Fix:** one `warn!` when `users` is empty.
   - *Done 2026-12-21.*
-- [ ] Review L8 (S, docs): **placeholder crates, and ARCHITECTURE
+- [x] Review L8 (S, docs): **placeholder crates, and ARCHITECTURE
   §10–§11.**
   - **Now:** `subtitles`, `integrations` and `discord` are still
     unused by the server. T1 put `transcode` to use. The queries live
     in `server` and `catalog`, not in `db`.
   - **Fix:** write §10–§11 for the layering the code has, or plan the
     move.
+  - *Done 2026-12-22 (D115):* ARCHITECTURE §10 describes the crates as
+    built, which crate may use which, and where subtitles and
+    integrations live; §6, §8 and §11 match. The `subtitles` and
+    `integrations` stubs are removed. `discord` stays: it is the
+    optional bot behind the server's `discord` feature, which CI
+    checks.
 - [x] Review L9 (S): **CI gaps.**
   - `npm run check` in `ci.yml` (clean today: 0 errors and 0
     warnings over 286 files).
@@ -5926,12 +5931,17 @@ them. Those tracked elsewhere:
   sullivan + NVENC session limits on consumer drivers
 - [ ] R5 (1 h, Phase 3) Media3 on Fire OS: which Fire OS versions
   on the household sticks, ExoPlayer subtitle support matrix
-- [ ] R6 (1 h, before T11) **Sullivan GPU inventory**: which GPU
+- [x] R6 (1 h, before T11) **Sullivan GPU inventory**: which GPU
   is actually in sullivan (the NVENC session math assumes
   GeForce; an Intel-only box makes QSV *throughput* the limit)
   + a real concurrent-encode benchmark on that hardware.
   *2026-12-12: the owner says a GeForce card (D48). The exact
   model and the benchmark are still owed.*
+  *Done 2026-12-21 (D109):* a GeForce GT 710 (GK208B, Kepler) on
+  `nouveau`, which no current NVIDIA driver supports, so Sullivan has
+  no hardware encoder. Software encoding measured 137 Mpx/s
+  (`docs/HARDWARE-CHECKS.md`). A concurrent hardware benchmark waits
+  for a newer card.
 - [x] R7 (5 min, owner, gates N8) **TV OS check — DONE
   2026-11-11: Fire OS 8.1.8.5** (owner read it off the set).
   Not Vega OS: the TV runs Android apps and sideloads APKs.
