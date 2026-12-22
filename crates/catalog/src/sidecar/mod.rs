@@ -508,16 +508,21 @@ pub fn file_sidecar_path(video: &Path) -> Option<PathBuf> {
 
 /// The folder whose `series.parlour.json` describes an episode's
 /// series: the nearest folder above the episode that is not a season
-/// folder (`Season 01`, `S01`, or `Specials`). `None` when the
+/// folder (`Season 01`, `S01`, `Some Show Season 1`, or `Specials`). `None` when the
 /// episode sits directly in the library root. `abs` is the episode's absolute path and
 /// `rel` the same path relative to its library root.
 pub fn series_folder(abs: &str, rel: &str) -> Option<PathBuf> {
     let root = abs.strip_suffix(rel)?.trim_end_matches('/');
     let dirs: Vec<&str> = rel.split('/').filter(|p| !p.is_empty()).collect();
     let dirs = &dirs[..dirs.len().saturating_sub(1)];
-    let idx = dirs.iter().rposition(|d| {
+    let plain = |d: &&str| {
         crate::parse::season_from_folder(d).is_none() && !d.eq_ignore_ascii_case("specials")
-    })?;
+    };
+    // `Some Show Season 1` is a season folder when the show has one above it.
+    let idx = dirs
+        .iter()
+        .rposition(|d| plain(d) && crate::parse::split_season_suffix(d).is_none())
+        .or_else(|| dirs.iter().rposition(plain))?;
     let mut folder = PathBuf::from(if root.is_empty() { "/" } else { root });
     for d in &dirs[..=idx] {
         folder.push(d);

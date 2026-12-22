@@ -305,6 +305,22 @@ fn where_sidecars_live() {
         Some(PathBuf::from("/media/tv/Show")),
         "`Specials` counts as a season folder"
     );
+    // M7: the show's name repeated in its season folder, and that folder
+    // alone.
+    assert_eq!(
+        series_folder(
+            "/media/shows/Show/Show Season 1/Episode 5.mkv",
+            "Show/Show Season 1/Episode 5.mkv"
+        ),
+        Some(PathBuf::from("/media/shows/Show"))
+    );
+    assert_eq!(
+        series_folder(
+            "/media/shows/Show Season 1/Episode 5.mkv",
+            "Show Season 1/Episode 5.mkv"
+        ),
+        Some(PathBuf::from("/media/shows/Show Season 1"))
+    );
     assert_eq!(
         series_folder("/media/shows/Show - S01E02.mkv", "Show - S01E02.mkv"),
         None,
