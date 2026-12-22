@@ -5,6 +5,7 @@
 //! - `Shows/Some Show (2020)/Season 01/Some Show - S01E02 - The Episode.mkv`
 //! - `Some Show/Season 2024/Some Show - S2024E05.mkv`, `Some Show S01 E05.mkv`,
 //!   and `Some Show/Some Show Season 1/Episode 5.mkv` (M7);
+//! - `Some Show - Season 1/Some Show - 101 - The Episode.mkv` (D116);
 //! - `Some Show 1x02.mkv`, and samples and extras folders (skipped by
 //!   rule, never catalogued).
 //!
@@ -154,6 +155,26 @@ fn find_bare_episode(stem: &str, season: Option<i32>) -> Option<(i32, i32, usize
     Some((season, episode, 0, end))
 }
 
+/// Find ` - 101 - `, season 1 episode 1, in a file directly inside a
+/// `Season 1` folder. The number's first digit must be that season:
+/// otherwise it may be a running number or part of a title (D116).
+fn find_numbered_episode(stem: &str, folder: &str) -> Option<(i32, i32, usize, usize)> {
+    const DASH: &str = " - ";
+    let (word, season) = folder.trim_end().rsplit_once(' ')?;
+    let word = word.trim_end().rsplit(' ').next()?;
+    if !word.eq_ignore_ascii_case("season") {
+        return None;
+    }
+    let season: i32 = season.parse().ok()?;
+    stem.match_indices(DASH).find_map(|(i, _)| {
+        let start = i + DASH.len();
+        let (number, end) = digits(stem.as_bytes(), start, 3)?;
+        let (hundreds, episode) = (number / 100, number % 100);
+        (end - start == 3 && stem[end..].starts_with(DASH) && hundreds == season && episode > 0)
+            .then_some((season, episode, start, end))
+    })
+}
+
 /// Find an `NxNN` pattern (`1x02`). Returns (season, episode, range).
 fn find_x_pattern(stem: &str) -> Option<(i32, i32, usize, usize)> {
     let b = stem.as_bytes();
@@ -279,6 +300,7 @@ pub fn parse_file_name(rel_path: &str) -> ParsedName {
     if let Some((season, episode, start, end)) = find_episode_pattern(stem)
         .or_else(|| find_x_pattern(stem))
         .or_else(|| find_bare_episode(stem, season_dir))
+        .or_else(|| find_numbered_episode(stem, dirs.last()?))
     {
         let before = &stem[..start];
         let after = &stem[end..];
@@ -450,12 +472,31 @@ mod tests {
             read("Old Show Season 3/S03E05.mkv"),
             is("Old Show", 3, 5, "Episode 5")
         );
+        // The first digit is the season; specials are 001, 002.
+        assert_eq!(
+            read("Pet Show/Pet Show - Season 5/Pet Show - 550 - Last One.mkv"),
+            is("Pet Show", 5, 50, "Last One")
+        );
+        assert_eq!(
+            read("Pet Show/Season 00/Pet Show - 002 - Reunion.mkv"),
+            is("Pet Show", 0, 2, "Reunion")
+        );
+        // An SxxExx in the name wins over a number in the title.
+        assert_eq!(
+            read("Pet Show/Season 1/Pet Show - S01E04 - Room - 101 - Again.mkv").2,
+            Some(4)
+        );
         // Films stay films: no season folder, or no episode number.
         for film in [
             "Episode 50 (2011)/Episode 50 (2011).mkv",
             "Open Season 2 (2008)/Open Season 2 (2008).mkv",
             "Open Season 2/Open Season 2.mkv",
             "Apollo S5 Extended (2001).mkv",
+            "Pet Show/Pet Show - 101 - Pilot.mkv",
+            "Pet Show/Season 1/Pet Show - 201 - Wrong Season.mkv",
+            "Pet Show/Season 1/Pet Show - 100 - Running Number.mkv",
+            "Pet Show/Season 1/Pet Show - 1012 - Too Long.mkv",
+            "5 Star Films/Hotel - 501 - Nights.mkv",
         ] {
             assert_eq!(parse_file_name(film).episode, None, "{film}");
         }

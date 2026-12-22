@@ -18,9 +18,9 @@ each its own title, so they play but have no season, episode or Next Up:
 |---|---|---|
 | `Season 2024/Show - S2024E05 - Title` | 391 | Parser reads it |
 | `Show S01 E05 …`, `S01E 05` | 213 | Parser reads it |
-| `Show - Season 1/Show - 101 - Title` | 163 | Open: is 101 season 1 episode 1, or the 101st? |
+| `Show - Season 1/Show - 101 - Title` | 164 | Parser reads it: season 1, episode 1 (D116) |
 | `Show Season 1/Episode 5` | 26 | Parser reads it |
-| Others | 10 | No episode number seen |
+| Others | 9 | No episode number seen |
 
 No year-first dates and no episode numbers of 1000 or more turned up.
 Two files hold several episodes. Twelve films name an edition, but no
@@ -58,8 +58,7 @@ A scan of made-up files with these names, on a throwaway database:
 | Files | Result |
 |---|---|
 | Three `Daily Show - 2024-03-0N - ….mkv` in `Daily Show (1996)/Season 2024` | **One film**, "Daily Show", holding all three files |
-| `Anime Show - 101 - …`, `- 102 - …` in `Anime Show (2010)/Season 01` | **One film**, "Anime Show", holding both |
-| The same naming in a folder with no year | A film per file, "No Year Show - 101 - Title" |
+| `Anime Show - 101 - …`, `- 102 - …` in `Anime Show (2010)/Season 01` | Season 1, episodes 1 and 2 (D116) |
 | `S01E01E02`, `S01E03-E04`, `S01E05-06` | The first episode only, titled "E02 - Double" and so on |
 | `S21E1001 - Title` | Episode **100**, titled "1 - Title" |
 | `S01E07 - pt1`, `- pt2` | One episode with two files |
@@ -112,9 +111,11 @@ bundles, and the next scan reads the new item columns from file names.
 - **Dates**, in Shows libraries: season is the year and episode is month
   and day, so 5 March 2024 is season 2024, episode 305. That sorts
   correctly in Next Up without new rules. Screens show the date.
-- **Running numbers**, in Shows libraries: `Show - 101 - Title` and
-  `[Group] Show - 101v2` become episode 101 of the folder's season, or
-  of season 1. A year is never read as a running number. When the name
+- **Season and episode in one number** (built, D116): inside a `Season 1`
+  folder, `Show - 101 - Title` is season 1, episode 1.
+- **Running numbers**, in Shows libraries: any other `Show - 101 - Title`,
+  and `[Group] Show - 101v2`, become episode 101 of the folder's season,
+  or of season 1. A year is never read as a running number. When the name
   also has `S01E02`, that wins.
 - **Folders:** only `Season N`, `SN`, `Specials`, and a bare number inside
   a show's folder are seasons.
