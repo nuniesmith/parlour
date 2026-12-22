@@ -324,6 +324,11 @@ async fn nfo_flow_end_to_end() {
         &lib.join("pair/movie.nfo"),
         "<movie><title>Whose?</title><tmdbid>101</tmdbid></movie>",
     );
+    // A release group's notes: no NFO, and no error (D119).
+    write(
+        &lib.join("pair/Alpha (2001).nfo"),
+        "Alpha.2001.1080p <GROUP>\nhttps://www.example.org/movie/1\n",
+    );
     // A malformed NFO beside a movie the search can find.
     make_media(&lib.join("Test Movie (2021)/Test Movie (2021).mkv"), 2);
     write(

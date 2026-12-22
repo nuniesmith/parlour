@@ -1593,7 +1593,9 @@ the sidecar where there is one.
 - An id must be a whole number above 0, and an IMDb id must be `tt`
   followed by digits. A field given twice must agree, for example
   `<uniqueid type="tmdb">` and `<tmdbid>`.
-- A link-only NFO (a URL with no XML root) is refused.
+- Plain text is passed over as if it weren't there, with no error
+  (D119): a release group's notes, or a link-only NFO. Text in front of
+  a `<movie>`, `<tvshow>` or `<episodedetails>` is still refused.
 - **One item, one story.** When an item reads several NFOs (a movie
   in two files, a `<stem>.nfo` beside a `movie.nfo`, a series in two
   folders), they must agree on the title and the ids. If they don't,
@@ -1750,8 +1752,8 @@ where they don't spell the detail out.
 5. **Which files:** `<stem>.nfo`; `movie.nfo` only in a folder that
    belongs to one movie; `tvshow.nfo` in the series folder.
    `season.nfo` is ignored. A multi-episode NFO gives only its first
-   episode. A trailing link is ignored, and a link-only NFO is refused
-   (it has no title or ids to read).
+   episode. A trailing link is ignored, and a link-only NFO is passed
+   over (it has no title or ids to read).
 6. **Writing is part of the same opt-in,** on for every library that
    writes sidecars, with no switch of its own. This follows XFER5's
    reading of "optionally copies" (§13.12, reading 1). A separate

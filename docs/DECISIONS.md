@@ -3184,3 +3184,10 @@ with a word.
   older image refuses a database a newer one has migrated. A run whose
   commit is no longer the head of main leaves the rollout to the newer
   run. Each merge restarts Parlour, which interrupts anyone watching.
+- **D119. Plain text with an `.nfo` ending isn't an error.** Release
+  groups ship notes as `<video>.nfo`. Parlour refused each one as an NFO
+  with no XML root, on every scan, which buries real errors. The owner
+  agreed on 2026-12-22 to pass them over silently. A link-only NFO goes
+  the same way, so one is no longer pointed out. Broken XML, another
+  root element, and text in front of a root Parlour reads are still
+  reported.
