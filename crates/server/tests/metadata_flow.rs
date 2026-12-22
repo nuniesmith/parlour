@@ -691,6 +691,38 @@ async fn metadata_flow_end_to_end() {
         .to_string();
     assert!(ct.contains("svg"), "generated tile served as svg, got {ct}");
 
+    // Matching a show again replaces its episodes' pictures. The second
+    // download used to fail, because the first one's row had the path.
+    for _ in 0..2 {
+        let (s, applied) = client
+            .req(
+                reqwest::Method::POST,
+                &format!("/api/v1/admin/items/{show_id}/metadata/apply"),
+                Some(&cookie),
+                Some(json!({"provider_id": 301})),
+            )
+            .await;
+        assert_eq!(s, 200, "{applied}");
+        let (s, job) = client
+            .req(
+                reqwest::Method::POST,
+                &format!("/api/v1/admin/libraries/{lib_id}/artwork"),
+                Some(&cookie),
+                None,
+            )
+            .await;
+        assert_eq!(s, 202, "{job}");
+        let job = client.wait_job(&cookie, job["id"].as_str().unwrap()).await;
+        assert_eq!(job["errors"], json!([]), "{job}");
+        let stills: Vec<String> =
+            sqlx::query_scalar("SELECT path FROM images WHERE kind = 'still'")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(stills.len(), 1, "{stills:?}");
+        assert!(stills[0].ends_with("still-original.jpg"), "{stills:?}");
+    }
+
     let requests = "/api/v1/requests";
     let limits = "/api/v1/admin/requests/limits";
     let (status, search) = client
