@@ -5801,6 +5801,9 @@ them. Those tracked elsewhere:
     (Appendix A).
   - **Next:** a design first, for how editions and parts are stored,
     and a DECISIONS entry.
+  - *Design proposed 2026-12-22:* `docs/EDITIONS-AND-PARTS.md`, with
+    four questions for the owner and five build steps. No code until
+    they are answered and recorded.
 - [x] Review M11 (S): **grants can't be revoked.**
   - **Now:** there is only `POST /api/v1/admin/libraries/{id}/access`
     (`libraries.rs:592`).
