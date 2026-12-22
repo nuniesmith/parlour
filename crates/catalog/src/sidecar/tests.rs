@@ -480,7 +480,8 @@ fn copies_are_named_poster_and_backdrop_jpg() {
 // ------------------------------------------------------------ NFO (XFER6)
 
 use super::nfo::{
-    file_nfo_path, parse_nfo, to_nfo_bytes, Nfo, NfoContent, NfoError, NfoFields, MAX_NFO_BYTES,
+    file_nfo_path, is_plain_text, parse_nfo, to_nfo_bytes, Nfo, NfoContent, NfoError, NfoFields,
+    MAX_NFO_BYTES,
 };
 
 const NFO_MOVIE: &[u8] = include_bytes!("../../tests/fixtures/nfo/movie.nfo");
@@ -630,6 +631,27 @@ fn an_nfo_is_read_leniently_around_what_parlour_uses() {
         fields("<!DOCTYPE movie><movie><title>Caf&#233; &#x26; Co</title></movie>").title,
         Some("Café & Co".into())
     );
+}
+
+/// D119: release notes and links are passed over; a broken NFO isn't.
+#[test]
+fn plain_text_is_told_from_a_broken_nfo() {
+    for text in [
+        &b""[..],
+        b"https://www.example.org/movie/1\n",
+        b"\xEF\xBB\xBF\r\n  Some.Show.S01E01 <1080p>\r\n",
+        b"\xDB\xDB\xB2 <<< GROUP >>> \xB2\xDB\xDB",
+    ] {
+        assert!(is_plain_text(text), "{text:?}");
+    }
+    for broken in [
+        &b"  <movie><title>x</movie>"[..],
+        b"<musicvideo/>",
+        b"https://www.example.org/movie/1\n<Movie><title>x</title></Movie>",
+        b"\xFF\xFE<\0m\0o\0v\0i\0e\0",
+    ] {
+        assert!(!is_plain_text(broken), "{broken:?}");
+    }
 }
 
 #[test]

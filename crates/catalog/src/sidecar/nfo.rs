@@ -230,6 +230,20 @@ fn take(nfo: &mut Nfo, child: Child) -> Result<(), NfoError> {
     }
 }
 
+/// Is this plain text that only shares the `.nfo` ending: a release
+/// group's notes, or a bare link (D119)? Text in front of a root element
+/// Parlour reads is a broken NFO instead, and so is UTF-16.
+pub(super) fn is_plain_text(bytes: &[u8]) -> bool {
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    if bytes.trim_ascii_start().starts_with(b"<") || bytes.contains(&0) {
+        return false;
+    }
+    let text = String::from_utf8_lossy(bytes).to_lowercase();
+    !["<movie", "<tvshow", "<episodedetails"]
+        .iter()
+        .any(|root| text.contains(root))
+}
+
 /// Read an NFO: the root element's kind, its title and provider ids,
 /// and (for an episode) its season and episode numbers as checks.
 /// Everything else in the file is skipped; reading stops at the end of

@@ -23,7 +23,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::artwork::{decide, folder_belongs_to, CopyAction};
-use super::nfo::{parse_nfo, to_nfo_bytes, NfoContent, NfoFields, MAX_NFO_BYTES};
+use super::nfo::{is_plain_text, parse_nfo, to_nfo_bytes, NfoContent, NfoFields, MAX_NFO_BYTES};
 use super::sync::{fingerprint, load_targets, report_problems, SidecarWriteReport, Target};
 use super::{write_atomic, Sidecar, SidecarKind, WriteOutcome};
 use crate::artwork::sha256_hex;
@@ -62,7 +62,8 @@ async fn readable_paths(
 }
 
 /// Read the NFO files that exist. Errors other than "not there" are
-/// returned per path; an oversized file is refused unread.
+/// returned per path; an oversized file is refused unread. Plain text
+/// with an `.nfo` ending counts as not there (D119).
 fn gather(paths: &[PathBuf]) -> (Vec<FoundNfo>, Vec<(String, String)>) {
     let mut found = Vec::new();
     let mut errors = Vec::new();
@@ -82,6 +83,7 @@ fn gather(paths: &[PathBuf]) -> (Vec<FoundNfo>, Vec<(String, String)>) {
             continue;
         }
         match std::fs::read(path) {
+            Ok(bytes) if is_plain_text(&bytes) => {}
             Ok(bytes) => found.push(FoundNfo {
                 path: path.clone(),
                 size: meta.len(),
