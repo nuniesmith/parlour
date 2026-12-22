@@ -141,4 +141,28 @@ class PhoneTest {
         reports.event(16900, stopped = true)
         assertEquals(listOf("playback/start" to 5100L, "playback/progress" to 15100L, "playback/stopped" to 16900L), events)
     }
+
+    @Test fun onlyAdminAccountsAreOfferedTheWebAdmin() = runTest {
+        for (role in listOf(true, false)) {
+            val phone = Phone { path, body, _ ->
+                when (path) {
+                    "auth/devices/sign-in" -> if ("profile_id" in body!!)
+                            """{"token":"fixture","user":{"id":"u","username":"alex","is_admin":false}}"""
+                        else """{"user":{"id":"u","username":"alex","is_admin":$role},"profiles":[{"id":"p","name":"Alex","has_pin":false}]}"""
+                    "server/identity" -> """{"server_id":"abc"}"""
+                    "server/addresses" -> "{}"
+                    else -> "[]"
+                }
+            }
+            phone.signIn("alex", "pw", phone.signIn("alex", "pw").single())
+            assertEquals(role, phone.admin)
+            val reopened = Phone { _, _, _ -> "[]" }
+            reopened.restore(phone.save())
+            assertEquals(role, reopened.admin)
+        }
+        // Saved before the role was kept: offered, and the web admin decides.
+        val older = Phone { _, _, _ -> "[]" }
+        older.restore("""{"token":"fixture"}""")
+        assertTrue(older.admin)
+    }
 }

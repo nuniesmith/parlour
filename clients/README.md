@@ -85,6 +85,14 @@ Open a movie or episode from Home or a library. Play offers available WebVTT
 tracks or Off before AVPlayer resumes the HLS stream. Done closes the player.
 Check progress on another client after ten seconds and again after Done.
 Captions display plain text without positioning or styling.
+
+Admin accounts see **Server admin** on Home (D120). It opens the server's web
+admin with its own username and password, because a device token is never an
+admin. The sign-in lasts 30 days, until Sign out there, or until Forget.
+Confirmations appear as alerts and downloaded files open the share sheet.
+Sign-ins saved by older builds show the button to everyone; the server still
+refuses accounts that aren't admins.
+
 Use `bash ios/simulator.sh spike` for the separate offline audio prototype.
 
 ### iOS network check (S3)

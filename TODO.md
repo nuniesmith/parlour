@@ -2305,6 +2305,23 @@ the shared screens. The S tasks below stay as the iOS checklist.
     and fails if the SDK or the archive's `DTSDKName` is older than 27.
   - [ ] Owner's iPhone and iPad pass the What to Test list; replacement
     build reminder for about 2027-03-05 (build 1 expires about 2027-03-20).
+- [ ] S5 (L) **Mirror the web UI in the phone apps (D120).** One PR per
+  part; each iOS merge uploads a TestFlight build.
+  - [x] Admin on iOS: the web's admin pages inside the app, with
+    confirmations and file downloads.
+  - [ ] Admin on Android: the same screen.
+  - [ ] Find: search, posters in libraries, fuller details, collections.
+    The server already allows these to a device token.
+  - [ ] Player: skip intro and credits, next episode, audio choice,
+    captions during playback, picture-in-picture. `playback-info` already
+    answers segments, the next episode and audio streams.
+  - [ ] Listening: audiobooks, podcasts, bookmarks, playlists, stats. The
+    routes are open. Settles whether listening and video share one app
+    (D26, D34).
+  - [ ] Personal: mark watched, recommendations, profile preferences.
+    Needs routes opened to device tokens.
+  - [ ] Requests and live: discover, requests, Live TV, guide, radio.
+    Needs routes opened to device tokens.
 - [ ] S4 (M) Optional later: offline downloads via
   `AVAssetDownloadTask` — clean for Parlour's **unencrypted**
   HLS (no FairPlay complexity — don't import it); downloads

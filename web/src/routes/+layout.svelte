@@ -77,7 +77,8 @@
   async function openDrawer() {
     drawerOpen = true;
     await tick();
-    searchInput?.focus();
+    // On a phone this would raise the keyboard over the menu.
+    if (!window.matchMedia('(pointer: coarse)').matches) searchInput?.focus();
   }
 
   function closeDrawer(restoreFocus = true) {

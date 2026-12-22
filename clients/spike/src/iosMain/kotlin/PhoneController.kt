@@ -35,6 +35,8 @@ interface Transport {
     fun load(address: String): String?
     fun store(address: String, record: String?): Boolean
     fun play(origin: String, plan: Plan, report: (Long, Boolean, Boolean) -> Unit)
+    /** Opens the web admin over the app (D120). */
+    fun admin(origin: String)
     /** Closes the open player, which then reports its stop. */
     fun close()
 }
@@ -212,6 +214,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                                 }
                             }
                         }
+                        if (phone?.admin == true) item { OutlinedButton({ transport.admin(origin) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Server admin") } }
                         item { TextButton(enabled = !busy, onClick = {
                             origin = ""; signed = false; home = null; profiles = null; selected = null; error = ""; phone = null; restored = false
                         }) { Text("Disconnect") } }
