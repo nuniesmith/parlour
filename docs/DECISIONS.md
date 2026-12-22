@@ -3149,3 +3149,12 @@ with a word.
   optional bot. A new crate is added when a part needs a boundary the
   compiler enforces (as `playback` and `core` have no I/O), not to
   match a subsystem's name.
+- **D116. `Show - 101 - Title` is season 1, episode 1, when its folder
+  agrees (review M7).** All 164 such files in the owner's library belong
+  to one show and carry their folder's season as the first digit (101 to
+  103 in Season 1, 501 to 550 in Season 5, 001 and 002 in Season 0). The
+  parser reads the number that way only directly inside a folder ending
+  in `Season N`, and only when the first digit is N. Anything else stays
+  as it was. The limit: a show numbered straight through, with more than
+  100 episodes in one `Season 1` folder, would have its 101st read as
+  episode 1. The library has none; `S01E101` names avoid it.
