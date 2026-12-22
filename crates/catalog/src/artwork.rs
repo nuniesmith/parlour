@@ -94,7 +94,8 @@ pub async fn download_item_artwork(
     let mut report = ArtworkReport::default();
     let rows: Vec<(Uuid, String, String, String, String)> = sqlx::query_as(
         "SELECT id, kind, variant, source_url, path FROM images
-         WHERE item_id = $1 AND source_url IS NOT NULL ORDER BY kind, variant",
+         WHERE item_id = $1 AND source_url IS NOT NULL
+         ORDER BY kind, variant, path NOT LIKE 'pending:%'",
     )
     .bind(item_id)
     .fetch_all(pool)
@@ -135,12 +136,27 @@ pub async fn download_item_artwork(
             report.errors.push(format!("{}: {e}", dest.display()));
             continue;
         }
+        // A new match adds a pending row beside an episode's cached still.
+        // The new picture replaces the old one, whose row usually holds
+        // this very path. Pending rows come first, above, for that.
+        let mut tx = pool.begin().await?;
+        sqlx::query(
+            "DELETE FROM images WHERE item_id = $1 AND kind = $2 AND variant = $3 AND id <> $4
+               AND source_url IS NOT NULL AND path NOT LIKE 'pending:%'",
+        )
+        .bind(item_id)
+        .bind(kind)
+        .bind(variant)
+        .bind(image_id)
+        .execute(&mut *tx)
+        .await?;
         sqlx::query("UPDATE images SET path = $2, hash = $3 WHERE id = $1")
             .bind(image_id)
             .bind(dest.to_string_lossy().to_string())
             .bind(sha256_hex(&bytes))
-            .execute(pool)
+            .execute(&mut *tx)
             .await?;
+        tx.commit().await?;
         report.downloaded += 1;
     }
 
