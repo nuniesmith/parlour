@@ -520,7 +520,9 @@ trait HwBackend: Send + Sync {
 - Log the full FFmpeg command for every session (Jellyfin's habit).
 - Scratch space on SSD/tmpfs, reaped aggressively.
 
-## 6. Subtitles — a first-class crate
+## 6. Subtitles — first-class, across the crates
+
+Subtitles have no crate of their own (§10, D115).
 
 The owner uses subtitles on most playback.
 
@@ -545,7 +547,7 @@ The owner uses subtitles on most playback.
   goes on from the playhead, which replaces the device's session. A
   video that can't be converted (HDR, no encoder) plays without the
   subtitle and says so. Sidecar picture tracks (`.sup`, `.idx/.sub`)
-  aren't drawn in yet.
+  are listed (L5, D113) but can't be drawn in yet.
 - Forced-track logic: foreign-dialogue track when audio is in the
   user's language; full track otherwise.
 - Languages match across naming systems (review M2, D73):
@@ -1052,11 +1054,12 @@ The owner uses subtitles on most playback.
 - Books have no *arr app (Readarr is retired): keep the manual
   Prowlarr → qBittorrent → library flow inside the requests UI.
 - Integration credentials are never shown to normal users and never
-  sent to clients. The keys in use today come from environment
-  variables: TMDB's (`PARLOUR_TMDB_API_KEY`) and Emby's, for the
-  cutover import (`PARLOUR_EMBY_API_KEY`). Keys an admin sets, stored
-  encrypted in the database, are the plan for Phase 4's integrations
-  and aren't built (REVIEW-2026-12-11 Doc-3).
+  sent to clients. TMDB's key (`PARLOUR_TMDB_API_KEY`) and Emby's, for
+  the cutover import (`PARLOUR_EMBY_API_KEY`), come from environment
+  variables. The *arr, Prowlarr and qBittorrent credentials an admin
+  sets on Server → Integrations are stored in the database, sealed
+  with AES-256-GCM under `PARLOUR_INTEGRATION_KEY`
+  (`server::integrations`).
 - Apple's podcast directory (the iTunes Search API, no key; D31) is
   asked by the server for an admin's search on Server → Podcasts
   (POD7). Pages never call it, and a feed address typed as a query
@@ -1081,30 +1084,39 @@ allow sideloading; supporting them is a separate, later decision.
 
 ## 10. Code layout
 
+The layout as built (review L8, D115). The first draft planned one
+crate per subsystem; the HTTP-facing half of each subsystem grew in
+`server` instead, next to the routes and the state it shares.
+
 ```
 parlour/
   Cargo.toml                  # workspace
   crates/
-    server/                   # binary: config, startup, backend probing, routers
-      src/
-        routes/               # native /api/v1
-        compat_jellyfin/      # later, a view over the same catalog
-        compat_abs/           # later
-    core/                     # types only: ids, ClientProfile, PlaybackPlan, the ABR ladder, errors
-    db/                       # sqlx queries + embedded migrations
-    catalog/                  # scanner, ffprobe ingest, matching, Emby importer
-    playback/                 # decision engine, sessions, HLS, watch state
-    transcode/                # FFmpeg runs, the backends, T1's test encode (D67)
-    subtitles/                # extract, convert, forced logic, download jobs
-    metadata/                 # provider traits + implementations
-    integrations/             # arr/, prowlarr/, qbittorrent/, requests/
-    jobs/                     # Postgres job queue + workers
-    discord/                  # optional, feature = "discord"
-  web/                        # SvelteKit 2 / Svelte 5, adapter-static
+    server/                   # the `parlour` binary and library: config, startup,
+                              #   routes, auth, sessions, HLS and remux caches,
+                              #   subtitle extraction, live runner, requests,
+                              #   integrations, import/export bundles, most SQL
+    core/                     # no I/O: library and client kinds, playback plans,
+                              #   segments, the ABR ladder, language keys
+    db/                       # the pool and the embedded migrations, nothing more
+    catalog/                  # scanning (walk, parse, ffprobe, sidecars, NFOs),
+                              #   Emby import, podcasts, audiobooks, Live TV and
+                              #   radio sources, recommendations, and their SQL
+    playback/                 # pure decisions: direct play / remux / transcode,
+                              #   audio and subtitle picks, the plain-words reasons
+    transcode/                # FFmpeg and ffprobe runs, the encoder backends,
+                              #   T1's test encode (D67)
+    metadata/                 # provider clients: TMDB, TVDB, book sources
+    jobs/                     # the Postgres job queue
+    discord/                  # optional bot, built with `--features discord`
+    mcp/                      # `parlour-mcp`, test tools over HTTP (D107, D108)
+  web/                        # SvelteKit 2 / Svelte 5, adapter-static, embedded
   migrations/                 # timestamped SQL, append-only, never renumber
   clients/
-    android/                  # added in Phase 3, not scaffolded before
-    ios/                      # added in Phase 6
+    spike/                    # Kotlin Multiplatform: the shared client and iOS UI
+    android/                  # phone and TV/Fire TV flavours (D12)
+    ios/                      # the Household TestFlight shell (D106)
+  scripts/                    # run-flows.sh, private-checks.sh
   Dockerfile                  # Debian 13: FFmpeg 7.1, VA-API drivers, oneVPL (D66)
   docker-compose.yml          # parlour + postgres, CPU only
   docker-compose.nvidia.yml   # a GPU, opt-in: one file per vendor,
@@ -1113,8 +1125,38 @@ parlour/
   docs/
 ```
 
-Rules: `core` has no I/O. Compat layers never own data. Every new
-library type is a `catalog` + `metadata` addition, not a new server.
+Which crate may use which:
+
+| Crate | Uses | Holds SQL |
+|---|---|---|
+| `core` | nothing | no |
+| `db` | `core` | migrations only |
+| `jobs` | `db` | the job table |
+| `playback`, `transcode` | `core` | no |
+| `metadata` | nothing | no |
+| `catalog` | `core`, `db`, `jobs`, `metadata` | yes |
+| `discord`, `mcp` | nothing (`mcp` talks HTTP) | no |
+| `server` | all of the above but `mcp` | yes |
+
+Rules:
+
+- `core`, `playback` and `metadata` do no database work, and
+  `core` and `playback` do no I/O at all. A decision that needs a
+  fact from the database gets it as an argument.
+- Queries are literal SQL strings in the module that owns the rows
+  (AGENTS.md). `db` doesn't wrap them; a shared query lives with the
+  rows it reads, such as `catalog::scan` for files and tracks.
+- Work the scanner or a job does goes in `catalog`; work a request
+  does goes in `server`. FFmpeg is started the way
+  `transcode::ffmpeg::run` starts it (AGENTS.md).
+- Subtitles have no crate of their own. Scanning finds tracks
+  (`catalog::walk`, `catalog::probe`), `playback` picks one, and
+  `server::playback` extracts WebVTT and asks for burn-in (§6).
+- Integrations have no crate of their own. Their clients,
+  credentials and request routing are `server::integrations` and
+  `server::requests` (§8).
+- A compatibility API (Jellyfin, Audiobookshelf), if one is ever
+  built, is a view over the same tables and owns no data.
 
 ## 11. Growth — what "grow out" means in practice
 
@@ -1135,7 +1177,8 @@ library type is a `catalog` + `metadata` addition, not a new server.
   (`docs/LIVE-TV.md` Part 3).
 - New hardware: add one `HwBackend`.
 - New clients: implement `/api/v1` + a capability profile.
-- New integrations: add a module under `integrations/`.
+- New integrations: add a service to `server::integrations` and, if
+  it takes requests, a route in `server::requests`.
 - None of those should touch playback decisions, watch state, or
   the job queue. If one does, the boundary is wrong — fix the
   boundary, not the feature.

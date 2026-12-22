@@ -1479,10 +1479,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "parlour-integrations"
-version = "0.1.0"
-
-[[package]]
 name = "parlour-jobs"
 version = "0.1.0"
 dependencies = [
@@ -1566,10 +1562,6 @@ dependencies = [
  "uuid",
  "zip",
 ]
-
-[[package]]
-name = "parlour-subtitles"
-version = "0.1.0"
 
 [[package]]
 name = "parlour-transcode"
