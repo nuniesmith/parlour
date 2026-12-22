@@ -4,6 +4,8 @@ Parlour connects to the server you choose. When you sign in, that server
 receives your username, password and any required profile PIN over HTTPS.
 The app stores a device token, server identity and addresses in this iPhone’s
 Keychain so you can reconnect. It does not save your password or PIN.
+If you open Server admin, the app also keeps that web sign-in's cookie on the
+iPhone. Sign out there, or Forget, removes it.
 
 The app checks the identity of saved server addresses before reconnecting.
 Servers you contact can see your IP address. Your selected server receives

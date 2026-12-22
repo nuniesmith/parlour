@@ -325,6 +325,7 @@ Web + Android + Fire TV + iOS,stream hls,GET,/api/v1/stream/{file_id}/hls/{asset
 Web + Android + Fire TV + iOS,stream hls aac,GET,/api/v1/stream/{file_id}/hls-aac/{asset},media authorization,source access; see media notes,no,Fetch media; may start processing or fill cache,every_route_is_guarded: guard only; success gap,Returned URL → stream_hls_aac playback.rs:4017
 Web + Android + Fire TV + iOS,subtitle vtt,GET,/api/v1/subtitles/{track_id},media authorization,source access; see media notes,no,Fetch media; may start processing or fill cache,every_route_is_guarded: guard only; success gap,Returned URL → subtitle_vtt playback.rs:4026
 iOS,Keychain store/forget,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
+iOS,admin web view,local,—,admin web session,none,—,Opens the web /admin pages; the Web rows cover their calls,PhoneTest.onlyAdminAccountsAreOfferedTheWebAdmin: button only; gap: file upload,PhoneController.kt → App.swift Admin
 iOS,back,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 iOS,disconnect,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 iOS,expensive-network cap,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—

@@ -1,6 +1,7 @@
 import UIKit
 import AVKit
 import Security
+import WebKit
 import ParlourSpike
 
 private final class NoRedirect: NSObject, URLSessionTaskDelegate {
@@ -41,7 +42,12 @@ final class Connection: NSObject, Transport {
     func store(address: String, record: String?) -> Bool {
         var query = keys
         query[kSecAttrAccount as String] = address
-        guard let record else { return SecItemDelete(query as CFDictionary) == errSecSuccess }
+        guard let record else {
+            // Forget also drops the web admin's sign-in (D120), for every server:
+            // it may have been opened on another of this one's addresses.
+            WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}
+            return SecItemDelete(query as CFDictionary) == errSecSuccess
+        }
         let data = [kSecValueData as String: Data(record.utf8)]
         let status = SecItemUpdate(query as CFDictionary, data as CFDictionary)
         guard status == errSecItemNotFound else { return status == errSecSuccess }
@@ -85,6 +91,15 @@ final class Connection: NSObject, Transport {
             report(.init(value: plan.resumePositionMs), .init(value: true), .init(value: false))
         })
         root.present(menu, animated: true)
+    }
+
+    /// D120: the web UI's own admin pages, signed in separately.
+    func admin(origin: String) {
+        guard let root, let url = URL(string: origin) else { return }
+        let screen = UINavigationController(rootViewController: Admin(origin: url))
+        screen.modalPresentationStyle = .fullScreen
+        screen.overrideUserInterfaceStyle = .dark
+        root.present(screen, animated: true)
     }
 
     /// R21-04: an admin stopped the session; close the player as if Done.
@@ -221,6 +236,127 @@ private final class Watch: UIViewController {
         let time = player.currentTime().seconds
         if time.isFinite && time > 0 { position = Int64(time * 1000) }
         dismiss(animated: true) { callback(self.position, true, failed) }
+    }
+}
+
+/// D120: the server's web admin inside the app. The phone's device token is
+/// never an admin (D57), so this keeps the web's own session cookie, which
+/// the web's Sign out ends.
+private final class Admin: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+    private let origin: URL
+    private let web = WKWebView()
+    private var address: NSKeyValueObservation?
+    private var signingIn = false
+    private var saved = [ObjectIdentifier: URL]()
+
+    init(origin: URL) {
+        self.origin = origin
+        super.init(nibName: nil, bundle: nil)
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "Server admin"
+        view.backgroundColor = .black
+        navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
+            self?.dismiss(animated: true)
+        })
+        navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .refresh, primaryAction: UIAction { [weak self] _ in
+            guard let self else { return }
+            if self.web.url == nil { self.open() } else { self.web.reload() }
+        })
+        web.navigationDelegate = self
+        web.uiDelegate = self
+        web.allowsBackForwardNavigationGestures = true
+        web.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(web)
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([web.topAnchor.constraint(equalTo: safe.topAnchor),
+            web.leadingAnchor.constraint(equalTo: safe.leadingAnchor), web.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            web.bottomAnchor.constraint(equalTo: view.bottomAnchor)])
+        // The web signs in, asks for a profile and then opens Home.
+        address = web.observe(\.url) { [weak self] web, _ in
+            guard let self, let path = web.url?.path else { return }
+            if path == "/login" || path == "/profiles" { self.signingIn = true }
+            else if path == "/" && self.signingIn { self.signingIn = false; self.open() }
+        }
+        open()
+    }
+
+    private func open() { web.load(URLRequest(url: origin.appendingPathComponent("admin"))) }
+
+    private func tell(_ message: String) {
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        present(alert, animated: true)
+    }
+
+    private func ours(_ url: URL?) -> Bool {
+        url?.scheme == origin.scheme && url?.host == origin.host && url?.port == origin.port
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if action.shouldPerformDownload && ours(action.request.url) { decisionHandler(.download); return }
+        if action.targetFrame?.isMainFrame != false && !ours(action.request.url) {
+            if let url = action.request.url, ["http", "https"].contains(url.scheme) { UIApplication.shared.open(url) }
+            decisionHandler(.cancel); return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        // -999: replaced by a newer load. 102: the load became a download.
+        if ![NSURLErrorCancelled, 102].contains((error as NSError).code) {
+            tell("Could not reach Parlour. Check the connection and refresh.")
+        }
+    }
+
+    // Links that ask for a new window open in this one.
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        webView.load(action.request)
+        return nil
+    }
+
+    // Without this, every confirm() on the admin pages answers no.
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(false) })
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(true) })
+        present(alert, animated: true)
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
+                  suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else {
+            completionHandler(nil); tell("Could not download the file."); return
+        }
+        let file = folder.appendingPathComponent(suggestedFilename)
+        saved[ObjectIdentifier(download)] = file
+        completionHandler(file)
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        guard let file = saved.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        let share = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+        share.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        share.popoverPresentationController?.barButtonItem = navigationItem.rightBarButtonItem
+        present(share, animated: true)
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        guard let file = saved.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+        tell("The download stopped. Try again.")
     }
 }
 

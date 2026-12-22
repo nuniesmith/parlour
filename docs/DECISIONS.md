@@ -3191,3 +3191,14 @@ with a word.
   the same way, so one is no longer pointed out. Broken XML, another
   root element, and text in front of a root Parlour reads are still
   reported.
+- **D120. The phone apps mirror the web UI, admin included; admin is the
+  web's own pages.** The owner asked on 2026-12-22 for the mobile apps to
+  match the web UI, with the admin interface in the iOS app. Everyday
+  features get native screens. Admin opens the server's own `/admin` pages
+  in a web view with their own sign-in, so the app has every admin page at
+  once and never falls behind the web. Device tokens stay never admin
+  (D57): a token has no expiry, while the web session ends after 30 days
+  or on Sign out. The app offers admin only to accounts the sign-in names
+  as admins, and to sign-ins saved before it kept the role; the server
+  decides either way. Forget clears the admin sign-in, for every saved
+  server. Android gets the same screen next.

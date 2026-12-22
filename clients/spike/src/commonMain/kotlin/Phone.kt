@@ -13,6 +13,11 @@ internal fun List<Viewer>.automaticViewer() = singleOrNull()?.takeUnless { it.ha
 class Phone(private val send: suspend (String, String?, String?) -> String) {
     private var token: String? = null
 
+    /** Whether to offer the web admin (D120). It only shows the button: the
+     *  token is never an admin, and the web admin has its own sign-in. */
+    var admin = false
+        private set
+
     suspend fun signIn(username: String, password: String, viewer: Viewer? = null, pin: String = ""): List<Viewer> {
         val body = buildJsonObject {
             put("username", username.trim())
@@ -23,8 +28,14 @@ class Phone(private val send: suspend (String, String?, String?) -> String) {
                 if (it.hasPin) put("pin", pin)
             }
         }
-        val result = phoneWire.decodeFromString<Login>(send("auth/devices/sign-in", body.toString(), null))
-        if (viewer == null) return requireNotNull(result.profiles)
+        val answer = send("auth/devices/sign-in", body.toString(), null)
+        val result = phoneWire.decodeFromString<Login>(answer)
+        if (viewer == null) {
+            // Only this first answer names the account's role; the token's says false.
+            admin = Json.parseToJsonElement(answer).jsonObject["user"]?.jsonObject
+                ?.get("is_admin")?.jsonPrimitive?.booleanOrNull == true
+            return requireNotNull(result.profiles)
+        }
         token = requireNotNull(result.token).also { require(it.isNotBlank()) }
         return emptyList()
     }
@@ -37,10 +48,14 @@ class Phone(private val send: suspend (String, String?, String?) -> String) {
         put("identity", Json.parseToJsonElement(send("server/identity", null, null)))
         put("addresses", Json.parseToJsonElement(send("server/addresses", null, checkNotNull(token))))
         put("token", token)
+        put("admin", admin)
     }.toString()
 
     suspend fun restore(record: String): List<Viewer> {
-        token = Json.parseToJsonElement(record).jsonObject.getValue("token").jsonPrimitive.content
+        val saved = Json.parseToJsonElement(record).jsonObject
+        token = saved.getValue("token").jsonPrimitive.content
+        // Sign-ins saved before D120 don't say, so they get the button too.
+        admin = saved["admin"]?.jsonPrimitive?.booleanOrNull ?: true
         return phoneWire.decodeFromString(send("profiles", null, token))
     }
 
