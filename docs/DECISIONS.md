@@ -3202,3 +3202,16 @@ with a word.
   as admins, and to sign-ins saved before it kept the role; the server
   decides either way. Forget clears the admin sign-in, for every saved
   server. Android gets the same screen next.
+- **D121. A viewer can choose the audio track, and the iOS player follows
+  the web's rules.** `playback-info` takes `?audio=<stream_index>`, which
+  wins over the profile's language for that playback only. A track the
+  file doesn't have leaves the usual choice, so an old choice never stops
+  a video. Each track's remux now has its own folder
+  (`remux/<file id>-a<place>`), because sharing one made a change wait for
+  the running copy and took the file from anyone watching the other track.
+  That costs disk space per track played, within the cache's budget (D58).
+  On iOS a change keeps the playback session, so it counts no second play.
+  Skipping, the next-episode card and "Still watching?" follow D22 to D24
+  in shared Kotlin. The player starts with the profile's default captions,
+  as the web does, instead of asking before every video. Captions are
+  drawn by the app, so they don't show in picture-in-picture.

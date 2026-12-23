@@ -2314,9 +2314,11 @@ the shared screens. The S tasks below stay as the iOS checklist.
     poster grids with sorting and an unwatched filter, fuller details.
   - [ ] Find, the rest: genre, rating and year filters on iOS, and the
     same screens on Android and Fire TV.
-  - [ ] Player: skip intro and credits, next episode, audio choice,
-    captions during playback, picture-in-picture. `playback-info` already
-    answers segments, the next episode and audio streams.
+  - [x] Player on iOS: skip intro and credits, next episode, "Still
+    watching?", audio choice, captions during playback, picture-in-picture
+    (D121).
+  - [ ] Player on Android and Fire TV: the same, on the shared rules in
+    `PlayerGuide.kt`.
   - [ ] Listening: audiobooks and their collections, podcasts, bookmarks,
     playlists, stats. The routes are open. Settles whether listening and video share one app
     (D26, D34).

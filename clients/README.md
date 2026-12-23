@@ -86,10 +86,18 @@ posters, loaded 60 at a time as you scroll, with four sort orders and an
 unwatched filter. Details show the artwork, rating, length, genres, cast and
 similar titles.
 
-Open a movie or episode from Home, Search or a library. Play offers available WebVTT
-tracks or Off before AVPlayer resumes the HLS stream. Done closes the player.
-Check progress on another client after ten seconds and again after Done.
+Open a movie or episode from Home, Search or a library. Play resumes the HLS
+stream with the profile's default captions. The speech-bubble button changes
+the audio track or captions during playback. Done or the system ✕ closes the
+player. Check progress on another client after ten seconds and again after Done.
 Captions display plain text without positioning or styling.
+
+The profile's skip and autoplay preferences apply as on the web (D22 to D24):
+Skip buttons or automatic skips, a 10-second next-episode card, and "Still
+watching?" after three episodes nobody touched. The rules are in
+`PlayerGuide.kt`; `App.swift` draws them (D121). Picture-in-picture keeps
+playing outside the app and goes on to the next episode, but shows no captions
+or buttons of ours. iPhone simulators don't offer it; use an iPad simulator.
 
 Admin accounts see **Server admin** on Home (D120). It opens the server's web
 admin with its own username and password, because a device token is never an

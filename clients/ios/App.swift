@@ -56,41 +56,14 @@ final class Connection: NSObject, Transport {
         return SecItemAdd(query as CFDictionary, nil) == errSecSuccess
     }
 
-    func play(origin: String, plan: Plan, report: @escaping (KotlinLong, KotlinBoolean, KotlinBoolean) -> Void) {
-        guard let root, let url = URL(string: origin + plan.streamUrl) else {
-            report(.init(value: plan.resumePositionMs), .init(value: true), .init(value: true)); return
+    func play(origin: String, plan: Plan, viewing: Viewing) {
+        guard let root else {
+            viewing.report(position: plan.resumePositionMs, stopped: true, failed: true); return
         }
-        let screen = Watch()
+        let screen = Watch(origin: origin, session: session, plan: plan, viewing: viewing)
         watching = screen
         screen.modalPresentationStyle = .fullScreen
-        screen.report = { ms, stopped, failed in
-            report(.init(value: ms), .init(value: stopped), .init(value: failed))
-        }
-        func start(_ path: String?) {
-            root.present(screen, animated: true) {
-                screen.start(url, resume: plan.resumePositionMs)
-                guard let path, let source = URL(string: origin + path) else { return }
-                self.session.dataTask(with: source) { [weak screen] data, response, _ in
-                    guard (response as? HTTPURLResponse)?.statusCode == 200, let data else {
-                        screen?.label.text = "Captions unavailable"; return
-                    }
-                    screen?.cues = parseVTT(String(decoding: data, as: UTF8.self))
-                }.resume()
-            }
-        }
-        let tracks = plan.subtitles.filter { $0.url?.hasPrefix("/api/v1/") == true }
-        guard !tracks.isEmpty else { start(nil); return }
-        let menu = UIAlertController(title: "Subtitles", message: nil, preferredStyle: .alert)
-        for track in tracks {
-            let action = UIAlertAction(title: track.title ?? track.language ?? track.id, style: .default) { _ in start(track.url) }
-            menu.addAction(action)
-            if track.id == plan.defaultSubtitleId { menu.preferredAction = action }
-        }
-        menu.addAction(UIAlertAction(title: "Off", style: .default) { _ in start(nil) })
-        menu.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in
-            report(.init(value: plan.resumePositionMs), .init(value: true), .init(value: false))
-        })
-        root.present(menu, animated: true)
+        root.present(screen, animated: true)
     }
 
     /// D120: the web UI's own admin pages, signed in separately.
@@ -162,80 +135,405 @@ private func parseVTT(_ text: String) -> [Cue] {
     }
 }
 
-private final class Watch: UIViewController {
-    let label = UILabel()
-    var cues = [Cue]()
-    var report: ((Int64, Bool, Bool) -> Void)?
+/// The open player. `PlayerGuide` (shared Kotlin) decides when to skip, offer
+/// the next episode and ask "Still watching?"; this draws it and drives AVPlayer.
+private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIGestureRecognizerDelegate {
+    private let origin: String
+    private let session: URLSession
+    private let viewing: Viewing
+    private let guide: PlayerGuide
+    private var plan: Plan
     private let player = AVPlayer()
-    private var observation: NSKeyValueObservation?
-    private var clock: Any?
+    private var status: NSKeyValueObservation?
+    private var timer: Timer?
     private var position: Int64 = 0
-    private var last = Date()
+    private var reported = Date()
+    private var touched = Date()
+    private var pausedTicks = 0
+    private var ended = false
+    private var closed = false
+    /// A stream is being replaced or a seek is running, so the playhead means nothing.
+    private var changing = true
+    private var caption: String?
+    private var cues = [Cue]()
+    private static let nothing = Step(skipTo: nil, notice: nil, offer: nil, countdown: nil, asking: false, roll: false, end: false)
+    private var shown = nothing
 
-    func start(_ url: URL, resume: Int64) {
+    private let captions = UILabel()
+    private let message = UILabel()
+    private let spinner = UIActivityIndicatorView(style: .large)
+    private let tracks = UIButton(configuration: .gray())
+    private let controls = UIStackView()
+    private let skip = UIButton(configuration: .filled())
+    private let card = UIStackView()
+    private let count = UILabel()
+    private let nextTitle = UILabel()
+    private let playNow = UIButton(configuration: .filled())
+    private let cancel = UIButton(configuration: .gray())
+
+    init(origin: String, session: URLSession, plan: Plan, viewing: Viewing) {
+        self.origin = origin; self.session = session; self.plan = plan; self.viewing = viewing
+        guide = PlayerGuide(plan: plan)
+        super.init(nibName: nil, bundle: nil)
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        // Picture-in-picture needs the playback category.
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        try? AVAudioSession.sharedInstance().setActive(true)
+        overrideUserInterfaceStyle = .dark
+        view.tintColor = UIColor(red: 0.93, green: 0.70, blue: 0.40, alpha: 1)
         let video = AVPlayerViewController()
         video.player = player
-        video.allowsPictureInPicturePlayback = false
+        video.delegate = self
+        video.canStartPictureInPictureAutomaticallyFromInline = true
         addChild(video)
         video.view.frame = view.bounds
         video.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(video.view)
         video.didMove(toParent: self)
-        label.numberOfLines = 0
-        label.textAlignment = .center
-        label.textColor = .white
-        label.backgroundColor = .black.withAlphaComponent(0.75)
-        let close = UIButton(type: .system)
-        close.configuration = .filled()
-        close.configuration?.title = "Done"
-        close.addTarget(self, action: #selector(done), for: .touchUpInside)
-        for control in [label, close] { control.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(control) }
-        let safe = view.safeAreaLayoutGuide
-        NSLayoutConstraint.activate([close.topAnchor.constraint(equalTo: safe.topAnchor, constant: 8),
-            close.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -8),
-            label.centerXAnchor.constraint(equalTo: safe.centerXAnchor), label.widthAnchor.constraint(lessThanOrEqualTo: safe.widthAnchor),
-            label.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -80)])
-        position = resume
-        let item = AVPlayerItem(url: url)
-        // AVPlayer follows network changes, including metered Wi-Fi hotspots.
-        item.preferredPeakBitRate = 0
-        item.preferredPeakBitRateForExpensiveNetworks = 1_500_000
+        layOut()
+        let touch = UILongPressGestureRecognizer(target: self, action: #selector(touchedPlayer))
+        touch.minimumPressDuration = 0
+        touch.cancelsTouchesInView = false
+        touch.delegate = self
+        view.addGestureRecognizer(touch)
         player.automaticallyWaitsToMinimizeStalling = true
-        NotificationCenter.default.addObserver(self, selector: #selector(done), name: AVPlayerItem.didPlayToEndTimeNotification, object: item)
-        NotificationCenter.default.addObserver(self, selector: #selector(fail), name: AVPlayerItem.failedToPlayToEndTimeNotification, object: item)
-        observation = item.observe(\.status) { [weak self] item, _ in
-            DispatchQueue.main.async {
-                guard let self, self.report != nil else { return }
-                if item.status == .failed { self.fail(); return }
-                guard item.status == .readyToPlay else { return }
-                self.player.seek(to: CMTime(value: resume, timescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero)
-                self.player.play()
-                // R21-03: the first report starts the session, only once playback begins.
-                self.last = Date(); self.report?(resume, false, false)
-                self.clock = self.player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 5), queue: .main) { [weak self] time in
-                    guard let self, time.seconds.isFinite else { return }
-                    self.position = max(0, Int64(time.seconds * 1000))
-                    if !self.cues.isEmpty { self.label.text = self.cues.first { $0.start <= time.seconds && time.seconds < $0.end }?.text }
-                    if Date().timeIntervalSince(self.last) >= 10 {
-                        self.last = Date(); self.report?(self.position, false, false)
-                    }
-                }
-            }
-        }
-        player.replaceCurrentItem(with: item)
+        timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in self?.tick() }
+        load(plan, at: plan.resumePositionMs, play: true)
+        choose(caption: plan.defaultSubtitleId)
     }
 
-    @objc private func done() { finish(false) }
-    func close() { finish(false) }
-    @objc private func fail() { finish(true) }
-    private func finish(_ failed: Bool) {
-        guard let callback = report else { return }
-        report = nil; observation = nil
+    private func layOut() {
+        for label in [captions, message] {
+            label.numberOfLines = 0
+            label.textAlignment = .center
+            label.textColor = .white
+            label.backgroundColor = .black.withAlphaComponent(0.75)
+        }
+        var gear = tracks.configuration
+        gear?.image = UIImage(systemName: "captions.bubble")
+        tracks.configuration = gear
+        tracks.accessibilityLabel = "Audio and captions"
+        tracks.showsMenuAsPrimaryAction = true
+        let close = UIButton(configuration: .filled(), primaryAction: UIAction(title: "Done") { [weak self] _ in self?.finish(false) })
+        controls.spacing = 8
+        controls.addArrangedSubview(tracks)
+        controls.addArrangedSubview(close)
+
+        let heading = UILabel()
+        heading.text = "Next episode"
+        heading.textColor = .secondaryLabel
+        heading.font = .preferredFont(forTextStyle: .caption1)
+        nextTitle.font = .preferredFont(forTextStyle: .headline)
+        nextTitle.numberOfLines = 2
+        count.font = .preferredFont(forTextStyle: .subheadline)
+        let actions = UIStackView(arrangedSubviews: [playNow, cancel])
+        actions.spacing = 8
+        actions.distribution = .fillProportionally
+        card.axis = .vertical
+        card.spacing = 6
+        for row in [heading, nextTitle, count, actions] { card.addArrangedSubview(row) }
+        card.isLayoutMarginsRelativeArrangement = true
+        card.layoutMargins = UIEdgeInsets(top: 12, left: 14, bottom: 12, right: 14)
+        card.backgroundColor = UIColor(red: 0.04, green: 0.05, blue: 0.08, alpha: 0.92)
+        card.layer.cornerRadius = 12
+        for button in [skip, playNow, close] { button.configuration?.baseForegroundColor = .black }
+        skip.addAction(UIAction { [weak self] _ in
+            guard let self, !self.changing else { return }
+            self.apply(self.guide.skip(position: self.position))
+        }, for: .touchUpInside)
+        playNow.addAction(UIAction { [weak self] _ in
+            guard let self, !self.changing, self.guide.playNow() else { return }
+            self.roll()
+        }, for: .touchUpInside)
+        cancel.addAction(UIAction { [weak self] _ in self?.guide.cancel(); self?.tick() }, for: .touchUpInside)
+        spinner.hidesWhenStopped = true
+        spinner.isUserInteractionEnabled = false
+        for part in [captions, message, spinner, controls, skip, card] {
+            part.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(part)
+        }
+        skip.isHidden = true
+        card.isHidden = true
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            // Below the system player's own top row.
+            controls.topAnchor.constraint(equalTo: safe.topAnchor, constant: 72),
+            controls.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -8),
+            message.topAnchor.constraint(equalTo: safe.topAnchor, constant: 124),
+            message.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+            message.widthAnchor.constraint(lessThanOrEqualTo: safe.widthAnchor, constant: -32),
+            spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            spinner.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            captions.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+            captions.widthAnchor.constraint(lessThanOrEqualTo: safe.widthAnchor),
+            captions.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -80),
+            skip.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
+            skip.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -110),
+            card.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
+            card.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -110),
+            card.widthAnchor.constraint(equalToConstant: 280)])
+    }
+
+    // MARK: Streams
+
+    /// Replaces what plays, keeping this screen (and picture-in-picture) open.
+    private func load(_ plan: Plan, at start: Int64, play: Bool) {
+        self.plan = plan
+        changing = true
+        ended = false
+        position = start
+        spinner.startAnimating()
+        listTracks()
+        guard let url = URL(string: origin + plan.streamUrl) else { finish(true); return }
+        waitFor(url, until: Date() + 120) { [weak self] in
+            guard let self, !self.closed, self.plan === plan else { return }
+            let item = AVPlayerItem(url: url)
+            // AVPlayer follows network changes, including metered Wi-Fi hotspots.
+            item.preferredPeakBitRate = 0
+            item.preferredPeakBitRateForExpensiveNetworks = 1_500_000
+            NotificationCenter.default.removeObserver(self)
+            NotificationCenter.default.addObserver(self, selector: #selector(self.reachedEnd), name: AVPlayerItem.didPlayToEndTimeNotification, object: item)
+            NotificationCenter.default.addObserver(self, selector: #selector(self.fail), name: AVPlayerItem.failedToPlayToEndTimeNotification, object: item)
+            self.status = item.observe(\.status) { [weak self] item, _ in
+                DispatchQueue.main.async {
+                    guard let self, !self.closed, self.player.currentItem === item else { return }
+                    if item.status == .failed { self.fail() }
+                    if item.status == .readyToPlay { self.begin(item, at: start, play: play) }
+                }
+            }
+            self.player.replaceCurrentItem(with: item)
+        }
+    }
+
+    /// The server answers 503 until the stream's first segments exist.
+    private func waitFor(_ url: URL, until deadline: Date, then: @escaping () -> Void) {
+        session.dataTask(with: url) { [weak self] _, response, _ in
+            guard let self, !self.closed else { return }
+            guard (response as? HTTPURLResponse)?.statusCode == 503, Date() < deadline else { then(); return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.waitFor(url, until: deadline, then: then) }
+        }.resume()
+    }
+
+    /// Starts at `start`, once a stream that is still being made reaches it.
+    private func begin(_ item: AVPlayerItem, at start: Int64, play: Bool) {
+        guard !closed, player.currentItem === item else { return }
+        let made = item.seekableTimeRanges.last?.timeRangeValue.end.seconds ?? 0
+        if item.duration.isIndefinite && made * 1000 < Double(start) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.begin(item, at: start, play: play) }
+            return
+        }
+        seek(to: start) { [weak self] in
+            guard let self else { return }
+            self.spinner.stopAnimating()
+            if play { self.player.play() }
+            // R21-03: the first report starts the session, only once playback begins.
+            self.report()
+        }
+    }
+
+    private func seek(to ms: Int64, then: @escaping () -> Void = {}) {
+        changing = true
+        let item = player.currentItem
+        player.seek(to: CMTime(value: ms, timescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self, !self.closed, self.player.currentItem === item else { return }
+                self.changing = false
+                self.position = ms
+                then()
+            }
+        }
+    }
+
+    private func report() {
+        reported = Date()
+        viewing.report(position: position, stopped: false, failed: false)
+    }
+
+    private func choose(audio track: Int32) {
+        guard !changing, track != plan.audioStreamIndex?.int32Value else { return }
+        touched = Date()
+        let start = position, playing = player.timeControlStatus != .paused
+        changing = true
         player.pause()
-        if let clock { player.removeTimeObserver(clock) }
+        spinner.startAnimating()
+        viewing.audio(streamIndex: track, position: start) { [weak self] plan in
+            guard let self, !self.closed else { return }
+            if let plan { self.load(plan, at: start, play: playing); return }
+            self.changing = false
+            self.spinner.stopAnimating()
+            self.say("Could not change the audio track.")
+            if playing { self.player.play() }
+        }
+    }
+
+    private func choose(caption id: String?) {
+        touched = Date()
+        caption = id
+        cues = []
+        captions.text = nil
+        listTracks()
+        guard let path = plan.subtitles.first(where: { $0.id == id })?.url, path.hasPrefix("/api/v1/"),
+              let url = URL(string: origin + path) else { return }
+        session.dataTask(with: url) { [weak self] data, response, _ in
+            guard let self, self.caption == id else { return }
+            guard (response as? HTTPURLResponse)?.statusCode == 200, let data else {
+                self.say("Captions unavailable"); return
+            }
+            self.cues = parseVTT(String(decoding: data, as: UTF8.self))
+        }.resume()
+    }
+
+    private func listTracks() {
+        var used = [String: Int]()
+        func name(_ title: String) -> String {
+            used[title, default: 0] += 1
+            return used[title] == 1 ? title : "\(title) (\(used[title]!))"
+        }
+        func language(_ code: String?) -> String? { code.map { Locale.current.localizedString(forLanguageCode: $0) ?? $0 } }
+        let sound = plan.audioStreams ?? []
+        let audio = sound.map { track in
+            UIAction(title: name([language(track.language) ?? "Unknown language", track.codec?.uppercased()].compactMap { $0 }.joined(separator: " · ")),
+                     state: track.streamIndex == plan.audioStreamIndex?.int32Value ? .on : .off) { [weak self] _ in self?.choose(audio: track.streamIndex) }
+        }
+        used = [:]
+        let texts = plan.subtitles.filter { $0.url?.hasPrefix("/api/v1/") == true }
+        let subtitles = [UIAction(title: "Off", state: texts.contains { $0.id == caption } ? .off : .on) { [weak self] _ in self?.choose(caption: nil) }]
+            + texts.map { track in
+                UIAction(title: name(track.title ?? language(track.language) ?? "Captions"), state: track.id == caption ? .on : .off) { [weak self] _ in self?.choose(caption: track.id) }
+            }
+        var sections = [UIMenu]()
+        if audio.count > 1 { sections.append(UIMenu(title: "Audio", options: .displayInline, children: audio)) }
+        if !texts.isEmpty { sections.append(UIMenu(title: "Captions", options: .displayInline, children: subtitles)) }
+        tracks.menu = UIMenu(children: sections)
+        tracks.isHidden = sections.isEmpty
+    }
+
+    // MARK: The playhead
+
+    private func tick() {
+        guard !closed, !changing else { return }
         let time = player.currentTime().seconds
-        if time.isFinite && time > 0 { position = Int64(time * 1000) }
-        dismiss(animated: true) { callback(self.position, true, failed) }
+        if time.isFinite {
+            let now = max(0, Int64(time * 1000))
+            if ended && now < position - 1000 { ended = false } // Moved back from the end.
+            position = now
+        }
+        captions.text = cues.first { $0.start <= time && time < $0.end }?.text
+        let playing = player.timeControlStatus != .paused
+        if playing && Date().timeIntervalSince(reported) >= 10 { report() }
+        pausedTicks = playing ? 0 : pausedTicks + 1
+        // Still paused a tick later, and not at the end: somebody paused it.
+        if pausedTicks == 2 && !ended { guide.interaction(); report() }
+        let idle = playing && !UIAccessibility.isVoiceOverRunning && Date().timeIntervalSince(touched) > 4
+        if (controls.alpha == 0) != idle { UIView.animate(withDuration: 0.25) { self.controls.alpha = idle ? 0 : 1 } }
+        apply(guide.step(now: Int64(ProcessInfo.processInfo.systemUptime * 1000), position: position, playing: playing && !ended, ended: ended))
+    }
+
+    private func apply(_ step: Step) {
+        if step.roll { roll(); return }
+        if step.end { position = guide.lastPosition(position: position, ended: true); finish(false, at: position); return }
+        if let target = step.skipTo?.int64Value {
+            seek(to: target)
+            if let notice = step.notice { say(notice) }
+        }
+        guard step != shown else { return }
+        let appeared = shown.countdown == nil && step.countdown != nil
+        shown = step
+        UIView.performWithoutAnimation {
+            skip.isHidden = step.offer == nil
+            skip.configuration?.title = step.offer
+            view.layoutIfNeeded()
+        }
+        card.isHidden = step.countdown == nil
+        guard let seconds = step.countdown else { return }
+        nextTitle.text = guide.nextLine
+        count.text = step.asking ? "Still watching?" : "Starts in \(seconds) s"
+        playNow.configuration?.title = step.asking ? "Keep watching" : "Play now"
+        cancel.configuration?.title = step.asking ? "Stop" : "Cancel"
+        if appeared { UIAccessibility.post(notification: .layoutChanged, argument: count) }
+    }
+
+    /// Plays the next episode in this same player.
+    private func roll() {
+        changing = true
+        let last = guide.lastPosition(position: position, ended: ended)
+        player.pause()
+        skip.isHidden = true
+        card.isHidden = true
+        shown = Watch.nothing
+        captions.text = nil
+        say("Starting \(guide.nextLine)…")
+        spinner.startAnimating()
+        viewing.next(position: last) { [weak self] plan in
+            guard let self, !self.closed else { return }
+            guard let plan else {
+                let alert = UIAlertController(title: nil, message: "The next episode could not be loaded.", preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in self.finish(false) })
+                self.present(alert, animated: true)
+                return
+            }
+            self.guide.begin(plan: plan)
+            self.load(plan, at: plan.resumePositionMs, play: true)
+            self.choose(caption: plan.defaultSubtitleId)
+        }
+    }
+
+    private func say(_ text: String) {
+        message.text = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            if self?.message.text == text { self?.message.text = nil }
+        }
+    }
+
+    // MARK: Touches, picture-in-picture and closing
+
+    @objc private func touchedPlayer(_ touch: UIGestureRecognizer) {
+        guard touch.state == .began else { return }
+        touched = Date()
+        guide.interaction()
+    }
+    // The card's own buttons count when they act.
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        touch.view?.isDescendant(of: card) != true
+    }
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+
+    func playerViewControllerShouldAutomaticallyDismissAtPictureInPictureStart(_ controller: AVPlayerViewController) -> Bool { false }
+    func playerViewController(_ controller: AVPlayerViewController,
+                              restoreUserInterfaceForPictureInPictureStopWithCompletionHandler done: @escaping (Bool) -> Void) {
+        done(true) // This screen is still open underneath.
+    }
+
+    @objc private func reachedEnd() { DispatchQueue.main.async { self.ended = true; self.tick() } }
+    @objc private func fail() { DispatchQueue.main.async { self.finish(true) } }
+    func close() { finish(false) }
+
+    private func finish(_ failed: Bool, at last: Int64? = nil) {
+        guard !closed else { return }
+        closed = true
+        timer?.invalidate()
+        status = nil
+        NotificationCenter.default.removeObserver(self)
+        player.pause()
+        let time = player.currentTime().seconds
+        if !changing && time.isFinite && time > 0 { position = Int64(time * 1000) }
+        let end = last ?? position
+        let leave = {
+            self.player.replaceCurrentItem(with: nil)
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            self.viewing.report(position: end, stopped: true, failed: failed)
+        }
+        if presentingViewController == nil { leave() } else { dismiss(animated: true, completion: leave) }
+    }
+
+    // The system player's own close button dismisses this screen by itself.
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if presentingViewController == nil { finish(false) }
     }
 }
 

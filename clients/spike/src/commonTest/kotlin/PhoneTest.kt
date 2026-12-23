@@ -142,6 +142,41 @@ class PhoneTest {
         assertEquals(listOf("playback/start" to 5100L, "playback/progress" to 15100L, "playback/stopped" to 16900L), events)
     }
 
+    @Test fun changingAudioKeepsTheSessionAndTheNextEpisodeStartsItsOwn() = runTest {
+        val events = mutableListOf<String>()
+        var refuse = false
+        fun plan(id: String, transcode: String) = """{"item_id":"$id","file_id":"f$id","stream_kind":"hls","stream_url":"/api/v1/$transcode",
+            "resume_position_ms":0,"transcode_id":"$transcode","subtitles":[],"next_episode":{"id":"w","title":"Next","kind":"episode"}}"""
+        val phone = Phone { path, body, _ ->
+            if (path == "profiles") return@Phone "[]"
+            if (refuse) error("offline")
+            when (path) {
+                "items/v/playback-info?client=ios" -> plan("v", "t1")
+                "items/v/playback-info?client=ios&audio=2" -> { events.add("plan audio 2"); plan("v", "t2") }
+                "items/w/playback-info?client=ios" -> { events.add("plan w"); plan("w", "t3") }
+                else -> {
+                    val data = Json.parseToJsonElement(body!!).jsonObject
+                    fun field(name: String) = data[name]?.jsonPrimitive?.content
+                    events.add("${path.removePrefix("playback/")} ${field("item_id")} ${field("transcode_id")} ${field("position_ms")} ${field("session_id")}")
+                    """{"session_id":"s${field("item_id")}"}"""
+                }
+            }
+        }
+        phone.restore("""{"token":"fixture"}""")
+        val reports = PlaybackReports(phone, phone.plan("v"))
+        reports.event(0, stopped = false)
+        // Saved with the old stream before the new one is planned.
+        assertEquals("t2", reports.audio(2, 7000).transcodeId)
+        reports.event(9000, stopped = false)
+        refuse = true
+        assertFails { reports.audio(3, 9500) }
+        refuse = false
+        assertEquals("w", reports.next(12000).itemId)
+        reports.event(0, stopped = false)
+        assertEquals(listOf("start v t1 0 null", "progress v t1 7000 sv", "plan audio 2", "progress v t2 9000 sv",
+            "stopped v t2 12000 sv", "plan w", "start w t3 0 null"), events)
+    }
+
     @Test fun onlyAdminAccountsAreOfferedTheWebAdmin() = runTest {
         for (role in listOf(true, false)) {
             val phone = Phone { path, body, _ ->
