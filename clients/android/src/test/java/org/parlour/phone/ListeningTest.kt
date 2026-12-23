@@ -61,6 +61,13 @@ class ListeningTest {
     private val tidewater = book("t", "Tidewater", 70_000)
     private val harbour = book("h", "Harbour Lights", 0)
 
+    private fun episode(id: String, title: String, more: String) = """{"id":"$id","podcast_id":"c","show_title":"Calm Show","library_id":"o","title":"$title","downloaded":false,
+        "artwork_url":"/api/v1/podcasts/c/artwork","stream_url":"/api/v1/podcast-episodes/$id/stream?token=x","published_at":"2026-12-20T00:00:00Z",$more}"""
+    private val cut = episode("e1", "The longer cut", """"delivery":"enclosure","length_ms":60000,"progress":{"position_ms":20000,"finished":false},
+        "description":"<p>From the publisher.</p><p>See <a href=\"https://calm.example.test/\">our site</a>.</p><script>alert(1)</script>"""")
+    private val unknown = episode("e2", "No length given", """"delivery":"enclosure","progress":{"position_ms":0,"finished":false}""")
+    private val calm = """{"id":"c","title":"Calm Show","author":"Ann Field","artwork_url":"/api/v1/podcasts/c/artwork","episode_count":2,"finished_count":0,"in_progress_count":1,"description":"Long talks."}"""
+
     private fun answer(request: Request): String {
         val path = request.url.encodedPath.substringAfter("/api/v1/")
         val sent = request.body?.let { okio.Buffer().also(it::writeTo).readUtf8() }?.takeIf { it.isNotEmpty() }?.let { Json.parseToJsonElement(it).jsonObject }
@@ -71,9 +78,15 @@ class ListeningTest {
         return when {
             path == "server/identity" -> """{"server_id":"test"}"""
             path == "profiles" -> """[{"id":"p","name":"Alex","has_pin":false},{"id":"q","name":"Sam","has_pin":false}]"""
-            path == "home" -> """{"libraries":[{"name":"Books","id":"b","kind":"audiobooks"}]}"""
+            path == "home" -> """{"libraries":[{"name":"Books","id":"b","kind":"audiobooks"},{"name":"Podcasts","id":"o","kind":"podcasts"}]}"""
             path == "audiobooks/home" -> """{"continue_listening":[$tidewater],"recently_added":[$harbour],"continue_series":[{"book":$harbour,"series_name":"The Coast","series_id":"s"}]}"""
             path == "audiobooks" -> if (request.url.queryParameter("q") == "zzz") "[]" else "[$harbour,$tidewater]"
+            path == "podcasts" -> """[$calm,{"id":"d","title":"Finished Tales","episode_count":3,"finished_count":3}]"""
+            path == "podcasts/c" -> calm.dropLast(1) + ""","episodes":[$cut,$unknown]}"""
+            path == "podcast-episodes/e1" -> cut
+            path == "podcast-episodes/e2" -> unknown
+            path == "podcast-episodes/e1/chapters" -> """{"chapters":[{"title":"Hello","start_ms":0},{"title":"Letters","start_ms":30000}]}"""
+            path == "search" -> """{"items":[],"podcasts":[{"id":"c","title":"Calm Show","author":"Ann Field"}]}"""
             path == "audiobooks/t" -> tidewater
             path == "audiobooks/h" -> harbour
             path.endsWith("/bookmarks") -> if (request.method == "POST") "{}".also { bookmarks = """[{"id":"m","position_ms":${sent!!["position_ms"]},"title":${sent["title"]},"created_at":"2026-12-23T00:00:00Z"}]""" } else bookmarks
@@ -265,6 +278,117 @@ class ListeningTest {
         click("Harbour Lights")
         click("Play")
         shown("Speed 1.0×")
+    }
+
+    @Test fun anEpisodePlaysAtItsShowsSpeedAndKeepsItsOwnPlace() {
+        assumeFalse(isTv)
+        start()
+        click("Podcasts")
+        shown("2 episodes · 1 in progress")
+        shown("Finished Tales")
+        picture("podcast-library")
+        click("Current")
+        until("a finished show stays") { ui.onAllNodesWithText("Finished Tales").fetchSemanticsNodes().isEmpty() }
+        click("Calm Show")
+        shown("20 Dec 2026 · 1 min left")
+        picture("podcast-show")
+        ui.onNodeWithContentDescription("Mark No length given as played").performClick()
+        wrote("PUT podcast-episodes/e2/progress true")
+        click("The longer cut")
+        shown("Letters")
+        assertTrue("$reads", "podcast-episodes/e1?client=android" in reads)
+        assertTrue(ui.onAllNodesWithText("alert(1)", substring = true).fetchSemanticsNodes().isEmpty())
+        click("Resume at 0:20")
+        loaded("/api/v1/podcast-episodes/e1/stream?token=x", 20_000)
+        wrote("""POST playback/start 20000 "Parlour Android"""")
+        picture("podcast-episode")
+        ui.onNodeWithContentDescription("Back 15 seconds").performClick()
+        loaded("/api/v1/podcast-episodes/e1/stream?token=x", 5_000)
+        wrote("PUT podcast-episodes/e1/progress 5000")
+        click("Start over")
+        wrote("DELETE podcast-episodes/e1/progress")
+        loaded("/api/v1/podcast-episodes/e1/stream?token=x", 0)
+        click("Speed 1.0×")
+        click("1.5×")
+        shown("Speed 1.5×")
+        back()
+        shown("No length given")
+        picture("podcast-mini")
+        click("No length given")
+        click("Play")
+        loaded("/api/v1/podcast-episodes/e2/stream?token=x", 0)
+        shown("Speed 1.5×")
+        // The file says how long it is; the feed didn't.
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
+        shown("−1:40")
+        back(); back(); back()
+        click("Search")
+        ui.onNode(hasSetTextAction()).performTextInput("calm")
+        click("Calm Show")
+        shown("The longer cut")
+    }
+
+    @Test fun aPublisherIsAskedOverHttpsAndOnlyOnce() {
+        fun file(status: Int, to: String?) = episodeFile("https://home.example.com/api/v1/podcast-episodes/e/stream", OkHttpClient.Builder().followRedirects(false).addInterceptor { chain ->
+            assertEquals("HEAD", chain.request().method)
+            assertNull(chain.request().header("Authorization"))
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(status).message("").apply { to?.let { header("Location", it) } }.body("".toResponseBody()).build()
+        }.build())
+        assertEquals("https://publisher.example.test/a.mp3?k=1", file(302, "http://publisher.example.test/a.mp3?k=1"))
+        assertEquals("https://publisher.example.test/a.mp3", file(302, "http://publisher.example.test:80/a.mp3"))
+        assertEquals("https://publisher.example.test:8443/a.mp3", file(302, "https://publisher.example.test:8443/a.mp3"))
+        assertEquals("https://home.example.com/api/v1/podcast-episodes/e/stream", file(200, null))
+
+        val asked = mutableListOf<String>()
+        val places = Whereabouts { asked += it; "https://publisher.example.test/a.mp3" }
+        fun resolve(url: String) = places.resolveDataSpec(androidx.media3.datasource.DataSpec(android.net.Uri.parse(url))).uri.toString()
+        repeat(2) { assertEquals("https://publisher.example.test/a.mp3", resolve("https://h/api/v1/podcast-episodes/e/stream?token=1")) }
+        assertEquals("https://h/api/v1/stream/f?token=1", resolve("https://h/api/v1/stream/f?token=1"))
+        assertEquals(listOf("https://h/api/v1/podcast-episodes/e/stream?token=1"), asked)
+    }
+
+    @Test fun hugeArtworkIsMadeSmaller() {
+        val bytes = ByteArrayOutputStream().also { Bitmap.createBitmap(3000, 3000, Bitmap.Config.RGB_565).compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        assertEquals(750, decoded(bytes)!!.width)
+        assertEquals(300, decoded(picture)!!.width)
+        // A small file, but 36 MB once unpacked.
+        assertTrue("${bytes.size}", bytes.size < 200_000)
+        assertEquals(750, android.graphics.BitmapFactory.decodeByteArray(lighter(bytes), 0, lighter(bytes).size).width)
+        assertSame(picture, lighter(picture))
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun theRemotePlaysAnEpisodeAndReturnsToIt() {
+        assumeTrue(isTv)
+        start()
+        focused("Books")
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        focused("Podcasts")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("All")
+        shown("Calm Show")
+        press(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("Calm Show")
+        picture("podcast-library")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("The longer cut")
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("No length given")
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        focused("The longer cut")
+        picture("podcast-show")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Resume at 0:20")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Pause")
+        loaded("/api/v1/podcast-episodes/e1/stream?token=x", 20_000)
+        picture("podcast-episode")
+        repeat(12) { press(KeyEvent.KEYCODE_DPAD_DOWN); ui.mainClock.advanceTimeBy(300) }
+        focused("Letters")
+        back()
+        focused("The longer cut")
+        back()
+        focused("Calm Show")
     }
 
     @Test @Config(qualifiers = "w960dp-h540dp-land-mdpi")

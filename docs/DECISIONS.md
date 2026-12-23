@@ -3133,7 +3133,8 @@ with a word.
   and the profile's explicit setting for podcasts (D41); the grant and
   not hidden, or an admin, for channels and stations (LTV6). Podcast
   episodes, audiobook chapters and guide programmes are not searched.
-  The Android phone and TV apps show `items`, `episodes` and `people`.
+  The Android phone and TV apps show `items`, `episodes`, `people` and
+  `podcasts`.
   The rest can follow with their screens.
 - **D115. The crates are documented as built, and the stubs go (review
   L8).** The first layout planned a crate per subsystem. In the code,
@@ -3225,7 +3226,7 @@ with a word.
   Swift only plays one file at a time. A video pauses the book and takes
   the lock screen; the book stays loaded and doesn't resume by itself.
   Speed is kept on the phone (D35).
-- **D123. On iOS a podcast episode plays as a book of one file.** One
+- **D123. In the apps a podcast episode plays as a book of one file.** One
   player (`BookPlayer.kt`) keeps places, sessions, speed and sleep the same
   for both. The episode's own file decides its length, because publishers
   insert adverts after the feed is written. The server still finishes an
@@ -3234,7 +3235,8 @@ with a word.
   the web player. iOS 27.2 ignored its media-only exception for plain HTTP
   in testing, and switching off transport security for the whole app isn't
   worth it. Show notes are untrusted: the app keeps text and http(s) or
-  mailto links and never loads anything they name.
+  mailto links and never loads anything they name. Android follows the same
+  rules; Fire TV shows the links' text only, because it has no browser.
 - **D124. An app changes only the profile it is using, and never a PIN.**
   Mirroring the web (D120) opened marks, ratings, recommendations, genre
   picks and `PATCH /profiles/{id}` to device tokens. On the web an account

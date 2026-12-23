@@ -3,7 +3,7 @@ Android + Fire TV,back,local,—,current screen,none,—,device/UI only,gap: int
 Android + Fire TV,focus,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 Android + Fire TV,network bitrate cap,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 Android + Fire TV,pause,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
-Android + Fire TV,search,GET,/api/v1/search,profile,visible library + content policy,yes,Read,"BrowsingTest: encoding, titles, episodes, people; device_tokens_flow: bearer gets items array; gap: ranking",Browsing.kt → search discover.rs:953
+Android + Fire TV,search,GET,/api/v1/search,profile,visible library + content policy,yes,Read,"BrowsingTest: encoding, titles, episodes, people; ListeningTest: podcasts; device_tokens_flow: bearer gets items array; gap: ranking",Browsing.kt → search discover.rs:953
 Android + Fire TV,seek,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 Android + Fire TV,server storage and forget,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 Android + Fire TV,track choice,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
@@ -341,14 +341,14 @@ Android + Fire TV + iOS,start book over,DELETE,/api/v1/audiobooks/{id}/progress,
 iOS,book listening session,POST,/api/v1/playback/start,profile,visible library + content policy,yes,Open listening session,"BookPlayerTest: start, played time, stop, admin stop; same for progress and stopped",Phone.kt → playback.rs
 iOS,"book speed, sleep timer, background and lock-screen controls",local,—,open player,none,—,device/UI only,BookPlayerTest: speed and sleep; gap: lock-screen controls need an iPhone,BookPlayer.kt → App.swift Narration
 iOS,wait for a book's AAC copy,HEAD,/api/v1/stream/{file_id}/aac.m4a,media authorization,source access; see media notes,yes,May start the conversion,BookPlayerTest: waits for the copy,Phone.kt → stream_aac playback.rs
-iOS,podcast shows,GET,/api/v1/podcasts,profile,visible library + content policy,yes,Read,podcast_api_flow: server only; gap: screen checked by hand on a simulator,Phone.kt → podcast_api.rs
-iOS,podcast show page,GET,/api/v1/podcasts/{id},profile,visible library + content policy,yes,Read,PodcastsTest: labels; podcast_api_flow: server,Phone.kt → podcast_api.rs
-iOS,podcast artwork,GET,/api/v1/podcasts/{id}/artwork,profile,visible library + content policy,yes,Read,PodcastsTest: lock-screen picture,Phone.kt → podcast_api.rs
-iOS,episode page,GET,/api/v1/podcast-episodes/{id},profile,visible library + content policy,yes,Read; may start the AAC copy,PodcastsTest: playback and renewed address,Phone.kt → podcast_api.rs
-iOS,episode chapters,GET,/api/v1/podcast-episodes/{id}/chapters,profile,visible library + content policy,yes,Read; may ask the publisher from the server,PodcastsTest: chapters and their ends,Phone.kt → podcast_api.rs
-iOS,episode place / played,PUT,/api/v1/podcast-episodes/{id}/progress,profile,visible library + content policy,yes,put progress,PodcastsTest: own place and finish,Phone.kt → podcast_api.rs
-iOS,start episode over,DELETE,/api/v1/podcast-episodes/{id}/progress,profile,visible library + content policy,yes,delete progress,gap: checked by hand on a simulator,Phone.kt → podcast_api.rs
-iOS,find an episode's file,HEAD,/api/v1/podcast-episodes/{id}/stream,profile,visible library + content policy,yes,Read; answers the publisher address when not downloaded,gap: checked by hand on a simulator,App.swift Narration → podcast_api.rs
+Android + Fire TV + iOS,podcast shows,GET,/api/v1/podcasts,profile,visible library + content policy,yes,Read,ListeningTest: Android list; podcast_api_flow: server; gap: iOS checked by hand,Phone.kt → podcast_api.rs
+Android + Fire TV + iOS,podcast show page,GET,/api/v1/podcasts/{id},profile,visible library + content policy,yes,Read,PodcastsTest: labels; ListeningTest: Android page; podcast_api_flow: server,Phone.kt → podcast_api.rs
+Android + Fire TV + iOS,podcast artwork,GET,/api/v1/podcasts/{id}/artwork,profile,visible library + content policy,yes,Read,PodcastsTest: lock-screen picture; ListeningTest: large pictures made smaller,Phone.kt → podcast_api.rs
+Android + Fire TV + iOS,episode page,GET,/api/v1/podcast-episodes/{id},profile,visible library + content policy,yes,Read; may start the AAC copy,PodcastsTest: playback and renewed address; ListeningTest: Android playback,Phone.kt → podcast_api.rs
+Android + Fire TV + iOS,episode chapters,GET,/api/v1/podcast-episodes/{id}/chapters,profile,visible library + content policy,yes,Read; may ask the publisher from the server,PodcastsTest: chapters and their ends; ListeningTest: Android list,Phone.kt → podcast_api.rs
+Android + Fire TV + iOS,episode place / played,PUT,/api/v1/podcast-episodes/{id}/progress,profile,visible library + content policy,yes,put progress,PodcastsTest: own place and finish; ListeningTest: played mark,Phone.kt → podcast_api.rs
+Android + Fire TV + iOS,start episode over,DELETE,/api/v1/podcast-episodes/{id}/progress,profile,visible library + content policy,yes,delete progress,ListeningTest: Android; gap: iOS checked by hand,Phone.kt → podcast_api.rs
+Android + Fire TV + iOS,find an episode's file,HEAD,/api/v1/podcast-episodes/{id}/stream,profile,visible library + content policy,yes,Read; answers the publisher address when not downloaded,"ListeningTest: publisher over HTTPS, asked once; gap: iOS checked by hand",App.swift Narration / Connection.kt episodeFile → podcast_api.rs
 iOS,list playlists,GET,/api/v1/playlists,profile,own playlist; visible entries,yes,Read,"PlaylistsTest: request, marks what holds a title",Phone.kt → playlists.rs
 iOS,playlist page,GET,/api/v1/playlists/{id},profile,own playlist; visible entries,yes,Read,"PlaylistsTest: books, episodes and counts",Phone.kt → playlists.rs
 iOS,create playlist,POST,/api/v1/playlists,profile,own playlist; visible entries,yes,create playlist,PlaylistsTest: request; screen checked by hand on a simulator,Phone.kt → playlists.rs

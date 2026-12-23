@@ -1,6 +1,7 @@
 package org.parlour.phone
 
 import android.os.Bundle
+import asBook
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -15,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -82,6 +84,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
     var saved by remember { mutableStateOf(accounts.names()) }
     var admin by remember { mutableStateOf(false) }
     var viewer by remember { mutableStateOf("") }
+    val settings = LocalContext.current.let { remember { it.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE) } }
     var shelves by remember { mutableStateOf<Shelves?>(null) }
     var managing by remember { mutableStateOf<String?>(null) }
 
@@ -228,6 +231,14 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                 val book = active.phone.book(id)
                 pages.add(Page(book.title, book = BookPage(book)))
             }
+            fun openShow(id: String) = request {
+                val show = active.phone.show(id)
+                pages.add(Page(show.title, show = ShowPage(show)))
+            }
+            fun openEpisode(id: String) = request {
+                val episode = active.phone.episode(id)
+                pages.add(Page(episode.title, episode = EpisodePage(episode)))
+            }
             fun open(video: Video) = if (video.kind == "audiobook") openBook(video.id) else request {
                 val detail = active.read<Video>("items/${video.id}")
                 // Seasons and episodes don't name their show; the page they came from does.
@@ -238,16 +249,19 @@ private fun Phone(accounts: Accounts, listening: Listening) {
             val columns = coverColumns(LocalConfiguration.current.screenWidthDp.dp - if (isTv) 88.dp else 36.dp)
             val loading = page.library?.let { loadAhead(it, page.scroll) }
             key(page) { LazyColumn(state = page.scroll, verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
-                if (page.detail == null && page.book == null) item { Heading(page.title) }
+                if (page.detail == null && page.heard == null && page.show == null) item { Heading(page.title) }
                 page.browse?.let { data ->
-                    val libraries = data.libraries.orEmpty().filter { it.kind in listOf("movies", "shows", "audiobooks") }
+                    val libraries = data.libraries.orEmpty().filter { it.kind in listOf("movies", "shows", "audiobooks", "podcasts") }
                     item { OutlinedButton({ page.left = "search"; pages.add(Page("Search", finder = active.finder())) },
                         Modifier.fillMaxWidth().remoteFocus(page.left == "search" || page.left == null && libraries.isEmpty())) { Text("Search") } }
                     if (libraries.isNotEmpty()) item {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(libraries) { lib ->
-                                OutlinedButton({ page.left = lib.id; pages.add(
-                                    if (lib.kind == "audiobooks") Page(lib.name, books = BookLibrary(lib.id)) else Page(lib.name, library = active.titles(lib.id))) },
+                                OutlinedButton({ page.left = lib.id; pages.add(when (lib.kind) {
+                                    "audiobooks" -> Page(lib.name, books = BookLibrary(lib.id))
+                                    "podcasts" -> Page(lib.name, shows = ShowLibrary(lib.id, settings))
+                                    else -> Page(lib.name, library = active.titles(lib.id))
+                                }) },
                                     Modifier.remoteFocus(page.left == lib.id || page.left == null && lib == libraries.first())) { Text(lib.name) }
                             }
                         }
@@ -262,7 +276,11 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                 page.library?.let { library(active, page, it, columns, loading!!, ::open) }
                 page.books?.let { bookLibrary(active, page, it, columns) { book -> openBook(book.id) } }
                 page.book?.let { open -> book(active, page, open, listening, !busy, { from -> listening.play(active, address, viewer, open.book, from) }) { change -> request { change() } } }
-                page.finder?.let { search(active, page, it, columns, ::open) }
+                page.shows?.let { showLibrary(active, page, it, columns) { show -> openShow(show.id) } }
+                page.show?.let { show(active, page, it, !busy, { episode -> openEpisode(episode.id) }) { change -> request { change() } } }
+                page.episode?.let { open -> episode(active, page, open, listening, !busy, ::openShow,
+                    { from -> listening.play(active, address, viewer, open.episode.asBook(open.chapters.orEmpty()), from, open.episode) }) { change -> request { change() } } }
+                page.finder?.let { search(active, page, it, columns, { show -> openShow(show.id) }, ::open) }
                 page.detail?.let { detail(active, page, it, { if (job == null) { listening.rest(); playing = it } }, ::open) }
                 // The web's admin pages need a touch screen.
                 if (pages.size == 1 && admin && !isTv) item {
@@ -271,10 +289,11 @@ private fun Phone(accounts: Accounts, listening: Listening) {
             } }
         } }
         // Its own page has the full controls.
-        listening.player?.takeIf { it.book.id != page?.book?.book?.id || profiles != null }?.let { playing ->
+        listening.player?.takeIf { it.book.id != page?.heard || profiles != null }?.let { playing ->
             MiniPlayer(listening.api!!, playing, { if (job == null) request {
-                val book = api!!.phone.book(playing.book.id)
-                pages.add(Page(book.title, book = BookPage(book)))
+                val phone = api!!.phone
+                pages.add(if (playing.episode == null) phone.book(playing.book.id).let { Page(it.title, book = BookPage(it)) }
+                    else phone.episode(playing.book.id).let { Page(it.title, episode = EpisodePage(it)) })
             } }.takeIf { page != null && profiles == null }, listening::close)
         }
     }

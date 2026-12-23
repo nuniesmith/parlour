@@ -2318,7 +2318,7 @@ the shared screens. The S tasks below stay as the iOS checklist.
   - [x] Filters on iOS: genre, rating, year, and movies or series where a
     library has both (D127).
   - [x] Find on Android and Fire TV: the same search, grids, filters and
-    details. Podcasts, channels and stations join search with their screens.
+    details. Channels and stations join search with their screens.
   - [ ] Check search and browsing on an Android phone and a Fire TV: the
     steps are in `clients/README.md`.
   - [x] Player on iOS: skip intro and credits, next episode, "Still
@@ -2343,9 +2343,12 @@ the shared screens. The S tasks below stay as the iOS checklist.
     page and player, with notification and headset controls (D129).
   - [ ] Check audiobooks on an Android phone and a Fire TV: the steps are in
     `clients/README.md`.
-  - [ ] Podcasts, playlists and collections, series, authors and listening
-    stats on Android: the same. The routes are open, except changing
-    collections.
+  - [x] Podcasts on Android and Fire TV: shows, episodes with notes and
+    chapters, played marks, and shows in search (D123).
+  - [ ] Check podcasts on an Android phone and a Fire TV: the steps are in
+    `clients/README.md`.
+  - [ ] Playlists and collections, series, authors and listening stats on
+    Android: the same. The routes are open, except changing collections.
   - [x] Personal on iOS: watched and favourite marks, ratings,
     recommendations, "More like this", genre picks, and the profile's
     preferences with its Home rows. The PIN stays on the web (D124).

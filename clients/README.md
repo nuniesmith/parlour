@@ -69,6 +69,14 @@ each pauses the book. Play an MP3, an M4B, an Opus and a FLAC book; the FLAC may
 "Preparing…" first. Start a video: the book pauses and its notification goes.
 Set the sleep timer and lock the phone. Then switch profiles: the book stops.
 
+A podcasts library lists its shows; **Current** leaves out those with nothing
+left to hear. An episode plays in the same player, with speed kept per show and
+15 seconds back. One the server hasn't downloaded plays from its publisher,
+over HTTPS as on iOS (D123). Check a downloaded episode and one from its
+publisher: real publishers often redirect several times, and a hop to plain HTTP
+fails. Seek in both, tap a link in the notes, and look at a show's artwork on the
+lock screen.
+
 Admin accounts see **Server admin** at the end of Home (D120): the server's
 web admin, with its own sign-in that lasts 30 days, until Sign out there or
 Forget. Back goes back a page, then closes it. Downloads ask where to save.
@@ -102,7 +110,8 @@ Select uses it. Up, Down and Play/Pause should still reach the player, and the
 outline should return to the button once the player's controls go away. Let an
 episode end by itself and check that the card can still be reached.
 Play an audiobook, go down through its chapters and back up, and leave the page:
-the bar at the bottom should be reachable with Down. The time bar only shows the
+the bar at the bottom should be reachable with Down. Do the same with a podcast
+episode that has long notes: the remote stops at each paragraph. The time bar only shows the
 place; use −30 s, +30 s and the chapters. Press Home on the remote and check
 whether the book goes on, and whether Play/Pause on the remote still works it.
 
