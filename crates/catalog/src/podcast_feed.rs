@@ -1,6 +1,8 @@
 //! Podcast feeds (POD2): RSS 2.0 with the iTunes namespace and the
-//! Podcasting 2.0 chapter and transcript links, read into the shapes
-//! POD1's `podcasts` / `podcast_episodes` tables hold.
+//! Podcasting 2.0 namespace, read into the shapes POD1's `podcasts` /
+//! `podcast_episodes` tables hold. Podcasting 2.0 elements nothing
+//! reads yet are kept as [`FeedTag`]s (P2.0-0); no table holds those,
+//! or more than one transcript, before P2.0-1.
 //!
 //! Pure: text in, values out. No network and no database. Fixture-
 //! tested against `tests/fixtures/podcasts/`. The rules are written in
@@ -8,14 +10,30 @@
 //!
 //! Elements are recognised by their prefixed names (`itunes:`,
 //! `podcast:`, `content:`), the way publishers write them, matched
-//! without regard to case.
+//! without regard to case. Podcasting 2.0 is also recognised under
+//! any other prefix a feed binds to its namespace.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
 
 use chrono::{DateTime, Utc};
-use quick_xml::events::{BytesStart, Event};
+use quick_xml::events::{attributes::Attribute, BytesStart, Event};
+use quick_xml::name::{Namespace, NamespaceResolver, ResolveResult};
 use quick_xml::Reader;
+
+/// The Podcasting 2.0 namespace, and the address of its document,
+/// which some feeds bind instead.
+const PODCAST_NAMESPACES: [&[u8]; 2] = [
+    b"https://podcastindex.org/namespace/1.0",
+    b"https://github.com/Podcastindex-org/podcast-namespace/blob/main/docs/1.0.md",
+];
+
+/// The most transcripts kept per episode.
+const MAX_TRANSCRIPTS: usize = 50;
+/// The most [`FeedTag`]s kept per show and per episode, nested ones
+/// included, and how deep they nest: a feed may be 64 MB of them.
+const MAX_TAGS: usize = 1_000;
+const MAX_TAG_DEPTH: usize = 8;
 
 /// The show, as its feed describes it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -31,6 +49,8 @@ pub struct FeedShow {
     /// appearance first, each once.
     pub genres: Vec<String>,
     pub image_url: Option<String>,
+    /// The channel's Podcasting 2.0 elements.
+    pub tags: Vec<FeedTag>,
 }
 
 /// One feed item that is an episode (it has an enclosure URL).
@@ -52,8 +72,33 @@ pub struct FeedEpisode {
     pub enclosure_type: Option<String>,
     pub enclosure_length: Option<i64>,
     pub chapters_url: Option<String>,
-    pub transcript_url: Option<String>,
-    pub transcript_type: Option<String>,
+    /// In feed order, each address once.
+    pub transcripts: Vec<FeedTranscript>,
+    /// The item's other Podcasting 2.0 elements.
+    pub tags: Vec<FeedTag>,
+}
+
+/// One `podcast:transcript`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FeedTranscript {
+    pub url: String,
+    pub mime_type: Option<String>,
+    /// None: the show's own language.
+    pub language: Option<String>,
+    /// `captions` when the file is timed for captions.
+    pub rel: Option<String>,
+}
+
+/// A Podcasting 2.0 element nothing reads yet, with everything in it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FeedTag {
+    /// Lower-cased, and always `podcast:` whatever the feed's prefix:
+    /// `podcast:valuerecipient`.
+    pub name: String,
+    /// Names lower-cased, values as written.
+    pub attributes: Vec<(String, String)>,
+    pub text: Option<String>,
+    pub children: Vec<FeedTag>,
 }
 
 /// A whole feed: the show and its episodes in feed order.
@@ -107,7 +152,8 @@ struct ItemDraft {
     enclosure_type: Option<String>,
     enclosure_length: Option<String>,
     chapters_url: Option<String>,
-    transcript: Option<(String, Option<String>)>,
+    transcripts: Vec<FeedTranscript>,
+    tags: Tags,
 }
 
 #[derive(Default)]
@@ -123,11 +169,66 @@ struct ShowDraft {
     genres: Vec<String>,
     itunes_image: Option<String>,
     image_url: Option<String>,
+    tags: Tags,
+}
+
+/// The [`FeedTag`]s of a show or an episode while it is read.
+#[derive(Default)]
+struct Tags {
+    done: Vec<FeedTag>,
+    /// The ones still open, outermost first, with how many elements
+    /// were open around each.
+    open: Vec<(usize, FeedTag)>,
+    count: usize,
+}
+
+impl Tags {
+    /// `depth`: how many elements are open around this one.
+    fn open(&mut self, name: &str, start: &BytesStart<'_>, depth: usize) {
+        if self.count == MAX_TAGS || self.open.len() == MAX_TAG_DEPTH {
+            return;
+        }
+        self.count += 1;
+        let attributes = start
+            .attributes()
+            .with_checks(false)
+            .flatten()
+            .filter(|a| a.key.as_namespace_binding().is_none())
+            .map(|a| {
+                let key = String::from_utf8_lossy(a.key.as_ref()).to_ascii_lowercase();
+                (key, attr_value(&a))
+            })
+            .collect();
+        let tag = FeedTag {
+            name: name.to_string(),
+            attributes,
+            ..FeedTag::default()
+        };
+        self.open.push((depth, tag));
+    }
+
+    fn close(&mut self, text: &str, depth: usize) {
+        // An element past the limits was never opened here.
+        if self.open.last().is_none_or(|(d, _)| *d != depth) {
+            return;
+        }
+        let Some((_, mut tag)) = self.open.pop() else {
+            return;
+        };
+        tag.text = block(Some(text.to_string()));
+        match self.open.last_mut() {
+            Some((_, parent)) => parent.children.push(tag),
+            None => self.done.push(tag),
+        }
+    }
 }
 
 /// Parse a feed's text.
 pub fn parse_feed(text: &str) -> Result<Feed, FeedError> {
     let mut reader = Reader::from_str(text);
+    // Beside the reader, not quick-xml's `NsReader`: that one gives up
+    // on the whole feed over one namespace declaration it can't accept.
+    let mut spaces = NamespaceResolver::default();
     let xml = |e: quick_xml::Error| FeedError::Xml(e.to_string());
 
     // The open elements (lower-cased qualified names) and the text
@@ -145,6 +246,7 @@ pub fn parse_feed(text: &str) -> Result<Feed, FeedError> {
         match event {
             Event::Eof => break,
             Event::Start(start) | Event::Empty(start) if !seen_root => {
+                let _ = spaces.push(&start);
                 let name = qname(&start);
                 seen_root = true;
                 if local(&name) != "rss" {
@@ -154,7 +256,8 @@ pub fn parse_feed(text: &str) -> Result<Feed, FeedError> {
                 stack.push((name, String::new()));
             }
             Event::Start(start) => {
-                let name = qname(&start);
+                let _ = spaces.push(&start);
+                let name = feed_name(&start, &spaces);
                 on_open(
                     &name,
                     &start,
@@ -166,7 +269,9 @@ pub fn parse_feed(text: &str) -> Result<Feed, FeedError> {
                 stack.push((name, String::new()));
             }
             Event::Empty(start) => {
-                let name = qname(&start);
+                let _ = spaces.push(&start);
+                let name = feed_name(&start, &spaces);
+                spaces.pop();
                 on_open(
                     &name,
                     &start,
@@ -209,6 +314,7 @@ pub fn parse_feed(text: &str) -> Result<Feed, FeedError> {
                 }
             }
             Event::End(_) => {
+                spaces.pop();
                 let Some((name, text)) = stack.pop() else {
                     continue;
                 };
@@ -246,6 +352,25 @@ pub(crate) fn qname(start: &BytesStart<'_>) -> String {
     String::from_utf8_lossy(start.name().as_ref()).to_ascii_lowercase()
 }
 
+/// The element's lower-cased name, with the prefix `podcast:` when a
+/// feed binds another one to Podcasting 2.0. The prefix `podcast` counts
+/// however it is bound, and unbound. Elements without a prefix are RSS's
+/// own, even where a feed makes this its default namespace.
+fn feed_name(start: &BytesStart<'_>, spaces: &NamespaceResolver) -> String {
+    let name = qname(start);
+    if start.name().prefix().is_some() {
+        if let (ResolveResult::Bound(Namespace(ns)), _) = spaces.resolve_element(start.name()) {
+            if PODCAST_NAMESPACES
+                .iter()
+                .any(|p| p.eq_ignore_ascii_case(ns))
+            {
+                return format!("podcast:{}", local(&name));
+            }
+        }
+    }
+    name
+}
+
 pub(crate) fn local(name: &str) -> &str {
     name.rsplit(':').next().unwrap_or(name)
 }
@@ -254,14 +379,17 @@ pub(crate) fn local(name: &str) -> &str {
 pub(crate) fn attr(start: &BytesStart<'_>, key: &str) -> Option<String> {
     for a in start.attributes().with_checks(false).flatten() {
         if String::from_utf8_lossy(a.key.as_ref()).eq_ignore_ascii_case(key) {
-            let v = match a.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
-                Ok(v) => v.into_owned(),
-                Err(_) => String::from_utf8_lossy(&a.value).into_owned(),
-            };
-            return Some(v);
+            return Some(attr_value(&a));
         }
     }
     None
+}
+
+fn attr_value(a: &Attribute<'_>) -> String {
+    match a.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
+        Ok(v) => v.into_owned(),
+        Err(_) => String::from_utf8_lossy(&a.value).into_owned(),
+    }
 }
 
 /// An entity XML doesn't define. Feeds often carry HTML's; the common
@@ -330,14 +458,30 @@ fn on_open(
             "podcast:chapters" if it.chapters_url.is_none() => {
                 it.chapters_url = attr(start, "url");
             }
-            // The first transcript the item lists.
-            "podcast:transcript" if it.transcript.is_none() => {
-                if let Some(url) = attr(start, "url") {
-                    it.transcript = Some((url, attr(start, "type")));
+            "podcast:chapters" => {}
+            "podcast:transcript" => {
+                let Some(url) = line(attr(start, "url")) else {
+                    return;
+                };
+                if it.transcripts.len() < MAX_TRANSCRIPTS
+                    && it.transcripts.iter().all(|t| t.url != url)
+                {
+                    it.transcripts.push(FeedTranscript {
+                        url,
+                        mime_type: line(attr(start, "type")),
+                        language: line(attr(start, "language")),
+                        rel: line(attr(start, "rel")),
+                    });
                 }
             }
+            _ if name.starts_with("podcast:") => it.tags.open(name, start, stack.len()),
             _ => {}
         }
+        return;
+    }
+    let tags = item.as_mut().map_or(&mut show.tags, |it| &mut it.tags);
+    if !tags.open.is_empty() || name.starts_with("podcast:") && in_channel(stack) {
+        tags.open(name, start, stack.len());
         return;
     }
     // Channel level, or the categories nested under it.
@@ -368,6 +512,11 @@ fn on_close(
     episodes: &mut Vec<FeedEpisode>,
     guids: &mut HashSet<String>,
 ) {
+    let tags = item.as_mut().map_or(&mut show.tags, |it| &mut it.tags);
+    if !tags.open.is_empty() {
+        tags.close(text, stack.len());
+        return;
+    }
     let set = |slot: &mut Option<String>| {
         if slot.is_none() {
             *slot = Some(text.to_string());
@@ -447,6 +596,7 @@ fn finish_show(d: ShowDraft) -> FeedShow {
         podcast_type: d.podcast_type.as_deref().and_then(parse_podcast_type),
         genres: d.genres,
         image_url: line(d.itunes_image).or_else(|| line(d.image_url)),
+        tags: d.tags.done,
     }
 }
 
@@ -459,13 +609,6 @@ fn finish_item(d: ItemDraft) -> Option<FeedEpisode> {
         .map(|g| g.trim().to_string())
         .filter(|g| !g.is_empty())
         .unwrap_or_else(|| enclosure_url.clone());
-    let (transcript_url, transcript_type) = match d.transcript {
-        Some((url, kind)) => match line(Some(url)) {
-            Some(url) => (Some(url), line(kind)),
-            None => (None, None),
-        },
-        None => (None, None),
-    };
     Some(FeedEpisode {
         guid,
         title: line(d.title)
@@ -484,8 +627,8 @@ fn finish_item(d: ItemDraft) -> Option<FeedEpisode> {
         enclosure_type: line(d.enclosure_type),
         enclosure_length: d.enclosure_length.as_deref().and_then(parse_length),
         chapters_url: line(d.chapters_url),
-        transcript_url,
-        transcript_type,
+        transcripts: d.transcripts,
+        tags: d.tags.done,
     })
 }
 
@@ -623,10 +766,249 @@ mod tests {
     const EPISODIC: &[u8] = include_bytes!("../tests/fixtures/podcasts/episodic.xml");
     const SERIAL: &[u8] = include_bytes!("../tests/fixtures/podcasts/serial.xml");
     const ODD: &[u8] = include_bytes!("../tests/fixtures/podcasts/odd.xml");
+    const NAMESPACE: &[u8] = include_bytes!("../tests/fixtures/podcasts/namespace.xml");
     const NOT_A_FEED: &[u8] = include_bytes!("../tests/fixtures/podcasts/not-a-feed.html");
 
     fn at(y: i32, mo: u32, d: u32, h: u32, mi: u32, s: u32) -> DateTime<Utc> {
         Utc.with_ymd_and_hms(y, mo, d, h, mi, s).unwrap()
+    }
+
+    fn tag(
+        name: &str,
+        attributes: &[(&str, &str)],
+        text: Option<&str>,
+        children: Vec<FeedTag>,
+    ) -> FeedTag {
+        FeedTag {
+            name: name.into(),
+            attributes: attributes
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            text: text.map(Into::into),
+            children,
+        }
+    }
+
+    fn transcript(
+        url: &str,
+        mime_type: Option<&str>,
+        language: Option<&str>,
+        rel: Option<&str>,
+    ) -> FeedTranscript {
+        FeedTranscript {
+            url: url.into(),
+            mime_type: mime_type.map(Into::into),
+            language: language.map(Into::into),
+            rel: rel.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn podcasting_2_under_another_prefix() {
+        let feed = parse_feed_bytes(NAMESPACE).unwrap();
+        assert_eq!(feed.show.title.as_deref(), Some("Another Prefix"));
+        assert_eq!(
+            feed.show.tags,
+            [
+                tag(
+                    "podcast:guid",
+                    &[],
+                    Some("917393e3-1b1e-5cef-ace4-edaa54e1f810"),
+                    vec![]
+                ),
+                tag(
+                    "podcast:funding",
+                    &[("url", "https://example.com/support?a=1&b=2")],
+                    Some("Support & thanks"),
+                    vec![]
+                ),
+                tag(
+                    "podcast:value",
+                    &[("type", "lightning"), ("method", "keysend")],
+                    None,
+                    vec![
+                        tag(
+                            "podcast:valuerecipient",
+                            &[("name", "Host"), ("customkey", "7629169"), ("split", "99")],
+                            None,
+                            vec![]
+                        ),
+                        tag(
+                            "podcast:valuerecipient",
+                            &[("name", "App"), ("split", "1"), ("fee", "true")],
+                            None,
+                            vec![]
+                        ),
+                    ]
+                ),
+                // A live item is no episode, and its title isn't the show's.
+                tag(
+                    "podcast:liveitem",
+                    &[("status", "pending"), ("start", "2026-12-24T20:00:00Z")],
+                    None,
+                    vec![
+                        tag("title", &[], Some("Live on the eve"), vec![]),
+                        tag("guid", &[], Some("live-1"), vec![]),
+                        tag(
+                            "enclosure",
+                            &[
+                                ("url", "https://media.example.com/live.mp3"),
+                                ("type", "audio/mpeg"),
+                                ("length", "0")
+                            ],
+                            None,
+                            vec![]
+                        ),
+                        tag(
+                            "podcast:transcript",
+                            &[
+                                ("url", "https://media.example.com/live.vtt"),
+                                ("type", "text/vtt")
+                            ],
+                            None,
+                            vec![]
+                        ),
+                    ]
+                ),
+            ]
+        );
+        let [first, second] = &feed.episodes[..] else {
+            panic!("two episodes: {:?}", feed.episodes)
+        };
+        assert_eq!(
+            first.chapters_url.as_deref(),
+            Some("https://media.example.com/ns-1.json")
+        );
+        // Without an address, or with one listed before: left out.
+        assert_eq!(
+            first.transcripts,
+            [
+                transcript(
+                    "https://media.example.com/ns-1.html",
+                    Some("text/html"),
+                    None,
+                    None
+                ),
+                transcript(
+                    "https://media.example.com/ns-1.es.json",
+                    Some("application/json"),
+                    Some("es"),
+                    Some("captions")
+                ),
+                transcript("https://media.example.com/ns-1.srt", None, None, None),
+            ]
+        );
+        assert_eq!(
+            first.tags,
+            [
+                tag(
+                    "podcast:person",
+                    &[("role", "guest"), ("href", "https://example.com/ada")],
+                    Some("Ada Fictional"),
+                    vec![]
+                ),
+                tag(
+                    "podcast:soundbite",
+                    &[("starttime", "73.0"), ("duration", "60.0")],
+                    None,
+                    vec![]
+                ),
+            ]
+        );
+        assert_eq!((second.transcripts.len(), second.tags.len()), (0, 0));
+    }
+
+    #[test]
+    fn namespace_declarations() {
+        let chapters = |rss: &str, item: &str| {
+            let feed = parse_feed(&format!(
+                "<rss {rss}><channel><title>T</title><item><enclosure url=\"u\"/>{item}</item></channel></rss>"
+            ))
+            .unwrap();
+            assert_eq!(feed.show.title.as_deref(), Some("T"));
+            feed.episodes[0].chapters_url.clone()
+        };
+        let found = Some("c".to_string());
+        let ns = "https://podcastindex.org/namespace/1.0";
+        // Never declared, and declared as something else.
+        assert_eq!(chapters("", "<podcast:chapters url='c'/>"), found);
+        assert_eq!(
+            chapters(
+                "xmlns:podcast='https://example.com/typo'",
+                "<podcast:chapters url='c'/>"
+            ),
+            found
+        );
+        // Declared on the element itself, and only there.
+        assert_eq!(
+            chapters(
+                "",
+                &format!("<x:chapters xmlns:x='{ns}' url='c'></x:chapters>")
+            ),
+            found
+        );
+        assert_eq!(
+            chapters(
+                "",
+                &format!("<x:other xmlns:x='{ns}'/><x:chapters url='c'/>")
+            ),
+            None
+        );
+        // By the address of its document.
+        let doc = "https://github.com/Podcastindex-org/podcast-namespace/blob/main/docs/1.0.md";
+        assert_eq!(
+            chapters(&format!("xmlns:p='{doc}'"), "<p:chapters url='c'/>"),
+            found
+        );
+        assert_eq!(
+            chapters(
+                "xmlns:p='https://example.com/other'",
+                "<p:chapters url='c'/>"
+            ),
+            None
+        );
+        // The default namespace by mistake: RSS's own elements stay RSS's.
+        assert_eq!(
+            chapters(&format!("xmlns='{ns}'"), "<podcast:chapters url='c'/>"),
+            found
+        );
+        // A declaration XML forbids doesn't cost the feed.
+        assert_eq!(
+            chapters(
+                "xmlns:xml='https://example.com/no'",
+                "<podcast:chapters url='c'/>"
+            ),
+            found
+        );
+    }
+
+    #[test]
+    fn what_a_feed_can_pile_up_is_limited() {
+        let deep = 100;
+        let feed = parse_feed(&format!(
+            "<rss><channel><item><enclosure url=\"u\"/>{}{}{}</item><item><enclosure url=\"v\"/><podcast:person>Ada</podcast:person></item></channel></rss>",
+            "<podcast:a>".repeat(deep) + &"</podcast:a>".repeat(deep),
+            "<podcast:b/>".repeat(MAX_TAGS),
+            (0..60).map(|i| format!("<podcast:transcript url=\"{i}\"/>")).collect::<String>(),
+        ))
+        .unwrap();
+        let [first, second] = &feed.episodes[..] else {
+            panic!("two episodes")
+        };
+        let mut depth = 0;
+        let mut level = &first.tags[..1];
+        while let [one] = level {
+            depth += 1;
+            level = &one.children;
+        }
+        assert_eq!(depth, MAX_TAG_DEPTH);
+        assert_eq!(first.tags.len(), 1 + MAX_TAGS - MAX_TAG_DEPTH);
+        assert_eq!(first.transcripts.len(), MAX_TRANSCRIPTS);
+        assert_eq!(
+            second.tags,
+            [tag("podcast:person", &[], Some("Ada"), vec![])]
+        );
     }
 
     #[test]
@@ -650,6 +1032,7 @@ mod tests {
                     "Places & Travel".into()
                 ],
                 image_url: Some("https://cdn.example.com/lantern-hour/cover-3000.jpg".into()),
+                tags: vec![tag("podcast:locked", &[], Some("no"), vec![])],
             }
         );
         assert_eq!(feed.episodes.len(), 3);
@@ -675,8 +1058,21 @@ mod tests {
                 chapters_url: Some(
                     "https://media.example.com/lantern-hour/ep3.chapters.json".into()
                 ),
-                transcript_url: Some("https://media.example.com/lantern-hour/ep3.vtt".into()),
-                transcript_type: Some("text/vtt".into()),
+                transcripts: vec![
+                    transcript(
+                        "https://media.example.com/lantern-hour/ep3.vtt",
+                        Some("text/vtt"),
+                        None,
+                        None
+                    ),
+                    transcript(
+                        "https://media.example.com/lantern-hour/ep3.srt",
+                        Some("application/x-subrip"),
+                        None,
+                        Some("captions")
+                    ),
+                ],
+                tags: vec![],
             }
         );
         let ep2 = &feed.episodes[1];

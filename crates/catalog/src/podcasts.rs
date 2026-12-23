@@ -27,7 +27,9 @@ use uuid::Uuid;
 use crate::podcast_download::{
     apply_retention, download_episode, new_episodes, DownloadOutcome, RetentionOutcome,
 };
-use crate::podcast_feed::{parse_episode_type, parse_feed_bytes, Feed, FeedEpisode};
+use crate::podcast_feed::{
+    parse_episode_type, parse_feed_bytes, Feed, FeedEpisode, FeedTranscript,
+};
 
 /// D32: a show's scheduled check turns itself off (its `auto_download`
 /// goes off) after this many failed checks in a row.
@@ -218,8 +220,17 @@ fn differs(a: &FeedEpisode, b: &FeedEpisode) -> bool {
         || a.enclosure_type != b.enclosure_type
         || a.enclosure_length != b.enclosure_length
         || a.chapters_url != b.chapters_url
-        || a.transcript_url != b.transcript_url
-        || a.transcript_type != b.transcript_type
+        || stored_transcript(a) != stored_transcript(b)
+}
+
+/// The address and type of the transcript a row holds: the first.
+/// P2.0-1 stores them all.
+fn stored_transcript(e: &FeedEpisode) -> (Option<&str>, Option<&str>) {
+    let first = e.transcripts.first();
+    (
+        first.map(|t| t.url.as_str()),
+        first.and_then(|t| t.mime_type.as_deref()),
+    )
 }
 
 /// Match a feed against the stored episodes. A feed episode is a
@@ -535,8 +546,16 @@ async fn store_feed_in(
                 enclosure_type: r.11,
                 enclosure_length: r.12,
                 chapters_url: r.13,
-                transcript_url: r.14,
-                transcript_type: r.15,
+                transcripts: r
+                    .14
+                    .map(|url| FeedTranscript {
+                        url,
+                        mime_type: r.15,
+                        ..FeedTranscript::default()
+                    })
+                    .into_iter()
+                    .collect(),
+                tags: Vec::new(),
             },
         })
         .collect();
@@ -545,6 +564,7 @@ async fn store_feed_in(
     let mut inserted = 0usize;
     for &fi in &plan.inserts {
         let e = &feed.episodes[fi];
+        let (transcript_url, transcript_type) = stored_transcript(e);
         let done = sqlx::query(
             "INSERT INTO podcast_episodes
                  (podcast_id, guid, title, subtitle, description, published_at, duration_ms,
@@ -567,14 +587,15 @@ async fn store_feed_in(
         .bind(e.enclosure_type.as_deref())
         .bind(e.enclosure_length)
         .bind(e.chapters_url.as_deref())
-        .bind(e.transcript_url.as_deref())
-        .bind(e.transcript_type.as_deref())
+        .bind(transcript_url)
+        .bind(transcript_type)
         .execute(&mut **tx)
         .await?;
         inserted += done.rows_affected() as usize;
     }
     for &(id, fi) in &plan.updates {
         let e = &feed.episodes[fi];
+        let (transcript_url, transcript_type) = stored_transcript(e);
         sqlx::query(
             "UPDATE podcast_episodes SET
                  title = $2, subtitle = $3, description = $4, published_at = $5,
@@ -597,8 +618,8 @@ async fn store_feed_in(
         .bind(e.enclosure_type.as_deref())
         .bind(e.enclosure_length)
         .bind(e.chapters_url.as_deref())
-        .bind(e.transcript_url.as_deref())
-        .bind(e.transcript_type.as_deref())
+        .bind(transcript_url)
+        .bind(transcript_type)
         .execute(&mut **tx)
         .await?;
     }
