@@ -90,6 +90,13 @@ Marks, ratings, recommendations, genre picks and **Preferences** work as on iOS
 one rated **Not interested** leaves Home's recommendations, and that a row hidden
 or moved in Preferences changes Home here and on the web.
 
+**Discover** and **Requests** work as on iOS (D125). A request from an account
+with auto-approval can start a download, so check with one that needs approval:
+ask for a film and for one season of a show, and find both under **My requests**
+here and on the web. As an admin, open **Review everyone's requests**, sign in
+and decline them. Posters should load, and "Available" should show on Home when
+a request arrives, until you dismiss it.
+
 Admin accounts see **Server admin** at the end of Home (D120): the server's
 web admin, with its own sign-in that lasts 30 days, until Sign out there or
 Forget. Back goes back a page, then closes it. Downloads ask where to save.
@@ -131,7 +138,9 @@ book, go up to its author and series and back. In **Your listening**, Down
 should reach the 14 days, the lists and Load older. Mark and rate a film: the
 outline should stay on the button you pressed. In **Preferences**, turn the
 countdown off and on, type a language with the TV's keyboard and save it, and
-move a Home row up to the top: the outline should move with the row. The time bar only shows the
+move a Home row up to the top: the outline should move with the row. In **Discover**, open a show, choose a
+season and go down to Request; Back should return to the show. In **Requests**,
+search with the TV's keyboard and go down through the results. The time bar only shows the
 place; use −30 s, +30 s and the chapters. Press Home on the remote and check
 whether the book goes on, and whether Play/Pause on the remote still works it.
 

@@ -5,6 +5,7 @@ import LIBRARY_PAGE
 import LibraryTitles
 import SIGNALS
 import TitleFilter
+import Wish
 import android.util.LruCache
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -61,7 +62,8 @@ internal class Page(val title: String, browse: Browse? = null, detail: Video? = 
                     val books: BookLibrary? = null, val book: BookPage? = null,
                     val shows: ShowLibrary? = null, val show: ShowPage? = null, val episode: EpisodePage? = null,
                     val playlist: PlaylistPage? = null, val collection: CollectionPage? = null,
-                    val series: SeriesPage? = null, val author: AuthorPage? = null, val listened: HeardPage? = null, val preferences: Boolean = false) {
+                    val series: SeriesPage? = null, val author: AuthorPage? = null, val listened: HeardPage? = null, val preferences: Boolean = false,
+                    val discover: Boolean = false, val requests: Boolean = false, val wish: Wish? = null) {
     var browse by mutableStateOf(browse)
     var detail by mutableStateOf(detail)
     /** More like [detail], once it is known. */
@@ -80,10 +82,13 @@ private val shown = object : LruCache<String, ImageBitmap>((Runtime.getRuntime()
 }
 
 @Composable
-internal fun artwork(api: Connection, path: String?): ImageBitmap? = key(path) {
+internal fun artwork(api: Connection, path: String?) = artwork(path, api::bytes)
+
+@Composable
+internal fun artwork(path: String?, load: suspend (String) -> ByteArray): ImageBitmap? = key(path) {
     produceState(path?.let(shown::get)) {
         if (path != null && value == null) try {
-            val bytes = api.bytes(path)
+            val bytes = load(path)
             value = withContext(Dispatchers.Default) { decoded(bytes)?.asImageBitmap() }
                 ?.also { shown.put(path, it) }
         } catch (_: java.io.IOException) { /* Keep the title. */ }

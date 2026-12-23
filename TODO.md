@@ -2365,7 +2365,10 @@ the shared screens. The S tasks below stay as the iOS checklist.
   - [x] Requests on iOS: Discover, asking for films, seasons and books,
     their progress, and "Available" on Home. Admins approve in the web's
     Requests page, inside the app (D125).
-  - [ ] Requests on Android: the same. The routes are open.
+  - [x] Requests on Android and Fire TV: the same Discover, asking, progress
+    and "Available" on Home. Admins approve on phones only (D125).
+  - [ ] Check them on an Android phone and a Fire TV: the steps are in
+    `clients/README.md`.
   - [x] Live on iOS: Live TV channels, the guide, programme pages, channel
     up and down, radio with favourites and background play, and both in
     search (D126).

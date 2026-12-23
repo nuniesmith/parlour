@@ -53,6 +53,24 @@ class BrowsingTest {
     private var genres = emptyList<String>()
     private var rowKind = "because"
 
+    // Asking for titles.
+    private var admin = false
+    private var arrived = "[]"
+    private var refusal: String? = null
+    private var asked = """{"id":"r0","title":"Old Pier","season":0,"status":"no-releases","reason":"No indexer found it."}"""
+    private fun candidate(id: Int, title: String) = """{"provider_id":$id,"title":"$title","year":2020,"overview":"$title in winter.","poster_url":"https://img.test/t/p/original/$id.jpg"}"""
+
+    private fun asking(method: String, path: String): String? = when {
+        path == "discover/movie" -> """[{"title":"Trending","items":[${candidate(7, "Bay")},${candidate(8, "Cove")}]}]"""
+        path == "discover/series" -> """[{"title":"Popular","items":[${candidate(7, "Dunes")}]}]"""
+        path == "requests/search" -> """{"results":[${candidate(7, "Bay")},${candidate(9, "Estuary")}],"owned":[9]}"""
+        path == "requests/seasons/7" -> "[1,2,3]"
+        path == "requests/notifications" -> if (method == "DELETE") { arrived = "[]"; "" } else arrived
+        path == "requests/books" -> { asked += ""","""+"""{"id":"r1","title":"Emma","season":0,"status":"pending","book_kind":"ebooks"}"""; "{}" }
+        path == "requests" -> if (method == "GET") "[$asked]" else "{}"
+        else -> null
+    }
+
     private fun personal(method: String, path: String, seed: String?, sent: JsonElement?): String? {
         val row = """{"kind":"$rowKind","seed":"Film 1","items":[${film(if (seed == null) 11 else 12).dropLast(1)},"impression":"i1"}]}"""
         return when {
@@ -98,14 +116,21 @@ class BrowsingTest {
             val path = url.encodedPath.substringAfter("/api/v1/")
             val method = chain.request().method
             val sent = chain.request().body?.let { okio.Buffer().also(it::writeTo).readUtf8() }?.takeIf { it.isNotEmpty() }
+            if (url.host == "img.test") {
+                calls += "$url signed=${chain.request().header("Authorization") != null}"
+                return@addInterceptor Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("").body(picture.toResponseBody()).build()
+            }
+            val refused = refusal?.takeIf { method == "POST" && path == "requests" }
             if ("artwork" !in path) calls += if (method == "GET") path + url.encodedQuery?.let { "?$it" }.orEmpty() else listOfNotNull(method, path, sent).joinToString(" ")
             val taken = method == "PATCH" && sent == """{"name":"Sam"}"""
             val body = if ("artwork" in path) picture.toResponseBody()
-                else if (taken) "{}".toResponseBody() else (personal(method, path, url.queryParameter("seed"), sent?.let(Json::parseToJsonElement)) ?: answer(url)).toResponseBody()
-            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(if (path in broken) 500 else if (taken) 409 else 200).message("").body(body).build()
+                else if (taken) "{}".toResponseBody()
+                else if (refused != null) """{"error":{"code":"forbidden","message":"$refused"}}""".toResponseBody()
+                else (asking(method, path) ?: personal(method, path, url.queryParameter("seed"), sent?.let(Json::parseToJsonElement)) ?: answer(url)).toResponseBody()
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(if (path in broken) 500 else if (taken) 409 else if (refused != null) 403 else 200).message("").body(body).build()
         }.build()
         val store = RuntimeEnvironment.getApplication().getSharedPreferences("browsing", 0)
-        store.edit().putString("https://home.example.com", """{"identity":{"server_id":"test"},"addresses":{},"token":"t","admin":false}""").commit()
+        store.edit().putString("https://home.example.com", """{"identity":{"server_id":"test"},"addresses":{},"token":"t","admin":$admin}""").commit()
         ui.setContent {
             val input = androidx.compose.ui.platform.LocalInputModeManager.current
             LaunchedEffect(Unit) { if (isTv) input.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard) }
@@ -280,6 +305,138 @@ class BrowsingTest {
         shown("Next up")
     }
 
+    @Test @Config(qualifiers = "w390dp-h2400dp-xhdpi")
+    fun titlesAreAskedForAndARefusalSaysWhy() {
+        assumeFalse(isTv)
+        admin = true
+        arrived = """[{"id":"n1","title":"Harbour","season":2}]"""
+        start()
+        shown("Available: Harbour · Season 2")
+        picture("asking-home")
+        click("Dismiss")
+        called("""DELETE requests/notifications ["n1"]""")
+        gone("Available: Harbour · Season 2")
+
+        click("Discover")
+        shown("Cove")
+        // From TMDB's own server, at a phone's size, without the sign-in.
+        called("https://img.test/t/p/w342/7.jpg signed=false")
+        picture("asking-discover")
+        click("Bay")
+        refusal = "Request limit: 5 per 30 days."
+        click("Request")
+        shown("Request limit: 5 per 30 days.")
+        ui.onNodeWithText("Requested ✓").assertDoesNotExist()
+        refusal = null
+        click("Request")
+        shown("Requested ✓")
+        gone("Request limit: 5 per 30 days.")
+        assertEquals(2, calls.count { it == """POST requests {"kind":"movie","tmdb_id":7,"seasons":[]}""" })
+        back()
+        shown("Requested ✓")
+        click("TV shows")
+        // The same id as the film, which was asked for; the show wasn't.
+        shown("Dunes")
+        ui.onNodeWithText("Requested ✓").assertDoesNotExist()
+        click("Dunes")
+        shown("Season 3")
+        ui.onNodeWithText("Request").assertIsNotEnabled()
+        click("Season 3"); click("Season 1")
+        picture("asking-show")
+        click("Request")
+        called("""POST requests {"kind":"series","tmdb_id":7,"seasons":[1,3]}""")
+        assertEquals("the lists are kept", 1, calls.count { it == "discover/movie" })
+
+        click("See your requests")
+        shown("No indexer found it.")
+        shown("No releases")
+        ui.onNode(hasSetTextAction()).performTextInput("bay & co")
+        click("Search")
+        shown("Estuary · 2020")
+        called("requests/search?kind=movie&q=bay%20%26%20co")
+        picture("asking-search")
+        click("Estuary · 2020")
+        shown("In your library")
+        ui.onNodeWithText("Request").assertDoesNotExist()
+        back()
+        shown("Estuary · 2020")
+        click("Ebooks")
+        gone("Estuary · 2020")
+        click("Request book")
+        called("""POST requests/books {"kind":"ebooks","title":"bay & co"}""")
+        shown("Requested. An administrator will review it.")
+        shown("Ebook · Pending")
+        picture("asking-requests")
+
+        click("Review everyone's requests")
+        shown("Server admin")
+        fun find(view: android.view.View): android.webkit.WebView? = view as? android.webkit.WebView
+            ?: (view as? android.view.ViewGroup)?.let { group -> (0 until group.childCount).firstNotNullOfOrNull { find(group.getChildAt(it)) } }
+        assertEquals("https://home.example.com/requests", ui.runOnIdle { find(ui.activity.window.decorView)?.url })
+        click("Done")
+        shown("My requests")
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun theRemoteAsksForATitleAndKeepsItsPlace() {
+        assumeTrue(isTv)
+        admin = true
+        arrived = """[{"id":"n1","title":"Harbour","season":2}]"""
+        start()
+        focused("Movies")
+        shown("Available: Harbour · Season 2")
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        focused("Discover")
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        focused("Available: Harbour · Season 2")
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        focused("Dismiss")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        gone("Available: Harbour · Season 2")
+        focused("Requests")
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        focused("Discover")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Movies")
+        press(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER)
+        shown("Dunes")
+        focused("TV shows")
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("Dunes")
+        picture("asking-discover")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Season 1")
+        press(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("Request")
+        picture("asking-show")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        called("""POST requests {"kind":"series","tmdb_id":7,"seasons":[1]}""")
+        focused("See your requests")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Movies")
+        shown("Old Pier")
+        ui.onNodeWithText("Review everyone's requests").assertDoesNotExist()
+        ui.onNode(hasSetTextAction()).performTextInput("bay")
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("Search")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        shown("Bay · 2020")
+        focused("Search")
+        press(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("Estuary · 2020")
+        picture("asking-requests")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Estuary in winter.")
+        back()
+        focused("Estuary · 2020")
+        back()
+        focused("See your requests")
+        back()
+        focused("Dunes")
+        back()
+        focused("Discover")
+    }
+
     @Test @Config(qualifiers = "w960dp-h540dp-land-mdpi")
     fun theRemoteKeepsItsPlaceWhileItMarksAndRates() {
         assumeTrue(isTv)
@@ -318,7 +475,7 @@ class BrowsingTest {
     fun theRemoteMovesARowToTheTop() {
         assumeTrue(isTv)
         start()
-        ui.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToIndex(6)
+        ui.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToIndex(7)
         click("Preferences")
         focused("Show a Skip button")
         picture("personal-preferences")
