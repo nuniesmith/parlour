@@ -3349,9 +3349,10 @@ answers carry https funding links and Lightning recipients. Every
 other publisher address stays hidden under POD5. D49 doesn't place
 this track among the streaming stages.
 
-- [ ] P2.0-0 (M) **Namespace-aware parsing.**
+- [x] P2.0-0 (M) **Namespace-aware parsing.**
   - Match `podcast:*` elements by namespace URI (quick-xml's
-    `NsReader`), keeping the bare-prefix fallback.
+    `NamespaceResolver`; its `NsReader` fails a feed over one bad
+    declaration), keeping the bare-prefix fallback.
   - Keep every transcript, with its `language` and `rel`.
   - Capture unparsed `podcast:*` elements (`ns_extra`).
   - Add the private-address guard (review L3) for every
@@ -3362,7 +3363,10 @@ this track among the streaming stages.
   Fixture tests in `podcast_feed.rs`.
 - [ ] P2.0-1 (M) **Storage and API.**
   - Store `podcast:guid`, `medium`, funding, the value block
-    (validated JSONB) and the transcript list, per REVIEW §6.3.
+    (validated JSONB), the transcript list and `ns_extra` (the parser's
+    `tags`), per REVIEW §6.3.
+  - Fill them for feeds that haven't changed: a 304 answer skips the
+    parser, so the migration clears the stored validators.
   - Show and episode answers and sync rows gain these fields
     (§6.4, within D52).
   - `coverage.rs` classifies the new columns.

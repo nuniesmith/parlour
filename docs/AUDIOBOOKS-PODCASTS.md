@@ -1747,11 +1747,11 @@ against a local stub feed host on a fresh database.
 **The parser** (`parlour_catalog::podcast_feed`) is pure: bytes in,
 POD1's shapes out. It is fixture-tested against
 `crates/catalog/tests/fixtures/podcasts/`, which holds an episodic
-feed, a serial feed, a feed of odd items and an HTML page.
+feed, a serial feed, a feed of odd items, one that uses Podcasting 2.0
+under another prefix and an HTML page.
 
-- **What it reads.** RSS 2.0 with the iTunes namespace, plus the
-  Podcasting 2.0 `podcast:chapters` / `podcast:transcript` links,
-  stored as URLs. Elements are recognised by their usual prefixes
+- **What it reads.** RSS 2.0 with the iTunes namespace, plus
+  Podcasting 2.0 (below). Elements are recognised by their usual prefixes
   (`itunes:`, `podcast:`, `content:`), ignoring case. The root must
   be `<rss>` with a `<channel>`. Anything else (Atom, an HTML page)
   is a failed check.
@@ -1783,9 +1783,19 @@ feed, a serial feed, a feed of odd items and an HTML page.
   | `episode_type` | `itunes:episodeType`: `full`, `trailer` or `bonus`, else none |
   | `enclosure_*` | the first `<enclosure>`'s `url`, `type` and `length`. A length of 0, or one that can't be read, is none |
   | `chapters_url` | `podcast:chapters`' `url` |
-  | `transcript_*` | the first `podcast:transcript` the item lists |
+  | `transcript_*` | the first `podcast:transcript` with an address |
 
   If a feed repeats a guid, the first item with it is kept.
+- **Podcasting 2.0 (P2.0-0).** Any prefix counts when the feed binds it
+  to `https://podcastindex.org/namespace/1.0`, or to that document's
+  address on GitHub. The prefix `podcast` counts however it is bound, and
+  when it isn't declared. A declaration XML forbids is ignored rather
+  than failing the feed. The parser returns every transcript with its
+  type, `language` and `rel`, up to 50 per episode and each address once.
+  It keeps every other `podcast:*` element of the show and of each
+  episode with its attributes, text and children, up to 1,000 each and 8
+  deep. **Until P2.0-1 adds the columns, only the first transcript's
+  address and type are stored.**
 - **Durations.** `H:MM:SS`, `M:SS` or plain seconds, the seconds
   possibly with a fraction. Minutes past 59 are read as written
   (`75:30` is 75½ minutes). Empty, 0, `abc`, `1:2:x` or four parts

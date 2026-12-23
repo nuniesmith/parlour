@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"
+     xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"
+     xmlns:PC="https://podcastindex.org/namespace/1.0">
+  <channel>
+    <title>Another Prefix</title>
+    <language>en</language>
+    <PC:guid>917393e3-1b1e-5cef-ace4-edaa54e1f810</PC:guid>
+    <PC:funding url="https://example.com/support?a=1&amp;b=2">Support &amp; thanks</PC:funding>
+    <PC:value type="lightning" method="keysend">
+      <PC:valueRecipient name="Host" customKey="7629169" split="99"/>
+      <PC:valueRecipient name="App" split="1" fee="true"/>
+    </PC:value>
+    <PC:liveItem status="pending" start="2026-12-24T20:00:00Z">
+      <title>Live on the eve</title>
+      <guid>live-1</guid>
+      <enclosure url="https://media.example.com/live.mp3" type="audio/mpeg" length="0"/>
+      <PC:transcript url="https://media.example.com/live.vtt" type="text/vtt"/>
+    </PC:liveItem>
+    <item>
+      <title>Three transcripts</title>
+      <guid>ns-1</guid>
+      <enclosure url="https://media.example.com/ns-1.mp3" type="audio/mpeg" length="10"/>
+      <PC:chapters url="https://media.example.com/ns-1.json" type="application/json+chapters"/>
+      <PC:transcript url="  " type="text/plain"/>
+      <PC:transcript url="https://media.example.com/ns-1.html" type="text/html"/>
+      <PC:transcript type="text/vtt"/>
+      <PC:transcript url="https://media.example.com/ns-1.es.json" type="application/json" language="es" rel="captions"/>
+      <PC:transcript url="https://media.example.com/ns-1.html" type="text/plain"/>
+      <PC:transcript url="https://media.example.com/ns-1.srt"/>
+      <PC:person role="guest" href="https://example.com/ada">Ada <![CDATA[Fictional]]></PC:person>
+      <PC:soundbite startTime="73.0" duration="60.0"/>
+    </item>
+    <item>
+      <title>No tags of its own</title>
+      <guid>ns-2</guid>
+      <enclosure url="https://media.example.com/ns-2.mp3" type="audio/mpeg" length="10"/>
+    </item>
+  </channel>
+</rss>
