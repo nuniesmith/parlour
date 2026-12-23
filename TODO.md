@@ -31,8 +31,8 @@ server, and since D131 it is open to testers and contributors.
   radio, and the iOS, Android and Fire TV apps.
 - **Built, but never run on the real thing:** GPU transcoding (T26, D109),
   and the Android and Fire TV apps (N5, S5).
-- **Next to build:** funding links on podcasts, P2.0-3 (D51). Transcripts
-  you can read and search are built (P2.0-2).
+- **Next to build:** podcast transcripts in the phone and TV apps (S5).
+  The web has transcripts (P2.0-2) and support links (P2.0-3).
 - **Waiting for the owner:** the cutover week (E4), the device checks
   (R21-11, R21-12), and the questions in `docs/EDITIONS-AND-PARTS.md`.
 
@@ -2306,6 +2306,8 @@ the shared screens. The S tasks below stay as the iOS checklist.
     pages, radio and search. The device checks its own decoders (D130).
   - [ ] Check it on an Android phone and a Fire TV: the steps are in
     `clients/README.md`.
+  - [ ] Podcast transcripts, transcript search and support links on iOS,
+    Android and Fire TV. The routes already accept the apps' tokens.
 - [ ] S4 (M) Optional later: offline downloads via
   `AVAssetDownloadTask` — clean for Parlour's **unencrypted**
   HLS (no FairPlay complexity — don't import it); downloads
@@ -3322,11 +3324,12 @@ this track among the streaming stages.
   "Transcripts and search (P2.0-2)". The job is queued by the minute tick
   while something is due, so it also fills in old episodes. The apps don't
   show transcripts yet; both routes accept their tokens.
-- [ ] P2.0-3 (M) **Funding.** "Support this show" links (https
-  only, D52) on the web show and episode pages. The rundown's
-  P2.0-3 also lists chapters in the players and person credits.
-  D51 doesn't decide those, so they stay planned here. Depends on:
-  P2.0-1.
+- [x] P2.0-3 (M) **Funding.** "Support this show" links (https
+  only, D52) on the web show and episode pages. Depends on: P2.0-1.
+  *Done 2026-12-23:* `docs/AUDIOBOOKS-PODCASTS.md`, "Support links
+  (P2.0-3)". The rundown's P2.0-3 also listed chapters in the players,
+  which POD6 and the apps have, and person credits, which are in the long
+  tail (P2.0-5) now.
 - [ ] P2.0-4 (L) **Payments, with the mobile app** (D53, D54).
   - NWC in the app only, kept in the phone's secure storage. No web
     wallet in the first cut, and no server wallet.
@@ -3343,7 +3346,8 @@ this track among the streaming stages.
   transcripts with `source = 'whisper'`. Measure the time per audio
   hour on sullivan's GPU. Going further is a new decision.
 - [ ] P2.0-5 (—) The long tail (liveItem, alternateEnclosure,
-  socialInteract, location), as feeds the owner follows use them.
+  socialInteract, location, person credits), as feeds the owner follows
+  use them.
   Not ordered by D51.
 
 ## Phase 12 — Audio clients: the sync contract (`server`; API design, D33–D35 decided 2026-11-24)
