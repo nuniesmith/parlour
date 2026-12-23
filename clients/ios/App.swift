@@ -114,6 +114,9 @@ final class Connection: NSObject, Transport {
             // R21-04: keep in sync with STOPPED_BY_ADMIN in PhoneController.kt.
             case 409 where path == "playback/progress": done(nil, "stopped-by-admin")
             case 503 where method == "HEAD": done(nil, "not-ready") // NOT_READY there.
+            // Before signing in, these more likely mean the wrong address.
+            case 404 where token != nil: done(nil, "That is no longer on the server.")
+            case 409 where token != nil: done(nil, "That changed somewhere else. Check it and try again.")
             default: done(nil, "Could not reach Parlour. Check the address and connection.")
             }
         }.resume()

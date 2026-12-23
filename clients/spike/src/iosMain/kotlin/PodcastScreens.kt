@@ -22,6 +22,7 @@ private val GAP = 14.dp
 
 /** A podcasts library. Current leaves out shows with nothing left to hear. */
 internal class ShowLibrary(private val id: String) {
+    val lists = Lists(id, books = false)
     var shows by mutableStateOf<List<Show>?>(null)
     var query by mutableStateOf("")
     var current by mutableStateOf(NSUserDefaults.standardUserDefaults.boolForKey("podcasts.current"))
@@ -78,7 +79,8 @@ internal fun LazyListScope.showGrid(api: Phone, shows: List<Show>, columns: Int,
         }
     }
 
-internal fun LazyListScope.showLibrary(api: Phone, library: ShowLibrary, columns: Int, enabled: Boolean, open: (String) -> Unit) {
+internal fun LazyListScope.showLibrary(api: Phone, library: ShowLibrary, columns: Int, enabled: Boolean, open: (String) -> Unit, showLists: () -> Unit) {
+    showLists()
     item(key = "shows") {
         var tries by remember { mutableStateOf(0) }
         var failed by remember { mutableStateOf(false) }
@@ -190,11 +192,14 @@ internal fun LazyListScope.episode(api: Phone, page: EpisodePage, player: BookPl
             page.episode = page.episode.copy(progress = progress)
             player?.changed(book.copy(progress = progress), restart)
         }
-        Picker("More", listOf(
-            // Un-playing puts the place back to the start, as on the web.
-            (if (finished) "Mark as unplayed" else "Mark as played") to { manage(finished) { api.progress(episode.id, finished = !finished, episode = true) } },
-            "Start over" to { manage(true) { api.startOver(episode.id, episode = true); BookProgress(positionMs = 0, finished = false) } },
-        ))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Picker("More", listOf(
+                // Un-playing puts the place back to the start, as on the web.
+                (if (finished) "Mark as unplayed" else "Mark as played") to { manage(finished) { api.progress(episode.id, finished = !finished, episode = true) } },
+                "Start over" to { manage(true) { api.startOver(episode.id, episode = true); BookProgress(positionMs = 0, finished = false) } },
+            ))
+            AddToPlaylist(api, episode.libraryId, episode = episode.id, enabled = enabled)
+        }
     }
     if (!episode.description.isNullOrBlank()) item(key = "notes") { Notes(episode.description) }
     chapters(book, here, enabled, play)

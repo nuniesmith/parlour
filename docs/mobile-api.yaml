@@ -204,6 +204,86 @@ paths:
     delete:
       responses:
         '204': {description: Progress cleared}
+  /api/v1/playlists:
+    get:
+      parameters:
+        - {name: library_id, in: query, schema: {type: string, format: uuid}}
+        - {name: item_id, in: query, description: Marks the playlists that hold this book, schema: {type: string, format: uuid}}
+        - {name: episode_id, in: query, description: Marks the playlists that hold this episode, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: The profile's own playlists
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Playlist'}}}}
+    post:
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, properties: {library_id: {type: string, format: uuid}, name: {type: string}}}}}
+      responses:
+        '201':
+          description: Made, with no entries
+          content: {application/json: {schema: {$ref: '#/components/schemas/Playlist'}}}
+  /api/v1/playlists/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      parameters: [{name: client, in: query, schema: {type: string, enum: [ios, android]}}]
+      responses:
+        '200':
+          description: The playlist and its entries in order
+          content: {application/json: {schema: {$ref: '#/components/schemas/Playlist'}}}
+    patch:
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, properties: {name: {type: string}, description: {type: string}}}}}
+      responses:
+        '200':
+          description: Renamed
+          content: {application/json: {schema: {$ref: '#/components/schemas/Playlist'}}}
+    delete:
+      responses:
+        '204': {description: Deleted}
+  /api/v1/playlists/{id}/items:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, properties: {item_id: {type: string, format: uuid}, episode_id: {type: string, format: uuid}}}}}
+      responses:
+        '201':
+          description: Added at the end
+          content: {application/json: {schema: {$ref: '#/components/schemas/Playlist'}}}
+        '409': {description: Already in it}
+    put:
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {type: string, format: uuid}}}}}}
+      responses:
+        '200':
+          description: Reordered
+          content: {application/json: {schema: {$ref: '#/components/schemas/Playlist'}}}
+        '409': {description: The entries named are not the ones it has now}
+  /api/v1/playlists/{id}/items/{entry}:
+    parameters:
+      - {$ref: '#/components/parameters/Id'}
+      - {name: entry, in: path, required: true, schema: {type: string, format: uuid}}
+    delete:
+      responses:
+        '200':
+          description: Removed. Removing the last entry deletes the playlist.
+          content: {application/json: {schema: {$ref: '#/components/schemas/EntryRemoved'}}}
+  /api/v1/collections:
+    get:
+      parameters: [{name: library_id, in: query, schema: {type: string, format: uuid}}]
+      responses:
+        '200':
+          description: The library's shared collections
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/BookCollection'}}}}
+  /api/v1/collections/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      responses:
+        '200':
+          description: The collection and its books in order
+          content: {application/json: {schema: {$ref: '#/components/schemas/BookCollection'}}}
   /api/v1/podcasts:
     get:
       parameters:
@@ -456,6 +536,7 @@ components:
         id: {type: string}
         title: {type: string}
         authors: {type: array, items: {type: string}}
+        library_id: {type: string}
         duration_ms: {type: integer, format: int64}
         subtitle: {type: string, nullable: true}
         narrators: {type: array, items: {type: string}}
@@ -526,6 +607,7 @@ components:
       properties:
         id: {type: string}
         podcast_id: {type: string}
+        library_id: {type: string}
         show_title: {type: string}
         artwork_url: {type: string, nullable: true}
         title: {type: string}
@@ -550,6 +632,42 @@ components:
       properties:
         title: {type: string}
         start_ms: {type: integer, format: int64}
+    Playlist:
+      type: object
+      required: [id, library_id, library_kind, name, item_count, duration_ms, covers]
+      properties:
+        id: {type: string}
+        library_id: {type: string}
+        library_kind: {type: string, description: 'audiobooks or podcasts. It holds only that kind.'}
+        name: {type: string}
+        description: {type: string, nullable: true}
+        item_count: {type: integer}
+        duration_ms: {type: integer, format: int64}
+        contains: {type: boolean, description: Whether it holds the book or episode asked about.}
+        covers: {type: array, items: {type: string}}
+        items: {type: array, description: Playlist detail only, items: {$ref: '#/components/schemas/PlaylistEntry'}}
+    PlaylistEntry:
+      type: object
+      required: [id]
+      properties:
+        id: {type: string, description: "The entry's own id, for moving and removing it."}
+        book: {$ref: '#/components/schemas/Book'}
+        episode: {$ref: '#/components/schemas/Episode'}
+    EntryRemoved:
+      type: object
+      required: [playlist_deleted]
+      properties:
+        playlist_deleted: {type: boolean}
+    BookCollection:
+      type: object
+      required: [id, name, book_count, covers]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        description: {type: string, nullable: true}
+        book_count: {type: integer}
+        covers: {type: array, items: {type: string}}
+        books: {type: array, description: Collection detail only, items: {$ref: '#/components/schemas/Book'}}
     Bookmark:
       type: object
       required: [id, position_ms, title]

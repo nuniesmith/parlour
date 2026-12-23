@@ -115,6 +115,13 @@ always over HTTPS: iOS refuses plain HTTP, so a publisher without HTTPS plays
 only once the episode is downloaded. Notes show text and links, never the
 publisher's pictures (D123).
 
+Playlists sit above a podcasts library's shows, and under **Playlists and
+collections** in an audiobooks library. A playlist belongs to one profile and
+one library. **Add to playlist** is on every book and episode page; the ⋯
+button beside an entry moves or removes it, and removing the last one deletes
+the playlist. An entry opens its own page: as on the web, nothing plays a
+playlist through. Collections are read only here; change them in Server admin.
+
 Admin accounts see **Server admin** on Home (D120). It opens the server's web
 admin with its own username and password, because a device token is never an
 admin. The sign-in lasts 30 days, until Sign out there, or until Forget.

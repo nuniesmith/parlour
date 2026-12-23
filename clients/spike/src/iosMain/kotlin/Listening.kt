@@ -1,13 +1,11 @@
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -37,6 +35,8 @@ private fun saveSpeed(book: String, speed: Double) = NSUserDefaults.standardUser
 
 /** An audiobooks library: its shelves, or its books once someone looks for one. */
 internal class BookLibrary(private val id: String) {
+    val lists = Lists(id, books = true)
+    var listing by mutableStateOf(false)
     var shelves by mutableStateOf<Shelves?>(null)
     var books by mutableStateOf<List<Book>?>(null)
     var all by mutableStateOf(false)
@@ -59,7 +59,7 @@ internal class BookPage(book: Book) {
 }
 
 @Composable
-private fun BookCover(api: Phone, book: Book, modifier: Modifier) =
+internal fun BookCover(api: Phone, book: Book, modifier: Modifier) =
     SquareCover(artwork("poster", book.id.takeIf { book.hasCover == true }, load = api::poster), book.title, modifier)
 
 /** [url]: a show's artwork, as the server names it. */
@@ -78,6 +78,9 @@ private fun SquareCover(picture: State<androidx.compose.ui.graphics.ImageBitmap?
 }
 
 private val Book.timeLeft get() = spokenLength(durationMs - (progress?.positionMs ?: 0)) + " left"
+
+/** "Finished", what is left, or the length. */
+internal val Book.heardLine get() = if (progress?.finished == true) "Finished" else if (resumePosition > 0) timeLeft else spokenLength(durationMs)
 
 @Composable
 private fun BookTile(api: Phone, book: Book, line: String, enabled: Boolean, modifier: Modifier, open: (Book) -> Unit) =
@@ -99,7 +102,7 @@ internal fun LazyListScope.bookShelf(api: Phone, title: String, books: List<Pair
     } }
 }
 
-private val Book.byline get() = authors.joinToString(", ")
+internal val Book.byline get() = authors.joinToString(", ")
 
 /** The shelves in the web's order; Home shows only the first two. */
 internal fun LazyListScope.bookShelves(api: Phone, shelves: Shelves, home: Boolean, enabled: Boolean, open: (Book) -> Unit) {
@@ -111,7 +114,8 @@ internal fun LazyListScope.bookShelves(api: Phone, shelves: Shelves, home: Boole
     bookShelf(api, "Listen again", shelves.listenAgain.orEmpty().map { it to it.byline }, enabled, open)
 }
 
-internal fun LazyListScope.bookLibrary(api: Phone, library: BookLibrary, columns: Int, enabled: Boolean, open: (Book) -> Unit) {
+internal fun LazyListScope.bookLibrary(api: Phone, library: BookLibrary, columns: Int, enabled: Boolean, open: (Book) -> Unit,
+                                       showLists: () -> Unit) {
     item(key = "books") {
         var tries by remember { mutableStateOf(0) }
         var failed by remember { mutableStateOf(false) }
@@ -123,18 +127,21 @@ internal fun LazyListScope.bookLibrary(api: Phone, library: BookLibrary, columns
             catch (_: Exception) { failed = true }
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(!library.all, { library.all = false }, { Text("Shelves") })
+            // Wraps: scrolled sideways, the last chip is out of sight on a phone.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(!library.all && !library.listing, { library.all = false; library.listing = false }, { Text("Shelves") })
                 listOf("title" to "All books", "added" to "Newest", "recent" to "Last heard").forEach { (sort, label) ->
-                    FilterChip(library.all && library.sort == sort, { library.sort = sort; library.all = true }, { Text(label) })
+                    FilterChip(library.all && !library.listing && library.sort == sort, { library.sort = sort; library.all = true; library.listing = false }, { Text(label) })
                 }
+                FilterChip(library.listing, { library.listing = true }, { Text("Playlists and collections") })
             }
-            if (library.all) OutlinedTextField(library.query, { library.query = it }, Modifier.fillMaxWidth(),
+            if (library.all && !library.listing) OutlinedTextField(library.query, { library.query = it }, Modifier.fillMaxWidth(),
                 label = { Text("Title, author, narrator or series") }, singleLine = true,
                 trailingIcon = { if (library.query.isNotEmpty()) TextButton({ library.query = "" }) { Text("Clear") } })
             if (failed) Retry("Could not load the books.") { tries++ }
         }
     }
+    if (library.listing) return showLists()
     if (!library.all) {
         val shelves = library.shelves ?: return
         bookShelves(api, shelves, false, enabled, open)
@@ -144,13 +151,16 @@ internal fun LazyListScope.bookLibrary(api: Phone, library: BookLibrary, columns
     }
     val books = library.books ?: return
     if (books.isEmpty()) item { Text(if (library.query.isBlank()) "No books yet." else "No book matches that search.") }
+    bookGrid(api, books, columns, enabled, open)
+}
+
+internal fun LazyListScope.bookGrid(api: Phone, books: List<Book>, columns: Int, enabled: Boolean, open: (Book) -> Unit) =
     items(books.chunked(columns)) { row ->
         Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
             row.forEach { book -> key(book.id) { BookTile(api, book, book.byline, enabled, Modifier.weight(1f), open) } }
             repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
         }
     }
-}
 
 /** Always in reach while a book is loaded. */
 @Composable
@@ -171,10 +181,10 @@ internal fun MiniPlayer(api: Phone, player: BookPlayer, open: () -> Unit, close:
 }
 
 @Composable
-internal fun Picker(label: String, choices: List<Pair<String, () -> Unit>>) {
+internal fun Picker(label: String, choices: List<Pair<String, () -> Unit>>, spoken: String = label, enabled: Boolean = true) {
     var open by remember { mutableStateOf(false) }
     Box {
-        OutlinedButton({ open = true }) { Text(label) }
+        OutlinedButton({ open = true }, Modifier.semantics { contentDescription = spoken }, enabled = enabled) { Text(label) }
         DropdownMenu(open, { open = false }) {
             choices.forEach { (name, choose) -> DropdownMenuItem({ Text(name) }, { open = false; choose() }) }
         }
@@ -253,12 +263,15 @@ internal fun LazyListScope.book(api: Phone, page: BookPage, player: BookPlayer?,
         }
         val finished = book.progress?.finished == true
         val hidden = book.progress?.hidden == true
-        Picker("More", listOfNotNull(
-            // Un-finishing puts the place back to the start, as on the web.
-            (if (finished) "Mark as not finished" else "Mark as finished") to { manage(finished) { api.progress(book.id, finished = !finished) } },
-            "Start over" to { manage(true) { api.startOver(book.id); BookProgress(positionMs = 0, finished = false) } },
-            if (finished || here == 0L) null else (if (hidden) "Show in Continue listening" else "Hide from Continue listening") to { manage { api.progress(book.id, hidden = !hidden) } },
-        ))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Picker("More", listOfNotNull(
+                // Un-finishing puts the place back to the start, as on the web.
+                (if (finished) "Mark as not finished" else "Mark as finished") to { manage(finished) { api.progress(book.id, finished = !finished) } },
+                "Start over" to { manage(true) { api.startOver(book.id); BookProgress(positionMs = 0, finished = false) } },
+                if (finished || here == 0L) null else (if (hidden) "Show in Continue listening" else "Hide from Continue listening") to { manage { api.progress(book.id, hidden = !hidden) } },
+            ))
+            AddToPlaylist(api, book.libraryId, book = book.id, enabled = enabled)
+        }
     }
     book.overview?.let { item { Text(it) } }
     item(key = "bookmarks") {
