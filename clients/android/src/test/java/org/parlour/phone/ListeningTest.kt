@@ -338,6 +338,34 @@ class ListeningTest {
         shown("All books")
     }
 
+    @Test fun aCoveredPageResumesFromWhereThePlayerStopped() {
+        assumeFalse(isTv)
+        start()
+        click("Tidewater")
+        click("Resume at 1:10")
+        loaded("/api/v1/t/two", 10_000)
+        click("Mara Finch")
+        shown("The Coast · 2 books")
+        heardTo(40_000)
+        // Still playing: the last save is older than this.
+        ui.onNodeWithContentDescription("Close the player").performClick()
+        back()
+        click("Resume at 1:40")
+        loaded("/api/v1/t/two", 40_000)
+        back()
+        click("Podcasts")
+        click("Calm Show")
+        click("The longer cut")
+        click("Resume at 0:20")
+        loaded("/api/v1/podcast-episodes/e1/stream?token=x", 20_000)
+        click("Calm Show")
+        shown("2 episodes · 1 in progress")
+        heardTo(45_000)
+        ui.onNodeWithContentDescription("Close the player").performClick()
+        back()
+        shown("Resume at 0:45")
+    }
+
     @Test fun speedIsKeptPerBook() {
         assumeFalse(isTv)
         start()

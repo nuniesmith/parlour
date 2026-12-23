@@ -285,8 +285,6 @@ internal fun LazyListScope.book(api: Connection, page: Page, open: BookPage, lis
             Text(if (book.resumePosition > 0) "Resume at ${clockTime(book.resumePosition)}" else "Play")
         }
         LaunchedEffect(player == null) { page.left = "player" }
-        // The page outlives the player, and resumes from the last saved place.
-        LaunchedEffect(player?.book) { player?.let { open.book = it.book } }
     }
     item(key = "manage") {
         fun manage(restart: Boolean = false, write: suspend () -> BookProgress) = change {
