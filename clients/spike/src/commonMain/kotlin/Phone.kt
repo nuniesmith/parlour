@@ -78,9 +78,10 @@ class Phone(private val send: suspend (String, String?, String?) -> String) {
     suspend fun detail(id: String) = phoneWire.decodeFromString<Video>(
         send("items/$id", null, checkNotNull(token)))
 
-    suspend fun plan(id: String): Plan {
+    /** [audio]: the `stream_index` of the track to play (D121). */
+    suspend fun plan(id: String, audio: Int? = null): Plan {
         val caps = """{"caps":{"direct":[],"hls":{"video":["h264"],"audio":["aac"]}}}"""
-        val plan = phoneWire.decodeFromString<Plan>(send("items/$id/playback-info?client=ios", caps, checkNotNull(token)))
+        val plan = phoneWire.decodeFromString<Plan>(send("items/$id/playback-info?client=ios" + (audio?.let { "&audio=$it" } ?: ""), caps, checkNotNull(token)))
         require(plan.itemId == id && plan.streamKind == "hls" && plan.streamUrl.startsWith("/api/v1/"))
         return plan
     }
@@ -102,7 +103,9 @@ class Phone(private val send: suspend (String, String?, String?) -> String) {
  *  player's first report that isn't a stop, so leaving before playback
  *  (the caption picker's Cancel, a failed open) reports nothing and
  *  counts no play. */
-class PlaybackReports(private val phone: Phone, private val plan: Plan) {
+class PlaybackReports(private val phone: Phone, plan: Plan) {
+    var plan = plan
+        private set
     private var session: String? = null
     private var stoppedByAdmin = false
 
@@ -131,6 +134,27 @@ class PlaybackReports(private val phone: Phone, private val plan: Plan) {
         }
         if (stopped) phone.report(plan, position, current, true)
         return false
+    }
+
+    /** Plays the same title with another audio track. The session goes on,
+     *  so it counts no second play. The position is saved first: the
+     *  server prepares the new stream from there. If this fails, the old
+     *  stream still plays. */
+    suspend fun audio(streamIndex: Int, position: Long): Plan {
+        if (session != null && event(position, stopped = false)) throw StoppedByAdmin()
+        return phone.plan(plan.itemId, streamIndex).also { plan = it }
+    }
+
+    /** Ends this episode at [position] and opens the next. A lost stop
+     *  report doesn't keep the viewer from it. */
+    suspend fun next(position: Long): Plan {
+        val next = checkNotNull(plan.nextEpisode)
+        if (stoppedByAdmin) throw StoppedByAdmin()
+        try { event(position, stopped = true) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) {}
+        session = null
+        return phone.plan(next.id).also { plan = it }
     }
 }
 

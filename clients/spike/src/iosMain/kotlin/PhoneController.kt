@@ -28,11 +28,19 @@ interface Transport {
     fun entries(): List<String>
     fun load(address: String): String?
     fun store(address: String, record: String?): Boolean
-    fun play(origin: String, plan: Plan, report: (Long, Boolean, Boolean) -> Unit)
+    fun play(origin: String, plan: Plan, viewing: Viewing)
     /** Opens the web admin over the app (D120). */
     fun admin(origin: String)
     /** Closes the open player, which then reports its stop. */
     fun close()
+}
+
+/** What the open player tells the app, and asks of it. A null plan means
+ *  the change failed. */
+interface Viewing {
+    fun report(position: Long, stopped: Boolean, failed: Boolean)
+    fun audio(streamIndex: Int, position: Long, done: (Plan?) -> Unit)
+    fun next(position: Long, done: (Plan?) -> Unit)
 }
 
 private suspend fun Transport.call(origin: String, path: String, body: String? = null, token: String? = null) =
@@ -113,25 +121,36 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         val reports = PlaybackReports(api, plan)
         val order = Mutex()
         suspendCancellableCoroutine<Unit> { finished ->
-            transport.play(origin, plan) { position, stopped, failed ->
-                scope.launch {
-                    order.withLock {
-                        if (!finished.isActive) return@withLock
-                        var admin = false
-                        try { admin = reports.event(position, stopped, failed) }
-                        catch (e: CancellationException) { throw e }
-                        catch (_: Exception) { error = "Could not save playback progress." }
-                        if (admin) {
-                            error = "Playback was stopped by an administrator."
-                            if (!stopped) transport.close()
-                        }
-                        if (stopped && finished.isActive) {
-                            if (failed && !admin) error = "Playback failed. Check the connection and try again."
-                            finished.resume(Unit)
-                        }
+            fun inOrder(block: suspend () -> Unit) {
+                scope.launch { order.withLock { if (finished.isActive) block() } }
+            }
+            fun stoppedByAdmin() { error = "Playback was stopped by an administrator." }
+            fun change(done: (Plan?) -> Unit, block: suspend () -> Plan) = inOrder {
+                try { done(block()) }
+                catch (e: CancellationException) { throw e }
+                catch (_: StoppedByAdmin) { stoppedByAdmin(); transport.close() }
+                catch (_: Exception) { done(null) }
+            }
+            transport.play(origin, plan, object : Viewing {
+                override fun report(position: Long, stopped: Boolean, failed: Boolean) = inOrder {
+                    var admin = false
+                    try { admin = reports.event(position, stopped, failed) }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { error = "Could not save playback progress." }
+                    if (admin) {
+                        stoppedByAdmin()
+                        if (!stopped) transport.close()
+                    }
+                    if (stopped) {
+                        if (failed && !admin) error = "Playback failed. Check the connection and try again."
+                        finished.resume(Unit)
                     }
                 }
-            }
+                override fun audio(streamIndex: Int, position: Long, done: (Plan?) -> Unit) =
+                    change(done) { reports.audio(streamIndex, position) }
+                override fun next(position: Long, done: (Plan?) -> Unit) =
+                    change(done) { reports.next(position) }
+            })
         }
         home = api.home()
     }

@@ -116,7 +116,9 @@ paths:
   /api/v1/items/{id}/playback-info:
     parameters: [{$ref: '#/components/parameters/Id'}]
     post:
-      parameters: [{name: client, in: query, required: true, schema: {type: string, enum: [ios, android]}}]
+      parameters:
+        - {name: client, in: query, required: true, schema: {type: string, enum: [ios, android]}}
+        - {name: audio, in: query, schema: {type: integer}, description: 'The stream_index of the audio track to play. Without it, or when the file lacks it, the server picks by profile language.'}
       requestBody:
         required: true
         content:
@@ -295,6 +297,26 @@ components:
         transcode_id: {type: string, nullable: true}
         default_subtitle_id: {type: string, nullable: true}
         subtitles: {type: array, items: {$ref: '#/components/schemas/Caption'}}
+        audio_stream_index: {type: integer, nullable: true, description: The track this stream carries.}
+        audio_streams: {type: array, items: {$ref: '#/components/schemas/AudioTrack'}}
+        segments: {type: array, items: {$ref: '#/components/schemas/Segment'}}
+        segment_skip: {type: string, description: 'button, auto or off: the profile preference.'}
+        next_episode: {$ref: '#/components/schemas/Video'}
+        autoplay_next: {type: boolean}
+    AudioTrack:
+      type: object
+      required: [stream_index]
+      properties:
+        stream_index: {type: integer}
+        codec: {type: string, nullable: true}
+        language: {type: string, nullable: true}
+    Segment:
+      type: object
+      required: [kind, start_ms, end_ms]
+      properties:
+        kind: {type: string, description: 'recap, intro or credits.'}
+        start_ms: {type: integer, format: int64}
+        end_ms: {type: integer, format: int64}
     Started:
       type: object
       required: [session_id]

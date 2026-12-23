@@ -4,7 +4,8 @@
 //! **What it manages**, under `PARLOUR_CACHE_DIR`:
 //! - `remux/<media_files.id>/`: a video's remux (P3, T20), and
 //!   `remux-aac/<media_files.id>/`: one whose sound is converted to AAC
-//!   (T22);
+//!   (T22). One carrying another audio track than the first has
+//!   `-a<place>` after the id (D121);
 //! - `audio-aac/<id>/`: an AAC copy (AB10) of a book track (a
 //!   `media_files.id`) or of a downloaded podcast episode (a
 //!   `podcast_episodes.id`, POD5);
@@ -183,7 +184,7 @@ impl Kind {
 pub fn parse_key(key: &str) -> Option<(Kind, Uuid)> {
     let (folder, name) = key.split_once('/')?;
     let (kind, id) = match folder {
-        REMUX_DIR | REMUX_AAC_DIR => (Kind::Remux, name),
+        REMUX_DIR | REMUX_AAC_DIR => (Kind::Remux, remux_file(name)?),
         AUDIO_DIR => (Kind::Audio, name),
         SUBTITLE_DIR => (Kind::Subtitle, name.strip_suffix(".vtt")?),
         SEGMENTS_DIR => {
@@ -198,6 +199,16 @@ pub fn parse_key(key: &str) -> Option<(Kind, Uuid)> {
     };
     let parsed = Uuid::parse_str(id).ok()?;
     (parsed.to_string() == id).then_some((kind, parsed))
+}
+
+/// The file id in a remux folder's name: `<id>`, or `<id>-a<place>` for
+/// an audio track other than the first (D121).
+fn remux_file(name: &str) -> Option<&str> {
+    let Some((id, place)) = name.rsplit_once("-a").filter(|(id, _)| id.len() == 36) else {
+        return Some(name);
+    };
+    let n: usize = place.parse().ok()?;
+    (n > 0 && n.to_string() == place).then_some(id)
 }
 
 /// A ladder's key as the server writes it: [`LADDER_KEY_LEN`] lowercase
@@ -1247,6 +1258,13 @@ mod tests {
             parse_key(&format!("remux-aac/{id}")),
             Some((Kind::Remux, id))
         );
+        // D121: and so is one carrying another audio track.
+        for folder in ["remux", "remux-aac"] {
+            assert_eq!(
+                parse_key(&format!("{folder}/{id}-a12")),
+                Some((Kind::Remux, id))
+            );
+        }
         assert_eq!(
             parse_key(&format!("audio-aac/{id}")),
             Some((Kind::Audio, id))
@@ -1278,6 +1296,11 @@ mod tests {
             format!("remux/{{{id}}}"),
             format!("remux/{id}/seg-00001.m4s"),
             format!("remux-aac/{upper}"),
+            format!("remux/{id}-a0"),
+            format!("remux/{id}-a01"),
+            format!("remux/{id}-a"),
+            format!("remux/{id}-b1"),
+            format!("audio-aac/{id}-a1"),
             format!("subtitles/{id}"),
             format!("subtitles/{id}.vtt.0123.part"),
             format!("live/{id}"),

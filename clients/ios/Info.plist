@@ -4,6 +4,8 @@
     <key>CADisableMinimumFrameDurationOnPhone</key><true/>
     <!-- HTTPS through the system only: no export-compliance question per build. -->
     <key>ITSAppUsesNonExemptEncryption</key><false/>
+    <!-- Picture-in-picture keeps playing outside the app. -->
+    <key>UIBackgroundModes</key><array><string>audio</string></array>
     <key>UIApplicationSceneManifest</key><dict>
         <key>UIApplicationSupportsMultipleScenes</key><false/>
         <key>UISceneConfigurations</key><dict>
