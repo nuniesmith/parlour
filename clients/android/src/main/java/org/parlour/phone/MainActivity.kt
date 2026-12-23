@@ -248,6 +248,14 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                 val collection = active.phone.collection(id)
                 pages.add(Page(collection.name, collection = CollectionPage(collection)).apply { left = collection.books?.firstOrNull()?.id })
             }
+            fun openSeries(id: String) = request {
+                val series = active.phone.series(id)
+                pages.add(Page(series.name, series = SeriesPage(series)).apply { left = series.books?.firstOrNull()?.id })
+            }
+            fun openAuthor(id: String, library: String?) = request {
+                val author = active.phone.author(id, library)
+                pages.add(Page(author.name, author = AuthorPage(author, library)).apply { left = author.series?.firstOrNull()?.id ?: author.books?.firstOrNull()?.id })
+            }
             fun open(video: Video) = if (video.kind == "audiobook") openBook(video.id) else request {
                 val detail = active.read<Video>("items/${video.id}")
                 // Seasons and episodes don't name their show; the page they came from does.
@@ -258,7 +266,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
             val columns = coverColumns(LocalConfiguration.current.screenWidthDp.dp - if (isTv) 88.dp else 36.dp)
             val loading = page.library?.let { loadAhead(it, page.scroll) }
             key(page) { LazyColumn(state = page.scroll, verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
-                if (page.detail == null && page.heard == null && page.show == null && page.playlist == null && page.collection == null) item { Heading(page.title) }
+                if (page.detail == null && page.heard == null && page.show == null && page.playlist == null && page.collection == null && page.series == null && page.author == null) item { Heading(page.title) }
                 page.browse?.let { data ->
                     val libraries = data.libraries.orEmpty().filter { it.kind in listOf("movies", "shows", "audiobooks", "podcasts") }
                     item { OutlinedButton({ page.left = "search"; pages.add(Page("Search", finder = active.finder())) },
@@ -279,14 +287,14 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                         "Recently added" to data.recentlyAdded)
                     rows.forEach { (label, videos) -> shelf(active, page, label, videos, ::open) }
                     val heard = shelves?.takeIf { libraries.any { it.kind == "audiobooks" } }
-                    heard?.let { bookShelves(active, page, it) { book -> openBook(book.id) } }
+                    heard?.let { bookShelves(active, page, it, { book -> openBook(book.id) }, ::openSeries) { author -> openAuthor(author, null) } }
                     if (libraries.isEmpty() && rows.all { it.second.isNullOrEmpty() }) item { Text("No titles found.") }
                 }
                 page.library?.let { library(active, page, it, columns, loading!!, ::open) }
-                page.books?.let { bookLibrary(active, page, it, columns, { book -> openBook(book.id) }) {
+                page.books?.let { bookLibrary(active, page, it, columns, { book -> openBook(book.id) }, ::openSeries, { author -> openAuthor(author, it.id) }) {
                     lists(active, page, it.lists, ::openPlaylist, ::openCollection) { change -> request { change() } }
                 } }
-                page.book?.let { open -> book(active, page, open, listening, !busy, { from -> listening.play(active, address, viewer, open.book, from) }) { change -> request { change() } } }
+                page.book?.let { open -> book(active, page, open, listening, !busy, ::openSeries, { openAuthor(it, open.book.libraryId) }, { from -> listening.play(active, address, viewer, open.book, from) }) { change -> request { change() } } }
                 page.shows?.let { showLibrary(active, page, it, columns, { show -> openShow(show.id) }) {
                     lists(active, page, it.lists, ::openPlaylist, ::openCollection) { change -> request { change() } }
                 } }
@@ -296,8 +304,15 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                 page.show?.let { show(active, page, it, !busy, { episode -> openEpisode(episode.id) }) { change -> request { change() } } }
                 page.episode?.let { open -> episode(active, page, open, listening, !busy, ::openShow,
                     { from -> listening.play(active, address, viewer, open.episode.asBook(open.chapters.orEmpty()), from, open.episode) }) { change -> request { change() } } }
+                page.series?.let { series(active, page, it, columns, { book -> openBook(book.id) }) { author -> openAuthor(author, it.series.libraryId) } }
+                page.author?.let { author(active, page, it, columns, { book -> openBook(book.id) }, ::openSeries) }
+                page.listened?.let { heard(active, page, it, ::openBook, ::openEpisode, ::openShow) { change -> request { change() } } }
                 page.finder?.let { search(active, page, it, columns, { show -> openShow(show.id) }, ::open) }
                 page.detail?.let { detail(active, page, it, { if (job == null) { listening.rest(); playing = it } }, ::open) }
+                if (page.browse?.libraries.orEmpty().any { it.kind == "audiobooks" || it.kind == "podcasts" }) item {
+                    OutlinedButton({ page.left = "listened"; pages.add(Page("Your listening", listened = HeardPage())) },
+                        Modifier.fillMaxWidth().remoteFocus(page.left == "listened")) { Text("Your listening") }
+                }
                 // The web's admin pages need a touch screen.
                 if (pages.size == 1 && admin && !isTv) item {
                     OutlinedButton({ managing = active.base }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Server admin") }

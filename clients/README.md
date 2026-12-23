@@ -56,8 +56,8 @@ goes on to the next episode, and pauses when its window is closed. When the
 last episode ends in that window, it should go away. Start sound in another
 app and unplug headphones: both pause the video. The screen stays on.
 
-An audiobooks library has the shelves, search and book page iOS has, without
-its series and author pages for now. A book resumes where any client left it. It keeps playing while you browse, in
+An audiobooks library has the shelves, search, series, authors and book page
+iOS has. A book resumes where any client left it. It keeps playing while you browse, in
 other apps and with the phone locked. The rules are in `BookPlayer.kt`;
 `Narration.kt` plays the files and `BookScreens.kt` draws them (D129). The unit
 tests use a stand-in decoder, so check on a phone: play a book with several
@@ -80,6 +80,10 @@ lock screen.
 Playlists and collections are where iOS has them, with the same rules (below).
 Check that the keyboard leaves the name fields in sight. Move an entry twice,
 then remove the last one: the playlist goes with it.
+
+**Your listening** is near the end of Home, as on iOS. Check that a session from
+late in the evening counts for that day and shows the phone's own time, then
+load older sessions, open one and go back: they should still be there.
 
 Admin accounts see **Server admin** at the end of Home (D120): the server's
 web admin, with its own sign-in that lasts 30 days, until Sign out there or
@@ -117,7 +121,9 @@ Play an audiobook, go down through its chapters and back up, and leave the page:
 the bar at the bottom should be reachable with Down. Do the same with a podcast
 episode that has long notes: the remote stops at each paragraph. Move a playlist entry
 with its ⋯ button: the outline should stay on that entry, and go to the next one
-after Remove. Name a playlist with the TV's keyboard. The time bar only shows the
+after Remove. Name a playlist with the TV's keyboard. From a
+book, go up to its author and series and back. In **Your listening**, Down
+should reach the 14 days, the lists and Load older. The time bar only shows the
 place; use −30 s, +30 s and the chapters. Press Home on the remote and check
 whether the book goes on, and whether Play/Pause on the remote still works it.
 

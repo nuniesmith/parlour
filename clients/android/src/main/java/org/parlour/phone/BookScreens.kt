@@ -32,26 +32,32 @@ private val PANEL = Color(0xff171921)
 private val SPEEDS = listOf(0.8, 1.0, 1.2, 1.5, 1.75, 2.0, 2.5, 3.0)
 private val NAPS = listOf(15, 30, 45, 60)
 
-internal enum class BookView(val label: String) { Shelves("Shelves"), Title("All books"), Added("Newest"), Recent("Last heard"), Lists("Playlists and collections") }
+/** The ways to look at an audiobooks library. [find]: what its search box looks for. */
+internal enum class BookView(val label: String, val find: String? = null) {
+    Shelves("Shelves"), Title("All books", "Title, author, narrator or series"), Added("Newest", Title.find), Recent("Last heard", Title.find),
+    Series("Series", "Series name"), Authors("Authors", "Author name"), Lists("Playlists and collections"),
+}
 
 /** An audiobooks library: its shelves, or its books once someone looks for one. */
 @Stable
-internal class BookLibrary(private val id: String) {
+internal class BookLibrary(val id: String) {
     val lists = Lists(id, books = true)
     var view by mutableStateOf(BookView.Shelves)
     var shelves by mutableStateOf<Shelves?>(null)
     var books by mutableStateOf<List<Book>?>(null)
+    var series by mutableStateOf<List<Series>?>(null)
+    var authors by mutableStateOf<List<Author>?>(null)
     var query by mutableStateOf("")
 
     suspend fun load(api: Connection) {
         val asked = query.trim()
+        if (view.find != null && asked.isNotEmpty()) delay(300)
         when (view) {
             BookView.Shelves -> shelves = api.phone.shelves(id)
+            BookView.Series -> series = api.phone.series(id, asked)
+            BookView.Authors -> authors = api.phone.authors(id, asked)
             BookView.Lists -> {} // They load themselves.
-            else -> {
-                if (asked.isNotEmpty()) delay(300)
-                books = api.phone.books(id, asked, view.name.lowercase())
-            }
+            else -> books = api.phone.books(id, asked, view.name.lowercase())
         }
     }
 }
@@ -70,7 +76,12 @@ internal val Book.heardLine get() = if (progress?.finished == true) "Finished" e
 
 @Composable
 internal fun BookCover(api: Connection, book: Book, modifier: Modifier) =
-    SquareCover(api, "items/${book.id}/artwork/poster?v=w300".takeIf { book.hasCover == true }, book.title, modifier)
+    PosterCover(api, book.id.takeIf { book.hasCover == true }, book.title, modifier)
+
+/** [book]: the one whose cover to show, if any has one. */
+@Composable
+internal fun PosterCover(api: Connection, book: String?, title: String, modifier: Modifier) =
+    SquareCover(api, book?.let { "items/$it/artwork/poster?v=w300" }, title, modifier)
 
 /** [url]: a show's artwork, as the server names it. */
 @Composable
@@ -93,18 +104,22 @@ internal fun BookTile(api: Connection, book: Book, line: String, modifier: Modif
     Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
-internal fun LazyListScope.bookShelves(api: Connection, page: Page, shelves: Shelves, open: (Book) -> Unit) {
+internal fun LazyListScope.bookShelves(api: Connection, page: Page, shelves: Shelves, open: (Book) -> Unit, openSeries: (String) -> Unit, openAuthor: (String) -> Unit) {
     fun shelf(rail: String, books: List<Pair<Book, String>>) =
         tileShelf(page, RAIL_LABELS.getValue(rail), books, { it.first.id }, { open(it.first) }) { (book, line), modifier, click -> BookTile(api, book, line, modifier, click) }
     fun List<Book>?.lines(line: (Book) -> String = { it.byline }) = orEmpty().map { it to line(it) }
     shelf("continue_listening", shelves.continueListening.lines { it.timeLeft })
     shelf("continue_series", shelves.continueSeries.orEmpty().map { it.book to it.seriesName })
     shelf("recently_added_books", shelves.recentlyAdded.lines())
+    tileShelf(page, RAIL_LABELS.getValue("recent_series"), shelves.recentSeries, Series::id, { openSeries(it.id) }) { one, modifier, click -> SeriesTile(api, one, modifier, click) }
     shelf("discover_books", shelves.discover.lines())
     shelf("listen_again", shelves.listenAgain.lines())
+    tileShelf(page, RAIL_LABELS.getValue("newest_authors"), shelves.newestAuthors, Author::id, { openAuthor(it.id) }) { author, modifier, click -> AuthorTile(author, modifier, click) }
 }
 
-internal fun LazyListScope.bookLibrary(api: Connection, page: Page, library: BookLibrary, columns: Int, open: (Book) -> Unit, showLists: () -> Unit) {
+@OptIn(ExperimentalLayoutApi::class)
+internal fun LazyListScope.bookLibrary(api: Connection, page: Page, library: BookLibrary, columns: Int, open: (Book) -> Unit,
+                                       openSeries: (String) -> Unit, openAuthor: (String) -> Unit, showLists: () -> Unit) {
     item(key = "books") {
         var tries by remember { mutableIntStateOf(0) }
         var failed by remember { mutableStateOf(false) }
@@ -116,27 +131,42 @@ internal fun LazyListScope.bookLibrary(api: Connection, page: Page, library: Boo
             catch (_: Exception) { failed = true }
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Wraps: scrolled sideways, the last chip is out of sight on a phone.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 BookView.entries.forEach { view ->
                     FilterChip(library.view == view, { library.view = view }, { Text(view.label) }, Modifier.remoteFocus(page.left == null && view == library.view))
                 }
             }
-            if (library.view != BookView.Shelves && library.view != BookView.Lists) OutlinedTextField(library.query, { library.query = it }, Modifier.fillMaxWidth().remoteField().remoteFocus(),
-                label = { Text("Title, author, narrator or series") }, singleLine = true,
-                trailingIcon = if (isTv || library.query.isEmpty()) null else ({ TextButton({ library.query = "" }) { Text("Clear") } }))
+            library.view.find?.let { find -> OutlinedTextField(library.query, { library.query = it }, Modifier.fillMaxWidth().remoteField().remoteFocus(),
+                label = { Text(find) }, singleLine = true,
+                trailingIcon = if (isTv || library.query.isEmpty()) null else ({ TextButton({ library.query = "" }) { Text("Clear") } })) }
             if (failed) Retry("Could not load this list.") { tries++ }
         }
     }
-    if (library.view == BookView.Lists) showLists()
-    else if (library.view == BookView.Shelves) {
-        val shelves = library.shelves ?: return
-        bookShelves(api, page, shelves, open)
-        if (shelves.continueListening.isEmpty() && shelves.recentlyAdded.isEmpty() && shelves.discover.isNullOrEmpty() && shelves.listenAgain.isNullOrEmpty())
-            item { Text("Nothing on the shelves yet. See All books.") }
-    } else {
-        val books = library.books ?: return
-        if (books.isEmpty()) item { Text(if (library.query.isBlank()) "No books yet." else "No book matches that search.") }
-        tileGrid(page, books, columns, Book::id, open) { book, modifier, click -> BookTile(api, book, book.byline, modifier, click) }
+    fun none(yet: String, what: String) = item { Text(if (library.query.isBlank()) yet else "No $what matches that search.") }
+    when (library.view) {
+        BookView.Lists -> showLists()
+        BookView.Shelves -> {
+            val shelves = library.shelves ?: return
+            bookShelves(api, page, shelves, open, openSeries, openAuthor)
+            if (shelves.continueListening.isEmpty() && shelves.recentlyAdded.isEmpty() && shelves.discover.isNullOrEmpty() && shelves.listenAgain.isNullOrEmpty())
+                item { Text("Nothing on the shelves yet. See All books.") }
+        }
+        BookView.Series -> {
+            val series = library.series ?: return
+            if (series.isEmpty()) none("No series yet. They come from a book's folder or its tags.", "series")
+            tileGrid(page, series, columns, Series::id, { openSeries(it.id) }) { one, modifier, click -> SeriesTile(api, one, modifier, click) }
+        }
+        BookView.Authors -> {
+            val authors = library.authors ?: return
+            if (authors.isEmpty()) none("No authors yet.", "author")
+            tileGrid(page, authors, columns, Author::id, { openAuthor(it.id) }) { author, modifier, click -> AuthorTile(author, modifier, click) }
+        }
+        else -> {
+            val books = library.books ?: return
+            if (books.isEmpty()) none("No books yet.", "book")
+            tileGrid(page, books, columns, Book::id, open) { book, modifier, click -> BookTile(api, book, book.byline, modifier, click) }
+        }
     }
 }
 
@@ -210,7 +240,7 @@ internal fun Controls(listening: Listening, player: BookPlayer, first: Boolean) 
 /** [change] runs a request and shows its error; [play] starts from a place in
  *  the book, or where it was left. */
 @OptIn(ExperimentalLayoutApi::class)
-internal fun LazyListScope.book(api: Connection, page: Page, open: BookPage, listening: Listening, enabled: Boolean,
+internal fun LazyListScope.book(api: Connection, page: Page, open: BookPage, listening: Listening, enabled: Boolean, openSeries: (String) -> Unit, openAuthor: (String) -> Unit,
                                 play: (Long?) -> Unit, change: (suspend () -> Unit) -> Unit) {
     val player = listening.player?.takeIf { it.book.id == open.book.id }
     val book = player?.book ?: open.book
@@ -219,12 +249,13 @@ internal fun LazyListScope.book(api: Connection, page: Page, open: BookPage, lis
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(book.title, style = MaterialTheme.typography.headlineSmall)
             book.subtitle?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            Text(book.byline, color = MaterialTheme.colorScheme.primary)
-            (book.series.orEmpty().map { listOfNotNull(it.sequence?.let { place -> "Book $place of" }, it.name).joinToString(" ") } + listOfNotNull(
+            book.authorRefs.orEmpty().forEach { NameLink(page, it.id, it.name, openAuthor) }
+            book.series.orEmpty().forEach { NameLink(page, it.id, listOfNotNull(it.sequence?.let { place -> "Book $place of" }, it.name).joinToString(" "), openSeries) }
+            listOfNotNull(
                 book.narrators.orEmpty().joinToString(", ").takeIf { it.isNotEmpty() }?.let { "Read by $it" },
                 listOfNotNull(book.year?.toString(), spokenLength(book.durationMs)).joinToString(" · "),
                 "Finished".takeIf { book.progress?.finished == true },
-            )).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            ).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     } }
     val playable = book.available != false && !book.tracks.isNullOrEmpty()

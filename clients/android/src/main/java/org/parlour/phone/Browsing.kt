@@ -59,7 +59,8 @@ internal class Page(val title: String, browse: Browse? = null, val detail: Video
                     val library: LibraryTitles? = null, val finder: Finder? = null,
                     val books: BookLibrary? = null, val book: BookPage? = null,
                     val shows: ShowLibrary? = null, val show: ShowPage? = null, val episode: EpisodePage? = null,
-                    val playlist: PlaylistPage? = null, val collection: CollectionPage? = null) {
+                    val playlist: PlaylistPage? = null, val collection: CollectionPage? = null,
+                    val series: SeriesPage? = null, val author: AuthorPage? = null, val listened: HeardPage? = null) {
     var browse by mutableStateOf(browse)
     val scroll = LazyListState()
     /** The book or episode this page is about. */

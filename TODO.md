@@ -2351,8 +2351,10 @@ the shared screens. The S tasks below stay as the iOS checklist.
     delete, reorder and fill playlists; read collections.
   - [ ] Check playlists on an Android phone and a Fire TV: the steps are in
     `clients/README.md`.
-  - [ ] Series, authors and listening stats on Android: the same. The routes
-    are open.
+  - [x] Series, authors and listening stats on Android and Fire TV: the same
+    lists, pages, links from a book, and "Your listening".
+  - [ ] Check series, authors and "Your listening" on an Android phone and a
+    Fire TV: the steps are in `clients/README.md`.
   - [x] Personal on iOS: watched and favourite marks, ratings,
     recommendations, "More like this", genre picks, and the profile's
     preferences with its Home rows. The PIN stays on the web (D124).
