@@ -78,6 +78,11 @@ publisher: real publishers often redirect several times, and a hop to plain HTTP
 fails. Seek in both, tap a link in the notes, and look at a show's artwork on the
 lock screen.
 
+**Transcript**, **Said in podcasts** and the support links work as on iOS
+(below). Search for something said, open it, and press **Play from**. Check that
+the marked passage keeps up with the voice, that a scroll stops the following,
+and that a support link opens the browser.
+
 Playlists and collections are where iOS has them, with the same rules (below).
 Check that the keyboard leaves the name fields in sight. Move an entry twice,
 then remove the last one: the playlist goes with it.
@@ -144,7 +149,9 @@ outline should return to the button once the player's controls go away. Let an
 episode end by itself and check that the card can still be reached.
 Play an audiobook, go down through its chapters and back up, and leave the page:
 the bar at the bottom should be reachable with Down. Do the same with a podcast
-episode that has long notes: the remote stops at each paragraph. Move a playlist entry
+episode that has long notes: the remote stops at each paragraph. Open a transcript
+and press Select on a passage to play from it. The outline should move along with
+the voice until you press Up or Down; **Follow playback** starts that again. Move a playlist entry
 with its ⋯ button: the outline should stay on that entry, and go to the next one
 after Remove. Name a playlist with the TV's keyboard. From a
 book, go up to its author and series and back. In **Your listening**, Down

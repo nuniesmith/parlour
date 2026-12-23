@@ -72,9 +72,13 @@ class ListeningTest {
     private fun episode(id: String, title: String, more: String) = """{"id":"$id","podcast_id":"c","show_title":"Calm Show","library_id":"o","title":"$title","downloaded":false,
         "artwork_url":"/api/v1/podcasts/c/artwork","stream_url":"/api/v1/podcast-episodes/$id/stream?token=x","published_at":"2026-12-20T00:00:00Z",$more}"""
     private val cut = episode("e1", "The longer cut", """"delivery":"enclosure","length_ms":60000,"progress":{"position_ms":20000,"finished":false},
-        "description":"<p>From the publisher.</p><p>See <a href=\"https://calm.example.test/\">our site</a>.</p><script>alert(1)</script>"""")
+        "description":"<p>From the publisher.</p><p>See <a href=\"https://calm.example.test/\">our site</a>.</p><script>alert(1)</script>","funding":[{"url":"https://www.tips.example.test/calm","text":"Buy Ann a tea"}],
+        "transcripts":[{"id":"es","language":"es","ready":true,"timed":false},{"id":"en","language":"en-GB","ready":true,"timed":true},{"id":"fr","language":"fr","ready":false,"timed":false}]""")
     private val unknown = episode("e2", "No length given", """"delivery":"enclosure","progress":{"position_ms":0,"finished":false}""")
     private val calm = """{"id":"c","title":"Calm Show","author":"Ann Field","artwork_url":"/api/v1/podcasts/c/artwork","episode_count":2,"finished_count":0,"in_progress_count":1,"description":"Long talks."}"""
+
+    /** Thirteen passages, five seconds each but the last. */
+    private val spoken = """{"passages":[${(0..12).joinToString(",") { """{"start_ms":${it * 5000},"speaker":"${if (it < 7) "Ann" else "Bo"}","text":"Passage $it is about the lamp, and about who lit it."}""" }}]}"""
 
     private fun coast(more: String) = """{"id":"s","library_id":"b","name":"The Coast","cover_book_id":"t",$more}"""
     private val mara = """{"id":"a","name":"Mara Finch","book_count":2"""
@@ -148,7 +152,11 @@ class ListeningTest {
                 else """{"sessions":[${session("s2", """"item_id":"t","title":"Tidewater","live":false""")}],"next_before":null}"""
             path == "collections" -> collections
             path == "collections/k" -> """{"id":"k","name":"Sea stories","description":"Salt and fog.","book_count":2,"covers":[],"books":[$tidewater,$harbour]}"""
-            path == "search" -> """{"items":[],"podcasts":[{"id":"c","title":"Calm Show","author":"Ann Field"}]}"""
+            path == "podcast-transcripts/en" -> spoken
+            path == "podcast-transcripts/es" -> """{"passages":[{"text":"El faro."}]}"""
+            path == "podcasts/transcript-search" -> if (request.url.queryParameter("q") != "who lit") "[]" else
+                """[{"episode_id":"e1","show_title":"Calm Show","artwork_url":null,"title":"The longer cut","transcript_id":"en","passage":7,"start_ms":35000,"speaker":"Bo","mentions":13,"snippet":[{"text":"who","hit":true},{"text":" ","hit":false},{"text":"lit","hit":true},{"text":" it.","hit":false}]}]"""
+            path == "search" -> if (request.url.queryParameter("q") != "calm") """{"items":[]}""" else """{"items":[],"podcasts":[{"id":"c","title":"Calm Show","author":"Ann Field"}]}"""
             path == "audiobooks/t" -> tidewater
             path == "audiobooks/h" -> harbour
             path.endsWith("/bookmarks") -> if (request.method == "POST") "{}".also { bookmarks = """[{"id":"m","position_ms":${sent!!["position_ms"]},"title":${sent["title"]},"created_at":"2026-12-23T00:00:00Z"}]""" } else bookmarks
@@ -394,6 +402,125 @@ class ListeningTest {
         ui.onNode(hasSetTextAction()).performTextInput("calm")
         click("Calm Show")
         shown("The longer cut")
+    }
+
+    /** The passage with [n] is the marked one, and in sight. */
+    private fun marked(n: Int) = until("passage $n isn't marked") {
+        ui.onAllNodes(isSelected() and hasText("Passage $n is", substring = true).let { it or hasAnyDescendant(it) } and hasAnyAncestor(hasScrollToNodeAction())).fetchSemanticsNodes().size == 1
+    }
+    private fun heardTo(place: Long) = ui.runOnIdle { decoder.move(place); shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1)) }
+    private fun following(on: Boolean) = until("following isn't $on") { ui.onAllNodes(hasText("Follow playback") and if (on) isSelected() else isNotSelected()).fetchSemanticsNodes().isNotEmpty() }
+
+    @Test fun whatWasSaidIsFoundReadAndPlayed() {
+        assumeFalse(isTv)
+        start()
+        click("Search")
+        ui.onNode(hasSetTextAction()).performTextInput("nothing")
+        shown("No matches for “nothing”.")
+        ui.onNode(hasSetTextAction()).performTextReplacement("who lit")
+        shown("Calm Show · at 0:35 · 13 mentions")
+        assertTrue("$reads", "podcasts/transcript-search?q=who%20lit" in reads)
+        picture("transcript-search")
+        refusal = "GET podcast-transcripts/en" to 500
+        click("The longer cut")
+        shown("Could not load the transcript.")
+        refusal = null
+        click("Retry")
+        marked(7)
+        picture("transcript-found")
+        ui.runOnIdle { assertNull("it only plays when asked", listening.player) }
+        click("Play from 0:35")
+        loaded("/api/v1/podcast-episodes/e1/stream?token=x", 35_000)
+        marked(7)
+        // The chapters came with the page under it.
+        until("no chapters") { ui.runOnIdle { listening.player?.chapter?.title == "Letters" } }
+        heardTo(41_000)
+        marked(8)
+        following(true)
+        picture("transcript-playing")
+
+        ui.onAllNodes(hasScrollToNodeAction()).onFirst().performTouchInput { swipeDown(startY = top + 20, endY = bottom - 20) }
+        following(false)
+        heardTo(46_000)
+        ui.onNodeWithText("Passage 1 is", substring = true).assertIsDisplayed()
+        click("Follow playback")
+        marked(9)
+
+        ui.onNodeWithContentDescription("Play from 0:40").performClick()
+        loaded("/api/v1/podcast-episodes/e1/stream?token=x", 40_000)
+        // Closing the player keeps the place that was just saved.
+        click("Pause")
+        wrote("PUT podcast-episodes/e1/progress 40000")
+        ui.onNodeWithContentDescription("Close the player").performClick()
+        shown("Resume at 0:40")
+        click("Language: English (United Kingdom)")
+        click("Spanish")
+        shown("El faro.")
+        back()
+        shown("Resume at 0:40")
+        ui.onNodeWithText("Buy Ann a tea  tips.example.test").assertExists()
+        picture("transcript-episode")
+        click("Resume at 0:40")
+        click("Transcript")
+        marked(8)
+        // The mini player leads back to the page under it, not to another.
+        ui.onAllNodesWithText("The longer cut").onLast().performSemanticsAction(SemanticsActions.OnClick)
+        shown("Start over")
+        back()
+        shown("Said in podcasts")
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun theRemoteReadsAlongAndLooksAway() {
+        assumeTrue(isTv)
+        start()
+        click("Search")
+        ui.onNode(hasSetTextAction()).performTextInput("who lit")
+        shown("Said in podcasts")
+        picture("transcript-search")
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("The longer cut")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("0:35")
+        picture("transcript-found")
+        ui.runOnIdle { assertNull(listening.player) }
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        loaded("/api/v1/podcast-episodes/e1/stream?token=x", 35_000)
+        // The remote goes along with what is spoken.
+        heardTo(41_000)
+        focused("0:40")
+        following(true)
+        picture("transcript-playing")
+        // Stepping away stops that.
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        focused("0:35")
+        following(false)
+        heardTo(46_000)
+        focused("0:35")
+        // Up to the first passage and past it: each one is in sight.
+        for (n in 6 downTo 0) {
+            press(KeyEvent.KEYCODE_DPAD_UP); ui.mainClock.advanceTimeBy(300)
+            focused("0:" + (n * 5).toString().padStart(2, '0'))
+            ui.onNodeWithText("Passage $n is", substring = true).assertIsDisplayed()
+        }
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        until("the remote isn't above the passages") { ui.onAllNodes(isFocused() and hasAnyAncestor(hasScrollToNodeAction())).fetchSemanticsNodes().isEmpty() }
+        click("Follow playback")
+        marked(9)
+        following(true)
+        back()
+        focused("Pause")
+        repeat(4) { press(KeyEvent.KEYCODE_DPAD_DOWN); ui.mainClock.advanceTimeBy(300) }
+        focused("Buy Ann a tea  www.tips.example.test/calm") // A TV can't open it.
+        picture("transcript-episode")
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        focused("Transcript")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("0:45")
+        back()
+        focused("Transcript")
+        back()
+        focused("The longer cut")
     }
 
     private fun gone(text: String) = until("still “$text”") { ui.onAllNodesWithText(text).fetchSemanticsNodes().isEmpty() }

@@ -96,6 +96,7 @@ class BrowsingTest {
                 val from = url.queryParameter("after")?.drop(1)?.toInt()?.plus(1) ?: 1
                 (from..minOf(from + 59, 130)).joinToString(",", "[", "]") { film(it) }
             }
+            path == "podcasts/transcript-search" -> "[]"
             path == "search" -> if (url.queryParameter("q") == "harbour & sons") """{"items":[]}"""
                 else """{"items":[${film(7)}],"episodes":[$episode],"people":[{"id":"n","name":"Nora Quill","items":[${film(8)}]}]}"""
             path == "items/s1" -> """{"id":"s1","kind":"season","title":"Season 1","children":[$episode]}"""

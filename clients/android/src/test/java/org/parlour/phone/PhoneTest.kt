@@ -152,6 +152,7 @@ class PhoneTest {
                 "libraries/m/items" -> "[$movie]"
                 "libraries/m/filters" -> """{"kinds":["movie"],"genres":["Drama"],"ratings":[],"years":[2025]}"""
                 "items/a" -> """{"id":"a","kind":"movie","title":"Breakwater","year":2025,"overview":"A lighthouse keeper returns to Lake Superior."}"""
+                "podcasts/transcript-search" -> "[]"
                 "search" -> """{"items":[$movie]}"""
                 else -> error("Unexpected route")
             }
