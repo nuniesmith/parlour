@@ -3310,3 +3310,10 @@ with a word.
   watching; a refusal by the server (D126) would never have taken it. Live TV lets go of its channel when the app
   leaves the screen, except in picture-in-picture. Radio goes on, through the
   same app-wide player as books (D129): one book or station at a time.
+- **D131. Parlour is open to testers and contributors, who run their own
+  server.** Decided 2026-12-23: the design stage is over, so the README
+  invites test results, feature requests and code. The owner's server stays
+  private, with no public demo, and iOS builds stay in the Household
+  TestFlight (D106). Testers use the image that `main` publishes; there are no
+  numbered releases yet. The README names what hasn't run on real hardware
+  until someone reports that it has.

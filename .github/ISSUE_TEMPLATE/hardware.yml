@@ -1,0 +1,33 @@
+name: Report a GPU or device test
+description: What worked and what didn't on your GPU, phone, TV or tablet
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Good results help as much as bad ones. Remove passwords, private
+        addresses and links with a token before you paste anything.
+  - type: input
+    id: hardware
+    attributes:
+      label: GPU or device
+      description: The model, its driver or system version, and the server's system.
+      placeholder: GeForce RTX 3060, driver 580, Ubuntu 24.04
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Image or commit
+      description: >-
+        The output of `docker image inspect ghcr.io/nuniesmith/parlour:main
+        --format '{{index .RepoDigests 0}}'`, or the commit you built.
+  - type: textarea
+    id: result
+    attributes:
+      label: What did you try, and what happened?
+      description: >-
+        For a GPU, include the encoder table from Server → Streaming, and what
+        Server → Sessions said while a converted video played. For a phone or
+        TV, clients/README.md lists what to check.
+    validations:
+      required: true

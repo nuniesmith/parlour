@@ -1,5 +1,6 @@
-# Parlour + Postgres for local development.
-# Usage: cp .env.example .env, adjust, then `docker compose up --build`.
+# Parlour + Postgres. Setup steps are in README.md, "Try it".
+# `docker compose up -d` runs the published image; add `--build` to run
+# this checkout instead.
 # Media is mounted read-only; point PARLOUR_MEDIA_PATH at your library.
 
 services:
@@ -18,6 +19,7 @@ services:
       retries: 10
 
   parlour:
+    image: ghcr.io/nuniesmith/parlour:main
     build: .
     # T18: a tiny init (Docker's own tini) runs as PID 1 and starts
     # Parlour under it. It passes `docker stop`'s SIGTERM on, so Parlour
@@ -36,6 +38,9 @@ services:
       PARLOUR_ADMIN_USER: ${PARLOUR_ADMIN_USER:-}
       PARLOUR_ADMIN_PASSWORD: ${PARLOUR_ADMIN_PASSWORD:-}
       PARLOUR_COOKIE_SECURE: ${PARLOUR_COOKIE_SECURE:-false}
+      PARLOUR_TRUSTED_PROXIES: ${PARLOUR_TRUSTED_PROXIES:-}
+      PARLOUR_STREAM_SECRET: ${PARLOUR_STREAM_SECRET:-}
+      PARLOUR_NVENC_SESSIONS: ${PARLOUR_NVENC_SESSIONS:-}
       # Metadata (Milestone 1.4): TMDB key comes from .env as
       # TMDB_API_KEY (the name already in use on the servers).
       PARLOUR_TMDB_API_KEY: ${TMDB_API_KEY:-${PARLOUR_TMDB_API_KEY:-}}

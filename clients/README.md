@@ -3,10 +3,12 @@
 Thin clients only: connect to a Parlour server, browse, play.
 All catalog, users, and transcoding live in the Rust server.
 
-For household tests connect to Tailscale and use https://parlour.7gram.xyz
-through Princess to Sullivan. There is no separate demo or public endpoint.
-Use internal Household TestFlight only on Apple devices. iPad, Android and
-Fire TV hardware checks remain open.
+The apps sign in over HTTPS only, so your server needs an HTTPS address.
+There is no public demo server and no public TestFlight; the owner's household
+uses a private one. **The Android and Fire TV apps haven't run on a real
+device yet.** If you try one, the checks below say what to look at, and a
+[GPU or device report](https://github.com/nuniesmith/parlour/issues/new/choose)
+tells us how it went.
 
 The general client supports several addresses, tried in order:
 **LAN -> Tailscale -> public** (see `docs/ARCHITECTURE.md` §3).
@@ -29,9 +31,8 @@ It installs separately from the offline `:android` audio prototype.
 Install the matching server first. Enter its HTTPS origin without a path,
 sign in and select a profile. The phone remembers one account per origin.
 Forget removes the local copy; revoke the sign-in in web Settings → Devices.
-Use only the private HTTPS address for household tests. The phone
-skips HTTP entries, even on a private network. Sign in again after changing
-the address list. No Google Play Services dependency is required.
+The phone skips HTTP entries, even on a private network. Sign in again after
+changing the address list. No Google Play Services dependency is required.
 
 **Search** finds titles, episodes and people as you type. A library is a grid
 of posters, loaded 60 at a time as you scroll, with four sort orders and the
@@ -161,8 +162,9 @@ place; use −30 s, +30 s and the chapters. Press Home on the remote and check
 whether the book goes on, and whether Play/Pause on the remote still works it.
 
 ## Phone clients — D56
-The [KMP0 spike](spike/README.md) tests shared Compose screens with
-native playback before the production clients choose a UI architecture.
+The phone apps share Compose screens and rules in Kotlin and use each
+system's own player. The shared code is still in the folder of the
+[KMP0 spike](spike/README.md) that tried this first.
 
 ## iOS (S1)
 
