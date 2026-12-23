@@ -3244,8 +3244,9 @@ with a word.
   a 400 if it sends a PIN change, because otherwise a child's phone could
   take the PIN off a parent's profile. Making and deleting profiles also
   stay on the web. Settings are kept on the server, so a change on the
-  phone shows on the web too. The iOS app follows the profile's Home rows
-  but always shows libraries at the top, because the app has no other way to browse them.
+  phone shows on the web too. The iOS, Android and Fire TV apps follow the
+  profile's Home rows but always show libraries at the top, because an app has
+  no other way to browse them.
 - **D125. An app can ask for titles; approving them stays with the web
   admin.** Discover, title search, seasons, requests, book requests and
   "Available" alerts are open to device tokens. The web lets an admin's

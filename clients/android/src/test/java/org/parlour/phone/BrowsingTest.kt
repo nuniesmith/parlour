@@ -8,6 +8,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.core.view.drawToBitmap
+import RAIL_LABELS
+import kotlinx.serialization.json.*
 import okhttp3.*
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.*
@@ -42,6 +44,29 @@ class BrowsingTest {
     private fun film(n: Int) = """{"id":"f$n","kind":"movie","title":"Film $n","year":${1900 + n},"has_poster":${n % 3 != 0}}"""
     private val episode = """{"id":"e2","kind":"episode","title":"Low Tide","series_title":"Harbour","season_number":1,"episode_number":2,"poster_item_id":"h"}"""
 
+    // What the profile likes and prefers, as the server keeps it.
+    private var profile = buildJsonObject {
+        put("id", "p"); put("name", "Alex"); put("has_pin", false); put("segment_skip", "button"); put("autoplay_next", true); put("subtitle_mode", "auto")
+        putJsonArray("home_rails") { RAIL_LABELS.keys.forEach { addJsonObject { put("id", it); put("visible", true) } } }
+    }
+    private var state = """{"played":false,"is_favorite":false}"""
+    private var genres = emptyList<String>()
+    private var rowKind = "because"
+
+    private fun personal(method: String, path: String, seed: String?, sent: JsonElement?): String? {
+        val row = """{"kind":"$rowKind","seed":"Film 1","items":[${film(if (seed == null) 11 else 12).dropLast(1)},"impression":"i1"}]}"""
+        return when {
+            path == "auth/me" -> """{"active_profile":$profile}"""
+            path == "profiles/p" && method == "PATCH" -> { profile = JsonObject(profile + sent!!.jsonObject.filterKeys { !it.startsWith("clear_") }); "$profile" }
+            path.endsWith("/mark") -> { state = JsonObject(Json.parseToJsonElement(state).jsonObject + sent!!.jsonObject.mapKeys { if (it.key == "favorite") "is_favorite" else it.key }).toString(); state }
+            path == "recommendations/genres" -> { if (sent != null) genres = sent.jsonArray.map { it.jsonPrimitive.content }
+                listOf("Action", "Comedy", "Crime", "Drama", "Horror", "War").joinToString(",", "[", "]") { """{"genre":"$it","selected":${it in genres}}""" } }
+            path == "recommendations" -> "[$row]"
+            path.endsWith("feedback") -> "{}"
+            else -> null
+        }
+    }
+
     private fun answer(url: HttpUrl): String {
         val path = url.encodedPath.substringAfter("/api/v1/")
         return when {
@@ -59,7 +84,7 @@ class BrowsingTest {
             path == "items/h" -> """{"id":"h","kind":"series","title":"Harbour","has_poster":true,"children":[{"id":"s1","kind":"season","title":"Season 1"}]}"""
             path == "items/e2" -> """{"id":"e2","kind":"episode","title":"Low Tide","season_number":1,"episode_number":2}"""
             path.startsWith("items/") -> film(path.substringAfter("items/f").toInt()).dropLast(1) + ""","overview":"A lighthouse keeper’s daughter finds letters that were never sent.",
-                "genres":["Drama","Mystery"],"content_rating":"PG-13","vote_average":7.96,"files":[{"id":"x","duration_ms":6120000}],
+                "user_state":$state,"genres":["Drama","Mystery"],"content_rating":"PG-13","vote_average":7.96,"files":[{"id":"x","duration_ms":6120000}],
                 "images":[{"kind":"backdrop","path":"/a.jpg"}],"cast":[{"name":"Nora Quill","character_name":"Amélie"},{"name":"Tom Reed"}],"similar":[${film(9)}]}"""
             else -> "{}"
         }
@@ -71,9 +96,13 @@ class BrowsingTest {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val url = chain.request().url
             val path = url.encodedPath.substringAfter("/api/v1/")
-            if ("artwork" !in path) calls += path + url.encodedQuery?.let { "?$it" }.orEmpty()
-            val body = if ("artwork" in path) picture.toResponseBody() else answer(url).toResponseBody()
-            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(if (path in broken) 500 else 200).message("").body(body).build()
+            val method = chain.request().method
+            val sent = chain.request().body?.let { okio.Buffer().also(it::writeTo).readUtf8() }?.takeIf { it.isNotEmpty() }
+            if ("artwork" !in path) calls += if (method == "GET") path + url.encodedQuery?.let { "?$it" }.orEmpty() else listOfNotNull(method, path, sent).joinToString(" ")
+            val taken = method == "PATCH" && sent == """{"name":"Sam"}"""
+            val body = if ("artwork" in path) picture.toResponseBody()
+                else if (taken) "{}".toResponseBody() else (personal(method, path, url.queryParameter("seed"), sent?.let(Json::parseToJsonElement)) ?: answer(url)).toResponseBody()
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(if (path in broken) 500 else if (taken) 409 else 200).message("").body(body).build()
         }.build()
         val store = RuntimeEnvironment.getApplication().getSharedPreferences("browsing", 0)
         store.edit().putString("https://home.example.com", """{"identity":{"server_id":"test"},"addresses":{},"token":"t","admin":false}""").commit()
@@ -156,6 +185,168 @@ class BrowsingTest {
         for (text in listOf("Drama, Mystery", "Amélie", "More like this")) ui.onNodeWithText(text).assertExists()
     }
 
+    private fun called(call: String) = until("no “$call”") { call in calls }
+    private fun rails() = profile["home_rails"]!!.jsonArray.map { it.jsonObject["id"]!!.jsonPrimitive.content }
+    private fun gone(text: String) = until("still “$text”") { ui.onAllNodesWithText(text).fetchSemanticsNodes().isEmpty() }
+    /** How far down the screen a row is. */
+    private fun top(text: String) = ui.onNodeWithText(text).fetchSemanticsNode().positionInRoot.y
+
+    @Test @Config(qualifiers = "w390dp-h2400dp-xhdpi")
+    fun aRecommendationIsOpenedMarkedAndRated() {
+        assumeFalse(isTv)
+        start()
+        shown("Because you watched Film 1")
+        assertTrue(top("Next up") < top("Because you watched Film 1") && top("Because you watched Film 1") < top("Recently added"))
+        picture("personal-home")
+        click("Film 11")
+        called("POST recommendations/i1/open {}")
+        shown("Film 12") // More like this comes from the recommendations.
+        assertTrue("$calls", "recommendations?seed=f11" in calls)
+        ui.onNodeWithText("Film 9").assertDoesNotExist()
+        click("Mark watched")
+        called("""POST items/f11/mark {"played":true}""")
+        shown("Mark unwatched")
+        click("☆ Favourite")
+        called("""POST items/f11/mark {"favorite":true}""")
+        shown("★ Favourite")
+        click("Thumbs up")
+        called("""PUT items/f11/feedback {"signal":"up"}""")
+        until("not rated") { ui.onAllNodes(hasText("Thumbs up") and isSelected()).fetchSemanticsNodes().size == 1 }
+        picture("personal-detail")
+        click("Thumbs up")
+        called("DELETE items/f11/feedback")
+        until("still rated") { ui.onAllNodes(hasText("Thumbs up") and isNotSelected()).fetchSemanticsNodes().size == 1 }
+        val before = calls.count { it == "home" }
+        back()
+        until("Home kept its old rows") { calls.count { it == "home" } == before + 1 }
+        // Nothing changed this time.
+        click("Film 11")
+        shown("Mark unwatched")
+        back()
+        shown("Next up")
+        assertEquals(before + 1, calls.count { it == "home" })
+    }
+
+    @Test @Config(qualifiers = "w390dp-h2400dp-xhdpi")
+    fun upToFiveGenresStartARecommendation() {
+        assumeFalse(isTv)
+        rowKind = "popular"
+        start()
+        shown("Top rated in your library")
+        val all = listOf("Action", "Comedy", "Crime", "Drama", "Horror")
+        all.forEachIndexed { i, genre -> click(genre); called("PUT recommendations/genres " + all.take(i + 1).joinToString(",", "[", "]") { "\"$it\"" }) }
+        until("no limit") { ui.onAllNodes(hasText("War") and isNotEnabled()).fetchSemanticsNodes().size == 1 }
+        ui.onNodeWithText("Horror").assertIsSelected()
+        picture("personal-genres")
+        click("Crime")
+        called("""PUT recommendations/genres ["Action","Comedy","Drama","Horror"]""")
+        until("still full") { ui.onAllNodes(hasText("War") and isEnabled()).fetchSemanticsNodes().size == 1 }
+    }
+
+    @Test @Config(qualifiers = "w390dp-h2400dp-xhdpi")
+    fun preferencesAreSavedAndHomeFollows() {
+        assumeFalse(isTv)
+        start()
+        click("Preferences")
+        shown("For Alex, on every device.")
+        picture("personal-preferences")
+        click("Skip automatically")
+        called("""PATCH profiles/p {"segment_skip":"auto"}""")
+        click("Play the next episode after a countdown")
+        called("""PATCH profiles/p {"autoplay_next":false}""")
+        click("Never")
+        called("""PATCH profiles/p {"subtitle_mode":"never"}""")
+        ui.onNode(hasSetTextAction() and hasText("Audio language")).performTextInput("de")
+        ui.onNodeWithContentDescription("Save audio language").performClick()
+        called("""PATCH profiles/p {"audio_lang":"de"}""")
+        ui.onNodeWithContentDescription("Green").performClick()
+        called("""PATCH profiles/p {"avatar_color":"#3d9970"}""")
+        ui.onNode(hasSetTextAction() and hasText("Profile name")).performTextReplacement("Sam")
+        ui.onNodeWithContentDescription("Save profile name").performClick()
+        shown("You already have a profile with that name.")
+        shown("For Alex, on every device.")
+        ui.onNodeWithContentDescription("Continue listening").assertIsNotEnabled()
+        ui.onNodeWithContentDescription("Next up").performClick()
+        until("not hidden") { profile["home_rails"]!!.jsonArray[2].jsonObject["visible"]!!.jsonPrimitive.boolean.not() }
+        ui.onNodeWithContentDescription("Move Recently added up").performClick()
+        until("not moved") { rails().indexOf("recently_added") < rails().indexOf("recommendations") }
+        back()
+        gone("Next up")
+        assertTrue(top("Recently added") < top("Because you watched Film 1"))
+        click("Preferences")
+        click("Reset Home to default")
+        until("not reset") { rails() == RAIL_LABELS.keys.toList() }
+        back()
+        shown("Next up")
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun theRemoteKeepsItsPlaceWhileItMarksAndRates() {
+        assumeTrue(isTv)
+        start()
+        focused("Movies")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Title")
+        shown("Film 1")
+        press(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("Film 1")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Play")
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("☆ Favourite") // The nearer one.
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        focused("Mark watched")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Mark unwatched")
+        press(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("★ Favourite")
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        ui.onNode(isFocused()).assert(hasText("Thumbs", substring = true))
+        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        focused("Thumbs up")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        called("""PUT items/f1/feedback {"signal":"up"}""")
+        focused("Thumbs up")
+        picture("personal-detail")
+        back()
+        focused("Film 1")
+        back()
+        focused("Movies")
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun theRemoteMovesARowToTheTop() {
+        assumeTrue(isTv)
+        start()
+        ui.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToIndex(6)
+        click("Preferences")
+        focused("Show a Skip button")
+        picture("personal-preferences")
+        press(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER)
+        called("""PATCH profiles/p {"segment_skip":"auto"}""")
+        focused("Skip automatically")
+        fun on(name: String) = until("the remote isn't on $name") { ui.onAllNodes(isFocused() and hasContentDescription(name)).fetchSemanticsNodes().isNotEmpty() }
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("Play the next episode after a countdown")
+        fun isOn(name: String) = ui.onAllNodes(isFocused() and hasContentDescription(name)).fetchSemanticsNodes().isNotEmpty()
+        var presses = 0
+        while (!isOn("Next up")) { press(KeyEvent.KEYCODE_DPAD_DOWN); ui.mainClock.advanceTimeBy(300); assertTrue("never got to Next up", ++presses < 20) }
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        on("Move Next up up")
+        for (place in listOf(1, 0)) {
+            press(KeyEvent.KEYCODE_DPAD_CENTER)
+            until("not at $place") { rails().indexOf("next_up") == place }
+            ui.mainClock.advanceTimeBy(300)
+            on("Move Next up up")
+        }
+        picture("personal-rows")
+        // Already first: nothing is asked for, and the remote stays.
+        val asked = calls.size
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        on("Move Next up up")
+        assertEquals(asked, calls.size)
+    }
+
     @Test @Config(qualifiers = "w960dp-h540dp-land-mdpi")
     fun theRemoteWalksTheGridAndComesBack() {
         assumeTrue(isTv)
@@ -174,7 +365,7 @@ class BrowsingTest {
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         focused("Play")
         picture("find-detail")
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        repeat(3) { press(KeyEvent.KEYCODE_DPAD_DOWN) } // Past the marks and the ratings.
         focused("A lighthouse keeper’s daughter finds letters that were never sent.")
         back()
         focused(row)

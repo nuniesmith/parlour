@@ -125,6 +125,9 @@ class ListeningTest {
         return when {
             path == "server/identity" -> """{"server_id":"test"}"""
             path == "profiles" -> """[{"id":"p","name":"Alex","has_pin":false},{"id":"q","name":"Sam","has_pin":false}]"""
+            path == "auth/me" -> """{"active_profile":{"id":"p","name":"Alex","has_pin":false}}"""
+            path == "feedback" -> "{}"
+            path.startsWith("recommendations") -> "[]"
             path == "home" -> """{"libraries":[{"name":"Books","id":"b","kind":"audiobooks"},{"name":"Podcasts","id":"o","kind":"podcasts"}]}"""
             path == "audiobooks/home" -> """{"continue_listening":[$tidewater],"recently_added":[$harbour],"continue_series":[{"book":$harbour,"series_name":"The Coast","series_id":"s"}],
                 "recent_series":[${coast(""""book_count":2""")}],"newest_authors":[$mara}]}"""

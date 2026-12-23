@@ -2358,7 +2358,10 @@ the shared screens. The S tasks below stay as the iOS checklist.
   - [x] Personal on iOS: watched and favourite marks, ratings,
     recommendations, "More like this", genre picks, and the profile's
     preferences with its Home rows. The PIN stays on the web (D124).
-  - [ ] Personal on Android: the same. The routes are open.
+  - [x] Personal on Android and Fire TV: the same marks, ratings,
+    recommendations, genre picks and Preferences (D124).
+  - [ ] Check them on an Android phone and a Fire TV: the steps are in
+    `clients/README.md`.
   - [x] Requests on iOS: Discover, asking for films, seasons and books,
     their progress, and "Available" on Home. Admins approve in the web's
     Requests page, inside the app (D125).

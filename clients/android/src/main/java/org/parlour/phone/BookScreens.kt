@@ -104,21 +104,25 @@ internal fun BookTile(api: Connection, book: Book, line: String, modifier: Modif
     Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
-internal fun LazyListScope.bookShelves(api: Connection, page: Page, shelves: Shelves, open: (Book) -> Unit, openSeries: (String) -> Unit, openAuthor: (String) -> Unit) {
-    fun shelf(rail: String, books: List<Pair<Book, String>>) =
-        tileShelf(page, RAIL_LABELS.getValue(rail), books, { it.first.id }, { open(it.first) }) { (book, line), modifier, click -> BookTile(api, book, line, modifier, click) }
-    fun List<Book>?.lines(line: (Book) -> String = { it.byline }) = orEmpty().map { it to line(it) }
-    shelf("continue_listening", shelves.continueListening.lines { it.timeLeft })
-    shelf("continue_series", shelves.continueSeries.orEmpty().map { it.book to it.seriesName })
-    shelf("recently_added_books", shelves.recentlyAdded.lines())
-    tileShelf(page, RAIL_LABELS.getValue("recent_series"), shelves.recentSeries, Series::id, { openSeries(it.id) }) { one, modifier, click -> SeriesTile(api, one, modifier, click) }
-    shelf("discover_books", shelves.discover.lines())
-    shelf("listen_again", shelves.listenAgain.lines())
-    tileShelf(page, RAIL_LABELS.getValue("newest_authors"), shelves.newestAuthors, Author::id, { openAuthor(it.id) }) { author, modifier, click -> AuthorTile(author, modifier, click) }
+/** The shelves among [rails], in the order the profile chose. */
+internal fun LazyListScope.bookShelves(api: Connection, page: Page, shelves: Shelves, rails: List<String>, open: (Book) -> Unit,
+                                       openSeries: (String) -> Unit, openAuthor: (String) -> Unit) = rails.forEach { rail ->
+    val title = RAIL_LABELS.getValue(rail)
+    fun shelf(books: List<Book>?, line: (Book) -> String = { it.byline }) =
+        tileShelf(page, title, books, Book::id, open, rail) { book, modifier, click -> BookTile(api, book, line(book), modifier, click) }
+    when (rail) {
+        "continue_listening" -> shelf(shelves.continueListening) { it.timeLeft }
+        "continue_series" -> tileShelf(page, title, shelves.continueSeries, { it.book.id }, { open(it.book) }, rail) { next, modifier, click -> BookTile(api, next.book, next.seriesName, modifier, click) }
+        "recently_added_books" -> shelf(shelves.recentlyAdded)
+        "recent_series" -> tileShelf(page, title, shelves.recentSeries, Series::id, { openSeries(it.id) }, rail) { one, modifier, click -> SeriesTile(api, one, modifier, click) }
+        "discover_books" -> shelf(shelves.discover)
+        "listen_again" -> shelf(shelves.listenAgain)
+        "newest_authors" -> tileShelf(page, title, shelves.newestAuthors, Author::id, { openAuthor(it.id) }, rail) { author, modifier, click -> AuthorTile(author, modifier, click) }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-internal fun LazyListScope.bookLibrary(api: Connection, page: Page, library: BookLibrary, columns: Int, open: (Book) -> Unit,
+internal fun LazyListScope.bookLibrary(api: Connection, page: Page, library: BookLibrary, rails: List<String>, columns: Int, open: (Book) -> Unit,
                                        openSeries: (String) -> Unit, openAuthor: (String) -> Unit, showLists: () -> Unit) {
     item(key = "books") {
         var tries by remember { mutableIntStateOf(0) }
@@ -148,7 +152,7 @@ internal fun LazyListScope.bookLibrary(api: Connection, page: Page, library: Boo
         BookView.Lists -> showLists()
         BookView.Shelves -> {
             val shelves = library.shelves ?: return
-            bookShelves(api, page, shelves, open, openSeries, openAuthor)
+            bookShelves(api, page, shelves, rails, open, openSeries, openAuthor)
             if (shelves.continueListening.isEmpty() && shelves.recentlyAdded.isEmpty() && shelves.discover.isNullOrEmpty() && shelves.listenAgain.isNullOrEmpty())
                 item { Text("Nothing on the shelves yet. See All books.") }
         }

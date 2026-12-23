@@ -36,11 +36,12 @@ fun origin(input: String): String {
     return url.toString().trimEnd('/')
 }
 
-class HttpFailure(val status: Int) : Exception()
+class HttpFailure(val status: Int, val path: String = "") : Exception()
 
 /** [signedIn]: the server is known, so a 404 is about what was asked for. */
 fun message(error: Throwable, signedIn: Boolean = false) = when (error) {
     is HttpFailure -> if (signedIn && error.status == 404) "That is no longer on the server."
+    else if (signedIn && error.status == 409 && error.path.startsWith("profiles/")) "You already have a profile with that name."
     else if (signedIn && error.status == 409) "That changed somewhere else. Check it and try again."
     else when (error.status) {
         401 -> "Check your sign-in or profile PIN. Saved sign-ins may need renewing."
@@ -67,7 +68,7 @@ class Connection(val base: String, val token: String? = null, private val client
         request.method(method, body?.toRequestBody("application/json".toMediaType()))
         client.newCall(request.build()).execute().use {
             if (path == "playback/progress" && it.code == 409) throw StoppedByAdmin()
-            if (!it.isSuccessful) throw HttpFailure(it.code)
+            if (!it.isSuccessful) throw HttpFailure(it.code, path)
             it.body?.bytes() ?: byteArrayOf()
         }
     }

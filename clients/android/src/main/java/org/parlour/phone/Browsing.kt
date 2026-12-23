@@ -3,6 +3,7 @@ package org.parlour.phone
 import Finder
 import LIBRARY_PAGE
 import LibraryTitles
+import SIGNALS
 import TitleFilter
 import android.util.LruCache
 import androidx.compose.foundation.*
@@ -55,13 +56,16 @@ internal fun Connection.finder() = Finder { read<Browse>("search?q=${queryValue(
 
 /** One screen on the back stack. It keeps its own scroll position. */
 @Stable
-internal class Page(val title: String, browse: Browse? = null, val detail: Video? = null, val context: String? = null,
+internal class Page(val title: String, browse: Browse? = null, detail: Video? = null, val context: String? = null,
                     val library: LibraryTitles? = null, val finder: Finder? = null,
                     val books: BookLibrary? = null, val book: BookPage? = null,
                     val shows: ShowLibrary? = null, val show: ShowPage? = null, val episode: EpisodePage? = null,
                     val playlist: PlaylistPage? = null, val collection: CollectionPage? = null,
-                    val series: SeriesPage? = null, val author: AuthorPage? = null, val listened: HeardPage? = null) {
+                    val series: SeriesPage? = null, val author: AuthorPage? = null, val listened: HeardPage? = null, val preferences: Boolean = false) {
     var browse by mutableStateOf(browse)
+    var detail by mutableStateOf(detail)
+    /** More like [detail], once it is known. */
+    var related by mutableStateOf<List<Video>?>(null)
     val scroll = LazyListState()
     /** The book or episode this page is about. */
     val heard get() = book?.book?.id ?: episode?.episode?.id
@@ -113,13 +117,14 @@ private fun Cover(api: Connection, video: Video, modifier: Modifier, open: () ->
 }
 
 /** A titled row of covers; nothing when it is empty. */
-internal fun LazyListScope.shelf(api: Connection, page: Page, title: String, videos: List<Video>?, open: (Video) -> Unit) =
-    tileShelf(page, title, videos, Video::id, open) { video, modifier, click -> Cover(api, video, modifier, click) }
+internal fun LazyListScope.shelf(api: Connection, page: Page, title: String, videos: List<Video>?, open: (Video) -> Unit, key: String? = null) =
+    tileShelf(page, title, videos, Video::id, open, key) { video, modifier, click -> Cover(api, video, modifier, click) }
 
-internal fun <T> LazyListScope.tileShelf(page: Page, title: String, all: List<T>?, id: (T) -> String, open: (T) -> Unit, titled: Boolean = true,
+/** [key] keeps the remote on a tile when rows come and go above it. */
+internal fun <T> LazyListScope.tileShelf(page: Page, title: String, all: List<T>?, id: (T) -> String, open: (T) -> Unit, key: String? = null, titled: Boolean = true,
                                          tile: @Composable (T, Modifier, () -> Unit) -> Unit) {
     if (all.isNullOrEmpty()) return
-    item { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    item(key) { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (titled) Text(title, style = MaterialTheme.typography.titleLarge)
         val back = remember { all.indexOfFirst { page.left == "$title/${id(it)}" } }
         LazyRow(state = rememberLazyListState(back.coerceAtLeast(0)), horizontalArrangement = Arrangement.spacedBy(GAP),
@@ -280,7 +285,10 @@ internal fun LazyListScope.search(api: Connection, page: Page, finder: Finder, c
 @Composable
 internal fun Modifier.remoteStop() = if (isTv) remoteFocus().focusable() else this
 
-internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, watch: () -> Unit, open: (Video) -> Unit) {
+/** [signal]: how the profile rated it. */
+@OptIn(ExperimentalLayoutApi::class)
+internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, signal: String?, watch: () -> Unit, open: (Video) -> Unit,
+                                  mark: (played: Boolean?, favorite: Boolean?) -> Unit, rate: (String?) -> Unit) {
     val plays = video.kind in listOf("movie", "episode", "video")
     if (video.hasBackdrop) item {
         val image = artwork(api, "items/${video.id}/artwork/backdrop")
@@ -303,6 +311,15 @@ internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, wat
             }
         }
     } }
+    if (video.kind == "movie" || video.kind == "episode") item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val played = video.userState?.played == true
+        val favorite = video.userState?.isFavorite == true
+        OutlinedButton({ mark(!played, null) }, Modifier.remoteFocus()) { Text(if (played) "Mark unwatched" else "Mark watched") }
+        FilterChip(favorite, { mark(null, !favorite) }, { Text(if (favorite) "★ Favourite" else "☆ Favourite") }, Modifier.align(Alignment.CenterVertically).remoteFocus())
+    } }
+    if (video.kind == "movie" || video.kind == "series") item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SIGNALS.forEach { (id, label) -> FilterChip(signal == id, { rate(id.takeIf { signal != id }) }, { Text(label) }, Modifier.remoteFocus()) }
+    } }
     video.overview?.let { overview -> item { Text(overview, Modifier.remoteStop()) } }
     itemsIndexed(video.children.orEmpty()) { i, child ->
         val back = if (page.left == null) !plays && i == 0 else page.left == child.id
@@ -320,5 +337,5 @@ internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, wat
             } }
         }
     } }
-    shelf(api, page, "More like this", video.similar, open)
+    shelf(api, page, "More like this", page.related, open)
 }
