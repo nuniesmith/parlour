@@ -1,8 +1,11 @@
 package org.parlour.phone
 
+import NotReady
+import Phone
 import Server
 import StoppedByAdmin
 import android.content.Context
+import android.util.Base64
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.Dispatchers
@@ -43,10 +46,19 @@ fun message(error: Throwable) = when (error) {
 }
 
 class Connection(val base: String, val token: String? = null, private val client: OkHttpClient = http) {
-    suspend fun bytes(path: String, body: JsonObject? = null) = withContext(Dispatchers.IO) {
+    /** The shared calls, for the screens that use them. */
+    internal val phone by lazy { Phone("android", token) { method, path, body, _ ->
+        val answer = try { send(method, path, body) }
+            catch (e: HttpFailure) { throw if (method == "HEAD" && e.status == 503) NotReady() else e }
+        if ("/artwork" in path) Base64.encodeToString(answer, Base64.NO_WRAP) else answer.decodeToString()
+    } }
+
+    suspend fun bytes(path: String, body: JsonObject? = null) = send(if (body == null) "GET" else "POST", path, body?.toString())
+
+    private suspend fun send(method: String, path: String, body: String?) = withContext(Dispatchers.IO) {
         val request = Request.Builder().url(origin(base) + "/api/v1/" + path)
         token?.let { request.header("Authorization", "Bearer $it") }
-        body?.let { request.post(it.toString().toRequestBody("application/json".toMediaType())) }
+        request.method(method, body?.toRequestBody("application/json".toMediaType()))
         client.newCall(request.build()).execute().use {
             if (path == "playback/progress" && it.code == 409) throw StoppedByAdmin()
             if (!it.isSuccessful) throw HttpFailure(it.code)

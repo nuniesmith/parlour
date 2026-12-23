@@ -162,7 +162,7 @@ class PhoneTest {
             androidx.compose.runtime.LaunchedEffect(remote) {
                 if (remote) input.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard)
             }
-            ParlourPhone(accounts)
+            ParlourPhone(accounts, Listening(RuntimeEnvironment.getApplication()))
         }
         screen("Sign in", if (remote) "tv-connect" else "connect")
         val fields = ui.onAllNodes(hasSetTextAction())

@@ -51,22 +51,22 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val accounts = Accounts(this)
-        setContent { ParlourPhone(accounts) }
+        setContent { ParlourPhone(accounts, Listening.of(this)) }
     }
 }
 
 @Composable
-internal fun ParlourPhone(accounts: Accounts) {
+internal fun ParlourPhone(accounts: Accounts, listening: Listening) {
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xffefb76b),
                 background = Color(0xff0b0e14), surface = Color(0xff171c2a))) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Phone(accounts)
+            Phone(accounts, listening)
         }
     }
 }
 
 @Composable
-private fun Phone(accounts: Accounts) {
+private fun Phone(accounts: Accounts, listening: Listening) {
     val scope = rememberCoroutineScope()
     var job by remember { mutableStateOf<Job?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -81,6 +81,8 @@ private fun Phone(accounts: Accounts) {
     var playing by remember { mutableStateOf<Video?>(null) }
     var saved by remember { mutableStateOf(accounts.names()) }
     var admin by remember { mutableStateOf(false) }
+    var viewer by remember { mutableStateOf("") }
+    var shelves by remember { mutableStateOf<Shelves?>(null) }
     var managing by remember { mutableStateOf<String?>(null) }
 
     fun request(action: suspend () -> Unit) {
@@ -115,6 +117,13 @@ private fun Phone(accounts: Accounts) {
             pages.first().browse = active.read("home")
         }
     }
+    // Home's book shelves, again each time it comes back into view.
+    val home = pages.singleOrNull()?.browse
+    LaunchedEffect(home, playing == null) {
+        if (home?.libraries.orEmpty().any { it.kind == "audiobooks" }) try { shelves = api?.phone?.shelves() }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* The rest of Home still shows. */ }
+    }
     BackHandler(job != null || profiles != null || pages.isNotEmpty()) {
         if (playing != null) leavePlayer() else back()
     }
@@ -137,21 +146,24 @@ private fun Phone(accounts: Accounts) {
         if (viewer == null) admin = (answer["user"] as? JsonObject)?.get("is_admin")?.jsonPrimitive?.booleanOrNull == true
         return wire.decodeFromJsonElement(answer)
     }
-    fun choose(viewer: Viewer) = request {
+    fun choose(chosen: Viewer) = request {
+        listening.leave(address, chosen.id)
         val existing = api
         val active = if (existing == null) {
-            val signed = accounts.at(address, requireNotNull(login(viewer).token))
+            val signed = accounts.at(address, requireNotNull(login(chosen).token))
             accounts.save(signed, admin)
             address = signed.base
             password = ""
             api = signed
             signed
         } else {
-            existing.bytes("profiles/${viewer.id}/select", buildJsonObject { if (viewer.hasPin) put("pin", pin) })
+            existing.bytes("profiles/${chosen.id}/select", buildJsonObject { if (chosen.hasPin) put("pin", pin) })
             existing
         }
         pages.clear()
         pin = ""
+        viewer = chosen.id
+        shelves = null
         pages.add(Page("Home", active.read("home")))
         profiles = null
         selected = null
@@ -171,7 +183,7 @@ private fun Phone(accounts: Accounts) {
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 12.dp)) }
-        if (profiles != null) {
+        Column(Modifier.weight(1f).fillMaxWidth()) { if (profiles != null) {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item { Heading("Who’s watching?") }
                 items(profiles.orEmpty()) { viewer ->
@@ -197,7 +209,7 @@ private fun Phone(accounts: Accounts) {
                             val viewers = active.read<List<Viewer>>("profiles")
                             address = name; api = active; profiles = viewers; password = ""; admin = accounts.admin(name)
                         } }, Modifier.weight(1f).remoteFocus(name == saved.first()), enabled = !busy) { Text(name.removePrefix("https://")) }
-                        TextButton({ accounts.forget(name); if (!isTv) forgetAdmin(); saved = accounts.names() }, Modifier.remoteFocus(), enabled = !busy) { Text("Forget") }
+                        TextButton({ accounts.forget(name); listening.forget(name); if (!isTv) forgetAdmin(); saved = accounts.names() }, Modifier.remoteFocus(), enabled = !busy) { Text("Forget") }
                     }
                 }
                 Heading("Connect to a server")
@@ -212,7 +224,11 @@ private fun Phone(accounts: Accounts) {
             }
         } else {
             val active = requireNotNull(api)
-            fun open(video: Video) = request {
+            fun openBook(id: String) = request {
+                val book = active.phone.book(id)
+                pages.add(Page(book.title, book = BookPage(book)))
+            }
+            fun open(video: Video) = if (video.kind == "audiobook") openBook(video.id) else request {
                 val detail = active.read<Video>("items/${video.id}")
                 // Seasons and episodes don't name their show; the page they came from does.
                 val parent = page.takeIf { from -> from.detail?.children.orEmpty().any { it.id == video.id } }
@@ -222,15 +238,16 @@ private fun Phone(accounts: Accounts) {
             val columns = coverColumns(LocalConfiguration.current.screenWidthDp.dp - if (isTv) 88.dp else 36.dp)
             val loading = page.library?.let { loadAhead(it, page.scroll) }
             key(page) { LazyColumn(state = page.scroll, verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
-                if (page.detail == null) item { Heading(page.title) }
+                if (page.detail == null && page.book == null) item { Heading(page.title) }
                 page.browse?.let { data ->
-                    val libraries = data.libraries.orEmpty().filter { it.kind == "movies" || it.kind == "shows" }
+                    val libraries = data.libraries.orEmpty().filter { it.kind in listOf("movies", "shows", "audiobooks") }
                     item { OutlinedButton({ page.left = "search"; pages.add(Page("Search", finder = active.finder())) },
                         Modifier.fillMaxWidth().remoteFocus(page.left == "search" || page.left == null && libraries.isEmpty())) { Text("Search") } }
                     if (libraries.isNotEmpty()) item {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(libraries) { lib ->
-                                OutlinedButton({ page.left = lib.id; pages.add(Page(lib.name, library = active.titles(lib.id))) },
+                                OutlinedButton({ page.left = lib.id; pages.add(
+                                    if (lib.kind == "audiobooks") Page(lib.name, books = BookLibrary(lib.id)) else Page(lib.name, library = active.titles(lib.id))) },
                                     Modifier.remoteFocus(page.left == lib.id || page.left == null && lib == libraries.first())) { Text(lib.name) }
                             }
                         }
@@ -238,16 +255,27 @@ private fun Phone(accounts: Accounts) {
                     val rows = listOf("Continue watching" to data.continueWatching, "Next up" to data.nextUp,
                         "Recently added" to data.recentlyAdded)
                     rows.forEach { (label, videos) -> shelf(active, page, label, videos, ::open) }
+                    val heard = shelves?.takeIf { libraries.any { it.kind == "audiobooks" } }
+                    heard?.let { bookShelves(active, page, it) { book -> openBook(book.id) } }
                     if (libraries.isEmpty() && rows.all { it.second.isNullOrEmpty() }) item { Text("No titles found.") }
                 }
                 page.library?.let { library(active, page, it, columns, loading!!, ::open) }
+                page.books?.let { bookLibrary(active, page, it, columns) { book -> openBook(book.id) } }
+                page.book?.let { open -> book(active, page, open, listening, !busy, { from -> listening.play(active, address, viewer, open.book, from) }) { change -> request { change() } } }
                 page.finder?.let { search(active, page, it, columns, ::open) }
-                page.detail?.let { detail(active, page, it, { if (job == null) playing = it }, ::open) }
+                page.detail?.let { detail(active, page, it, { if (job == null) { listening.rest(); playing = it } }, ::open) }
                 // The web's admin pages need a touch screen.
                 if (pages.size == 1 && admin && !isTv) item {
                     OutlinedButton({ managing = active.base }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Server admin") }
                 }
             } }
+        } }
+        // Its own page has the full controls.
+        listening.player?.takeIf { it.book.id != page?.book?.book?.id || profiles != null }?.let { playing ->
+            MiniPlayer(listening.api!!, playing, { if (job == null) request {
+                val book = api!!.phone.book(playing.book.id)
+                pages.add(Page(book.title, book = BookPage(book)))
+            } }.takeIf { page != null && profiles == null }, listening::close)
         }
     }
 }

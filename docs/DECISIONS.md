@@ -3286,3 +3286,15 @@ with a word.
   episode starts. On Fire TV, Media3's controls come only with a key, so
   Skip and the card get the remote first. Another app's sound pauses the
   video.
+- **D129. On Android a book belongs to the app, not to a screen.** Android
+  can take the screen away while a book plays, so the player, its sign-in and
+  its unsaved place live in one app-wide object (`Listening`), and a media
+  service keeps the app running. The rules stay in the shared
+  `BookPlayer.kt` (D122). Android sees a stand-in player holding only the
+  current chapter: its notification, lock screen and headset buttons ask
+  `BookPlayer`, which knows the other files and saves the place. The same
+  profile can sign in again and its book goes on. Choosing another profile
+  stops it and waits for its last place to be saved first, because the
+  server files progress under whichever profile the token has. A video
+  pauses the book, as on iOS; a phone call or another app's sound pauses it
+  too. The shared calls name the client, so the server picks Android's formats.

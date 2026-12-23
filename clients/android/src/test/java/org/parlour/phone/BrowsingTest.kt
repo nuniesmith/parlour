@@ -80,7 +80,7 @@ class BrowsingTest {
         ui.setContent {
             val input = androidx.compose.ui.platform.LocalInputModeManager.current
             LaunchedEffect(Unit) { if (isTv) input.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard) }
-            ParlourPhone(Accounts(store, client))
+            ParlourPhone(Accounts(store, client), Listening(RuntimeEnvironment.getApplication()))
         }
         click("home.example.com")
         click("Alex")
