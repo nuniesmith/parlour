@@ -202,8 +202,6 @@ internal fun LazyListScope.episode(api: Connection, page: Page, open: EpisodePag
         }
         // Only once: scrolling back up shouldn't pull the remote here.
         LaunchedEffect(player == null) { page.left = "player" }
-        // The page outlives the player, and resumes from the last saved place.
-        LaunchedEffect(player?.book) { player?.book?.progress?.let { open.episode = open.episode.copy(progress = it) } }
     }
     if (episode.delivery == "enclosure") item { Quiet("Not downloaded to Parlour. It plays from the publisher's server.") }
     item(key = "manage") {

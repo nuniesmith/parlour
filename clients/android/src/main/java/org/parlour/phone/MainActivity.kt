@@ -163,6 +163,14 @@ private fun Phone(accounts: Accounts, listening: Listening) {
     // Chapters can arrive after playing started.
     val heard = pages.lastOrNull { it.episode != null && it.heard == listening.player?.book?.id }?.episode
     LaunchedEffect(listening.player, heard?.chapters) { listening.player?.learned(heard?.chapters.orEmpty()) }
+    // The pages outlive the player, and resume from where it was, whatever closed it.
+    DisposableEffect(listening.player) {
+        val closing = listening.player
+        onDispose { closing?.run { pages.forEach { page ->
+            page.book?.takeIf { it.book.id == book.id }?.let { it.book = book.copy(progress = left) }
+            page.episode?.takeIf { it.episode.id == book.id }?.let { it.episode = it.episode.copy(progress = left) }
+        } } }
+    }
     BackHandler(job != null || profiles != null || pages.isNotEmpty()) {
         if (playing != null) leavePlayer() else back()
     }

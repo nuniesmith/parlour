@@ -78,8 +78,6 @@ internal fun TranscriptHead(api: Connection, page: TranscriptPage, list: LazyLis
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { failed = true }
     }
-    // The page outlives the player, and resumes from the last saved place.
-    LaunchedEffect(player?.book) { player?.book?.progress?.let { page.open.episode = page.open.episode.copy(progress = it) } }
     LaunchedEffect(page) { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) page.follow = false } }
     val now = page.marked(player)
     LaunchedEffect(page, now, page.follow, passages) {
