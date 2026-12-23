@@ -283,7 +283,7 @@ private fun audioNames(tracks: List<AudioTrack>): List<String> {
 /** Leaving the app during playback shrinks the video, on phones that can.
  *  Answers whether it is small now. */
 @Composable
-private fun pictureInPicture(player: Player): Boolean {
+internal fun pictureInPicture(player: Player): Boolean {
     val activity = LocalActivity.current as? ComponentActivity
     var small by remember { mutableStateOf(false) }
     if (isTv || activity == null || !activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return false

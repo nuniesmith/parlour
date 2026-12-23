@@ -4,6 +4,7 @@ import NotReady
 import Phone
 import Server
 import StoppedByAdmin
+import TransportError
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -37,7 +38,8 @@ fun origin(input: String): String {
     return url.toString().trimEnd('/')
 }
 
-/** [reason]: the server's own words, where they name a limit or what isn't set up (D125). */
+/** [reason]: the server's own words, where they name a limit, what isn't set up (D125)
+ *  or why a channel can't play (D126). */
 class HttpFailure(val status: Int, val path: String = "", val reason: String? = null) : Exception()
 
 /** [signedIn]: the server is known, so a 404 is about what was asked for. */
@@ -58,8 +60,9 @@ class Connection(val base: String, val token: String? = null, private val client
     /** The shared calls, for the screens that use them. */
     internal val phone by lazy { Phone("android", token) { method, path, body, _ ->
         val answer = try { send(method, path, body) }
-            catch (e: HttpFailure) { throw if (method == "HEAD" && e.status == 503) NotReady() else e }
-        if ("/artwork" in path) withContext(Dispatchers.Default) { Base64.encodeToString(lighter(answer), Base64.NO_WRAP) } else answer.decodeToString()
+            catch (e: HttpFailure) { throw if (method == "HEAD" && e.status == 503) NotReady()
+                else if (path.startsWith("livetv/") && e.reason != null) TransportError(e.reason) else e }
+        if (listOf("/artwork", "/logo", "/icon").any { it in path }) withContext(Dispatchers.Default) { Base64.encodeToString(lighter(answer), Base64.NO_WRAP) } else answer.decodeToString()
     } }
 
     /** A picture from outside the server, asked for without the sign-in. */
@@ -76,8 +79,11 @@ class Connection(val base: String, val token: String? = null, private val client
     private suspend fun send(method: String, path: String, body: String?) = withContext(Dispatchers.IO) {
         val request = Request.Builder().url(origin(base) + "/api/v1/" + path)
         token?.let { request.header("Authorization", "Bearer $it") }
-        request.method(method, body?.toRequestBody("application/json".toMediaType()))
-        client.newCall(request.build()).execute().use {
+        // OkHttp refuses a PUT or POST with no body at all.
+        request.method(method, body?.toRequestBody("application/json".toMediaType()) ?: ByteArray(0).toRequestBody().takeIf { method in listOf("POST", "PUT", "PATCH") })
+        // A channel's tuner can take the server 45 seconds.
+        val patient = if (path.startsWith("livetv/") && "/playback-info" in path) client.newBuilder().readTimeout(60, TimeUnit.SECONDS).build() else client
+        patient.newCall(request.build()).execute().use {
             if (path == "playback/progress" && it.code == 409) throw StoppedByAdmin()
             if (!it.isSuccessful) throw HttpFailure(it.code, path, reason(it, path))
             it.body?.bytes() ?: byteArrayOf()
@@ -89,7 +95,7 @@ class Connection(val base: String, val token: String? = null, private val client
 }
 
 private fun reason(answer: Response, path: String): String? {
-    if (answer.code == 401 || answer.code == 429 || answer.code == 500 || !(path.startsWith("requests") || path.startsWith("discover/"))) return null
+    if (answer.code == 401 || answer.code == 429 || answer.code == 500 || !(path.startsWith("requests") || path.startsWith("discover/") || path.startsWith("livetv/") && answer.code != 404)) return null
     return try { ((wire.parseToJsonElement(answer.body!!.string()) as? JsonObject)?.get("error") as? JsonObject)?.get("message")?.jsonPrimitive?.contentOrNull }
         catch (_: IllegalArgumentException) { null } // Not JSON: a proxy's own page.
 }

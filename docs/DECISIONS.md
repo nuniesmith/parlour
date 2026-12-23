@@ -3301,3 +3301,12 @@ with a word.
   server files progress under whichever profile the token has. A video
   pauses the book, as on iOS; a phone call or another app's sound pauses it
   too. The shared calls name the client, so the server picks Android's formats.
+- **D130. An Android device says itself which channels it can't decode.**
+  Live channels are sent as they are, and Android devices differ in whether
+  they decode HEVC, MPEG-2 or AC-3. The server can't know, so it doesn't refuse
+  those, and the app asks the device's own decoders once the stream opens. When
+  none fits, it names the codec instead of showing a black screen or playing
+  without sound. The tuner stays taken until the server sees that nobody is
+  watching; a refusal by the server (D126) would never have taken it. Live TV lets go of its channel when the app
+  leaves the screen, except in picture-in-picture. Radio goes on, through the
+  same app-wide player as books (D129): one book or station at a time.

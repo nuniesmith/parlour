@@ -57,7 +57,7 @@ internal class Screenless : SimpleBasePlayer(Looper.getMainLooper()) {
 
     override fun getState(): State = State.Builder()
         .setAvailableCommands(Player.Commands.Builder().addAllCommands().build())
-        .setPlaylist(opened.takeLast(1).map { MediaItemData.Builder(opened.size).setMediaItem(it).setTracks(tracks)
+        .setPlaylist(opened.takeLast(1).map { MediaItemData.Builder(opened.size).setMediaItem(it).setTracks(if (status == STATE_IDLE) Tracks.EMPTY else tracks)
             .setIsSeekable(true).setDurationUs(100_000_000).build() })
         .setPlayWhenReady(on, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST).setPlaybackState(status).setPlayerError(error)
         .setPlaybackParameters(pace).setTrackSelectionParameters(parameters).setContentPositionMs { at }.build()
@@ -69,8 +69,9 @@ internal class Screenless : SimpleBasePlayer(Looper.getMainLooper()) {
     override fun handleSetMediaItems(items: MutableList<MediaItem>, index: Int, position: Long) = done().also { opened += items; at = position }
     override fun handlePrepare() = done().also { error = null; status = if (ready) STATE_READY else STATE_BUFFERING }
     override fun handleSetPlayWhenReady(play: Boolean) = done().also { on = play }
-    override fun handleSeek(index: Int, position: Long, command: Int) = done().also { at = position; status = STATE_READY }
+    override fun handleSeek(index: Int, position: Long, command: Int) = done().also { at = position; if (error == null) status = STATE_READY }
     override fun handleSetPlaybackParameters(value: PlaybackParameters) = done().also { pace = value }
+    override fun handleSetAudioAttributes(value: AudioAttributes, focus: Boolean) = done()
     override fun handleStop() = done().also { status = STATE_IDLE }
     override fun handleSetTrackSelectionParameters(value: TrackSelectionParameters) = done().also {
         parameters = value

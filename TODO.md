@@ -2372,7 +2372,10 @@ the shared screens. The S tasks below stay as the iOS checklist.
   - [x] Live on iOS: Live TV channels, the guide, programme pages, channel
     up and down, radio with favourites and background play, and both in
     search (D126).
-  - [ ] Live on Android: the same. The routes are open.
+  - [x] Live on Android and Fire TV: the same channels, guide, programme
+    pages, radio and search. The device checks its own decoders (D130).
+  - [ ] Check it on an Android phone and a Fire TV: the steps are in
+    `clients/README.md`.
 - [ ] S4 (M) Optional later: offline downloads via
   `AVAssetDownloadTask` — clean for Parlour's **unencrypted**
   HLS (no FairPlay complexity — don't import it); downloads
