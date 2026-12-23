@@ -58,7 +58,8 @@ internal fun Connection.finder() = Finder { read<Browse>("search?q=${queryValue(
 internal class Page(val title: String, browse: Browse? = null, val detail: Video? = null, val context: String? = null,
                     val library: LibraryTitles? = null, val finder: Finder? = null,
                     val books: BookLibrary? = null, val book: BookPage? = null,
-                    val shows: ShowLibrary? = null, val show: ShowPage? = null, val episode: EpisodePage? = null) {
+                    val shows: ShowLibrary? = null, val show: ShowPage? = null, val episode: EpisodePage? = null,
+                    val playlist: PlaylistPage? = null, val collection: CollectionPage? = null) {
     var browse by mutableStateOf(browse)
     val scroll = LazyListState()
     /** The book or episode this page is about. */
@@ -114,11 +115,11 @@ private fun Cover(api: Connection, video: Video, modifier: Modifier, open: () ->
 internal fun LazyListScope.shelf(api: Connection, page: Page, title: String, videos: List<Video>?, open: (Video) -> Unit) =
     tileShelf(page, title, videos, Video::id, open) { video, modifier, click -> Cover(api, video, modifier, click) }
 
-internal fun <T> LazyListScope.tileShelf(page: Page, title: String, all: List<T>?, id: (T) -> String, open: (T) -> Unit,
+internal fun <T> LazyListScope.tileShelf(page: Page, title: String, all: List<T>?, id: (T) -> String, open: (T) -> Unit, titled: Boolean = true,
                                          tile: @Composable (T, Modifier, () -> Unit) -> Unit) {
     if (all.isNullOrEmpty()) return
     item { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(title, style = MaterialTheme.typography.titleLarge)
+        if (titled) Text(title, style = MaterialTheme.typography.titleLarge)
         val back = remember { all.indexOfFirst { page.left == "$title/${id(it)}" } }
         LazyRow(state = rememberLazyListState(back.coerceAtLeast(0)), horizontalArrangement = Arrangement.spacedBy(GAP),
             contentPadding = PaddingValues(vertical = 6.dp)) {

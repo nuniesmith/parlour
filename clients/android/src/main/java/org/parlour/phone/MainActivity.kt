@@ -94,7 +94,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
         job = scope.launch(start = CoroutineStart.LAZY) {
             try { action() }
             catch (e: CancellationException) { throw e }
-            catch (e: Exception) { error = message(e) }
+            catch (e: Exception) { error = message(e, signedIn = api != null) }
             finally { job = null }
         }
         job?.start()
@@ -239,6 +239,15 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                 val episode = active.phone.episode(id)
                 pages.add(Page(episode.title, episode = EpisodePage(episode)))
             }
+            // The remote starts on the first thing in it.
+            fun openPlaylist(id: String) = request {
+                val playlist = active.phone.playlist(id)
+                pages.add(Page(playlist.name, playlist = PlaylistPage(playlist)).apply { left = playlist.items?.firstOrNull()?.id })
+            }
+            fun openCollection(id: String) = request {
+                val collection = active.phone.collection(id)
+                pages.add(Page(collection.name, collection = CollectionPage(collection)).apply { left = collection.books?.firstOrNull()?.id })
+            }
             fun open(video: Video) = if (video.kind == "audiobook") openBook(video.id) else request {
                 val detail = active.read<Video>("items/${video.id}")
                 // Seasons and episodes don't name their show; the page they came from does.
@@ -249,7 +258,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
             val columns = coverColumns(LocalConfiguration.current.screenWidthDp.dp - if (isTv) 88.dp else 36.dp)
             val loading = page.library?.let { loadAhead(it, page.scroll) }
             key(page) { LazyColumn(state = page.scroll, verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
-                if (page.detail == null && page.heard == null && page.show == null) item { Heading(page.title) }
+                if (page.detail == null && page.heard == null && page.show == null && page.playlist == null && page.collection == null) item { Heading(page.title) }
                 page.browse?.let { data ->
                     val libraries = data.libraries.orEmpty().filter { it.kind in listOf("movies", "shows", "audiobooks", "podcasts") }
                     item { OutlinedButton({ page.left = "search"; pages.add(Page("Search", finder = active.finder())) },
@@ -274,9 +283,16 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                     if (libraries.isEmpty() && rows.all { it.second.isNullOrEmpty() }) item { Text("No titles found.") }
                 }
                 page.library?.let { library(active, page, it, columns, loading!!, ::open) }
-                page.books?.let { bookLibrary(active, page, it, columns) { book -> openBook(book.id) } }
+                page.books?.let { bookLibrary(active, page, it, columns, { book -> openBook(book.id) }) {
+                    lists(active, page, it.lists, ::openPlaylist, ::openCollection) { change -> request { change() } }
+                } }
                 page.book?.let { open -> book(active, page, open, listening, !busy, { from -> listening.play(active, address, viewer, open.book, from) }) { change -> request { change() } } }
-                page.shows?.let { showLibrary(active, page, it, columns) { show -> openShow(show.id) } }
+                page.shows?.let { showLibrary(active, page, it, columns, { show -> openShow(show.id) }) {
+                    lists(active, page, it.lists, ::openPlaylist, ::openCollection) { change -> request { change() } }
+                } }
+                // The tile that led here is gone, so the remote starts afresh.
+                page.playlist?.let { playlist(active, page, it, ::openBook, ::openEpisode, { pages.remove(page); pages.last().left = null }) { change -> request { change() } } }
+                page.collection?.let { collection(active, page, it, columns) { book -> openBook(book.id) } }
                 page.show?.let { show(active, page, it, !busy, { episode -> openEpisode(episode.id) }) { change -> request { change() } } }
                 page.episode?.let { open -> episode(active, page, open, listening, !busy, ::openShow,
                     { from -> listening.play(active, address, viewer, open.episode.asBook(open.chapters.orEmpty()), from, open.episode) }) { change -> request { change() } } }

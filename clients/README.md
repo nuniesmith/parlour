@@ -77,6 +77,10 @@ publisher: real publishers often redirect several times, and a hop to plain HTTP
 fails. Seek in both, tap a link in the notes, and look at a show's artwork on the
 lock screen.
 
+Playlists and collections are where iOS has them, with the same rules (below).
+Check that the keyboard leaves the name fields in sight. Move an entry twice,
+then remove the last one: the playlist goes with it.
+
 Admin accounts see **Server admin** at the end of Home (D120): the server's
 web admin, with its own sign-in that lasts 30 days, until Sign out there or
 Forget. Back goes back a page, then closes it. Downloads ask where to save.
@@ -111,7 +115,9 @@ outline should return to the button once the player's controls go away. Let an
 episode end by itself and check that the card can still be reached.
 Play an audiobook, go down through its chapters and back up, and leave the page:
 the bar at the bottom should be reachable with Down. Do the same with a podcast
-episode that has long notes: the remote stops at each paragraph. The time bar only shows the
+episode that has long notes: the remote stops at each paragraph. Move a playlist entry
+with its ⋯ button: the outline should stay on that entry, and go to the next one
+after Remove. Name a playlist with the TV's keyboard. The time bar only shows the
 place; use −30 s, +30 s and the chapters. Press Home on the remote and check
 whether the book goes on, and whether Play/Pause on the remote still works it.
 
