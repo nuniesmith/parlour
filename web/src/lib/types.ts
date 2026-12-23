@@ -1443,6 +1443,12 @@ export function noticeLink(n: Notice): { href: string; label: string } | null {
 // POD6: the listener's side of podcasts (POD5's API, D31/D32/D41).
 
 /** A show as a listener reaches it (`GET /api/v1/podcasts`). */
+/** Where a listener can support a show (P2.0-1): https only (D52). */
+export interface FundingLink {
+  url: string;
+  text: string | null;
+}
+
 export interface ListenerShow {
   id: string;
   library_id: string;
@@ -1464,6 +1470,7 @@ export interface ListenerShow {
   in_progress_count: number;
   /** Parlour's cached copy of the show's artwork; null → initial tile. */
   artwork_url: string | null;
+  funding: FundingLink[];
 }
 
 /** AB10's decision for a downloaded episode (`?client=web`). */
@@ -1507,6 +1514,8 @@ export interface ListenerEpisode {
   progress: BookProgress;
   /** On `GET /api/v1/podcast-episodes/{id}` only (P2.0-1). */
   transcripts?: ListedTranscript[];
+  /** The show's; also on that answer only. */
+  funding?: FundingLink[];
 }
 
 export interface ListenerShowDetail extends ListenerShow {

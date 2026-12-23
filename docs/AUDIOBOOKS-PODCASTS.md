@@ -4134,6 +4134,14 @@ marked, and **Follow playback**, which a scroll by hand turns off. Search has
 moving the listener's place until they press Play. `docs/API-AUDIO.md` §4.4
 has the routes.
 
+### Support links (P2.0-3, built 2026-12-23)
+
+The web show and episode pages list the show's `funding` links under
+"Support this show" (`SupportLinks.svelte`); a show without any has no such
+heading. The words are the publisher's, so each link also names the site it
+opens, or shows only the site when the feed gives no words. A link opens in a
+new tab that isn't told which page it came from. The apps don't show them yet.
+
 ## Phase 12 — Audio clients: the sync contract (API design; CL1's device tokens, CL2's sync endpoint and CL3's listening sessions built 2026-11-29, CL4's offline downloads and replay, CL5's audio profiles and CL6's contract doc 2026-11-30)
 
 The iOS app is still Phase 6 and Android/Fire TV is Phase 3. This

@@ -14,13 +14,13 @@ not an order.
 | 4 Recommendations, requests | Built |
 | 5 Jellyfin-compatible API | Not started, and only if still wanted |
 | 7–9 Web UI, import and export, segments | Built |
-| 10–12 Audiobooks, podcasts, sync | Built, with podcast transcripts on the web. Funding links are next (D51) |
+| 10–12 Audiobooks, podcasts, sync | Built, with podcast transcripts and support links on the web |
 | 13 Live TV and radio | Built, watch-live only |
 
 **Next, in order:**
 
-1. "Support this show" links on podcasts (P2.0-3). Payments follow with the
-   mobile app (D51–D55).
+1. Podcast transcripts and support links in the phone and TV apps (S5).
+   Payments follow there (D51–D55).
 2. Prove GPU transcoding on real cards, one vendor at a time (T26). This
    needs testers with the hardware.
 3. Check the Android and Fire TV apps on real devices (N5).

@@ -142,7 +142,7 @@ first, because many designs are already settled.
 
 ## Next
 
-- "Support this show" links on podcasts.
+- Podcast transcripts in the phone and TV apps.
 - GPU transcoding proven on real cards.
 - Android and Fire TV checked on real devices.
 - Editions and films split over several files

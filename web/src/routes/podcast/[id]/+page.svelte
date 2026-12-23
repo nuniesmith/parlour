@@ -28,6 +28,7 @@
   import { feedHtml, feedText } from '$lib/feedHtml';
   import { session } from '$lib/session.svelte';
   import ShowArt from '$lib/ShowArt.svelte';
+  import SupportLinks from '$lib/SupportLinks.svelte';
   import {
     episodeFraction,
     episodeMarks,
@@ -202,6 +203,7 @@
           >
         {/if}
       {/if}
+      <SupportLinks links={show.funding} />
       {#if isAdmin}
         <p class="admin"><a href={`/admin/podcasts/${show.id}`}>Manage this show</a></p>
       {/if}

@@ -33,6 +33,7 @@
   import AddToPlaylist from '$lib/AddToPlaylist.svelte';
   import { session } from '$lib/session.svelte';
   import ShowArt from '$lib/ShowArt.svelte';
+  import SupportLinks from '$lib/SupportLinks.svelte';
   import Transcript from '$lib/Transcript.svelte';
   import {
     chapterIndexAt,
@@ -628,6 +629,8 @@
   {:else if chapters?.error}
     <p class="dim small">{chapters.error}</p>
   {/if}
+
+  <SupportLinks links={ep.funding ?? []} />
 
   {#if notes}
     <section aria-label="Show notes">
