@@ -43,6 +43,8 @@ pub enum JobKind {
     /// Check podcast feeds: the shows whose schedule is due, or one
     /// show asked for by name (POD2, D32).
     RefreshPodcasts,
+    /// Fetch the transcripts podcast feeds list (P2.0-2).
+    FetchTranscripts,
     /// Refresh Live TV playlists: the sources whose schedule is due,
     /// or one source asked for by name (LTV3, D43).
     RefreshLiveTv,
@@ -52,7 +54,7 @@ pub enum JobKind {
 }
 
 impl JobKind {
-    pub const ALL: [JobKind; 13] = [
+    pub const ALL: [JobKind; 14] = [
         JobKind::Pretranscode,
         JobKind::Trickplay,
         JobKind::ScanLibrary,
@@ -64,6 +66,7 @@ impl JobKind {
         JobKind::ExportBundle,
         JobKind::ImportBundle,
         JobKind::RefreshPodcasts,
+        JobKind::FetchTranscripts,
         JobKind::RefreshLiveTv,
         JobKind::RefreshLiveTvGuide,
     ];
@@ -86,6 +89,7 @@ impl JobKind {
             JobKind::ExportBundle => "export_bundle",
             JobKind::ImportBundle => "import_bundle",
             JobKind::RefreshPodcasts => "refresh_podcasts",
+            JobKind::FetchTranscripts => "fetch_transcripts",
             JobKind::RefreshLiveTv => "refresh_livetv",
             JobKind::RefreshLiveTvGuide => "refresh_livetv_guide",
         }

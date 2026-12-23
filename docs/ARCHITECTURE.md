@@ -584,6 +584,9 @@ The owner uses subtitles on most playback.
   before anything is stored (POD4, "Managing feeds (POD4)"), or from
   a search of Apple's podcast directory that only the server makes
   (POD7, "Directory search (POD7)").
+  A `fetch_transcripts` job, with a worker of its own, stores the
+  transcripts feeds list as passages that can be read and searched
+  (P2.0-2, "Transcripts and search (P2.0-2)").
   Listeners reach shows through `/api/v1/podcasts` and
   `/api/v1/podcast-episodes` (POD5, "Native API (POD5)"): a
   downloaded episode streams from the store with Range, one that

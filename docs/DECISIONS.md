@@ -3324,3 +3324,12 @@ with a word.
   the feed named someone else for it. Every Podcasting 2.0 tag is stored as
   the feed gave it, so a better reader can go back over it. That raw copy
   holds publisher addresses and is never answered (POD5, D52).
+- **D133. The server reads transcripts into passages and keeps those, not the
+  files.** P2.0-2 (2026-12-23). Publishers send five formats, some with a
+  word an entry, so each file becomes one shape that every client can show
+  and search can index. One format per language is fetched, because the
+  others say the same thing, and once, because asking again for every
+  episode costs publishers more than a late correction is worth. Old
+  episodes are fetched too, since finding what was said years ago is the
+  point of the search. Search matches words by their beginnings in every
+  language instead of guessing each show's grammar.

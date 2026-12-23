@@ -31,8 +31,8 @@ server, and since D131 it is open to testers and contributors.
   radio, and the iOS, Android and Fire TV apps.
 - **Built, but never run on the real thing:** GPU transcoding (T26, D109),
   and the Android and Fire TV apps (N5, S5).
-- **Next to build:** podcast transcripts you can read and search, P2.0-2
-  (D51). Their storage is built (P2.0-1).
+- **Next to build:** funding links on podcasts, P2.0-3 (D51). Transcripts
+  you can read and search are built (P2.0-2).
 - **Waiting for the owner:** the cutover week (E4), the device checks
   (R21-11, R21-12), and the questions in `docs/EDITIONS-AND-PARTS.md`.
 
@@ -3306,7 +3306,7 @@ this track among the streaming stages.
   "Podcasting 2.0 storage (P2.0-1)". `timed` waits for P2.0-2, which reads
   the files. `docs/mobile-api.yaml` gains the fields when an app reads
   them, because changing it uploads a TestFlight build.
-- [ ] P2.0-2 (L) **Transcripts and search.**
+- [x] P2.0-2 (L) **Transcripts and search.**
   - A `fetch_transcripts` job runs after each feed check, with the
     feed client's limits and the L3 guard.
   - Pure parsers: Podcast Index JSON first, then VTT, SRT, then HTML
@@ -3318,6 +3318,10 @@ this track among the streaming stages.
   - The web transcript view and search.
 
   Depends on: P2.0-1.
+  *Done 2026-12-23 (D133):* spec in `docs/AUDIOBOOKS-PODCASTS.md`,
+  "Transcripts and search (P2.0-2)". The job is queued by the minute tick
+  while something is due, so it also fills in old episodes. The apps don't
+  show transcripts yet; both routes accept their tokens.
 - [ ] P2.0-3 (M) **Funding.** "Support this show" links (https
   only, D52) on the web show and episode pages. The rundown's
   P2.0-3 also lists chapters in the players and person credits.

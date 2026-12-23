@@ -84,6 +84,7 @@ pub mod podcast_chapters;
 pub mod podcast_directory;
 pub mod podcast_download;
 pub mod podcast_feed;
+pub mod podcast_transcripts;
 pub mod podcasts;
 pub mod probe;
 pub mod radio;

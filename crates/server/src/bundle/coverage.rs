@@ -608,6 +608,10 @@ pub const SCHEMA: &[Table] = &[
               rebuild the list, as they do podcast_episodes",
     },
     Table::LeftOut {
+        name: "podcast_transcript_segments",
+        why: "the text of the fetched transcripts (P2.0-2); the new host fetches them again",
+    },
+    Table::LeftOut {
         name: "playlists",
         why: "a profile's own playlists, per library (POD8, D35); per-profile audio state \
               that D36(a)'s format v3 did not take up, so their place in the bundle is a \

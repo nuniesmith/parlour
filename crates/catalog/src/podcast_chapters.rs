@@ -117,45 +117,61 @@ pub async fn fetch_json_chapters(
     http: &reqwest::Client,
     url: &str,
 ) -> Result<Vec<EpisodeChapter>, String> {
-    let parsed = reqwest::Url::parse(url.trim())
-        .map_err(|_| "the feed's chapter link isn't a web address".to_string())?;
+    let (_, bytes) = fetch_capped(
+        http,
+        url,
+        "chapter list",
+        "application/json+chapters, application/json;q=0.9, */*;q=0.1",
+        CHAPTERS_TIMEOUT,
+        MAX_CHAPTERS_BYTES,
+    )
+    .await?;
+    parse_json_chapters(&bytes)
+}
+
+/// Fetch a file a feed links to: its content type and its bytes, at most
+/// `max`. `what` names it in an error, which never holds the address.
+pub(crate) async fn fetch_capped(
+    http: &reqwest::Client,
+    url: &str,
+    what: &str,
+    accept: &'static str,
+    timeout: Duration,
+    max: usize,
+) -> Result<(Option<String>, Vec<u8>), String> {
+    let not_web = || format!("the feed's link to the {what} isn't a web address");
+    let parsed = reqwest::Url::parse(url.trim()).map_err(|_| not_web())?;
     if !matches!(parsed.scheme(), "http" | "https") {
-        return Err("the feed's chapter link isn't a web address".to_string());
+        return Err(not_web());
     }
     let mut res = http
         .get(parsed)
-        .timeout(CHAPTERS_TIMEOUT)
-        .header(
-            reqwest::header::ACCEPT,
-            "application/json+chapters, application/json;q=0.9, */*;q=0.1",
-        )
+        .timeout(timeout)
+        .header(reqwest::header::ACCEPT, accept)
         .send()
         .await
         .map_err(request_error)?;
     let status = res.status().as_u16();
     if status != 200 {
-        return Err(format!("the chapter list answered HTTP {status}"));
+        return Err(format!("the {what} answered HTTP {status}"));
     }
-    let too_large = || {
-        format!(
-            "the chapter list is larger than {} MB",
-            MAX_CHAPTERS_BYTES / (1024 * 1024)
-        )
-    };
-    if res
-        .content_length()
-        .is_some_and(|n| n as usize > MAX_CHAPTERS_BYTES)
-    {
+    let content_type = res
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let too_large = || format!("the {what} is larger than {} MB", max / (1024 * 1024));
+    if res.content_length().is_some_and(|n| n as usize > max) {
         return Err(too_large());
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = res.chunk().await.map_err(request_error)? {
-        if bytes.len() + chunk.len() > MAX_CHAPTERS_BYTES {
+        if bytes.len() + chunk.len() > max {
             return Err(too_large());
         }
         bytes.extend_from_slice(&chunk);
     }
-    parse_json_chapters(&bytes)
+    Ok((content_type, bytes))
 }
 
 #[cfg(test)]

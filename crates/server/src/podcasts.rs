@@ -29,6 +29,11 @@
 //!   new address (`parlour_catalog::podcast_artwork`); pages never load
 //!   the publisher's address.
 //!
+//! - **Transcripts (P2.0-2).** The same tick queues a `fetch_transcripts`
+//!   job while an episode has one to fetch
+//!   (`parlour_catalog::podcast_transcripts`). It has its own worker, so
+//!   a show's whole back catalog never holds up a feed check.
+//!
 //! POD4's admin routes (`podcast_admin`) queue the two hooks; the
 //! listener API and pages are POD5/POD6.
 
@@ -75,6 +80,56 @@ pub async fn tick(
     .await?;
     tracing::info!(job_id = %id, due = due.len(), "podcast feed check queued");
     Ok(Some(id))
+}
+
+/// How many transcripts one job fetches. The next tick queues another
+/// job while there are more.
+const TRANSCRIPTS_PER_JOB: i64 = 100;
+
+/// Queue a `fetch_transcripts` job when there is a transcript to fetch
+/// and no such job is waiting or running. Returns the new job's id.
+pub async fn tick_transcripts(pool: &parlour_db::PgPool) -> Result<Option<Uuid>, sqlx::Error> {
+    let (busy,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS (
+             SELECT 1 FROM jobs
+             WHERE kind = 'fetch_transcripts' AND status IN ('queued', 'running')
+         )",
+    )
+    .fetch_one(pool)
+    .await?;
+    if busy || !parlour_catalog::podcast_transcripts::any_pending(pool).await? {
+        return Ok(None);
+    }
+    parlour_jobs::enqueue(
+        pool,
+        parlour_jobs::JobKind::FetchTranscripts,
+        None,
+        serde_json::json!({ "trigger": SCHEDULE }),
+    )
+    .await
+    .map(Some)
+}
+
+/// Run one claimed `fetch_transcripts` job.
+pub async fn run_transcripts_job_claimed(
+    pool: &parlour_db::PgPool,
+    http: &reqwest::Client,
+    job: parlour_jobs::Job,
+) {
+    use parlour_catalog::podcast_transcripts::fetch_transcripts;
+    match fetch_transcripts(pool, http, TRANSCRIPTS_PER_JOB, Some(job.id)).await {
+        Ok(report) => {
+            tracing::info!(job_id = %job.id, fetched = report.fetched, failed = report.failed,
+                "podcast transcripts fetched");
+            let summary = serde_json::to_value(&report).unwrap_or(serde_json::Value::Null);
+            let _ = parlour_jobs::set_result(pool, job.id, summary).await;
+            let _ = parlour_jobs::complete(pool, job.id).await;
+        }
+        Err(e) => {
+            tracing::warn!(job_id = %job.id, error = %e, "podcast transcript fetch failed");
+            let _ = parlour_jobs::fail(pool, job.id, &e.to_string()).await;
+        }
+    }
 }
 
 /// Run one claimed `refresh_podcasts` job. With `artwork_dir`, each
@@ -212,7 +267,7 @@ async fn finish(
     }
 }
 
-/// Start the worker and the once-a-minute schedule tick, which also
+/// Start the two workers and the once-a-minute schedule tick, which also
 /// queues Live TV refreshes (LTV3, `crate::livetv::tick`) and guide
 /// refreshes (LTV5, `crate::livetv_guide::tick`). Called once
 /// from `main`; not part of the router, so tests drive both by hand.
@@ -238,11 +293,31 @@ pub fn spawn(pool: parlour_db::PgPool, artwork_dir: PathBuf) {
             }
         });
     }
+    {
+        let pool = pool.clone();
+        tokio::spawn(async move {
+            let http = parlour_catalog::podcasts::public_http_client();
+            loop {
+                match parlour_jobs::claim_next(&pool, parlour_jobs::JobKind::FetchTranscripts).await
+                {
+                    Ok(Some(job)) => run_transcripts_job_claimed(&pool, &http, job).await,
+                    Ok(None) => tokio::time::sleep(Duration::from_secs(10)).await,
+                    Err(e) => {
+                        tracing::warn!(error = %e, "transcript job claim failed");
+                        tokio::time::sleep(Duration::from_secs(10)).await;
+                    }
+                }
+            }
+        });
+    }
     tokio::spawn(async move {
         loop {
             let now = Utc::now();
             if let Err(e) = tick(&pool, now).await {
                 tracing::warn!(error = %e, "podcast schedule tick failed");
+            }
+            if let Err(e) = tick_transcripts(&pool).await {
+                tracing::warn!(error = %e, "transcript tick failed");
             }
             // LTV3 (D43 (a)): Live TV sources ride the same tick.
             if let Err(e) = crate::livetv::tick(&pool, now).await {
