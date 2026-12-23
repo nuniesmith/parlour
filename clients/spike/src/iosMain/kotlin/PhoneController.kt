@@ -137,7 +137,17 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         val page = pages.lastOrNull() ?: return@LaunchedEffect
         page.detail?.let { if (page.related == null) page.related = related(phone!!, it) }
     }
-    fun closePlayer() { player?.close(); player = null; radio?.close(); radio = null }
+    fun closePlayer() {
+        // The pages outlive the player, and resume from where it was.
+        player?.let { closing ->
+            pages.forEach { page ->
+                page.book?.takeIf { it.book.id == closing.book.id }?.let { it.book = it.book.copy(progress = closing.left) }
+                page.episode?.takeIf { it.episode.id == closing.book.id }?.let { it.episode = it.episode.copy(progress = closing.left) }
+            }
+            closing.close()
+        }
+        player = null; radio?.close(); radio = null
+    }
     fun connect(address: String) = Phone { method, path, body, token -> transport.call(address, path, method, body, token) }
     fun run(block: suspend () -> Unit) {
         if (busy) return
@@ -188,7 +198,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     }
     fun openEpisode(id: String) {
         // From its transcript, go back to it.
-        if (pages.lastOrNull()?.transcript?.episode?.id == id) { pages.removeAt(pages.lastIndex); return }
+        if (pages.lastOrNull()?.transcript?.open?.episode?.id == id) { pages.removeAt(pages.lastIndex); return }
         if (pages.lastOrNull()?.heard == id) return
         run {
             val episode = phone!!.episode(id)
@@ -201,7 +211,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         pages.add(Page(episode.title, episode = under))
         // Not shown yet, so it doesn't load them itself.
         scope.launch { under.loadChapters(phone!!) }
-        pages.add(Page("Transcript", transcript = TranscriptPage(episode, hit.transcriptId, hit.passage)))
+        pages.add(Page("Transcript", transcript = TranscriptPage(under, hit.transcriptId, hit.passage)))
     }
     fun openPlaylist(id: String) = run {
         val playlist = phone!!.playlist(id)
@@ -340,13 +350,14 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                         }
                         page.show?.let { show(api, it, !busy, { episode -> openEpisode(episode.id) }, { run(it) }) }
                         page.episode?.let { open -> episode(api, open, player?.takeIf { it.book.id == open.episode.id }, !busy, ::openShow,
-                            { pages.add(Page("Transcript", transcript = TranscriptPage(open.episode))) },
+                            { pages.add(Page("Transcript", transcript = TranscriptPage(open))) },
                             { from -> listen(open.episode.asBook(open.chapters.orEmpty()), from, open.episode) }, { run(it) }) }
-                        page.transcript?.let { open -> transcript(api, open, page.scroll, player?.takeIf { it.book.id == open.episode.id }, !busy) { from ->
-                            // The page under it has the chapters.
-                            val chapters = pages.getOrNull(pages.lastIndex - 1)?.episode?.chapters.orEmpty()
-                            listen(open.episode.asBook(chapters), from, open.episode)
-                        } }
+                        page.transcript?.let { reading ->
+                            val open = reading.open
+                            transcript(api, reading, page.scroll, player?.takeIf { it.book.id == open.episode.id }, !busy) { from ->
+                                listen(open.episode.asBook(open.chapters.orEmpty()), from, open.episode)
+                            }
+                        }
                         page.finder?.let { search(api, it, columns, !busy, ::open, ::openShow, ::openSaid) { it.results?.let { found -> liveFound(api, found, !busy, ::watch, ::listen) } } }
                         page.live?.let { live(api, it, !busy, ::watch) { channel, programme -> pages.add(Page(programme.title, programme = ProgrammePage(channel, programme))) } }
                         page.programme?.let { programme(api, it, !busy, ::watch) }

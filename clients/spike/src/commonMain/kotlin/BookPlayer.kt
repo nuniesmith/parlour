@@ -3,6 +3,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import parlour.api.Book
+import parlour.api.BookProgress
 import parlour.api.Chapter
 import parlour.api.Episode
 import kotlin.time.TimeSource
@@ -310,6 +311,9 @@ class BookPlayer(
             } catch (_: Exception) { error = NOT_SAVED }
         } }
     }
+
+    /** Where this player leaves the book, which may not be saved yet. */
+    val left get() = (book.progress ?: BookProgress(positionMs = 0, finished = false)).copy(positionMs = position)
 
     /** Chapters that arrived after an episode started playing. */
     fun learned(chapters: List<Chapter>) {
