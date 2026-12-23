@@ -59,12 +59,21 @@ internal class BookPage(book: Book) {
 }
 
 @Composable
-private fun BookCover(api: Phone, book: Book, modifier: Modifier) {
-    val image by artwork("poster", book.id.takeIf { book.hasCover == true }, api::poster)
+private fun BookCover(api: Phone, book: Book, modifier: Modifier) =
+    SquareCover(artwork("poster", book.id.takeIf { book.hasCover == true }, load = api::poster), book.title, modifier)
+
+/** [url]: a show's artwork, as the server names it. */
+@Composable
+internal fun ShowCover(api: Phone, url: String?, title: String, modifier: Modifier) =
+    SquareCover(artwork("show", url, 600, api::picture), title, modifier)
+
+@Composable
+private fun SquareCover(picture: State<androidx.compose.ui.graphics.ImageBitmap?>, title: String, modifier: Modifier) {
+    val image by picture
     Box(modifier.aspectRatio(1f).clip(RoundedCornerShape(10.dp)).background(Color(0xff354f49)), contentAlignment = Alignment.Center) {
         val cover = image
         if (cover != null) Image(cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else Text(book.title.take(1).uppercase(), style = MaterialTheme.typography.headlineLarge)
+        else Text(title.take(1).uppercase(), style = MaterialTheme.typography.headlineLarge)
     }
 }
 
@@ -145,13 +154,15 @@ internal fun LazyListScope.bookLibrary(api: Phone, library: BookLibrary, columns
 
 /** Always in reach while a book is loaded. */
 @Composable
-internal fun MiniPlayer(api: Phone, player: BookPlayer, open: (Book) -> Unit, close: () -> Unit) {
+internal fun MiniPlayer(api: Phone, player: BookPlayer, open: () -> Unit, close: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xff171921))
-        .clickable { open(player.book) }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        BookCover(api, player.book, Modifier.width(44.dp))
+        .clickable(onClick = open).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        val episode = player.episode
+        if (episode == null) BookCover(api, player.book, Modifier.width(44.dp))
+        else ShowCover(api, episode.artworkUrl, episode.showTitle, Modifier.width(44.dp))
         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
             Text(player.book.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(if (player.preparing) "Preparing…" else spokenLength(player.book.durationMs - player.position) + " left",
+            Text(if (player.preparing) "Preparing…" else if (player.book.durationMs > 0) spokenLength(player.book.durationMs - player.position) + " left" else clockTime(player.position),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         TextButton(player::toggle) { Text(if (player.playing) "Pause" else "Play") }
@@ -160,7 +171,7 @@ internal fun MiniPlayer(api: Phone, player: BookPlayer, open: (Book) -> Unit, cl
 }
 
 @Composable
-private fun Picker(label: String, choices: List<Pair<String, () -> Unit>>) {
+internal fun Picker(label: String, choices: List<Pair<String, () -> Unit>>) {
     var open by remember { mutableStateOf(false) }
     Box {
         OutlinedButton({ open = true }) { Text(label) }
@@ -172,37 +183,38 @@ private fun Picker(label: String, choices: List<Pair<String, () -> Unit>>) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Controls(player: BookPlayer) = Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xff171921)).padding(16.dp),
+internal fun Controls(player: BookPlayer) = Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xff171921)).padding(16.dp),
     verticalArrangement = Arrangement.spacedBy(8.dp)) {
     val book = player.book
     val chapter = player.chapter
     val start = chapter?.startMs ?: 0
-    val length = (chapter?.endMs ?: book.durationMs) - start
+    // 0: an episode whose length nobody knows yet.
+    val length = ((chapter?.endMs ?: book.durationMs) - start).coerceAtLeast(0)
     var dragged by remember { mutableStateOf<Float?>(null) }
-    val shown = dragged?.toLong() ?: (player.position - start).coerceIn(0, length)
+    val shown = dragged?.toLong() ?: (player.position - start).coerceIn(0, if (length > 0) length else Long.MAX_VALUE)
     Text(chapter?.title ?: book.title, style = MaterialTheme.typography.titleMedium)
-    Slider(shown.toFloat(), { dragged = it }, Modifier.semantics { contentDescription = "Position in the chapter" },
+    Slider(shown.toFloat(), { dragged = it }, Modifier.semantics { contentDescription = if (chapter == null) "Position" else "Position in the chapter" }, enabled = length > 0,
         valueRange = 0f..length.coerceAtLeast(1).toFloat(),
         onValueChangeFinished = { dragged?.let { player.seek(start + it.toLong()) }; dragged = null })
     Row {
         Text(clockTime(shown), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-        Text(spokenLength(book.durationMs - player.position) + " left in the book", style = MaterialTheme.typography.bodySmall,
+        if (chapter != null && book.durationMs > 0) Text(spokenLength(book.durationMs - player.position) + (if (player.episode == null) " left in the book" else " left in all"), style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("−" + clockTime(length - shown), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, textAlign = androidx.compose.ui.text.style.TextAlign.End)
+        Text(if (length > 0) "−" + clockTime(length - shown) else "", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, textAlign = androidx.compose.ui.text.style.TextAlign.End)
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-        OutlinedButton({ player.skip(-30) }, Modifier.semantics { contentDescription = "Back 30 seconds" }) { Text("−30 s") }
+        OutlinedButton({ player.skip(-player.back) }, Modifier.semantics { contentDescription = "Back ${player.back} seconds" }) { Text("−${player.back} s") }
         Button(player::toggle) { Text(if (player.preparing) "Preparing…" else if (player.playing) "Pause" else "Play") }
         OutlinedButton({ player.skip(30) }, Modifier.semantics { contentDescription = "Forward 30 seconds" }) { Text("+30 s") }
     }
-    if (player.preparing) Text("The server is converting this part of the book for iPhone. It is kept once made.",
+    if (player.preparing) Text("The server is converting this ${if (player.episode == null) "part of the book" else "episode"} for iPhone. It is kept once made.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Picker("Speed ${player.speed}×", SPEEDS.map { "$it×" to { player.playAt(it); saveSpeed(book.id, it) } })
+        Picker("Speed ${player.speed}×", SPEEDS.map { "$it×" to { player.playAt(it); saveSpeed(player.episode?.podcastId ?: book.id, it) } })
         val left = player.sleepLeft
-        Picker(if (player.sleepAtChapterEnd) "Sleep: end of chapter" else if (left != null) "Sleep in ${clockTime(left)}" else "Sleep timer",
+        Picker(if (player.sleepAtChapterEnd) (if (chapter == null) "Sleep: at the end" else "Sleep: end of chapter") else if (left != null) "Sleep in ${clockTime(left)}" else "Sleep timer",
             listOf("Off" to { player.sleepIn(null) }) + listOf(15, 30, 45, 60).map { "$it minutes" to { player.sleepIn(it) } } +
-                listOf("End of chapter" to { player.sleepAtEndOfChapter() }))
+                listOf((if (chapter == null) "At the end" else "End of chapter") to { player.sleepAtEndOfChapter() }))
     }
     player.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 }
@@ -280,11 +292,15 @@ internal fun LazyListScope.book(api: Phone, page: BookPage, player: BookPlayer?,
             }
         }
     }
+    chapters(book, here, enabled && playable, play)
+}
+
+internal fun LazyListScope.chapters(book: Book, here: Long, enabled: Boolean, play: (Long?) -> Unit) {
     val chapters = book.chapters.orEmpty()
     if (chapters.isNotEmpty()) item { Text("Chapters", style = MaterialTheme.typography.titleLarge) }
     val current = book.chapterAt(here)
     itemsIndexed(chapters) { _, chapter ->
-        Row(Modifier.fillMaxWidth().clickable(enabled = enabled && playable) { play(chapter.startMs) }.padding(vertical = 8.dp)) {
+        Row(Modifier.fillMaxWidth().clickable(enabled = enabled) { play(chapter.startMs) }.padding(vertical = 8.dp)) {
             val color = if (chapter == current && here > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
             Text(chapter.title, Modifier.weight(1f), color = color)
             Text(clockTime(chapter.startMs), color = MaterialTheme.colorScheme.onSurfaceVariant)

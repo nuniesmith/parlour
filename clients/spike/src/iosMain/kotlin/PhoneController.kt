@@ -13,7 +13,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.ComposeUIViewController
 import kotlinx.coroutines.*
+import parlour.api.Book
 import parlour.api.Browse
+import parlour.api.Episode
 import parlour.api.Shelves
 import parlour.api.Viewer
 import parlour.api.Video
@@ -61,7 +63,11 @@ private suspend fun Transport.call(origin: String, path: String, method: String 
 /** One screen on the back stack. It keeps its own scroll position. */
 private class Page(val title: String, val detail: Video? = null, val context: String? = null,
                    val library: LibraryTitles? = null, val finder: Finder? = null,
-                   val books: BookLibrary? = null, val book: BookPage? = null) {
+                   val books: BookLibrary? = null, val book: BookPage? = null,
+                   val shows: ShowLibrary? = null, val show: ShowPage? = null, val episode: EpisodePage? = null) {
+    /** The book or episode this page is about. */
+    val heard get() = book?.book?.id ?: episode?.episode?.id
+
     val scroll = LazyListState()
 }
 
@@ -123,17 +129,32 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         if (only == null) profiles = viewers else enter(only)
     }
     fun openBook(id: String) {
-        if (pages.lastOrNull()?.book?.book?.id == id) return
+        if (pages.lastOrNull()?.heard == id) return
         run {
             val book = phone!!.book(id)
             pages.add(Page(book.title, book = BookPage(book)))
         }
     }
+    fun openShow(id: String) {
+        if (pages.lastOrNull()?.show?.show?.id == id) return
+        run {
+            val show = phone!!.show(id)
+            pages.add(Page(show.title, show = ShowPage(show)))
+        }
+    }
+    fun openEpisode(id: String) {
+        if (pages.lastOrNull()?.heard == id) return
+        run {
+            val episode = phone!!.episode(id)
+            pages.add(Page(episode.title, episode = EpisodePage(episode)))
+        }
+    }
     /** [from] null: where it was left. */
-    fun listen(page: BookPage, from: Long?) {
-        if (player?.book?.id != page.book.id) {
+    fun listen(book: Book, from: Long?, episode: Episode? = null) {
+        if (player?.book?.id != book.id) {
             closePlayer()
-            player = BookPlayer(phone!!, page.book, origin, transport.speaker(), scope, savedSpeed(page.book.id))
+            // Speed is kept per book, and per show.
+            player = BookPlayer(phone!!, book, origin, transport.speaker(), scope, savedSpeed(episode?.podcastId ?: book.id), episode)
         }
         from?.let { player?.seek(it) }
         player?.play()
@@ -207,21 +228,26 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                         val page = pages.last()
                         val api = phone!!
                         page.detail?.let { detail(api, it, page.context, !busy, ::watch, ::open) }
-                            ?: page.book ?: item { Text(page.title, style = MaterialTheme.typography.headlineMedium) }
+                            ?: page.book ?: page.show ?: page.episode ?: item { Text(page.title, style = MaterialTheme.typography.headlineMedium) }
                         page.library?.let { library(api, it, columns, !busy, ::open) }
                         page.books?.let { bookLibrary(api, it, columns, !busy) { book -> openBook(book.id) } }
-                        page.book?.let { open -> book(api, open, player?.takeIf { it.book.id == open.book.id }, !busy, { listen(open, it) }, { run(it) }) }
-                        page.finder?.let { search(api, it, columns, !busy, ::open) }
+                        page.book?.let { open -> book(api, open, player?.takeIf { it.book.id == open.book.id }, !busy, { listen(open.book, it) }, { run(it) }) }
+                        page.shows?.let { showLibrary(api, it, columns, !busy, ::openShow) }
+                        page.show?.let { show(api, it, !busy, { episode -> openEpisode(episode.id) }, { run(it) }) }
+                        page.episode?.let { open -> episode(api, open, player?.takeIf { it.book.id == open.episode.id }, !busy, ::openShow,
+                            { from -> listen(open.episode.asBook(open.chapters.orEmpty()), from, open.episode) }, { run(it) }) }
+                        page.finder?.let { search(api, it, columns, !busy, ::open, ::openShow) }
                     }
                     signed -> {
                         item { OutlinedButton({ pages.add(Page("Search", finder = Finder(phone!!::search))) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Search") } }
                         home?.let { data ->
-                            val libraries = data.libraries.orEmpty().filter { it.kind in listOf("movies", "shows", "audiobooks") }
+                            val libraries = data.libraries.orEmpty().filter { it.kind in listOf("movies", "shows", "audiobooks", "podcasts") }
                             if (libraries.isNotEmpty()) item { LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 items(libraries) { library ->
                                     FilledTonalButton({
                                         val api = phone!!
                                         if (library.kind == "audiobooks") pages.add(Page(library.name, books = BookLibrary(library.id)))
+                                        else if (library.kind == "podcasts") pages.add(Page(library.name, shows = ShowLibrary(library.id)))
                                         else pages.add(Page(library.name, library = LibraryTitles { sort, unwatched, after -> api.library(library.id, sort, unwatched, after) }))
                                     }, enabled = !busy) { Text(library.name) }
                                 }
@@ -288,8 +314,10 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                     }
                 }
             }
-            // The book's own page has the full controls.
-            player?.takeIf { it.book.id != pages.lastOrNull()?.book?.book?.id }?.let { MiniPlayer(phone!!, it, { book -> openBook(book.id) }, ::closePlayer) }
+            // Its own page has the full controls.
+            player?.takeIf { it.book.id != pages.lastOrNull()?.heard }?.let { playing ->
+                MiniPlayer(phone!!, playing, { if (playing.episode == null) openBook(playing.book.id) else openEpisode(playing.book.id) }, ::closePlayer)
+            }
             }
             }
         }

@@ -99,21 +99,40 @@ class Phone(private val request: suspend (method: String, path: String, body: St
     suspend fun book(id: String) = phoneWire.decodeFromString<Book>(
         send("audiobooks/$id?client=ios", null, checkNotNull(token)))
 
+    suspend fun shows(library: String, query: String) = phoneWire.decodeFromString<List<Show>>(
+        send("podcasts?library_id=$library" + (if (query.isEmpty()) "" else "&q=${queryValue(query)}"), null, checkNotNull(token)))
+
+    suspend fun show(id: String) = phoneWire.decodeFromString<Show>(send("podcasts/$id?client=ios", null, checkNotNull(token)))
+
+    suspend fun episode(id: String) = phoneWire.decodeFromString<Episode>(
+        send("podcast-episodes/$id?client=ios", null, checkNotNull(token)))
+
+    suspend fun chapters(episode: String) = phoneWire.decodeFromString<EpisodeChapters>(
+        send("podcast-episodes/$episode/chapters", null, checkNotNull(token))).chapters
+
+    /** A picture by the address the server gave for it. */
+    suspend fun picture(url: String): String {
+        require(url.startsWith("/api/v1/"))
+        return send(url.removePrefix("/api/v1/"), null, checkNotNull(token))
+    }
+
     /** Whether a track's AAC copy is made; asking has the server make it. */
     suspend fun ready(streamUrl: String): Boolean = try {
         request("HEAD", streamUrl.removePrefix("/api/v1/"), null, null)
         true
     } catch (_: NotReady) { false }
 
-    /** Writes only what is given. */
-    suspend fun progress(id: String, position: Long? = null, finished: Boolean? = null, hidden: Boolean? = null) =
-        phoneWire.decodeFromString<BookProgress>(request("PUT", "audiobooks/$id/progress", buildJsonObject {
+    private fun heard(id: String, episode: Boolean) = (if (episode) "podcast-episodes/" else "audiobooks/") + id
+
+    /** Writes only what is given. [episode]: [id] is a podcast episode's. */
+    suspend fun progress(id: String, position: Long? = null, finished: Boolean? = null, hidden: Boolean? = null, episode: Boolean = false) =
+        phoneWire.decodeFromString<BookProgress>(request("PUT", "${heard(id, episode)}/progress", buildJsonObject {
             position?.let { put("position_ms", it) }
             finished?.let { put("finished", it) }
             hidden?.let { put("hidden", it) }
         }.toString(), checkNotNull(token)))
 
-    suspend fun startOver(id: String) { request("DELETE", "audiobooks/$id/progress", null, checkNotNull(token)) }
+    suspend fun startOver(id: String, episode: Boolean = false) { request("DELETE", "${heard(id, episode)}/progress", null, checkNotNull(token)) }
 
     suspend fun bookmarks(id: String) = phoneWire.decodeFromString<List<Bookmark>>(
         send("audiobooks/$id/bookmarks", null, checkNotNull(token)))
@@ -134,10 +153,11 @@ class Phone(private val request: suspend (method: String, path: String, body: St
 
     /** One listening report (API-AUDIO §6.1). Answers the session to report
      *  to from now on: the server may have opened a new one. */
-    suspend fun listened(book: Book, position: Long, listened: Long, session: String?, stopped: Boolean = false): String? {
+    suspend fun listened(book: Book, position: Long, listened: Long, session: String?, stopped: Boolean = false, episode: Boolean = false): String? {
         val event = if (session == null) "start" else if (stopped) "stopped" else "progress"
         val answer = send("playback/$event", buildJsonObject {
-            put("item_id", book.id); put("position_ms", position); put("duration_ms", book.durationMs)
+            put(if (episode) "episode_id" else "item_id", book.id); put("position_ms", position)
+            if (book.durationMs > 0) put("duration_ms", book.durationMs)
             if (session == null) put("client_name", "Parlour iOS")
             else { put("session_id", session); put("listened_ms", listened) }
         }.toString(), checkNotNull(token))

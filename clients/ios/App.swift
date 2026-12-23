@@ -104,7 +104,7 @@ final class Connection: NSObject, Transport {
         session.dataTask(with: request) { data, response, _ in
             switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
             case 200...299:
-                if path.contains("/artwork/") {
+                if path.contains("/artwork") {
                     done(data?.base64EncodedString(), nil)
                     return
                 }
@@ -120,7 +120,7 @@ final class Connection: NSObject, Transport {
     }
 }
 
-/// Plays audiobooks, one file at a time, with the lock screen's controls.
+/// Plays audiobooks and podcasts, one file at a time, with the lock screen's controls.
 /// `BookPlayer` (shared Kotlin) decides what plays and keeps the place.
 private final class Narration: NSObject, Speaker {
     private let player = AVPlayer()
@@ -135,6 +135,9 @@ private final class Narration: NSObject, Speaker {
     private var interrupted = false
     private var artwork: MPMediaItemArtwork?
     private var commands = [(MPRemoteCommand, Any)]()
+    private var back = 30
+    private let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: .main)
+    private var opening: URLSessionTask?
 
     override init() {
         super.init()
@@ -160,14 +163,37 @@ private final class Narration: NSObject, Speaker {
         events?.playing(now: playing)
     }
 
-    func listen(events: SpeakerEvents?) { self.events = events }
+    func listen(events: SpeakerEvents?, back: Int32) { self.events = events; self.back = Int(back) }
 
     func load(url: String, position: Int64, play: Bool, speed: Double) {
         guard let url = URL(string: url) else { events?.failed(); return }
+        opening?.cancel()
+        opening = nil
         self.speed = Float(speed)
         ready = false
         wanted = false
         target = position
+        player.replaceCurrentItem(with: nil)
+        if play { self.play(speed: speed) }
+        guard url.path.contains("/podcast-episodes/"), url.lastPathComponent == "stream" else { open(url, at: position); return }
+        // An episode the server doesn't have redirects to its publisher. iOS refuses
+        // plain HTTP, so ask for the same address over HTTPS, as browsers do.
+        var request = URLRequest(url: url, timeoutInterval: 20)
+        request.httpMethod = "HEAD"
+        let task = session.dataTask(with: request) { [weak self] _, response, error in
+            if (error as? URLError)?.code == .cancelled { return }
+            let answer = response as? HTTPURLResponse
+            let away = (300...399).contains(answer?.statusCode ?? 0) ? answer?.value(forHTTPHeaderField: "Location") : nil
+            var target = away.flatMap { URLComponents(string: $0) }
+            if target?.scheme?.lowercased() == "http" { target?.scheme = "https" }
+            self?.open(target?.url ?? url, at: position)
+        }
+        opening = task
+        task.resume()
+    }
+
+    private func open(_ url: URL, at position: Int64) {
+        opening = nil
         let item = AVPlayerItem(url: url)
         item.audioTimePitchAlgorithm = .timeDomain
         status = item.observe(\.status) { [weak self] item, _ in
@@ -178,7 +204,6 @@ private final class Narration: NSObject, Speaker {
             }
         }
         player.replaceCurrentItem(with: item)
-        if play { self.play(speed: speed) }
     }
 
     func play(speed: Double) {
@@ -216,6 +241,11 @@ private final class Narration: NSObject, Speaker {
         return target ?? (time.isFinite ? max(0, Int64(time * 1000)) : 0)
     }
 
+    func length() -> Int64 {
+        let length = player.currentItem?.duration.seconds ?? 0
+        return ready && length.isFinite ? Int64(length * 1000) : 0
+    }
+
     func show(title: String, book: Book, elapsed: Int64, length: Int64, speed: Double, playing: Bool) {
         guard !commands.isEmpty else { return }
         var info: [String: Any] = [
@@ -238,6 +268,8 @@ private final class Narration: NSObject, Speaker {
 
     func close() {
         yield()
+        opening?.cancel()
+        opening = nil
         status = nil
         target = nil
         artwork = nil
@@ -256,7 +288,7 @@ private final class Narration: NSObject, Speaker {
     private func takeCommands() {
         guard commands.isEmpty else { return }
         let center = MPRemoteCommandCenter.shared()
-        center.skipBackwardCommand.preferredIntervals = [30]
+        center.skipBackwardCommand.preferredIntervals = [NSNumber(value: back)]
         center.skipForwardCommand.preferredIntervals = [30]
         func on(_ command: MPRemoteCommand, _ act: @escaping (SpeakerEvents, MPRemoteCommandEvent) -> Void) {
             commands.append((command, command.addTarget { [weak self] event in
@@ -270,7 +302,7 @@ private final class Narration: NSObject, Speaker {
         on(center.togglePlayPauseCommand) { [weak self] events, _ in
             if self?.player.timeControlStatus == .paused { events.remotePlay() } else { events.remotePause() }
         }
-        on(center.skipBackwardCommand) { events, _ in events.remoteSkip(seconds: -30) }
+        on(center.skipBackwardCommand) { [weak self] events, _ in events.remoteSkip(seconds: -Int32(self?.back ?? 30)) }
         on(center.skipForwardCommand) { events, _ in events.remoteSkip(seconds: 30) }
         on(center.changePlaybackPositionCommand) { events, event in
             guard let event = event as? MPChangePlaybackPositionCommandEvent else { return }
