@@ -311,6 +311,13 @@ class BookPlayer(
         } }
     }
 
+    /** Chapters that arrived after an episode started playing. */
+    fun learned(chapters: List<Chapter>) {
+        if (chapters.isEmpty() || !book.chapters.isNullOrEmpty()) return
+        book = book.copy(chapters = chapters.endingAt(book.durationMs))
+        show()
+    }
+
     /** After the listener changed the book's progress by hand. */
     fun changed(book: Book, restart: Boolean) {
         this.book = this.book.copy(progress = book.progress)

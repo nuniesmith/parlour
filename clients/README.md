@@ -218,6 +218,14 @@ always over HTTPS: iOS refuses plain HTTP, so a publisher without HTTPS plays
 only once the episode is downloaded. Notes show text and links, never the
 publisher's pictures (D123).
 
+**Transcript** on an episode's page opens what it says, once the server has
+fetched it. Tap a time to play from there. The passage being spoken is marked
+and kept in sight until you scroll; **Follow playback** starts that again. A
+transcript without times can only be read. Search lists what was **Said in
+podcasts**, and a result opens the transcript there without playing it. Show and
+episode pages list the feed's support links, which open in the browser. The
+rules are in `Transcripts.kt` (D133).
+
 **Series** and **Authors** list and search an audiobooks library too, and the
 names on a book's page open them. An author's page keeps to the library it was
 opened from. **Your listening** on Home shows the profile's totals, last 14

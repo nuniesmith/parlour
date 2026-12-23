@@ -31,8 +31,8 @@ server, and since D131 it is open to testers and contributors.
   radio, and the iOS, Android and Fire TV apps.
 - **Built, but never run on the real thing:** GPU transcoding (T26, D109),
   and the Android and Fire TV apps (N5, S5).
-- **Next to build:** podcast transcripts in the phone and TV apps (S5).
-  The web has transcripts (P2.0-2) and support links (P2.0-3).
+- **Next to build:** podcast transcripts on Android and Fire TV (S5). The
+  web and iOS have transcripts (P2.0-2) and support links (P2.0-3).
 - **Waiting for the owner:** the cutover week (E4), the device checks
   (R21-11, R21-12), and the questions in `docs/EDITIONS-AND-PARTS.md`.
 
@@ -2306,8 +2306,9 @@ the shared screens. The S tasks below stay as the iOS checklist.
     pages, radio and search. The device checks its own decoders (D130).
   - [ ] Check it on an Android phone and a Fire TV: the steps are in
     `clients/README.md`.
-  - [ ] Podcast transcripts, transcript search and support links on iOS,
-    Android and Fire TV. The routes already accept the apps' tokens.
+  - [x] Podcast transcripts, transcript search and support links on iOS.
+  - [ ] The same on Android and Fire TV. The shared rules and calls are in
+    `Transcripts.kt`, `Finding.kt` and `Phone.kt`.
 - [ ] S4 (M) Optional later: offline downloads via
   `AVAssetDownloadTask` — clean for Parlour's **unencrypted**
   HLS (no FairPlay complexity — don't import it); downloads

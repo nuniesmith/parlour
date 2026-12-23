@@ -171,6 +171,13 @@ class Phone(private val client: String = "ios", private var token: String? = nul
     suspend fun chapters(episode: String) = phoneWire.decodeFromString<EpisodeChapters>(
         send("podcast-episodes/$episode/chapters", null, checkNotNull(token))).chapters
 
+    suspend fun transcript(id: String) = phoneWire.decodeFromString<TranscriptText>(
+        send("podcast-transcripts/$id", null, checkNotNull(token))).passages
+
+    /** The episodes whose transcripts say [query]. */
+    suspend fun said(query: String) = phoneWire.decodeFromString<List<TranscriptHit>>(
+        send("podcasts/transcript-search?q=${queryValue(query)}", null, checkNotNull(token)))
+
     /** The profile's playlists, marking those that hold [book] or [episode]. */
     suspend fun playlists(library: String, book: String? = null, episode: String? = null) = phoneWire.decodeFromString<List<Playlist>>(
         send("playlists?library_id=$library" + (book?.let { "&item_id=$it" } ?: "") + (episode?.let { "&episode_id=$it" } ?: ""), null, checkNotNull(token)))

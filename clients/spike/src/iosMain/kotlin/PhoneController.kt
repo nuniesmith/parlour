@@ -19,6 +19,7 @@ import parlour.api.Channel
 import parlour.api.Episode
 import parlour.api.Shelves
 import parlour.api.Station
+import parlour.api.TranscriptHit
 import parlour.api.Viewer
 import parlour.api.Video
 import parlour.api.Plan
@@ -74,7 +75,7 @@ private suspend fun Transport.picture(address: String) = suspendCancellableCorou
 private class Page(val title: String, detail: Video? = null, val context: String? = null,
                    val library: LibraryTitles? = null, val finder: Finder? = null,
                    val books: BookLibrary? = null, val book: BookPage? = null,
-                   val shows: ShowLibrary? = null, val show: ShowPage? = null, val episode: EpisodePage? = null,
+                   val shows: ShowLibrary? = null, val show: ShowPage? = null, val episode: EpisodePage? = null, val transcript: TranscriptPage? = null,
                    val playlist: PlaylistPage? = null, val collection: CollectionPage? = null,
                    val series: SeriesPage? = null, val author: AuthorPage? = null, val listening: ListeningPage? = null, val preferences: Boolean = false,
                    val discover: Boolean = false, val requests: Boolean = false, val wish: Wish? = null,
@@ -110,6 +111,9 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     var radio by remember { mutableStateOf<RadioPlayer?>(null) }
     var personal by remember { mutableStateOf<Personal?>(null) }
     var asking by remember { mutableStateOf<Asking?>(null) }
+    // Chapters can arrive after playing started.
+    val heard = pages.lastOrNull { it.episode != null && it.heard == player?.book?.id }?.episode
+    LaunchedEffect(player, heard?.chapters) { player?.learned(heard?.chapters.orEmpty()) }
     // Home again after something that changes its rows, once it is back in view.
     LaunchedEffect(personal, personal?.stale, pages.isEmpty()) {
         val own = personal ?: return@LaunchedEffect
@@ -183,11 +187,21 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         }
     }
     fun openEpisode(id: String) {
+        // From its transcript, go back to it.
+        if (pages.lastOrNull()?.transcript?.episode?.id == id) { pages.removeAt(pages.lastIndex); return }
         if (pages.lastOrNull()?.heard == id) return
         run {
             val episode = phone!!.episode(id)
             pages.add(Page(episode.title, episode = EpisodePage(episode)))
         }
+    }
+    fun openSaid(hit: TranscriptHit) = run {
+        val episode = phone!!.episode(hit.episodeId)
+        val under = EpisodePage(episode)
+        pages.add(Page(episode.title, episode = under))
+        // Not shown yet, so it doesn't load them itself.
+        scope.launch { under.loadChapters(phone!!) }
+        pages.add(Page("Transcript", transcript = TranscriptPage(episode, hit.transcriptId, hit.passage)))
     }
     fun openPlaylist(id: String) = run {
         val playlist = phone!!.playlist(id)
@@ -307,7 +321,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                                 { played, favorite -> run { page.detail = video.copy(userState = api.mark(video.id, played, favorite)); personal?.stale = true } },
                                 { signal -> run { personal?.rate(video.id, signal) } })
                         }
-                            ?: page.book ?: page.show ?: page.episode ?: page.playlist ?: page.collection ?: page.series ?: page.author ?: page.wish ?: page.programme ?: item { Text(page.title, style = MaterialTheme.typography.headlineMedium) }
+                            ?: page.book ?: page.show ?: page.episode ?: page.transcript ?: page.playlist ?: page.collection ?: page.series ?: page.author ?: page.wish ?: page.programme ?: item { Text(page.title, style = MaterialTheme.typography.headlineMedium) }
                         page.library?.let { library(api, it, columns, !busy, ::open) }
                         page.books?.let { bookLibrary(api, it, personal.rails, columns, !busy, { book -> openBook(book.id) }, ::openSeries, { author -> openAuthor(author, it.id) }) { lists(api, it.lists, !busy, ::openPlaylist, ::openCollection) { change -> run(change) } } }
                         page.book?.let { open -> book(api, open, player?.takeIf { it.book.id == open.book.id }, !busy, ::openSeries,
@@ -326,14 +340,20 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                         }
                         page.show?.let { show(api, it, !busy, { episode -> openEpisode(episode.id) }, { run(it) }) }
                         page.episode?.let { open -> episode(api, open, player?.takeIf { it.book.id == open.episode.id }, !busy, ::openShow,
+                            { pages.add(Page("Transcript", transcript = TranscriptPage(open.episode))) },
                             { from -> listen(open.episode.asBook(open.chapters.orEmpty()), from, open.episode) }, { run(it) }) }
-                        page.finder?.let { search(api, it, columns, !busy, ::open, ::openShow) { it.results?.let { found -> liveFound(api, found, !busy, ::watch, ::listen) } } }
+                        page.transcript?.let { open -> transcript(api, open, page.scroll, player?.takeIf { it.book.id == open.episode.id }, !busy) { from ->
+                            // The page under it has the chapters.
+                            val chapters = pages.getOrNull(pages.lastIndex - 1)?.episode?.chapters.orEmpty()
+                            listen(open.episode.asBook(chapters), from, open.episode)
+                        } }
+                        page.finder?.let { search(api, it, columns, !busy, ::open, ::openShow, ::openSaid) { it.results?.let { found -> liveFound(api, found, !busy, ::watch, ::listen) } } }
                         page.live?.let { live(api, it, !busy, ::watch) { channel, programme -> pages.add(Page(programme.title, programme = ProgrammePage(channel, programme))) } }
                         page.programme?.let { programme(api, it, !busy, ::watch) }
                         page.radio?.let { radio(api, it, radio, !busy, ::listen) { change -> run(change) } }
                     }
                     signed -> {
-                        item { OutlinedButton({ pages.add(Page("Search", finder = Finder(phone!!::search))) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Search") } }
+                        item { OutlinedButton({ pages.add(Page("Search", finder = Finder(phone!!::said, phone!!::search))) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Search") } }
                         item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedButton({ asking?.forgetPicks(); pages.add(Page("Discover", discover = true)) }, Modifier.weight(1f), enabled = !busy) { Text("Discover") }
                             OutlinedButton(::openRequests, Modifier.weight(1f), enabled = !busy) { Text("Requests") }

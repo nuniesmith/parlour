@@ -51,6 +51,19 @@ class PodcastsTest {
         fun after(ms: Long) { test.advanceTimeBy(ms); test.runCurrent() }
     }
 
+    @Test fun chaptersThatArriveWhilePlayingAreUsed() = runTest {
+        val rig = Rig(this) { episode(delivery = "file", position = 25_000) }
+        rig.api.restore("""{"token":"fixture"}""")
+        val episode = rig.api.episode("e")
+        val player = BookPlayer(rig.api, episode.asBook(), "https://h", rig.output, backgroundScope, episode = episode, clock = { currentTime })
+        player.play(); rig.after(1000)
+        assertNull(player.chapter)
+        player.learned(rig.api.chapters("e").asChapters())
+        assertEquals("Main" to 60_000L, player.chapter?.let { it.title to it.endMs })
+        assertTrue(rig.output.shown.startsWith("Main "), rig.output.shown)
+        assertEquals(1, rig.output.loads.size, "it plays on")
+    }
+
     @Test fun anEpisodeKeepsItsOwnPlaceAndSession() = runTest {
         val rig = Rig(this) { episode(position = 25_000) }
         val player = rig.open()

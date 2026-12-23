@@ -4132,7 +4132,8 @@ there are several, times that play from there, the passage being spoken
 marked, and **Follow playback**, which a scroll by hand turns off. Search has
 "Said in podcasts"; a result opens the episode at that passage without
 moving the listener's place until they press Play. `docs/API-AUDIO.md` §4.4
-has the routes.
+has the routes. iOS has the same on a page of its own, opened from the episode
+(`TranscriptScreen.kt`); Android and Fire TV don't yet.
 
 ### Support links (P2.0-3, built 2026-12-23)
 
@@ -4140,7 +4141,8 @@ The web show and episode pages list the show's `funding` links under
 "Support this show" (`SupportLinks.svelte`); a show without any has no such
 heading. The words are the publisher's, so each link also names the site it
 opens, or shows only the site when the feed gives no words. A link opens in a
-new tab that isn't told which page it came from. The apps don't show them yet.
+new tab that isn't told which page it came from. iOS lists them too; Android
+and Fire TV don't yet.
 
 ## Phase 12 — Audio clients: the sync contract (API design; CL1's device tokens, CL2's sync endpoint and CL3's listening sessions built 2026-11-29, CL4's offline downloads and replay, CL5's audio profiles and CL6's contract doc 2026-11-30)
 
