@@ -23,11 +23,11 @@ import kotlinx.coroutines.CancellationException
 import parlour.api.*
 import platform.Foundation.*
 
-/** What an episode says (P2.0-2). A page of its own, so that it scrolls
+/** What the [open] episode says (P2.0-2). A page of its own, so that it scrolls
  *  freely with the player under it. [found]: the passage a search found,
  *  marked until something is played. */
-internal class TranscriptPage(val episode: Episode, wanted: String? = null, found: Int? = null) {
-    val ready = episode.transcripts.orEmpty().filter { it.ready }
+internal class TranscriptPage(val open: EpisodePage, wanted: String? = null, found: Int? = null) {
+    val ready = open.episode.transcripts.orEmpty().filter { it.ready }
     var chosen by mutableStateOf(ready.pick(wanted, NSLocale.preferredLanguages.map { it.toString() })?.id)
         private set
     var passages by mutableStateOf<List<Passage>?>(null)
@@ -50,7 +50,7 @@ private fun languageName(tag: String?) = tag?.let { NSLocale.currentLocale.displ
 @OptIn(ExperimentalFoundationApi::class)
 internal fun LazyListScope.transcript(api: Phone, page: TranscriptPage, list: LazyListState, player: BookPlayer?, enabled: Boolean, play: (Long?) -> Unit) {
     val passages = page.passages
-    val resume = page.episode.asBook().resumePosition
+    val resume = page.open.episode.asBook().resumePosition
     fun marked(): Int = page.found ?: passages?.spokenAt(player?.position ?: resume.takeIf { it > 0 } ?: -1) ?: -1
     fun start(from: Long?) { page.found = null; page.follow = true; play(from) }
     stickyHeader(key = "transcript") {
@@ -74,7 +74,7 @@ internal fun LazyListScope.transcript(api: Phone, page: TranscriptPage, list: La
         }
         Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Transcript", style = MaterialTheme.typography.headlineSmall)
-            Text(page.episode.title, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(page.open.episode.title, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val at = page.found?.let { passages?.getOrNull(it)?.startMs }
                 if (player == null || at != null) Button({ start(at) }, enabled = enabled) {

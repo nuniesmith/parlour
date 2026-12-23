@@ -179,6 +179,17 @@ class BookPlayerTest {
         assertTrue(rig.calls.last().startsWith("start "))
     }
 
+    @Test fun aClosedPlayerLeavesThePlaceItReached() = runTest {
+        val rig = Rig(this, resume = 10_000)
+        val player = rig.open()
+        assertEquals(10_000, player.left.positionMs)
+        player.play(); rig.after(20_000)
+        // The last save was at 25 s.
+        assertEquals(30_000, player.left.positionMs)
+        player.close()
+        assertEquals(30_000, player.book.copy(progress = player.left).resumePosition)
+    }
+
     @Test fun closingEndsTheSession() = runTest {
         val rig = Rig(this)
         val player = rig.open()
