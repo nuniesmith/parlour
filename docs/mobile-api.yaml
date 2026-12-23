@@ -284,6 +284,55 @@ paths:
         '200':
           description: The collection and its books in order
           content: {application/json: {schema: {$ref: '#/components/schemas/BookCollection'}}}
+  /api/v1/series:
+    get:
+      parameters:
+        - {name: library_id, in: query, schema: {type: string, format: uuid}}
+        - {name: q, in: query, schema: {type: string}}
+      responses:
+        '200':
+          description: Series by name; without their books
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Series'}}}}
+  /api/v1/series/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      responses:
+        '200':
+          description: The series and its books in sequence order
+          content: {application/json: {schema: {$ref: '#/components/schemas/Series'}}}
+  /api/v1/authors:
+    get:
+      parameters:
+        - {name: library_id, in: query, schema: {type: string, format: uuid}}
+        - {name: q, in: query, schema: {type: string}}
+      responses:
+        '200':
+          description: Authors by name; without their books
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Author'}}}}
+  /api/v1/authors/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      parameters: [{name: library_id, in: query, schema: {type: string, format: uuid}}]
+      responses:
+        '200':
+          description: The author's books by title, and the series they sit in
+          content: {application/json: {schema: {$ref: '#/components/schemas/Author'}}}
+  /api/v1/listening/stats:
+    get:
+      parameters: [{name: tz, in: query, description: IANA name; an unknown one is a 400, schema: {type: string}}]
+      responses:
+        '200':
+          description: This profile's listening, counted in that time zone
+          content: {application/json: {schema: {$ref: '#/components/schemas/ListeningStats'}}}
+  /api/v1/listening/sessions:
+    get:
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200}}
+        - {name: before, in: query, schema: {type: string, format: date-time}}
+      responses:
+        '200':
+          description: This profile's sessions, newest first
+          content: {application/json: {schema: {$ref: '#/components/schemas/SessionPage'}}}
   /api/v1/podcasts:
     get:
       parameters:
@@ -529,6 +578,8 @@ components:
         discover: {type: array, items: {$ref: '#/components/schemas/Book'}}
         listen_again: {type: array, items: {$ref: '#/components/schemas/Book'}}
         recently_added: {type: array, items: {$ref: '#/components/schemas/Book'}}
+        recent_series: {type: array, items: {$ref: '#/components/schemas/Series'}}
+        newest_authors: {type: array, items: {$ref: '#/components/schemas/Author'}}
     Book:
       type: object
       required: [id, title, authors, duration_ms]
@@ -544,14 +595,105 @@ components:
         overview: {type: string, nullable: true}
         available: {type: boolean}
         has_cover: {type: boolean}
+        author_refs: {type: array, description: The authors with their page ids, items: {$ref: '#/components/schemas/AuthorRef'}}
         series: {type: array, items: {$ref: '#/components/schemas/BookSeries'}}
         progress: {$ref: '#/components/schemas/BookProgress'}
         tracks: {type: array, description: Book detail only, items: {$ref: '#/components/schemas/Track'}}
         chapters: {type: array, description: Book detail only, items: {$ref: '#/components/schemas/Chapter'}}
+    Series:
+      type: object
+      required: [id, name, book_count]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        library_id: {type: string}
+        book_count: {type: integer, description: Only their own books on an author's page}
+        finished_count: {type: integer, description: Not on an author's page}
+        cover_book_id: {type: string, nullable: true}
+        books: {type: array, description: Series page only, items: {$ref: '#/components/schemas/Book'}}
+    Author:
+      type: object
+      required: [id, name, book_count]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        book_count: {type: integer}
+        books: {type: array, description: Author page only, items: {$ref: '#/components/schemas/Book'}}
+        series: {type: array, description: Author page only, items: {$ref: '#/components/schemas/Series'}}
+    AuthorRef:
+      type: object
+      required: [id, name]
+      properties:
+        id: {type: string}
+        name: {type: string}
+    ListeningStats:
+      type: object
+      required: [time_zone, total_ms, sessions, days_listened, today_ms, days, books, shows]
+      properties:
+        time_zone: {type: string}
+        total_ms: {type: integer, format: int64}
+        sessions: {type: integer}
+        days_listened: {type: integer}
+        today_ms: {type: integer, format: int64}
+        days: {type: array, description: 'Days with listening, newest first', items: {$ref: '#/components/schemas/ListenedDay'}}
+        books: {type: array, description: Most time first, items: {$ref: '#/components/schemas/ListenedBook'}}
+        shows: {type: array, description: Most time first, items: {$ref: '#/components/schemas/ListenedShow'}}
+    ListenedDay:
+      type: object
+      required: [date, listened_ms]
+      properties:
+        date: {type: string, description: YYYY-MM-DD}
+        listened_ms: {type: integer, format: int64}
+    ListenedBook:
+      type: object
+      required: [item_id, title, listened_ms, sessions, last_listened_at]
+      properties:
+        item_id: {type: string}
+        title: {type: string}
+        has_cover: {type: boolean}
+        listened_ms: {type: integer, format: int64}
+        sessions: {type: integer}
+        last_listened_at: {type: string}
+    ListenedShow:
+      type: object
+      required: [podcast_id, title, listened_ms, episodes, last_listened_at]
+      properties:
+        podcast_id: {type: string}
+        title: {type: string}
+        artwork_url: {type: string, nullable: true}
+        listened_ms: {type: integer, format: int64}
+        episodes: {type: integer}
+        last_listened_at: {type: string}
+    SessionPage:
+      type: object
+      required: [sessions]
+      properties:
+        sessions: {type: array, items: {$ref: '#/components/schemas/ListeningSession'}}
+        next_before: {type: string, nullable: true, description: The next page's before; null on the last}
+    ListeningSession:
+      type: object
+      required: [id, title, started_at, start_position_ms, position_ms, listened_ms, live]
+      properties:
+        id: {type: string}
+        item_id: {type: string, nullable: true, description: The book}
+        episode_id: {type: string, nullable: true, description: Or the episode}
+        show_title: {type: string, nullable: true}
+        artwork_url: {type: string, nullable: true}
+        title: {type: string}
+        has_cover: {type: boolean}
+        started_at: {type: string}
+        start_position_ms: {type: integer, format: int64}
+        position_ms: {type: integer, format: int64}
+        duration_ms: {type: integer, format: int64, nullable: true}
+        listened_ms: {type: integer, format: int64}
+        client_name: {type: string, nullable: true}
+        device_name: {type: string, nullable: true}
+        live: {type: boolean}
     BookSeries:
       type: object
-      required: [name]
+      required: [id, name]
       properties:
+        id: {type: string}
         name: {type: string}
         sequence: {type: string, nullable: true}
     SeriesNext:
