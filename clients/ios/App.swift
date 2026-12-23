@@ -115,6 +115,8 @@ final class Connection: NSObject, Transport {
             case 409 where path == "playback/progress": done(nil, "stopped-by-admin")
             case 503 where method == "HEAD": done(nil, "not-ready") // NOT_READY there.
             // Before signing in, these more likely mean the wrong address.
+            case 400 where token != nil: done(nil, "The server did not accept that.")
+            case 409 where path.hasPrefix("profiles/"): done(nil, "You already have a profile with that name.")
             case 404 where token != nil: done(nil, "That is no longer on the server.")
             case 409 where token != nil: done(nil, "That changed somewhere else. Check it and try again.")
             default: done(nil, "Could not reach Parlour. Check the address and connection.")

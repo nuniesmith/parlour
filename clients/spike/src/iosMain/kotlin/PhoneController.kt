@@ -61,12 +61,15 @@ private suspend fun Transport.call(origin: String, path: String, method: String 
     }
 
 /** One screen on the back stack. It keeps its own scroll position. */
-private class Page(val title: String, val detail: Video? = null, val context: String? = null,
+private class Page(val title: String, detail: Video? = null, val context: String? = null,
                    val library: LibraryTitles? = null, val finder: Finder? = null,
                    val books: BookLibrary? = null, val book: BookPage? = null,
                    val shows: ShowLibrary? = null, val show: ShowPage? = null, val episode: EpisodePage? = null,
                    val playlist: PlaylistPage? = null, val collection: CollectionPage? = null,
-                   val series: SeriesPage? = null, val author: AuthorPage? = null, val listening: ListeningPage? = null) {
+                   val series: SeriesPage? = null, val author: AuthorPage? = null, val listening: ListeningPage? = null, val preferences: Boolean = false) {
+    var detail by mutableStateOf(detail)
+    var related by mutableStateOf<List<Video>?>(null)
+
     /** The book or episode this page is about. */
     val heard get() = book?.book?.id ?: episode?.episode?.id
 
@@ -92,11 +95,23 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     val homeScroll = rememberLazyListState()
     var shelves by remember { mutableStateOf<Shelves?>(null) }
     var player by remember { mutableStateOf<BookPlayer?>(null) }
+    var personal by remember { mutableStateOf<Personal?>(null) }
+    // Home again after something that changes its rows, once it is back in view.
+    LaunchedEffect(personal, personal?.stale, pages.isEmpty()) {
+        val own = personal ?: return@LaunchedEffect
+        if (pages.isEmpty() && own.stale) try { home = phone!!.home(); own.load() }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* The rows from before still stand; Refresh tries again. */ }
+    }
     // Home's book shelves, again each time it comes back into view.
     LaunchedEffect(home, pages.isEmpty()) {
         if (pages.isEmpty() && home?.libraries.orEmpty().any { it.kind == "audiobooks" }) try { shelves = phone?.shelves() }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { /* The rest of Home still shows. */ }
+    }
+    LaunchedEffect(pages.lastOrNull()) {
+        val page = pages.lastOrNull() ?: return@LaunchedEffect
+        page.detail?.let { if (page.related == null) page.related = related(phone!!, it) }
     }
     fun closePlayer() { player?.close(); player = null }
     fun connect(address: String) = Phone { method, path, body, token -> transport.call(address, path, method, body, token) }
@@ -123,7 +138,9 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { error = "Signed in for this session only." }
         }
+        val viewer = api.viewer()
         home = api.home()
+        personal = Personal(api, viewer)
     }
     suspend fun choose(viewers: List<Viewer>) {
         require(viewers.isNotEmpty())
@@ -177,12 +194,19 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         from?.let { player?.seek(it) }
         player?.play()
     }
-    fun open(video: Video) = if (video.kind == "audiobook") openBook(video.id) else run {
-        val detail = phone!!.detail(video.id)
-        // Seasons and episodes don't name their show; the page they came from does.
-        val parent = pages.lastOrNull()?.takeIf { page -> page.detail?.children.orEmpty().any { it.id == video.id } }
-        val context = video.seriesTitle ?: parent?.let { listOfNotNull(it.context, it.title).joinToString(" · ") }
-        pages.add(Page(detail.title, detail, context))
+    fun open(video: Video) {
+        video.impression?.let { shown -> scope.launch {
+            try { phone?.opened(shown) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* Only a count is lost. */ }
+        } }
+        if (video.kind == "audiobook") openBook(video.id) else run {
+            val detail = phone!!.detail(video.id)
+            // Seasons and episodes don't name their show; the page they came from does.
+            val parent = pages.lastOrNull()?.takeIf { page -> page.detail?.children.orEmpty().any { it.id == video.id } }
+            val context = video.seriesTitle ?: parent?.let { listOfNotNull(it.context, it.title).joinToString(" · ") }
+            pages.add(Page(detail.title, detail, context))
+        }
     }
     fun watch(video: Video) = run {
         val api = phone!!
@@ -221,7 +245,8 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                     change(done) { reports.next(position) }
             })
         }
-        home = api.home()
+        personal?.stale = true
+        pages.lastOrNull()?.takeIf { it.detail?.id == video.id }?.detail = api.detail(video.id)
     }
     val amber = Color(0xffedb266)
     MaterialTheme(colorScheme = darkColorScheme(primary = amber, background = Color(0xff0b0e14))) {
@@ -239,16 +264,20 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                 contentPadding = PaddingValues(vertical = if (pages.isEmpty()) 24.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (pages.isEmpty()) item { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Parlour", color = amber, style = MaterialTheme.typography.headlineMedium)
-                    if (signed) TextButton(onClick = { run { home = phone!!.home() } }, enabled = !busy) { Text("Refresh") }
+                    if (signed) TextButton(onClick = { run { home = phone!!.home(); personal?.load() } }, enabled = !busy) { Text("Refresh") }
                 } }
                 when {
                     pages.isNotEmpty() -> {
                         val page = pages.last()
                         val api = phone!!
-                        page.detail?.let { detail(api, it, page.context, !busy, ::watch, ::open) }
+                        page.detail?.let { video ->
+                            detail(api, video, page.context, page.related, personal?.feedback?.get(video.id), !busy, ::watch, ::open,
+                                { played, favorite -> run { page.detail = video.copy(userState = api.mark(video.id, played, favorite)); personal?.stale = true } },
+                                { signal -> run { personal?.rate(video.id, signal) } })
+                        }
                             ?: page.book ?: page.show ?: page.episode ?: page.playlist ?: page.collection ?: page.series ?: page.author ?: item { Text(page.title, style = MaterialTheme.typography.headlineMedium) }
                         page.library?.let { library(api, it, columns, !busy, ::open) }
-                        page.books?.let { bookLibrary(api, it, columns, !busy, { book -> openBook(book.id) }, ::openSeries, { author -> openAuthor(author, it.id) }) { lists(api, it.lists, !busy, ::openPlaylist, ::openCollection) { change -> run(change) } } }
+                        page.books?.let { bookLibrary(api, it, personal.rails, columns, !busy, { book -> openBook(book.id) }, ::openSeries, { author -> openAuthor(author, it.id) }) { lists(api, it.lists, !busy, ::openPlaylist, ::openCollection) { change -> run(change) } } }
                         page.book?.let { open -> book(api, open, player?.takeIf { it.book.id == open.book.id }, !busy, ::openSeries,
                             { openAuthor(it, open.book.libraryId) }, { listen(open.book, it) }, { run(it) }) }
                         page.shows?.let { showLibrary(api, it, columns, !busy, ::openShow) { lists(api, it.lists, !busy, ::openPlaylist, ::openCollection) { change -> run(change) } } }
@@ -257,6 +286,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                         page.series?.let { series(api, it, columns, !busy, { book -> openBook(book.id) }) { author -> openAuthor(author, it.series.libraryId) } }
                         page.author?.let { author(api, it, columns, !busy, { book -> openBook(book.id) }, ::openSeries) }
                         page.listening?.let { listening(api, it, !busy, ::openBook, ::openEpisode, ::openShow) { change -> run(change) } }
+                        if (page.preferences) personal?.let { preferences(it, !busy) { change -> run(change) } }
                         page.show?.let { show(api, it, !busy, { episode -> openEpisode(episode.id) }, { run(it) }) }
                         page.episode?.let { open -> episode(api, open, player?.takeIf { it.book.id == open.episode.id }, !busy, ::openShow,
                             { from -> listen(open.episode.asBook(open.chapters.orEmpty()), from, open.episode) }, { run(it) }) }
@@ -276,20 +306,29 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                                     }, enabled = !busy) { Text(library.name) }
                                 }
                             } }
-                            val rows = listOf("Continue watching" to data.continueWatching, "Next up" to data.nextUp, "Recently added" to data.recentlyAdded)
                             val heard = shelves?.takeIf { libraries.any { it.kind == "audiobooks" } }
-                            if (rows.all { it.second.isNullOrEmpty() } && heard?.continueListening.isNullOrEmpty()) item { Text("No videos on Home yet.") }
-                            rows.forEach { (title, videos) ->
-                                shelf(phone!!, title, videos, !busy, ::open)
-                            }
-                            heard?.let { bookShelves(phone!!, it, true, !busy, { book -> openBook(book.id) }, ::openSeries) { author -> openAuthor(author, null) } }
+                            val own = personal
+                            if (listOf(data.continueWatching, data.nextUp, data.recentlyAdded, heard?.continueListening, own?.rows).all { it.isNullOrEmpty() })
+                                item { Text("Nothing on Home yet.") }
+                            own.rails.forEach { rail -> when (rail) {
+                                "continue_watching" -> shelf(phone!!, RAIL_LABELS.getValue(rail), data.continueWatching, !busy, ::open)
+                                "next_up" -> shelf(phone!!, RAIL_LABELS.getValue(rail), data.nextUp, !busy, ::open)
+                                "recently_added" -> shelf(phone!!, RAIL_LABELS.getValue(rail), data.recentlyAdded, !busy, ::open)
+                                "latest" -> data.latest.orEmpty().forEach { shelf(phone!!, "Latest in ${it.libraryName}", it.items, !busy, ::open) }
+                                "recommendations" -> own?.let {
+                                    genrePicks(it, !busy) { change -> run(change) }
+                                    it.rows.forEach { row -> shelf(phone!!, row.title, row.items, !busy, ::open) }
+                                }
+                                else -> heard?.let { bookShelves(phone!!, it, listOf(rail), !busy, { book -> openBook(book.id) }, ::openSeries) { author -> openAuthor(author, null) } }
+                            } }
                         }
                         if (home?.libraries.orEmpty().any { it.kind == "audiobooks" || it.kind == "podcasts" }) item {
                             OutlinedButton({ pages.add(Page("Your listening", listening = ListeningPage())) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Your listening") }
                         }
+                        item { OutlinedButton({ pages.add(Page("Preferences", preferences = true)) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Preferences") } }
                         if (phone?.admin == true) item { OutlinedButton({ transport.admin(origin) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Server admin") } }
                         item { TextButton(enabled = !busy, onClick = {
-                            closePlayer(); shelves = null
+                            closePlayer(); shelves = null; personal = null
                             origin = ""; signed = false; home = null; profiles = null; selected = null; error = ""; phone = null; restored = false
                         }) { Text("Disconnect") } }
                     }

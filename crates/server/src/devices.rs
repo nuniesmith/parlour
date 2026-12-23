@@ -59,8 +59,8 @@ use crate::profiles::{fetch_row, list_profiles_for, ProfileDto};
 /// The routes a device token may use: the listener surface a native
 /// audio app needs (CL1). `(route template as registered, methods)`;
 /// a `GET` route answers `HEAD` too. Everything else — the admin
-/// surface, account and profile edits, and device management itself —
-/// refuses a device token.
+/// surface, account edits, making and deleting profiles, and device
+/// management itself — refuses a device token.
 pub const BEARER_ROUTES: &[(&str, &[&str])] = &[
     // Who am I (the token's user and profile), and signing out.
     ("/api/v1/auth/me", &["GET"]),
@@ -74,6 +74,15 @@ pub const BEARER_ROUTES: &[(&str, &[&str])] = &[
     ("/api/v1/libraries/{id}/items", &["GET"]),
     ("/api/v1/items/{id}", &["GET"]),
     ("/api/v1/items/{id}/playback-info", &["POST"]),
+    // The profile's own marks, tastes and preferences (D124). The
+    // handler keeps a token to its active profile, and off its PIN.
+    ("/api/v1/items/{id}/mark", &["POST"]),
+    ("/api/v1/items/{id}/feedback", &["PUT", "DELETE"]),
+    ("/api/v1/feedback", &["GET"]),
+    ("/api/v1/recommendations", &["GET"]),
+    ("/api/v1/recommendations/{id}/open", &["POST"]),
+    ("/api/v1/recommendations/genres", &["GET", "PUT"]),
+    ("/api/v1/profiles/{id}", &["PATCH"]),
     // Libraries the profile can reach.
     ("/api/v1/libraries", &["GET"]),
     ("/api/v1/libraries/{id}", &["GET"]),
@@ -506,6 +515,7 @@ mod tests {
             "/api/v1/auth/change-password"
         ));
         assert!(!bearer_allowed(&Method::POST, "/api/v1/profiles"));
+        assert!(!bearer_allowed(&Method::DELETE, "/api/v1/profiles/{id}"));
         // The admin-only OPML export is not a listener route.
         assert!(!bearer_allowed(&Method::GET, "/api/v1/podcasts/opml"));
         // Phones send capabilities on POST, not the legacy GET.

@@ -128,6 +128,14 @@ button beside an entry moves or removes it, and removing the last one deletes
 the playlist. An entry opens its own page: as on the web, nothing plays a
 playlist through. Collections are read only here; change them in Server admin.
 
+A film's or episode's page marks it watched or favourite, and films and shows
+take a thumbs up, thumbs down or **Not interested**; tapping a rating again
+clears it. Home has recommendations, and asks for up to five genres until the
+profile has watched or rated enough. **Preferences** on Home sets playback,
+subtitles, the profile's name and colour, and Home's rows. The server keeps
+all of it, so the web shows the same. Change a PIN, or add and delete
+profiles, on the web (D124).
+
 Admin accounts see **Server admin** on Home (D120). It opens the server's web
 admin with its own username and password, because a device token is never an
 admin. The sign-in lasts 30 days, until Sign out there, or until Forget.

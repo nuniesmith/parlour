@@ -552,6 +552,7 @@ async fn device_tokens_flow() {
         (Method::GET, "/api/v1/admin/profiles".to_string()),
         (Method::GET, "/api/v1/podcasts/opml".to_string()),
         (Method::POST, "/api/v1/profiles".to_string()),
+        (Method::DELETE, format!("/api/v1/profiles/{main_profile}")),
         (Method::GET, "/api/v1/auth/sessions".to_string()),
         (Method::GET, "/api/v1/auth/devices".to_string()),
         (Method::DELETE, format!("/api/v1/auth/devices/{tablet_id}")),
@@ -666,6 +667,99 @@ async fn device_tokens_flow() {
         )
         .await;
     assert!(s == 200 || s == 201, "{v}");
+
+    // D124: marks, tastes and preferences.
+    let film = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO media_items (id, library_id, kind, stable_key, title, sort_title, genres)
+         VALUES ($1, $2, 'movie', 'd124-film', 'Film', 'film', '{Drama}')",
+    )
+    .bind(film)
+    .bind(libs["Books"].parse::<Uuid>().unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (s, v) = app_phone
+        .post(
+            &format!("/api/v1/items/{film}/mark"),
+            json!({"played": true, "favorite": true}),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let seen = admin.get(&format!("/api/v1/items/{film}")).await;
+    assert_eq!(seen["user_state"]["played"], true, "the web sees the mark");
+    assert_eq!(seen["user_state"]["is_favorite"], true);
+    let (s, _) = app_phone
+        .put(
+            &format!("/api/v1/items/{film}/feedback"),
+            json!({"signal": "up"}),
+        )
+        .await;
+    assert_eq!(s, 204);
+    assert_eq!(
+        admin.get("/api/v1/feedback").await,
+        json!({film.to_string(): "up"})
+    );
+    let (s, _) = app_phone
+        .delete(&format!("/api/v1/items/{film}/feedback"))
+        .await;
+    assert_eq!(s, 204);
+    assert_eq!(app_phone.get("/api/v1/feedback").await, json!({}));
+    assert!(app_phone.get("/api/v1/recommendations").await.is_array());
+    let (s, _) = app_phone
+        .put("/api/v1/recommendations/genres", json!(["Drama"]))
+        .await;
+    assert_eq!(s, 204);
+    assert_eq!(
+        app_phone.get("/api/v1/recommendations/genres").await,
+        json!([{"genre": "Drama", "selected": true}])
+    );
+    let (s, _) = app_phone
+        .post(
+            &format!("/api/v1/recommendations/{}/open", Uuid::new_v4()),
+            json!({}),
+        )
+        .await;
+    assert_eq!(s, 204);
+    let mine = format!("/api/v1/profiles/{main_profile}");
+    let kids = format!("/api/v1/profiles/{kid_profile}");
+    let (s, v) = app_phone
+        .req(
+            Method::PATCH,
+            &mine,
+            Some(json!({"segment_skip": "auto", "autoplay_next": false})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let who = admin.get("/api/v1/auth/me").await;
+    assert_eq!(who["active_profile"]["segment_skip"], "auto");
+    // Another profile on the account, even to take its PIN off, and the
+    // token's own PIN are out of reach; the web still changes both.
+    for (path, body, status) in [
+        (&kids, json!({"clear_pin": true}), 404),
+        (&kids, json!({"name": "Taken over"}), 404),
+        (&mine, json!({"pin": "4321"}), 400),
+        (&mine, json!({"clear_pin": true}), 400),
+    ] {
+        let (s, _) = app_phone.req(Method::PATCH, path, Some(body.clone())).await;
+        assert_eq!(s, status, "PATCH {path} {body}");
+    }
+    let kid = admin.get("/api/v1/profiles").await;
+    let kid = kid
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == kid_profile.as_str())
+        .unwrap();
+    assert_eq!(kid["has_pin"], true);
+    let (s, _) = admin
+        .req(
+            Method::PATCH,
+            &kids,
+            Some(json!({"avatar_color": "#2f7fc4"})),
+        )
+        .await;
+    assert_eq!(s, 200, "a web session still edits any of its profiles");
 
     // Stream URLs minted for the token's requests.
     let detail = app_phone.get(&format!("/api/v1/audiobooks/{dune}")).await;

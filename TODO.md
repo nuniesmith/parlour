@@ -2332,8 +2332,10 @@ the shared screens. The S tasks below stay as the iOS checklist.
     last 14 days and history.
   - [ ] Listening on Android: all of the above. The routes are open, except
     changing collections.
-  - [ ] Personal: mark watched, recommendations, profile preferences.
-    Needs routes opened to device tokens.
+  - [x] Personal on iOS: watched and favourite marks, ratings,
+    recommendations, "More like this", genre picks, and the profile's
+    preferences with its Home rows. The PIN stays on the web (D124).
+  - [ ] Personal on Android: the same. The routes are open.
   - [ ] Requests and live: discover, requests, Live TV, guide, radio.
     Needs routes opened to device tokens.
 - [ ] S4 (M) Optional later: offline downloads via

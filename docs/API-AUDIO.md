@@ -269,14 +269,20 @@ On **every other route**, a request with a bearer header is a **401**
 `device tokens aren't accepted here`, as if it carried no credential.
 That covers:
 - every `/admin/…` route;
-- account and profile edits;
-- device management;
-- video marks and admin controls.
+- account edits, and making or deleting profiles;
+- device management.
 
 Phase 3 also allows `GET /profiles`, `POST /profiles/{id}/select`,
 `GET /server/addresses`, `/home`, `/search`, `/libraries/{id}/items`,
 `/items/{id}` and `POST /items/{id}/playback-info`. The media player
 uses the signed URLs in that response without sending the device token.
+
+D124 adds the profile's own marks and tastes: `POST /items/{id}/mark`,
+`PUT`/`DELETE /items/{id}/feedback`, `GET /feedback`,
+`GET /recommendations`, `POST /recommendations/{id}/open` and
+`GET`/`PUT /recommendations/genres`. `PATCH /profiles/{id}` works for the
+token's active profile only: another profile is a 404, and `pin` or
+`clear_pin` is a 400.
 
 ### 3.3 What a token is
 

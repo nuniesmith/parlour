@@ -364,6 +364,18 @@ async fn update_profile(
     Json(body): Json<UpdateProfile>,
 ) -> Result<Json<ProfileDto>, AppError> {
     let id = parse_id(&id)?;
+    // D124: an app edits only the profile it is using. Without this, a
+    // child's phone could take the PIN off a parent's profile.
+    if user.device_id().is_some() {
+        if user.active_profile_id != Some(id) {
+            return Err(AppError::NotFound("no such profile".into()));
+        }
+        if body.pin.is_some() || body.clear_pin {
+            return Err(AppError::BadRequest(
+                "a PIN can only be changed on the web".into(),
+            ));
+        }
+    }
     if let Some(name) = &body.name {
         validate_name(name)?;
     }
