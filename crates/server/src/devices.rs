@@ -72,6 +72,7 @@ pub const BEARER_ROUTES: &[(&str, &[&str])] = &[
     ("/api/v1/home", &["GET"]),
     ("/api/v1/search", &["GET"]),
     ("/api/v1/libraries/{id}/items", &["GET"]),
+    ("/api/v1/libraries/{id}/filters", &["GET"]),
     ("/api/v1/items/{id}", &["GET"]),
     ("/api/v1/items/{id}/playback-info", &["POST"]),
     // The profile's own marks, tastes and preferences (D124). The

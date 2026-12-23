@@ -12,30 +12,46 @@ internal fun queryValue(text: String) = text.encodeToByteArray().joinToString(""
     else "%" + (byte.toInt() and 0xff).toString(16).uppercase().padStart(2, '0')
 }
 
+/** What a library's grid shows, and in which order. Null leaves a filter off. */
+data class TitleFilter(
+    val sort: String = "title", val unwatched: Boolean = false,
+    val kind: String? = null, val genre: String? = null, val rating: String? = null, val year: Int? = null,
+) {
+    /** The filters alone, without the order or "Unwatched only", which have their own chips. */
+    val narrowed get() = kind != null || genre != null || rating != null || year != null
+    val cleared get() = TitleFilter(sort, unwatched)
+
+    val query get() = "sort=$sort" + (if (unwatched) "&unwatched=true" else "") +
+        listOf("kind" to kind, "genre" to genre, "rating" to rating, "year" to year?.toString())
+            .joinToString("") { (name, value) -> if (value == null) "" else "&$name=${queryValue(value)}" }
+}
+
 /** A library's titles, loaded a page at a time. */
-class LibraryTitles(private val load: suspend (sort: String, unwatched: Boolean, after: String?) -> List<Video>) {
-    var sort by mutableStateOf("title")
+class LibraryTitles(private val choices: suspend () -> LibraryFilters, private val load: suspend (TitleFilter, after: String?) -> List<Video>) {
+    var filter by mutableStateOf(TitleFilter())
         private set
-    var unwatched by mutableStateOf(false)
+    /** What there is to filter by, once known. */
+    var filters by mutableStateOf<LibraryFilters?>(null)
         private set
     var done by mutableStateOf(false)
         private set
     val videos = mutableStateListOf<Video>()
 
-    fun show(sort: String = this.sort, unwatched: Boolean = this.unwatched) {
-        this.sort = sort
-        this.unwatched = unwatched
+    fun show(filter: TitleFilter) {
+        if (filter == this.filter) return
+        this.filter = filter
         videos.clear()
         done = false
     }
 
+    suspend fun loadFilters() { if (filters == null) filters = choices() }
+
     suspend fun more() {
-        val sort = sort
-        val unwatched = unwatched
+        val filter = filter
         val after = videos.lastOrNull()?.id
-        val page = load(sort, unwatched, after)
-        // The order changed, or another load got here first.
-        if (sort != this.sort || unwatched != this.unwatched || after != videos.lastOrNull()?.id) return
+        val page = load(filter, after)
+        // The filter changed, or another load got here first.
+        if (filter != this.filter || after != videos.lastOrNull()?.id) return
         videos.addAll(page)
         done = page.size < LIBRARY_PAGE
     }

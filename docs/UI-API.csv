@@ -398,6 +398,7 @@ iOS,back,local,—,current screen,none,—,device/UI only,gap: interaction not v
 iOS,disconnect,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 iOS,expensive-network cap,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 iOS,pause,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
+iOS,library filters,GET,/api/v1/libraries/{id}/filters,profile,visible library + content policy,yes,Read,web_api_flow: values; max_rating_flow: none above the cap; FindingTest: sent with every page,Phone.kt → list_filters catalog.rs
 iOS,search,GET,/api/v1/search,profile,visible library + content policy,yes,Read,"FindingTest: encoding, typing pauses, episodes, people, channels and stations",Phone.kt → search discover.rs:953
 iOS,seek,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 iOS,subtitle choice,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—

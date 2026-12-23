@@ -261,6 +261,17 @@ async fn web_api_flow() {
         .await;
     assert_eq!(dramas.as_array().unwrap().len(), 1);
     assert_eq!(dramas[0]["title"], "Alpha");
+    // What the filters can take.
+    let (_, filters) = app
+        .req(
+            reqwest::Method::GET,
+            &format!("/api/v1/libraries/{library_id}/filters"),
+            None,
+        )
+        .await;
+    assert_eq!(filters["genres"], json!(["Drama"]));
+    assert_eq!(filters["ratings"], json!([]));
+    assert_eq!(filters["years"], json!([2002, 2001]), "newest first");
 
     // Watch state: Beta half-watched, Alpha fully played.
     for (item, position, duration, played) in [

@@ -3264,3 +3264,11 @@ with a word.
   pausing radio stops it, which frees the tuner; Play tunes in again. A
   stream that stops is asked for once more, at most once a minute, as on
   the web.
+- **D127. The server names a library's filter choices for clients that
+  page.** The web builds its genre, rating and year menus from the whole
+  library, which it loads at once. An app loads 60 titles at a time (D111),
+  so menus built the same way would miss most choices.
+  `GET /libraries/{id}/filters` answers the types, genres, ratings and
+  years of the titles the profile can see, under the same grant and rating
+  cap as the list. A choice stays offered when another filter leaves it no
+  titles, as on the web. The web page keeps its own menus.

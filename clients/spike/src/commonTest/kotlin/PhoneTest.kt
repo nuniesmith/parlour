@@ -80,7 +80,7 @@ class PhoneTest {
             }
         }
         phone.select(phone.restore(record).single(), "")
-        val plan = phone.plan(phone.detail(phone.library("l", "title", false, null).single().id).id)
+        val plan = phone.plan(phone.detail(phone.library("l", TitleFilter(), null).single().id).id)
         val session = phone.report(plan, plan.resumePositionMs)
         phone.report(plan, 15100, session)
         phone.report(plan, 16900, session, true)

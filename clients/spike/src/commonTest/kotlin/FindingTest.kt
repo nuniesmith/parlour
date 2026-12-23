@@ -9,7 +9,7 @@ class FindingTest {
 
     @Test fun libraryPagesContinueUntilAShortOne() = runTest {
         val asked = mutableListOf<String?>()
-        val titles = LibraryTitles { _, _, after ->
+        val titles = LibraryTitles({ error("not asked") }) { _, after ->
             asked.add(after)
             val start = after?.toInt()?.plus(1) ?: 0
             (start until minOf(start + LIBRARY_PAGE, 2 * LIBRARY_PAGE)).map { video("$it") }
@@ -24,15 +24,34 @@ class FindingTest {
 
     @Test fun aPageOfTheOldOrderIsDropped() = runTest {
         val old = CompletableDeferred<List<Video>>()
-        val titles = LibraryTitles { sort, unwatched, _ -> if (sort == "title") old.await() else listOf(video("$sort-$unwatched")) }
+        val titles = LibraryTitles({ error("not asked") }) { filter, _ -> if (filter.sort == "title") old.await() else listOf(video(filter.query)) }
         val late = launch { titles.more() }
         runCurrent()
-        titles.show(sort = "year")
-        titles.show(unwatched = true)
+        titles.show(titles.filter.copy(sort = "year"))
+        titles.show(titles.filter.copy(unwatched = true, genre = "Drama"))
         titles.more()
         old.complete(listOf(video("old")))
         late.join()
-        assertEquals(listOf("year-true"), titles.videos.map { it.id })
+        assertEquals(listOf("sort=year&unwatched=true&genre=Drama"), titles.videos.map { it.id })
+        // Choosing what is already shown keeps the titles.
+        titles.show(titles.filter.copy(genre = "Drama"))
+        assertEquals(1, titles.videos.size)
+    }
+
+    @Test fun filtersAreSentWithEveryPageAndClearKeepsTheOrder() = runTest {
+        val paths = mutableListOf<String>()
+        val phone = Phone { _, path, _, _ -> paths.add(path); if (path == "profiles") "[]" else if (path.endsWith("filters"))
+            """{"kinds":["movie"],"genres":["Sci-Fi & Fantasy"],"ratings":["PG-13"],"years":[2024,1999]}""" else "[]" }
+        phone.restore("""{"token":"fixture"}""")
+        paths.clear()
+        val all = phone.filters("l")
+        val filter = TitleFilter(sort = "added", kind = "movie", genre = all.genres.single(), rating = all.ratings.single(), year = all.years.last())
+        phone.library("l", filter, "v")
+        assertEquals(listOf("libraries/l/filters",
+            "libraries/l/items?sort=added&kind=movie&genre=Sci-Fi%20%26%20Fantasy&rating=PG-13&year=1999&limit=60&after=v"), paths)
+        assertTrue(filter.narrowed)
+        assertEquals(TitleFilter(sort = "added"), filter.cleared)
+        assertFalse(filter.cleared.narrowed)
     }
 
     @Test fun searchWaitsForTypingToPauseAndForTwoCharacters() = runTest {
