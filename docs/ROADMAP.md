@@ -14,18 +14,17 @@ not an order.
 | 4 Recommendations, requests | Built |
 | 5 Jellyfin-compatible API | Not started, and only if still wanted |
 | 7–9 Web UI, import and export, segments | Built |
-| 10–12 Audiobooks, podcasts, sync | Built, with podcast transcripts and support links on the web and iOS |
+| 10–12 Audiobooks, podcasts, sync | Built, with podcast transcripts and support links |
 | 13 Live TV and radio | Built, watch-live only |
 
 **Next, in order:**
 
-1. Podcast transcripts and support links on Android and Fire TV (S5).
-   Payments follow there (D51–D55).
-2. Prove GPU transcoding on real cards, one vendor at a time (T26). This
+1. Prove GPU transcoding on real cards, one vendor at a time (T26). This
    needs testers with the hardware.
-3. Check the Android and Fire TV apps on real devices (N5).
-4. Editions and films in several parts
+2. Check the Android and Fire TV apps on real devices (N5).
+3. Editions and films in several parts
    ([design](EDITIONS-AND-PARTS.md)), once its questions are answered.
+4. Podcast payments in the apps (P2.0-4, D51–D55).
 
 [TODO.md](../TODO.md) has every task. To help, see
 [CONTRIBUTING](../CONTRIBUTING.md).

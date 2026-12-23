@@ -90,6 +90,7 @@ class TelevisionTest {
             path == "home" -> """{"libraries":[{"name":"Live TV","id":"t","kind":"livetv"},{"name":"Radio","id":"r","kind":"radio"},{"name":"Books","id":"b","kind":"audiobooks"}]}"""
             path == "audiobooks/home" -> """{"continue_listening":[$book],"recently_added":[],"continue_series":[],"recent_series":[],"newest_authors":[]}"""
             path == "audiobooks/x" -> book
+            path == "podcasts/transcript-search" -> "[]"
             path == "search" -> """{"items":[],"channels":[${channel("a")}],"stations":[${station("n", "Night Radio", "Late")}]}"""
             path == "livetv/channels" -> "[${channel("a")},${channel("b")},${channel("c")},${channel("d")}]"
             path == "livetv/guide" -> {

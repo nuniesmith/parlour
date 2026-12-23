@@ -53,14 +53,14 @@ internal fun Connection.titles(library: String) = LibraryTitles({ read("librarie
     read("libraries/$library/items?${filter.query}&limit=$LIBRARY_PAGE" + after?.let { "&after=$it" }.orEmpty())
 }
 
-internal fun Connection.finder() = Finder { read<Browse>("search?q=${queryValue(it)}") }
+internal fun Connection.finder() = Finder(phone::said) { read<Browse>("search?q=${queryValue(it)}") }
 
 /** One screen on the back stack. It keeps its own scroll position. */
 @Stable
 internal class Page(val title: String, browse: Browse? = null, detail: Video? = null, val context: String? = null,
                     val library: LibraryTitles? = null, val finder: Finder? = null,
                     val books: BookLibrary? = null, val book: BookPage? = null,
-                    val shows: ShowLibrary? = null, val show: ShowPage? = null, val episode: EpisodePage? = null,
+                    val shows: ShowLibrary? = null, val show: ShowPage? = null, val episode: EpisodePage? = null, val transcript: TranscriptPage? = null,
                     val playlist: PlaylistPage? = null, val collection: CollectionPage? = null,
                     val series: SeriesPage? = null, val author: AuthorPage? = null, val listened: HeardPage? = null, val preferences: Boolean = false,
                     val discover: Boolean = false, val requests: Boolean = false, val wish: Wish? = null,
@@ -257,7 +257,7 @@ internal fun LazyListScope.library(api: Connection, page: Page, titles: LibraryT
 }
 
 internal fun LazyListScope.search(api: Connection, page: Page, finder: Finder, columns: Int, openShow: (Show) -> Unit,
-                                  watch: (Channel) -> Unit, listen: (Station) -> Unit, open: (Video) -> Unit) {
+                                  openSaid: (TranscriptHit) -> Unit, watch: (Channel) -> Unit, listen: (Station) -> Unit, open: (Video) -> Unit) {
     item(key = "field") {
         val focus = remember { FocusRequester() }
         val manager = LocalFocusManager.current
@@ -272,7 +272,7 @@ internal fun LazyListScope.search(api: Connection, page: Page, finder: Finder, c
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(finder.query, { finder.query = it; page.left = null }, Modifier.fillMaxWidth().focusRequester(focus).remoteField().remoteFocus(),
-                label = { Text("Title, person, podcast or channel") }, singleLine = true,
+                label = { Text("Title, person or something said") }, singleLine = true,
                 trailingIcon = if (isTv || finder.query.isEmpty()) null else ({ TextButton({ finder.query = "" }) { Text("Clear") } }),
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { if (isTv) manager.moveFocus(FocusDirection.Down) else manager.clearFocus() }))
@@ -280,12 +280,13 @@ internal fun LazyListScope.search(api: Connection, page: Page, finder: Finder, c
         }
     }
     val results = finder.results ?: return
-    if (results.foundNothing) item { Text("No matches for “${finder.answered}”.") }
+    if (results.foundNothing && finder.said?.isEmpty() == true) item { Text("No matches for “${finder.answered}”.") }
     grid(api, page, results.items.orEmpty(), columns, open)
     shelf(api, page, "Episodes", results.episodes, open)
     tileShelf(page, "Podcasts", results.podcasts, Show::id, openShow) { show, modifier, click -> ShowTile(api, show, modifier, click) }
     liveFound(api, page, results, watch, listen)
     results.people.orEmpty().forEach { shelf(api, page, it.name, it.items, open) }
+    saidInPodcasts(api, page, finder.said.orEmpty(), openSaid)
 }
 
 /** Text the remote can stop on, so a long page scrolls. */

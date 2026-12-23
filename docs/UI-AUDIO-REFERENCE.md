@@ -636,8 +636,8 @@ Collections tab has it. A playlist and a collection each have a page
   dock pinned at the bottom.
 - **Transcript view** (§2.5): on the web episode page since P2.0-2
   (D133), in a box of its own under the player, with the passage being
-  spoken marked and a "Follow playback" button. iOS has it as a page
-  of its own above the mini player. Android and Fire TV don't have it yet.
+  spoken marked and a "Follow playback" button. iOS, Android and Fire
+  TV have it as a page of its own above the mini player.
 - **Audio sheet** (§2.6) is speed only, with "custom for this show"
   (Overcast's per-show override, kept on the device, D35). **Smart
   Speed, Voice Boost and the other effects:** *no ABS equivalent —
@@ -676,7 +676,7 @@ Sessions.*
 | C8 | After finishing | Remove download after completion | Delete when completed / after 24 h; Smart Complete | Device: remove download after finished, now or after 24 h. Server: ABS's keep-*N* per show (admin). Finished = ABS's under-10-s rule (D29) | Two layers: what the phone keeps vs what the server keeps (D32/D33); Smart Complete has no ABS equivalent — deferred |
 | C9 | Episode limits | — | Per show, on the phone | Admin per show on the server (keep *N*, D32) | Storage is the server's, shared by every profile |
 | C10 | New-episode download | — | Auto / manual per show, on the phone | Server: admin auto-download per show (D32). Phone: auto-download new episodes to the device, per show (D33) | Same two layers as C8 |
-| C11 | Extra views | Bookmarks | Transcript, stats, history | Bookmarks (books), stats + history (both kinds); transcripts on the web and iOS (D133) | ABS has bookmarks and sessions; no transcripts |
+| C11 | Extra views | Bookmarks | Transcript, stats, history | Bookmarks (books), stats + history (both kinds); transcripts (D133) | ABS has bookmarks and sessions; no transcripts |
 | C12 | Settings | Large-title sheet with summaries | Grouped cards with values | Grouped cards with each row's summary **or** current value, in Parlour's style | Both are grouped cards; values help most |
 | C13 | Appearance | Theme, accent, app icon | Theme | Light / dark / auto per device only; icons and accent colours: no ABS equivalent — deferred | Parlour branding |
 
