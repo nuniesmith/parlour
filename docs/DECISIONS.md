@@ -3243,3 +3243,13 @@ with a word.
   stay on the web. Settings are kept on the server, so a change on the
   phone shows on the web too. The iOS app follows the profile's Home rows
   but always shows libraries at the top, because the app has no other way to browse them.
+- **D125. An app can ask for titles; approving them stays with the web
+  admin.** Discover, title search, seasons, requests, book requests and
+  "Available" alerts are open to device tokens. The web lets an admin's
+  session see every request; a token is never an admin (D57), so an app
+  lists only its profile's, without the services' own error text. Limits
+  and auto-approval count per account, the same from either. Admins get a
+  button that opens the web's Requests page in the admin web view (D120).
+  The app shows the server's own message when a request is refused, because
+  it names the limit or what isn't set up. Posters come straight from
+  TMDB's image server, as on the web, and never with the sign-in.

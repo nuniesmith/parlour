@@ -37,7 +37,6 @@ struct Requester {
 }
 
 fn viewer(user: &AuthUser) -> Result<Requester, AppError> {
-    user.session_id()?;
     Ok(Requester {
         user_id: user.user_id,
         profile: user.active_profile_id.ok_or_else(invalid)?,
@@ -214,8 +213,9 @@ async fn submit(s: &AppState, user: Requester, mut input: Intake) -> Result<Stat
     tx.commit().await?;
     Ok(StatusCode::CREATED)
 }
+/// An admin's web session sees every request. A device token is never an
+/// admin, so an app sees its profile's own (D125).
 async fn list(State(s): State<AppState>, user: AuthUser) -> Result<Json<Vec<Value>>, AppError> {
-    user.session_id()?;
     Ok(Json(sqlx::query_scalar("SELECT jsonb_build_object('id',r.id,'title',title,'season',season,'status',status,
         'book_kind',book_kind,
         'username',u.username,'reason',CASE WHEN $2 THEN reason WHEN queue_id IS NOT NULL THEN 'Download needs administrator attention.' END,'blocked',$2 AND queue_id IS NOT NULL)
