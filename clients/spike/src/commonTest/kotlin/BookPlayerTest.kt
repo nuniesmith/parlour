@@ -10,7 +10,9 @@ class BookPlayerTest {
         var events: SpeakerEvents? = null
         val loads = mutableListOf<String>()
         var from = 0L; var since: Long? = null; var speed = 1.0; var closed = false; var shown = ""
-        override fun listen(events: SpeakerEvents?) { this.events = events }
+        var length = 0L
+        override fun listen(events: SpeakerEvents?, back: Int) { this.events = events }
+        override fun length() = length
         override fun load(url: String, position: Long, play: Boolean, speed: Double) {
             loads.add("$url @$position"); since = null; from = position; this.speed = speed
             if (play) play(speed)
@@ -51,7 +53,7 @@ class BookPlayerTest {
         lateinit var player: BookPlayer
         suspend fun open(): BookPlayer {
             api.restore("""{"token":"fixture"}""")
-            player = BookPlayer(api, api.book("b"), "https://h", output, test.backgroundScope, speed) { test.currentTime }
+            player = BookPlayer(api, api.book("b"), "https://h", output, test.backgroundScope, speed, clock = { test.currentTime })
             return player
         }
         fun after(ms: Long) { test.advanceTimeBy(ms); test.runCurrent() }

@@ -204,6 +204,56 @@ paths:
     delete:
       responses:
         '204': {description: Progress cleared}
+  /api/v1/podcasts:
+    get:
+      parameters:
+        - {name: library_id, in: query, schema: {type: string, format: uuid}}
+        - {name: q, in: query, schema: {type: string}}
+      responses:
+        '200':
+          description: The shows this profile can reach
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Show'}}}}
+  /api/v1/podcasts/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      parameters: [{name: client, in: query, schema: {type: string, enum: [ios, android]}}]
+      responses:
+        '200':
+          description: A show and all its episodes
+          content: {application/json: {schema: {$ref: '#/components/schemas/Show'}}}
+  /api/v1/podcasts/{id}/artwork:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      responses:
+        '200': {description: The cached picture}
+  /api/v1/podcast-episodes/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      parameters: [{name: client, in: query, schema: {type: string, enum: [ios, android]}}]
+      responses:
+        '200':
+          description: One episode. Starts its AAC copy when it needs one.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Episode'}}}
+  /api/v1/podcast-episodes/{id}/chapters:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      responses:
+        '200':
+          description: Its chapters, maybe none
+          content: {application/json: {schema: {$ref: '#/components/schemas/EpisodeChapters'}}}
+  /api/v1/podcast-episodes/{id}/progress:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    put:
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/BookProgress'}}}
+      responses:
+        '200':
+          description: Any of the fields may be sent alone
+          content: {application/json: {schema: {$ref: '#/components/schemas/BookProgress'}}}
+    delete:
+      responses:
+        '204': {description: Progress cleared}
   /api/v1/audiobooks/{id}/bookmarks:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
@@ -238,9 +288,10 @@ components:
         application/json:
           schema:
             type: object
-            required: [item_id, file_id, position_ms]
+            required: [position_ms]
             properties:
-              item_id: {type: string, format: uuid}
+              item_id: {type: string, format: uuid, description: A video or a book. Exactly one of item_id and episode_id.}
+              episode_id: {type: string, format: uuid, description: A podcast episode.}
               file_id: {type: string, format: uuid}
               position_ms: {type: integer, format: int64}
               duration_ms: {type: integer, format: int64}
@@ -331,6 +382,7 @@ components:
         items: {type: array, items: {$ref: '#/components/schemas/Video'}}
         episodes: {type: array, description: Search only, items: {$ref: '#/components/schemas/Video'}}
         people: {type: array, description: Search only, items: {$ref: '#/components/schemas/Person'}}
+        podcasts: {type: array, description: Search only, items: {$ref: '#/components/schemas/Show'}}
     Caption:
       type: object
       required: [id]
@@ -453,6 +505,51 @@ components:
         title: {type: string}
         start_ms: {type: integer, format: int64}
         end_ms: {type: integer, format: int64}
+    Show:
+      type: object
+      required: [id, title]
+      properties:
+        id: {type: string}
+        title: {type: string}
+        author: {type: string, nullable: true}
+        artwork_url: {type: string, nullable: true, description: Parlour's copy at the publisher's size. Send the device token.}
+        episode_count: {type: integer}
+        finished_count: {type: integer}
+        in_progress_count: {type: integer}
+        description: {type: string, nullable: true, description: As the feed has it. It may be HTML and is not safe to render.}
+        genres: {type: array, items: {type: string}}
+        explicit: {type: boolean}
+        episodes: {type: array, description: 'Show detail only, in the order to list them.', items: {$ref: '#/components/schemas/Episode'}}
+    Episode:
+      type: object
+      required: [id, podcast_id, show_title, title, downloaded, stream_url, delivery, progress]
+      properties:
+        id: {type: string}
+        podcast_id: {type: string}
+        show_title: {type: string}
+        artwork_url: {type: string, nullable: true}
+        title: {type: string}
+        description: {type: string, nullable: true, description: As the feed has it. It may be HTML and is not safe to render.}
+        published_at: {type: string, nullable: true}
+        season: {type: integer, nullable: true}
+        episode_number: {type: integer, nullable: true}
+        episode_type: {type: string, nullable: true, description: 'full, trailer or bonus.'}
+        length_ms: {type: integer, format: int64, nullable: true, description: "The feed's length can differ from the publisher's file."}
+        downloaded: {type: boolean}
+        stream_url: {type: string, description: 'Signed for 6 hours. Redirects to the publisher when delivery is enclosure.'}
+        delivery: {type: string, description: 'file, aac (503 until the copy is made) or enclosure.'}
+        progress: {$ref: '#/components/schemas/BookProgress'}
+    EpisodeChapters:
+      type: object
+      required: [chapters]
+      properties:
+        chapters: {type: array, items: {$ref: '#/components/schemas/EpisodeChapter'}}
+    EpisodeChapter:
+      type: object
+      required: [title, start_ms]
+      properties:
+        title: {type: string}
+        start_ms: {type: integer, format: int64}
     Bookmark:
       type: object
       required: [id, position_ms, title]

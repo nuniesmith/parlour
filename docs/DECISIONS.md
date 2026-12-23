@@ -3224,3 +3224,13 @@ with a word.
   Swift only plays one file at a time. A video pauses the book and takes
   the lock screen; the book stays loaded and doesn't resume by itself.
   Speed is kept on the phone (D35).
+- **D123. On iOS a podcast episode plays as a book of one file.** One
+  player (`BookPlayer.kt`) keeps places, sessions, speed and sleep the same
+  for both. The episode's own file decides its length, because publishers
+  insert adverts after the feed is written. The server still finishes an
+  episode against the feed's length, as for the web. A publisher's address
+  is asked for over HTTPS even when the feed says HTTP, as browsers do for
+  the web player. iOS 27.2 ignored its media-only exception for plain HTTP
+  in testing, and switching off transport security for the whole app isn't
+  worth it. Show notes are untrusted: the app keeps text and http(s) or
+  mailto links and never loads anything they name.

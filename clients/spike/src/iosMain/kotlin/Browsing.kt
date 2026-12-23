@@ -43,14 +43,27 @@ private val shown = LinkedHashMap<String, ImageBitmap>()
 /** At 4 bytes a pixel, 64 MB: about 118 posters, or a few full-size backdrops. */
 private const val SHOWN_PIXELS = 16_000_000
 
+/** Podcast artwork comes at the publisher's size, up to 3000 pixels a side. */
+private fun org.jetbrains.skia.Image.within(side: Int?): org.jetbrains.skia.Image {
+    if (side == null || maxOf(width, height) <= side) return this
+    val scale = side.toFloat() / maxOf(width, height)
+    val wide = (width * scale).toInt().coerceAtLeast(1)
+    val high = (height * scale).toInt().coerceAtLeast(1)
+    val small = org.jetbrains.skia.Surface.makeRasterN32Premul(wide, high)
+    small.canvas.drawImageRect(this, org.jetbrains.skia.Rect.makeWH(width.toFloat(), height.toFloat()), org.jetbrains.skia.Rect.makeWH(wide.toFloat(), high.toFloat()),
+        org.jetbrains.skia.FilterMipmap(org.jetbrains.skia.FilterMode.LINEAR, org.jetbrains.skia.MipmapMode.LINEAR), null, true)
+    return small.makeImageSnapshot()
+}
+
+/** [side]: the longest side to keep, in pixels. */
 @OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
 @Composable
-internal fun artwork(kind: String, id: String?, load: suspend (String) -> String): State<ImageBitmap?> {
+internal fun artwork(kind: String, id: String?, side: Int? = null, load: suspend (String) -> String): State<ImageBitmap?> {
     val key = "$kind/$id"
     return key(key) { produceState(shown[key]) {
         if (id != null && value == null) try {
             val bytes = Base64.decode(load(id))
-            val picture = withContext(Dispatchers.Default) { org.jetbrains.skia.Image.makeFromEncoded(bytes).toComposeImageBitmap() }
+            val picture = withContext(Dispatchers.Default) { org.jetbrains.skia.Image.makeFromEncoded(bytes).within(side).toComposeImageBitmap() }
             shown[key] = picture
             while (shown.values.sumOf { it.width * it.height } > SHOWN_PIXELS) shown.remove(shown.keys.first())
             value = picture
@@ -61,7 +74,7 @@ internal fun artwork(kind: String, id: String?, load: suspend (String) -> String
 
 @Composable
 private fun Poster(api: Phone, video: Video, modifier: Modifier) {
-    val image by artwork("poster", video.posterId, api::poster)
+    val image by artwork("poster", video.posterId, load = api::poster)
     Box(modifier.aspectRatio(2f / 3).clip(RoundedCornerShape(10.dp))) {
         val poster = image
         if (poster != null) Image(poster, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -144,7 +157,7 @@ internal fun LazyListScope.library(api: Phone, titles: LibraryTitles, columns: I
     }
 }
 
-internal fun LazyListScope.search(api: Phone, finder: Finder, columns: Int, enabled: Boolean, open: (Video) -> Unit) {
+internal fun LazyListScope.search(api: Phone, finder: Finder, columns: Int, enabled: Boolean, open: (Video) -> Unit, openShow: (String) -> Unit) {
     item(key = "field") {
         val focus = remember { FocusRequester() }
         val keyboard = LocalFocusManager.current
@@ -159,7 +172,7 @@ internal fun LazyListScope.search(api: Phone, finder: Finder, columns: Int, enab
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(finder.query, { finder.query = it }, Modifier.fillMaxWidth().focusRequester(focus),
-                label = { Text("Title, episode or person") }, singleLine = true,
+                label = { Text("Title, episode, podcast or person") }, singleLine = true,
                 trailingIcon = { if (finder.query.isNotEmpty()) TextButton({ finder.query = "" }) { Text("Clear") } },
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { keyboard.clearFocus() }))
@@ -170,12 +183,15 @@ internal fun LazyListScope.search(api: Phone, finder: Finder, columns: Int, enab
     if (results.foundNothing) item { Text("No matches for “${finder.answered}”.") }
     grid(api, results.items.orEmpty(), columns, enabled, open)
     shelf(api, "Episodes", results.episodes, enabled, open)
+    val shows = results.podcasts.orEmpty()
+    if (shows.isNotEmpty()) item { Text("Podcasts", style = MaterialTheme.typography.titleLarge) }
+    showGrid(api, shows, columns, enabled, openShow)
     results.people.orEmpty().forEach { shelf(api, it.name, it.items, enabled, open) }
 }
 
 internal fun LazyListScope.detail(api: Phone, video: Video, context: String?, enabled: Boolean, watch: (Video) -> Unit, open: (Video) -> Unit) {
     if (video.hasBackdrop) item {
-        val image by artwork("backdrop", video.id, api::backdrop)
+        val image by artwork("backdrop", video.id, load = api::backdrop)
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(10.dp)).background(Color(0xff171921))) {
             image?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         }

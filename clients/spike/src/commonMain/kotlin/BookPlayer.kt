@@ -4,17 +4,21 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import parlour.api.Book
 import parlour.api.Chapter
+import parlour.api.Episode
 import kotlin.time.TimeSource
 
 /** The phone's audio output: one file at a time. Positions are in that
  *  file, in ms. The native side implements it. */
 interface Speaker {
-    fun listen(events: SpeakerEvents?)
+    /** [back]: how far the lock screen's back button skips, in seconds. */
+    fun listen(events: SpeakerEvents?, back: Int)
     fun load(url: String, position: Long, play: Boolean, speed: Double)
     fun play(speed: Double)
     fun pause()
     fun seek(position: Long)
     fun place(): Long
+    /** The loaded file's own length, or 0 until it is known. */
+    fun length(): Long
     /** What the lock screen shows. [elapsed] and [length] are the chapter's. */
     fun show(title: String, book: Book, elapsed: Long, length: Long, speed: Double, playing: Boolean)
     /** The lock screen's picture, as base64. */
@@ -36,14 +40,16 @@ interface SpeakerEvents {
     fun remoteSeek(position: Long)
 }
 
-/** Plays one book, file after file, and keeps its place on the server.
+/** Plays one book, file after file, and keeps its place on the server. A
+ *  podcast [episode] plays as a book of one file.
  *  Every position is from the start of the book, as the server stores it.
  *  The rules are the web player's (`routes/book/[id]`): the place is saved
  *  every 15 s and on pause, and listening is a session that counts only the
  *  time actually played. Speed and the sleep timer stay on the phone (D35). */
 class BookPlayer(
     private val api: Phone, book: Book, private val origin: String, private val speaker: Speaker,
-    private val scope: CoroutineScope, speed: Double = 1.0, private val clock: () -> Long = monotonic(),
+    private val scope: CoroutineScope, speed: Double = 1.0,
+    val episode: Episode? = null, private val clock: () -> Long = monotonic(),
 ) : SpeakerEvents {
     var book by mutableStateOf(book)
         private set
@@ -81,16 +87,21 @@ class BookPlayer(
 
     val chapter: Chapter? get() = book.chapterAt(position)
     private val chapterStart get() = chapter?.startMs ?: 0
-    private val chapterEnd get() = chapter?.endMs ?: book.durationMs
+    /** An episode's length can be unknown until its file is open. */
+    private val end get() = book.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE
+    private val chapterEnd get() = chapter?.endMs ?: end
 
-    init { speaker.listen(this) }
+    /** Seconds the back button skips: the web's 30 for books, 15 for episodes. */
+    val back = if (episode == null) 30 else 15
+
+    init { speaker.listen(this, back) }
 
     fun toggle() = if (playing || wanted) pause() else play()
 
     fun play() {
         error = null
         stoppedByAdmin = false
-        open(if (position >= book.durationMs) 0 else position, true)
+        open(if (position >= end) 0 else position, true)
     }
 
     fun pause() {
@@ -99,7 +110,7 @@ class BookPlayer(
     }
 
     fun seek(to: Long) {
-        open(to.coerceIn(0, book.durationMs), playing || wanted)
+        open(to.coerceIn(0, end), playing || wanted)
         if (session != null) sync()
     }
 
@@ -126,7 +137,7 @@ class BookPlayer(
         count()
         opening?.cancel(); ticking?.cancel()
         wanted = false; playing = false
-        speaker.listen(null)
+        speaker.listen(null, back)
         speaker.close()
         if (session != null) sync(stopped = true)
     }
@@ -150,7 +161,10 @@ class BookPlayer(
         track = index
         opening = scope.launch {
             try {
-                if (stale) { book = api.book(book.id); stale = false }
+                if (stale) {
+                    book = if (episode == null) api.book(book.id) else api.episode(book.id).asBook(book.chapters.orEmpty())
+                    stale = false
+                }
                 val file = book.tracks!![index]
                 if (file.isCopy) while (!api.ready(file.streamUrl)) { preparing = true; delay(2000) }
                 speaker.load(origin + file.streamUrl, position - file.startMs, wanted, speed)
@@ -167,7 +181,11 @@ class BookPlayer(
 
     private fun lost() {
         stale = true; wanted = false; track = -1
-        error = "Could not play this book. Check the connection and try again."
+        error = when (episode?.delivery) {
+            null -> "Could not play this book. Check the connection and try again."
+            "enclosure" -> "Could not play the publisher's copy of this episode. Their server may be down, or the file has moved."
+            else -> "Could not play this episode. Check the connection and try again."
+        }
     }
 
     override fun playing(now: Boolean) {
@@ -179,7 +197,7 @@ class BookPlayer(
         lastTick = clock()
         show()
         if (now && !pictured && book.hasCover == true) { pictured = true; scope.launch {
-            try { speaker.cover(api.poster(book.id)) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+            try { speaker.cover(if (episode == null) api.poster(book.id) else api.picture(episode.artworkUrl!!)) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
         } }
         ticking?.cancel()
         if (now) {
@@ -201,16 +219,26 @@ class BookPlayer(
         // The output still holds the file before.
         if (opening?.isActive == true) return
         val file = book.tracks!!.getOrNull(track) ?: return
+        if (episode != null) measure()
         val before = chapterStart
         val end = chapterEnd
         val now = file.startMs + speaker.place()
         if (now > position) retried = false
-        position = now.coerceIn(0, book.durationMs)
+        position = now.coerceIn(0, this.end)
         if (chapterStart != before) show()
         val left = sleepLeft?.minus(spent)
         if (left != null) sleepLeft = left.takeIf { it > 0 }
         if (left != null && left <= 0 || sleepAtChapterEnd && position >= end) { sleepAtChapterEnd = false; pause() }
         else if (clock() - lastSync >= SYNC_EVERY) sync()
+    }
+
+    /** The publisher's file is often longer or shorter than the feed says.
+     *  Small changes are an estimate settling. */
+    private fun measure() {
+        val length = speaker.length()
+        if (length <= 0 || length - book.durationMs in -1000..1000) return
+        book = book.copy(durationMs = length, chapters = book.chapters.orEmpty().endingAt(length))
+        show()
     }
 
     override fun ended() {
@@ -225,7 +253,8 @@ class BookPlayer(
         count()
         ticking?.cancel()
         playing = false; wanted = false; sleepLeft = null; sleepAtChapterEnd = false
-        position = book.durationMs
+        if (episode != null) measure()
+        if (book.durationMs > 0) position = book.durationMs
         show()
         sync(stopped = true, finished = true)
     }
@@ -247,7 +276,8 @@ class BookPlayer(
     override fun remoteSeek(position: Long) = seek(chapterStart + position)
 
     private fun show() {
-        speaker.show(chapter?.title ?: book.title, book, position - chapterStart, chapterEnd - chapterStart, speed, playing)
+        val length = chapterEnd.takeIf { it < Long.MAX_VALUE }?.minus(chapterStart) ?: 0
+        speaker.show(chapter?.title ?: book.title, book, position - chapterStart, length, speed, playing)
     }
 
     /** Saves the place and reports the session, one at a time and in order. */
@@ -258,12 +288,12 @@ class BookPlayer(
             val spent = listened
             try {
                 if (save) {
-                    val saved = api.progress(book.id, at, true.takeIf { finished })
+                    val saved = api.progress(book.id, at, true.takeIf { finished }, episode = episode != null)
                     book = book.copy(progress = saved)
                 }
                 if (stopped && session == null) return@withLock
                 val reported = session != null
-                session = api.listened(book, at, spent, session, stopped)
+                session = api.listened(book, at, spent, session, stopped, episode != null)
                 if (reported) listened -= spent
                 if (error == NOT_SAVED) error = null
             } catch (e: CancellationException) { throw e }

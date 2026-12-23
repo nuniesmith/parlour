@@ -67,7 +67,7 @@ class Finder(private val search: suspend (String) -> Browse) {
 }
 
 internal val Browse.foundNothing get() =
-    items.isNullOrEmpty() && episodes.isNullOrEmpty() && people.orEmpty().all { it.items.isEmpty() }
+    items.isNullOrEmpty() && episodes.isNullOrEmpty() && podcasts.isNullOrEmpty() && people.orEmpty().all { it.items.isEmpty() }
 
 /** The item whose poster stands for this one: an episode row names its show. */
 internal val Video.posterId get() = posterItemId ?: id.takeIf { hasPoster == true }

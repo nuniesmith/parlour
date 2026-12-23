@@ -108,6 +108,13 @@ server's AAC copy, so the first play may say "Preparing…". The rules are in
 `BookPlayer.kt`; `App.swift` plays the audio (D122). Simulators don't show
 the lock-screen controls: check those on an iPhone.
 
+A podcasts library lists its shows; **Current** leaves out those with nothing
+left to hear. An episode plays in the same player, with speed kept per show and
+15 seconds back. One the server hasn't downloaded plays from its publisher,
+always over HTTPS: iOS refuses plain HTTP, so a publisher without HTTPS plays
+only once the episode is downloaded. Notes show text and links, never the
+publisher's pictures (D123).
+
 Admin accounts see **Server admin** on Home (D120). It opens the server's web
 admin with its own username and password, because a device token is never an
 admin. The sign-in lasts 30 days, until Sign out there, or until Forget.
