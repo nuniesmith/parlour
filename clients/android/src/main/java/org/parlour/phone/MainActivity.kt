@@ -1,7 +1,5 @@
 package org.parlour.phone
 
-import android.graphics.BitmapFactory
-import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -14,13 +12,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
@@ -29,7 +25,7 @@ import parlour.api.*
 
 internal val isTv = BuildConfig.FLAVOR == "tv"
 
-@Composable private fun Modifier.remoteField(): Modifier {
+@Composable internal fun Modifier.remoteField(): Modifier {
     if (!isTv) return this
     val focus = LocalFocusManager.current
     return onPreviewKeyEvent {
@@ -69,12 +65,6 @@ internal fun ParlourPhone(accounts: Accounts) {
     }
 }
 
-private data class Page(val title: String, val browse: Browse? = null, val detail: Video? = null,
-                        val scroll: LazyListState = LazyListState()) {
-    var returnRow: String? = null
-    var returnIndex = 0
-}
-
 @Composable
 private fun Phone(accounts: Accounts) {
     val scope = rememberCoroutineScope()
@@ -87,7 +77,6 @@ private fun Phone(accounts: Accounts) {
     var api by remember { mutableStateOf<Connection?>(null) }
     var profiles by remember { mutableStateOf<List<Viewer>?>(null) }
     var selected by remember { mutableStateOf<Viewer?>(null) }
-    var query by remember { mutableStateOf("") }
     val pages = remember { mutableStateListOf<Page>() }
     var playing by remember { mutableStateOf<Video?>(null) }
     var saved by remember { mutableStateOf(accounts.names()) }
@@ -115,7 +104,7 @@ private fun Phone(accounts: Accounts) {
             selected != null -> selected = null
             profiles != null -> { profiles = null; password = ""; if (pages.isEmpty()) api = null }
             pages.size > 1 -> pages.removeAt(pages.lastIndex)
-            else -> { pages.clear(); api = null; query = ""; saved = accounts.names() }
+            else -> { pages.clear(); api = null; saved = accounts.names() }
         }
     }
     fun leavePlayer() {
@@ -123,7 +112,7 @@ private fun Phone(accounts: Accounts) {
         request {
             val active = accounts.connect(address)
             api = active
-            pages[0] = pages.first().copy(browse = active.read("home"))
+            pages.first().browse = active.read("home")
         }
     }
     BackHandler(job != null || profiles != null || pages.isNotEmpty()) {
@@ -162,7 +151,6 @@ private fun Phone(accounts: Accounts) {
             existing
         }
         pages.clear()
-        query = ""
         pin = ""
         pages.add(Page("Home", active.read("home")))
         profiles = null
@@ -224,77 +212,40 @@ private fun Phone(accounts: Accounts) {
             }
         } else {
             val active = requireNotNull(api)
-            fun open(video: Video, index: Int, row: String? = null) = request {
+            fun open(video: Video) = request {
                 val detail = active.read<Video>("items/${video.id}")
-                page.returnRow = row
-                page.returnIndex = index
-                pages.add(Page(video.title, detail = detail))
+                // Seasons and episodes don't name their show; the page they came from does.
+                val parent = page.takeIf { from -> from.detail?.children.orEmpty().any { it.id == video.id } }
+                val context = video.seriesTitle ?: parent?.let { listOfNotNull(it.context, it.title).joinToString(" · ") }
+                pages.add(Page(detail.title, detail = detail, context = context))
             }
-            key(page.scroll) { LazyColumn(state = page.scroll, verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
-                if (pages.size == 1) item {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(query, { query = it }, Modifier.weight(1f).remoteField(), label = { Text("Movies and series") }, singleLine = true)
-                        TextButton({ val term = query.trim(); request {
-                            pages.add(Page("Results for “$term”", active.read("search?q=${Uri.encode(term)}")))
-                        } }, Modifier.remoteFocus(), enabled = !busy && query.trim().length >= 2) { Text("Search") }
-                    }
-                }
-                item { Heading(page.title) }
+            val columns = coverColumns(LocalConfiguration.current.screenWidthDp.dp - if (isTv) 88.dp else 36.dp)
+            val loading = page.library?.let { loadAhead(it, page.scroll) }
+            key(page) { LazyColumn(state = page.scroll, verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
+                if (page.detail == null) item { Heading(page.title) }
                 page.browse?.let { data ->
-                    val libraries = data.libraries?.filter { it.kind == "movies" || it.kind == "shows" }
-                    if (!libraries.isNullOrEmpty()) item {
+                    val libraries = data.libraries.orEmpty().filter { it.kind == "movies" || it.kind == "shows" }
+                    item { OutlinedButton({ page.left = "search"; pages.add(Page("Search", finder = active.finder())) },
+                        Modifier.fillMaxWidth().remoteFocus(page.left == "search" || page.left == null && libraries.isEmpty())) { Text("Search") } }
+                    if (libraries.isNotEmpty()) item {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(libraries) { lib ->
-                                OutlinedButton({ request {
-                                    val videos = active.read<List<Video>>("libraries/${lib.id}/items")
-                                    pages.add(Page(lib.name, Browse(items = videos)))
-                                } }, Modifier.remoteFocus(page.returnRow == null && lib == libraries.first())) { Text(lib.name) }
+                                OutlinedButton({ page.left = lib.id; pages.add(Page(lib.name, library = active.titles(lib.id))) },
+                                    Modifier.remoteFocus(page.left == lib.id || page.left == null && lib == libraries.first())) { Text(lib.name) }
                             }
                         }
                     }
                     val rows = listOf("Continue watching" to data.continueWatching, "Next up" to data.nextUp,
                         "Recently added" to data.recentlyAdded)
-                    rows.forEach { (label, videos) ->
-                        if (!videos.isNullOrEmpty()) item {
-                            Text(label, style = MaterialTheme.typography.titleLarge)
-                            val selectedIndex = if (page.returnRow == label) page.returnIndex else -1
-                            LazyRow(state = rememberLazyListState(selectedIndex.coerceAtLeast(0)),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
-                                itemsIndexed(videos) { i, video ->
-                                    Tile(active, video, true, i == selectedIndex) { open(video, i, label) }
-                                }
-                            }
-                        }
-                    }
-                    if (libraries.isNullOrEmpty() && data.items.isNullOrEmpty() && rows.all { it.second.isNullOrEmpty() }) {
-                        item { Text("No titles found.") }
-                    }
-                    itemsIndexed(data.items.orEmpty()) { i, video ->
-                        Tile(active, video, initial = i == page.returnIndex) { open(video, i) }
-                    }
+                    rows.forEach { (label, videos) -> shelf(active, page, label, videos, ::open) }
+                    if (libraries.isEmpty() && rows.all { it.second.isNullOrEmpty() }) item { Text("No titles found.") }
                 }
+                page.library?.let { library(active, page, it, columns, loading!!, ::open) }
+                page.finder?.let { search(active, page, it, columns, ::open) }
+                page.detail?.let { detail(active, page, it, { if (job == null) playing = it }, ::open) }
                 // The web's admin pages need a touch screen.
                 if (pages.size == 1 && admin && !isTv) item {
                     OutlinedButton({ managing = active.base }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Server admin") }
-                }
-                page.detail?.let { detail ->
-                    item {
-                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            Poster(active, detail, 110)
-                            Column {
-                                Text(listOfNotNull(detail.kind.replaceFirstChar { it.uppercase() }, detail.year).joinToString(" · "))
-                                if (detail.kind in listOf("movie", "episode", "video")) {
-                                    Button({ playing = detail }, Modifier.remoteFocus(true), enabled = !busy && detail.available != false) {
-                                        Text(if (detail.available == false) "Unavailable" else "Play")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    detail.overview?.let { item { Text(it) } }
-                    itemsIndexed(detail.children.orEmpty()) { i, child ->
-                        Tile(active, child, initial = i == page.returnIndex) { open(child, i) }
-                    }
                 }
             } }
         }
@@ -302,33 +253,3 @@ private fun Phone(accounts: Accounts) {
 }
 
 @Composable private fun Heading(text: String) = Text(text, style = MaterialTheme.typography.headlineSmall)
-
-@Composable private fun Tile(api: Connection, video: Video, vertical: Boolean = false, initial: Boolean = false, click: () -> Unit) {
-    val title = listOfNotNull(video.seriesTitle, video.title).joinToString(" · ")
-    if (vertical) ShelfCard(Modifier.remoteFocus(initial), click) {
-        Poster(api, video, 126)
-        Text(title, Modifier.padding(top = 6.dp), maxLines = 2)
-    } else Row(Modifier.fillMaxWidth().remoteFocus(initial).clickable(onClick = click), verticalAlignment = Alignment.CenterVertically) {
-        Poster(api, video, 60)
-        Column(Modifier.padding(start = 14.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(listOfNotNull(video.kind, video.year).joinToString(" · "), color = MaterialTheme.colorScheme.primary)
-        }
-    }
-}
-
-@Composable private fun Poster(api: Connection, video: Video, width: Int) {
-    val image by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, api, video.id) {
-        value = null
-        if (video.hasPoster == true) try {
-            val bytes = api.bytes("items/${video.id}/artwork/poster?v=w300")
-            value = withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }
-        } catch (_: java.io.IOException) { /* Keep the title initial. */ }
-        catch (_: HttpFailure) { /* Artwork is optional. */ }
-    }
-    Box(Modifier.width(width.dp).aspectRatio(2f / 3).clip(RoundedCornerShape(10.dp))
-        .background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
-        image?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-            ?: Text(video.title.take(1), style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
-    }
-}

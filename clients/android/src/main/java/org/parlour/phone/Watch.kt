@@ -18,10 +18,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -31,7 +28,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.PictureInPictureModeChangedInfo
@@ -264,37 +260,24 @@ internal fun Screen(viewing: Viewing, player: Player, exit: () -> Unit) {
             }
         }
     }
-    if (choosing && !small) AudioChoice(tracks, viewing.heard, { choosing = false }) { choosing = false; viewing.listen(it) }
+    if (choosing && !small) ChoiceDialog("Audio", audioNames(tracks), tracks.indexOfFirst { it.streamIndex == viewing.heard }, { choosing = false }) {
+        choosing = false
+        viewing.listen(tracks[it].streamIndex)
+    }
 }
 
 @Composable
 private fun Note(text: String) = Text(text, Modifier.background(Color(0xbf000000)).padding(horizontal = 8.dp, vertical = 4.dp), Color.White)
 
-@Composable
-private fun AudioChoice(tracks: List<AudioTrack>, heard: Int?, close: () -> Unit, choose: (Int) -> Unit) {
-    val names = remember(tracks) {
-        val used = mutableMapOf<String, Int>()
-        tracks.map { track ->
-            val language = track.language?.let { Locale.forLanguageTag(it).displayLanguage.ifEmpty { it } } ?: "Unknown language"
-            val name = listOfNotNull(language, track.codec?.uppercase()).joinToString(" · ")
-            val count = (used[name] ?: 0) + 1
-            used[name] = count
-            if (count == 1) name else "$name ($count)"
-        }
+private fun audioNames(tracks: List<AudioTrack>): List<String> {
+    val used = mutableMapOf<String, Int>()
+    return tracks.map { track ->
+        val language = track.language?.let { Locale.forLanguageTag(it).displayLanguage.ifEmpty { it } } ?: "Unknown language"
+        val name = listOfNotNull(language, track.codec?.uppercase()).joinToString(" · ")
+        val count = (used[name] ?: 0) + 1
+        used[name] = count
+        if (count == 1) name else "$name ($count)"
     }
-    AlertDialog(close, confirmButton = { TextButton(close, Modifier.remoteFocus()) { Text("Close") } }, title = { Text("Audio") }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            tracks.forEachIndexed { i, track ->
-                val on = track.streamIndex == heard
-                Row(Modifier.fillMaxWidth().remoteFocus(on || heard == null && i == 0)
-                    .selectable(on, role = Role.RadioButton) { choose(track.streamIndex) }.padding(vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(on, null)
-                    Text(names[i], Modifier.padding(start = 12.dp))
-                }
-            }
-        }
-    })
 }
 
 /** Leaving the app during playback shrinks the video, on phones that can.
