@@ -11,6 +11,8 @@ The app checks the identity of saved server addresses before reconnecting.
 Servers you contact can see your IP address. Your selected server receives
 profile selections, library requests, video and subtitle requests, playback
 positions and session details so it can deliver video and remember progress.
+Discover and Requests load posters from TMDB's image server, which can see your
+IP address and which posters you load. It does not receive your sign-in.
 The app does not include advertising or third-party analytics.
 
 Disconnect leaves the saved entry on this phone. Choose Forget to remove it.

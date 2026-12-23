@@ -402,6 +402,79 @@ paths:
         content: {application/json: {schema: {type: array, maxItems: 5, items: {type: string}}}}
       responses:
         '204': {description: Saved}
+  /api/v1/discover/{kind}:
+    parameters: [{name: kind, in: path, required: true, schema: {type: string, enum: [movie, series]}}]
+    get:
+      responses:
+        '200':
+          description: Worldwide picks that are not in the profile's libraries
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/DiscoverRow'}}}}
+        '404': {description: The profile has no unrestricted library of this kind}
+        '503': {description: TMDB is not configured}
+  /api/v1/requests:
+    get:
+      responses:
+        '200':
+          description: This profile's requests, newest first
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/TitleRequest'}}}}
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, tmdb_id, seasons]
+              properties:
+                kind: {type: string, enum: [movie, series]}
+                tmdb_id: {type: integer, format: int64}
+                seasons: {type: array, description: Empty for a movie, items: {type: integer}}
+      responses:
+        '201': {description: Requested. An admin may have to approve it.}
+        '409': {description: 'Over the limit, already requested or already in the library'}
+  /api/v1/requests/books:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, title]
+              properties:
+                kind: {type: string, enum: [ebooks, audiobooks]}
+                title: {type: string, maxLength: 200, description: Title and author}
+      responses:
+        '201': {description: An admin chooses the release}
+        '409': {description: Over the limit or already requested}
+  /api/v1/requests/search:
+    get:
+      parameters:
+        - {name: kind, in: query, required: true, schema: {type: string, enum: [movie, series]}}
+        - {name: q, in: query, required: true, schema: {type: string, maxLength: 200}}
+      responses:
+        '200':
+          description: TMDB titles
+          content: {application/json: {schema: {$ref: '#/components/schemas/TitleSearch'}}}
+  /api/v1/requests/seasons/{id}:
+    parameters: [{name: id, in: path, required: true, description: The TMDB id, schema: {type: integer, format: int64}}]
+    get:
+      responses:
+        '200':
+          description: The seasons that can be requested
+          content: {application/json: {schema: {type: array, items: {type: integer}}}}
+  /api/v1/requests/notifications:
+    get:
+      responses:
+        '200':
+          description: This profile's requests that became available and were not dismissed
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/RequestAlert'}}}}
+    delete:
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: array, items: {type: string, format: uuid}}}}
+      responses:
+        '204': {description: Dismissed}
   /api/v1/podcasts:
     get:
       parameters:
@@ -563,6 +636,44 @@ components:
         kind: {type: string}
         seed: {type: string, nullable: true, description: The title or genres that explain the row}
         items: {type: array, items: {$ref: '#/components/schemas/Video'}}
+    Candidate:
+      type: object
+      required: [provider_id, title]
+      properties:
+        provider_id: {type: integer, format: int64, description: The TMDB id}
+        title: {type: string}
+        year: {type: integer, nullable: true}
+        overview: {type: string, nullable: true}
+        poster_url: {type: string, nullable: true, description: On TMDB's image server. Fetch it without the token.}
+    DiscoverRow:
+      type: object
+      required: [title, items]
+      properties:
+        title: {type: string}
+        items: {type: array, items: {$ref: '#/components/schemas/Candidate'}}
+    TitleSearch:
+      type: object
+      required: [results, owned]
+      properties:
+        results: {type: array, items: {$ref: '#/components/schemas/Candidate'}}
+        owned: {type: array, description: The TMDB ids already in the profile's libraries, items: {type: integer, format: int64}}
+    TitleRequest:
+      type: object
+      required: [id, title, season, status]
+      properties:
+        id: {type: string}
+        title: {type: string}
+        season: {type: integer, description: 0 for a movie or book}
+        status: {type: string}
+        book_kind: {type: string, nullable: true}
+        reason: {type: string, nullable: true}
+    RequestAlert:
+      type: object
+      required: [id, title, season]
+      properties:
+        id: {type: string}
+        title: {type: string}
+        season: {type: integer}
     GenrePick:
       type: object
       required: [genre, selected]

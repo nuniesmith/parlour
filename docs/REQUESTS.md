@@ -25,6 +25,10 @@ the preceding 30 days. Zero disables that category. Changes apply to future
 submissions. Books share the movie allowance. A decline gives the quota back. Approving a request lets the
 worker send it to the configured service, which may start a download.
 
+The iOS app has **Discover** and **Requests** on Home, with the same limits.
+It lists only the profile's own requests. Admins tap **Review everyone's
+requests** to approve on this web page inside the app (D125).
+
 ## Books
 
 Give the profile unrestricted access to an ebook or audiobook library.

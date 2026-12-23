@@ -136,6 +136,12 @@ subtitles, the profile's name and colour, and Home's rows. The server keeps
 all of it, so the web shows the same. Change a PIN, or add and delete
 profiles, on the web (D124).
 
+**Discover** shows worldwide picks from TMDB, and **Requests** finds a film, show
+or book to ask for and lists the profile's own requests. A show is asked for by
+season. Home says when something arrived. When the server refuses, the app shows
+its reason, such as the request limit. Admins approve through **Review everyone's
+requests**, which opens the web page in Server admin (D125).
+
 Admin accounts see **Server admin** on Home (D120). It opens the server's web
 admin with its own username and password, because a device token is never an
 admin. The sign-in lasts 30 days, until Sign out there, or until Forget.

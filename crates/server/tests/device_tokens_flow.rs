@@ -787,6 +787,71 @@ async fn device_tokens_flow() {
 
     // ------------------------------------------------ grants and D41
     let app_tablet = anon.with_bearer(&tablet);
+
+    // D125: requests. No TMDB here, so an open lookup answers 503.
+    let (s, films) = admin
+        .post(
+            "/api/v1/admin/libraries",
+            json!({"name": "Films", "kind": "movies", "paths": [root.join("Books").to_string_lossy()]}),
+        )
+        .await;
+    assert_eq!(s, 201, "{films}");
+    let discover = "/api/v1/discover/movie";
+    assert_eq!(app_phone.status(Method::GET, discover).await, 404);
+    admin
+        .post(
+            &format!(
+                "/api/v1/admin/libraries/{}/access",
+                films["id"].as_str().unwrap()
+            ),
+            json!({"profile_id": main_profile}),
+        )
+        .await;
+    for path in [discover, "/api/v1/requests/search?kind=movie&q=Dune"] {
+        assert_eq!(app_phone.status(Method::GET, path).await, 503, "{path}");
+    }
+    let film = json!({"kind": "movie", "tmdb_id": 1, "seasons": []});
+    assert_eq!(app_phone.post("/api/v1/requests", film).await.0, 503);
+    assert_eq!(
+        app_phone
+            .status(Method::GET, "/api/v1/requests/seasons/1")
+            .await,
+        404,
+        "no shows library"
+    );
+    let ask = json!({"kind": "audiobooks", "title": "Emma, Jane Austen"});
+    let (s, v) = app_phone.post("/api/v1/requests/books", ask).await;
+    assert_eq!(s, 201, "{v}");
+    let ask = json!({"kind": "audiobooks", "title": "Matilda, Roald Dahl"});
+    let (s, v) = app_tablet.post("/api/v1/requests/books", ask).await;
+    assert_eq!(s, 201, "{v}");
+    let mine = app_phone.get("/api/v1/requests").await;
+    assert_eq!(mine.as_array().unwrap().len(), 1, "its own profile's only");
+    assert_eq!(mine[0]["title"], "Emma, Jane Austen");
+    let all = admin.get("/api/v1/requests").await;
+    assert_eq!(all.as_array().unwrap().len(), 2, "the web admin sees all");
+    let decline = format!(
+        "/api/v1/admin/requests/{}/decline",
+        mine[0]["id"].as_str().unwrap()
+    );
+    assert_eq!(app_phone.post(&decline, json!({})).await.0, 401);
+    let alerts = "/api/v1/requests/notifications";
+    sqlx::query("UPDATE media_requests SET status = 'available'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let news = app_phone.get(alerts).await;
+    assert_eq!(news.as_array().unwrap().len(), 1);
+    let theirs = app_tablet.get(alerts).await;
+    for (seen, left) in [(&theirs, 1), (&news, 0)] {
+        let ids = json!([seen[0]["id"]]);
+        let (s, _) = app_phone.req(Method::DELETE, alerts, Some(ids)).await;
+        assert_eq!(s, 204);
+        let now = app_phone.get(alerts).await;
+        assert_eq!(now.as_array().unwrap().len(), left);
+    }
+    assert_eq!(app_tablet.get(alerts).await.as_array().unwrap().len(), 1);
+
     let who = app_tablet.get("/api/v1/auth/me").await;
     assert_eq!(who["active_profile"]["id"], kid_profile.as_str());
     let loud_detail = app_tablet

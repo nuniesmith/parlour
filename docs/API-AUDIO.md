@@ -284,6 +284,11 @@ D124 adds the profile's own marks and tastes: `POST /items/{id}/mark`,
 token's active profile only: another profile is a 404, and `pin` or
 `clear_pin` is a 400.
 
+D125 adds asking for titles: `GET /discover/{kind}`, `GET`/`POST /requests`,
+`POST /requests/books`, `GET /requests/search`, `GET /requests/seasons/{id}`
+and `GET`/`DELETE /requests/notifications`. `GET /requests` lists the
+token's own profile only.
+
 ### 3.3 What a token is
 
 - **One profile.** It acts as the profile chosen at sign-in, and

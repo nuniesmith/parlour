@@ -2336,8 +2336,12 @@ the shared screens. The S tasks below stay as the iOS checklist.
     recommendations, "More like this", genre picks, and the profile's
     preferences with its Home rows. The PIN stays on the web (D124).
   - [ ] Personal on Android: the same. The routes are open.
-  - [ ] Requests and live: discover, requests, Live TV, guide, radio.
-    Needs routes opened to device tokens.
+  - [x] Requests on iOS: Discover, asking for films, seasons and books,
+    their progress, and "Available" on Home. Admins approve in the web's
+    Requests page, inside the app (D125).
+  - [ ] Requests on Android: the same. The routes are open.
+  - [ ] Live on iOS and Android: Live TV, guide, radio. Needs routes
+    opened to device tokens.
 - [ ] S4 (M) Optional later: offline downloads via
   `AVAssetDownloadTask` — clean for Parlour's **unencrypted**
   HLS (no FairPlay complexity — don't import it); downloads

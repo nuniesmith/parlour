@@ -71,13 +71,21 @@ final class Connection: NSObject, Transport {
 
     func speaker() -> Speaker { narration }
 
-    /// D120: the web UI's own admin pages, signed in separately.
-    func admin(origin: String) {
+    /// D120: the web UI's own pages for admins, signed in separately.
+    func admin(origin: String, page: String) {
         guard let root, let url = URL(string: origin) else { return }
-        let screen = UINavigationController(rootViewController: Admin(origin: url))
+        let screen = UINavigationController(rootViewController: Admin(origin: url, page: page))
         screen.modalPresentationStyle = .fullScreen
         screen.overrideUserInterfaceStyle = .dark
         root.present(screen, animated: true)
+    }
+
+    /// Posters on TMDB (D125). Never sends the sign-in.
+    func picture(address: String, done: @escaping (String?) -> Void) {
+        guard let url = URL(string: address), url.scheme == "https" else { done(nil); return }
+        session.dataTask(with: URLRequest(url: url, timeoutInterval: 20)) { data, response, _ in
+            done((response as? HTTPURLResponse)?.statusCode == 200 ? data?.base64EncodedString() : nil)
+        }.resume()
     }
 
     /// R21-04: an admin stopped the session; close the player as if Done.
@@ -102,7 +110,8 @@ final class Connection: NSObject, Transport {
         }
         if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         session.dataTask(with: request) { data, response, _ in
-            switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            switch status {
             case 200...299:
                 if path.contains("/artwork") {
                     done(data?.base64EncodedString(), nil)
@@ -114,6 +123,9 @@ final class Connection: NSObject, Transport {
             // R21-04: keep in sync with STOPPED_BY_ADMIN in PhoneController.kt.
             case 409 where path == "playback/progress": done(nil, "stopped-by-admin")
             case 503 where method == "HEAD": done(nil, "not-ready") // NOT_READY there.
+            // The server says which limit was reached, or what is not set up (D125).
+            case 400...599 where status != 500 && (path.hasPrefix("requests") || path.hasPrefix("discover/")):
+                done(nil, reason(data) ?? "Could not reach Parlour. Check the address and connection.")
             // Before signing in, these more likely mean the wrong address.
             case 400 where token != nil: done(nil, "The server did not accept that.")
             case 409 where path.hasPrefix("profiles/"): done(nil, "You already have a profile with that name.")
@@ -123,6 +135,12 @@ final class Connection: NSObject, Transport {
             }
         }.resume()
     }
+}
+
+/// The message in one of the server's error answers.
+private func reason(_ data: Data?) -> String? {
+    let answer = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+    return (answer?["error"] as? [String: Any])?["message"] as? String
 }
 
 /// Plays audiobooks and podcasts, one file at a time, with the lock screen's controls.
@@ -765,13 +783,15 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
 /// the web's Sign out ends.
 private final class Admin: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     private let origin: URL
+    private let page: String
     private let web = WKWebView()
     private var address: NSKeyValueObservation?
     private var signingIn = false
     private var saved = [ObjectIdentifier: URL]()
 
-    init(origin: URL) {
+    init(origin: URL, page: String) {
         self.origin = origin
+        self.page = page
         super.init(nibName: nil, bundle: nil)
     }
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -805,7 +825,7 @@ private final class Admin: UIViewController, WKNavigationDelegate, WKUIDelegate,
         open()
     }
 
-    private func open() { web.load(URLRequest(url: origin.appendingPathComponent("admin"))) }
+    private func open() { web.load(URLRequest(url: origin.appendingPathComponent(page))) }
 
     private func tell(_ message: String) {
         let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)

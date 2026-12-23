@@ -100,6 +100,33 @@ class Phone(private val request: suspend (method: String, path: String, body: St
         request("PUT", "recommendations/genres", buildJsonArray { picks.forEach { add(it) } }.toString(), checkNotNull(token))
     }
 
+    /** Worldwide picks; [kind] is "movie" or "series". */
+    suspend fun discover(kind: String) = phoneWire.decodeFromString<List<DiscoverRow>>(send("discover/$kind", null, checkNotNull(token)))
+
+    suspend fun titles(kind: String, query: String) = phoneWire.decodeFromString<TitleSearch>(
+        send("requests/search?kind=$kind&q=${queryValue(query)}", null, checkNotNull(token)))
+
+    suspend fun seasons(title: Long) = phoneWire.decodeFromString<List<Int>>(send("requests/seasons/$title", null, checkNotNull(token)))
+
+    suspend fun requests() = phoneWire.decodeFromString<List<TitleRequest>>(send("requests", null, checkNotNull(token)))
+
+    suspend fun request(kind: String, title: Long, seasons: List<Int>) {
+        send("requests", buildJsonObject {
+            put("kind", kind); put("tmdb_id", title); putJsonArray("seasons") { seasons.forEach { add(it) } }
+        }.toString(), checkNotNull(token))
+    }
+
+    suspend fun requestBook(kind: String, title: String) {
+        send("requests/books", buildJsonObject { put("kind", kind); put("title", title) }.toString(), checkNotNull(token))
+    }
+
+    /** Requests that became available. */
+    suspend fun alerts() = phoneWire.decodeFromString<List<RequestAlert>>(send("requests/notifications", null, checkNotNull(token)))
+
+    suspend fun dismiss(alerts: List<RequestAlert>) {
+        request("DELETE", "requests/notifications", buildJsonArray { alerts.forEach { add(it.id) } }.toString(), checkNotNull(token))
+    }
+
     /** One page of a library, starting after the title [after] (D111). */
     suspend fun library(id: String, sort: String, unwatched: Boolean, after: String?) = phoneWire.decodeFromString<List<Video>>(
         send("libraries/$id/items?sort=$sort&limit=$LIBRARY_PAGE" + (if (unwatched) "&unwatched=true" else "") +
