@@ -142,6 +142,15 @@ season. Home says when something arrived. When the server refuses, the app shows
 its reason, such as the request limit. Admins approve through **Review everyone's
 requests**, which opens the web page in Server admin (D125).
 
+A Live TV library lists its channels with what is on now and next, and
+**Guide** shows today and up to seven days ahead. Tap a channel to watch it, or
+a programme to read about it. CH − and CH + change channel in the player. A
+radio library lists its stations, with this profile's favourites first. Radio
+keeps playing while you browse, in other apps and with the phone locked; Stop
+frees its tuner. Search finds channels and stations too. A channel the phone
+can't decode, such as MPEG-2 or HEVC, says so. The rules are in `Live.kt`;
+`App.swift` plays the streams (D126).
+
 Admin accounts see **Server admin** on Home (D120). It opens the server's web
 admin with its own username and password, because a device token is never an
 admin. The sign-in lasts 30 days, until Sign out there, or until Forget.

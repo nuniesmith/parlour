@@ -201,21 +201,29 @@ internal fun <T> LazyListScope.tileGrid(all: List<T>, columns: Int, tile: @Compo
 
 /** Always in reach while a book is loaded. */
 @Composable
-internal fun MiniPlayer(api: Phone, player: BookPlayer, open: () -> Unit, close: () -> Unit) {
+internal fun MiniPlayer(api: Phone, player: BookPlayer, open: () -> Unit, close: () -> Unit) = MiniBar({
+    val episode = player.episode
+    if (episode == null) BookCover(api, player.book, Modifier.width(44.dp))
+    else ShowCover(api, episode.artworkUrl, episode.showTitle, Modifier.width(44.dp))
+}, player.book.title,
+    if (player.preparing) "Preparing…" else if (player.book.durationMs > 0) spokenLength(player.book.durationMs - player.position) + " left" else clockTime(player.position),
+    if (player.playing) "Pause" else "Play", player::toggle, open, close)
+
+/** [wrong]: [line] says what went wrong, so all of it shows. */
+@Composable
+internal fun MiniBar(picture: @Composable () -> Unit, title: String, line: String, action: String, act: () -> Unit,
+                     open: (() -> Unit)? = null, close: () -> Unit, wrong: Boolean = false) =
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xff171921))
-        .clickable(onClick = open).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        val episode = player.episode
-        if (episode == null) BookCover(api, player.book, Modifier.width(44.dp))
-        else ShowCover(api, episode.artworkUrl, episode.showTitle, Modifier.width(44.dp))
+        .clickable(enabled = open != null) { open?.invoke() }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        picture()
         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-            Text(player.book.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(if (player.preparing) "Preparing…" else if (player.book.durationMs > 0) spokenLength(player.book.durationMs - player.position) + " left" else clockTime(player.position),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(line, style = MaterialTheme.typography.bodySmall, maxLines = if (wrong) 8 else 1, overflow = TextOverflow.Ellipsis,
+                color = if (wrong) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        TextButton(player::toggle) { Text(if (player.playing) "Pause" else "Play") }
+        TextButton(act) { Text(action) }
         TextButton(close, Modifier.semantics { contentDescription = "Close the player" }) { Text("✕") }
     }
-}
 
 @Composable
 internal fun Picker(label: String, choices: List<Pair<String, () -> Unit>>, spoken: String = label, enabled: Boolean = true) {

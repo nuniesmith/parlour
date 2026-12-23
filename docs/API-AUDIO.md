@@ -289,6 +289,12 @@ D125 adds asking for titles: `GET /discover/{kind}`, `GET`/`POST /requests`,
 and `GET`/`DELETE /requests/notifications`. `GET /requests` lists the
 token's own profile only.
 
+D126 adds Live TV and radio: `GET /livetv/channels`, `/livetv/channels/{id}`
+with its `/logo` and `/playback-info`, `GET /livetv/guide`,
+`GET /livetv/programmes/{id}` and its `/icon`, `GET /radio/stations`,
+`GET /radio/stations/{id}/now-playing` and
+`PUT`/`DELETE /radio/stations/{id}/favourite`. Hidden channels stay hidden.
+
 ### 3.3 What a token is
 
 - **One profile.** It acts as the profile chosen at sign-in, and

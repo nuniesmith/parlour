@@ -157,7 +157,7 @@ internal fun LazyListScope.library(api: Phone, titles: LibraryTitles, columns: I
     }
 }
 
-internal fun LazyListScope.search(api: Phone, finder: Finder, columns: Int, enabled: Boolean, open: (Video) -> Unit, openShow: (String) -> Unit) {
+internal fun LazyListScope.search(api: Phone, finder: Finder, columns: Int, enabled: Boolean, open: (Video) -> Unit, openShow: (String) -> Unit, showLive: () -> Unit) {
     item(key = "field") {
         val focus = remember { FocusRequester() }
         val keyboard = LocalFocusManager.current
@@ -172,7 +172,7 @@ internal fun LazyListScope.search(api: Phone, finder: Finder, columns: Int, enab
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(finder.query, { finder.query = it }, Modifier.fillMaxWidth().focusRequester(focus),
-                label = { Text("Title, episode, podcast or person") }, singleLine = true,
+                label = { Text("Title, person, podcast or channel") }, singleLine = true,
                 trailingIcon = { if (finder.query.isNotEmpty()) TextButton({ finder.query = "" }) { Text("Clear") } },
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { keyboard.clearFocus() }))
@@ -186,6 +186,7 @@ internal fun LazyListScope.search(api: Phone, finder: Finder, columns: Int, enab
     val shows = results.podcasts.orEmpty()
     if (shows.isNotEmpty()) item { Text("Podcasts", style = MaterialTheme.typography.titleLarge) }
     showGrid(api, shows, columns, enabled, openShow)
+    showLive()
     results.people.orEmpty().forEach { shelf(api, it.name, it.items, enabled, open) }
 }
 

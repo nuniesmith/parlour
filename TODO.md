@@ -2340,8 +2340,10 @@ the shared screens. The S tasks below stay as the iOS checklist.
     their progress, and "Available" on Home. Admins approve in the web's
     Requests page, inside the app (D125).
   - [ ] Requests on Android: the same. The routes are open.
-  - [ ] Live on iOS and Android: Live TV, guide, radio. Needs routes
-    opened to device tokens.
+  - [x] Live on iOS: Live TV channels, the guide, programme pages, channel
+    up and down, radio with favourites and background play, and both in
+    search (D126).
+  - [ ] Live on Android: the same. The routes are open.
 - [ ] S4 (M) Optional later: offline downloads via
   `AVAssetDownloadTask` — clean for Parlour's **unencrypted**
   HLS (no FairPlay complexity — don't import it); downloads

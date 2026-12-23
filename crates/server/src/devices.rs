@@ -90,6 +90,18 @@ pub const BEARER_ROUTES: &[(&str, &[&str])] = &[
     ("/api/v1/requests/search", &["GET"]),
     ("/api/v1/requests/seasons/{id}", &["GET"]),
     ("/api/v1/requests/notifications", &["GET", "DELETE"]),
+    // Live TV, its guide, and radio (D126). The stream itself goes by
+    // the token in the address playback-info answers.
+    ("/api/v1/livetv/channels", &["GET"]),
+    ("/api/v1/livetv/channels/{id}", &["GET"]),
+    ("/api/v1/livetv/channels/{id}/logo", &["GET"]),
+    ("/api/v1/livetv/channels/{id}/playback-info", &["GET"]),
+    ("/api/v1/livetv/guide", &["GET"]),
+    ("/api/v1/livetv/programmes/{id}", &["GET"]),
+    ("/api/v1/livetv/programmes/{id}/icon", &["GET"]),
+    ("/api/v1/radio/stations", &["GET"]),
+    ("/api/v1/radio/stations/{id}/now-playing", &["GET"]),
+    ("/api/v1/radio/stations/{id}/favourite", &["PUT", "DELETE"]),
     // Libraries the profile can reach.
     ("/api/v1/libraries", &["GET"]),
     ("/api/v1/libraries/{id}", &["GET"]),

@@ -23,6 +23,10 @@ interface Speaker {
     fun show(title: String, book: Book, elapsed: Long, length: Long, speed: Double, playing: Boolean)
     /** The lock screen's picture, as base64. */
     fun cover(data: String)
+    /** Plays a radio station's live stream from its newest part. Pausing drops it. */
+    fun live(url: String)
+    /** What the lock screen shows of a station. */
+    fun station(name: String, title: String?, playing: Boolean)
     /** Stops, and gives back the lock screen. */
     fun close()
 }
@@ -317,7 +321,7 @@ class BookPlayer(
 private const val SYNC_EVERY = 15_000L
 private const val NOT_SAVED = "Could not save your place. It is tried again while you listen."
 
-private fun monotonic(): () -> Long {
+internal fun monotonic(): () -> Long {
     val start = TimeSource.Monotonic.markNow()
     return { start.elapsedNow().inWholeMilliseconds }
 }

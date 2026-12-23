@@ -618,7 +618,9 @@ D44's proxied remux, built in LTV6 (`parlour_server::live_runner`):
   sound. Live segments go through hls.js on every browser, so this is
   narrower than the VOD web profile. MPEG-2, HEVC, AC-3 and the rest are
   refused **with the reason**. A native client name (`?client=`) gets
-  the native sets. There is **no transcode** until Phase 2. The codecs
+  its own sets: `ios` and `tvos` take H.264 with AAC, MP3, AC-3 or E-AC-3,
+  because Apple's player has no MPEG-2 and takes HEVC only in fMP4, not in
+  these MPEG-TS segments (D126). Android's take more. There is **no transcode** until Phase 2. The codecs
   are read from ffmpeg's report of its input. A run started only for a
   refused viewer is stopped at once.
 - **Sessions.** A live session is in **Now Playing** (Server →
@@ -691,9 +693,9 @@ or anything the provider sent.
     access rule is §2's.
   - **The HLS route** also takes the channel-scoped **stream token** in
     `?token=` (§17.2).
-  - **Device tokens** (CL1) reach none of these routes: none is on
-    `BEARER_ROUTES`, so a bearer request gets 401. LTV6 reading 11 left
-    native Live TV routes for later.
+  - **Device tokens** (CL1) reach the viewer and playback-info routes
+    and radio's, with the token's profile (D126). A token is never an
+    admin, so it never sees a hidden channel. Admin routes answer it 401.
 - **Secrets.** No answer carries a source's address, a guide's address,
   a stream's URL, a logo's or an icon's address. Sources answer `host`
   and `credentials`. Streams answer `has_logo`, guide channels
@@ -1038,7 +1040,8 @@ of another kind is 400 `Only a Live TV library has a guide.`.
 ## 16. Viewer routes
 
 Module `parlour_server::livetv_viewer` (LTV7). These routes take a web
-session with a profile selected and follow §2's access rule. **A list
+session with a profile selected, or a device token, and follow §2's
+access rule. **A list
 holds exactly the channels its caller could open one at a time**, so
 channel up/down never lands on a 404. A profile with no grant gets an
 empty list, not a 404.
@@ -1434,9 +1437,6 @@ left for later:
 - **No direct path.** Every client gets the server's HLS (D44).
 - **No transcode.** Codecs outside the client's set are refused with the
   reason until Phase 2.
-- **No native-app (device-token) routes for Live TV.** The `?client=`
-  native codec sets exist, but no Live TV route is on `BEARER_ROUTES`
-  (LTV6 reading 11).
 - **No network discovery** of tuners, and no SiliconDust cloud guide
   (`DeviceAuth` isn't read).
 - **No Dispatcharr API client**: the preset only stores its two links.
@@ -1604,8 +1604,8 @@ address, is a 409.
 ## 22. Radio: the API contract
 
 Conventions are §11's. Admin routes answer non-admins with the admin
-404. Viewer routes need a web session with a profile, and follow LTV6's
-access rule:
+404. Viewer routes need a web session with a profile, or a device token, and
+follow LTV6's access rule:
 - a grant to the station's library, and the station not hidden;
 - or an admin.
 
@@ -1753,5 +1753,4 @@ Neither the address nor a title is ever written.
 **What radio doesn't have:** a guide or EPG, recording, an OTA tuner or
 SDR, a published M3U, `.pls` parsing, HLS ID3 titles, Shoutcast v1's
 `ICY 200 OK` status line (not HTTP; it reads as "could not be reached"),
-radio-browser votes, native-app routes, and favourites for TV
-channels.
+radio-browser votes, and favourites for TV channels.

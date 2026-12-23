@@ -3253,3 +3253,14 @@ with a word.
   The app shows the server's own message when a request is refused, because
   it names the limit or what isn't set up. Posters come straight from
   TMDB's image server, as on the web, and never with the sign-in.
+- **D126. An app watches Live TV and radio with its profile's own access.**
+  The viewer routes for channels, the guide, programmes and stations are
+  open to device tokens. An admin's web session sees hidden channels; a
+  token is never an admin (D57), so an app doesn't. Radio favourites stay
+  per profile. The iOS and tvOS players get their own live codec sets:
+  H.264 with AAC, MP3, AC-3 or E-AC-3. Live segments are MPEG-TS, and
+  Apple's player takes HEVC only in fMP4 and has no MPEG-2, so those are
+  refused with the reason instead of showing a black screen. On the phone,
+  pausing radio stops it, which frees the tuner; Play tunes in again. A
+  stream that stops is asked for once more, at most once a minute, as on
+  the web.

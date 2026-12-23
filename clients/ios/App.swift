@@ -17,6 +17,7 @@ final class Connection: NSObject, Transport {
     private let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: .main)
     weak var root: UIViewController?
     private weak var watching: Watch?
+    private weak var tuned: LiveWatch?
     private lazy var narration = Narration()
     private let keys: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                       kSecAttrService as String: "org.parlour.phone"]
@@ -69,6 +70,17 @@ final class Connection: NSObject, Transport {
         root.present(screen, animated: true)
     }
 
+    func watch(live: LiveTv) {
+        guard let root else { return }
+        // A second tap before the screen is up.
+        guard tuned == nil, root.presentedViewController == nil else { return }
+        narration.yield()
+        let screen = LiveWatch(live: live)
+        tuned = screen
+        screen.modalPresentationStyle = .fullScreen
+        root.present(screen, animated: true)
+    }
+
     func speaker() -> Speaker { narration }
 
     /// D120: the web UI's own pages for admins, signed in separately.
@@ -102,7 +114,9 @@ final class Connection: NSObject, Transport {
         guard let endpoint = URL(string: "/api/v1/" + path, relativeTo: url) else {
             done(nil, "Invalid API path."); return
         }
-        var request = URLRequest(url: endpoint.absoluteURL, timeoutInterval: 20)
+        var request = URLRequest(url: endpoint.absoluteURL,
+            // A channel's tuner can take the server 45 seconds.
+            timeoutInterval: path.hasPrefix("livetv/") && path.contains("/playback-info") ? 60 : 20)
         request.httpMethod = method
         if let body {
             request.httpBody = Data(body.utf8)
@@ -113,7 +127,8 @@ final class Connection: NSObject, Transport {
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             switch status {
             case 200...299:
-                if path.contains("/artwork") {
+                // Pictures: posters, channel logos and programme icons.
+                if ["/artwork", "/logo", "/icon"].contains(where: path.contains) {
                     done(data?.base64EncodedString(), nil)
                     return
                 }
@@ -125,6 +140,9 @@ final class Connection: NSObject, Transport {
             case 503 where method == "HEAD": done(nil, "not-ready") // NOT_READY there.
             // The server says which limit was reached, or what is not set up (D125).
             case 400...599 where status != 500 && (path.hasPrefix("requests") || path.hasPrefix("discover/")):
+                done(nil, reason(data) ?? "Could not reach Parlour. Check the address and connection.")
+            // Why a channel or station can't play: its tuners, provider or format (D126).
+            case 400...599 where status != 404 && status != 500 && path.hasPrefix("livetv/"):
                 done(nil, reason(data) ?? "Could not reach Parlour. Check the address and connection.")
             // Before signing in, these more likely mean the wrong address.
             case 400 where token != nil: done(nil, "The server did not accept that.")
@@ -143,8 +161,29 @@ private func reason(_ data: Data?) -> String? {
     return (answer?["error"] as? [String: Any])?["message"] as? String
 }
 
-/// Plays audiobooks and podcasts, one file at a time, with the lock screen's controls.
-/// `BookPlayer` (shared Kotlin) decides what plays and keeps the place.
+/// Keeps the app running a little longer in the background, to save a place or
+/// to start playing again.
+private func stayAwake(_ seconds: Double) {
+    var task = UIBackgroundTaskIdentifier.invalid
+    let end = { UIApplication.shared.endBackgroundTask(task); task = .invalid }
+    task = UIApplication.shared.beginBackgroundTask(expirationHandler: end)
+    DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { if task != .invalid { end() } }
+}
+
+/// Notices a live stream that has stopped arriving: iOS waits for it forever.
+private struct Stall {
+    private var since: Date?
+    mutating func stuck(_ player: AVPlayer) -> Bool {
+        guard player.timeControlStatus == .waitingToPlayAtSpecifiedRate else { since = nil; return false }
+        since = since ?? Date()
+        guard Date().timeIntervalSince(since!) > 20 else { return false }
+        since = nil
+        return true
+    }
+}
+
+/// Plays audiobooks and podcasts, one file at a time, and radio, with the lock
+/// screen's controls. `BookPlayer` and `RadioPlayer` (shared Kotlin) decide what plays.
 private final class Narration: NSObject, Speaker {
     private let player = AVPlayer()
     private var events: SpeakerEvents?
@@ -161,6 +200,11 @@ private final class Narration: NSObject, Speaker {
     private var back = 30
     private let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: .main)
     private var opening: URLSessionTask?
+    /// A radio station: no place, no speed, and nothing to skip.
+    private var live = false
+    private var stall = Stall()
+    private var checks: Timer?
+    private var pausedAt = Date.distantPast
 
     override init() {
         super.init()
@@ -178,10 +222,7 @@ private final class Narration: NSObject, Speaker {
         let playing = player.timeControlStatus != .paused
         if !playing {
             // Time to save the place before iOS suspends a locked phone's app.
-            var task = UIBackgroundTaskIdentifier.invalid
-            let end = { UIApplication.shared.endBackgroundTask(task); task = .invalid }
-            task = UIApplication.shared.beginBackgroundTask(expirationHandler: end)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { if task != .invalid { end() } }
+            stayAwake(10)
         }
         events?.playing(now: playing)
     }
@@ -190,6 +231,7 @@ private final class Narration: NSObject, Speaker {
 
     func load(url: String, position: Int64, play: Bool, speed: Double) {
         guard let url = URL(string: url) else { events?.failed(); return }
+        live = false
         opening?.cancel()
         opening = nil
         self.speed = Float(speed)
@@ -215,6 +257,35 @@ private final class Narration: NSObject, Speaker {
         task.resume()
     }
 
+    func live(url: String) {
+        guard let url = URL(string: url) else { events?.failed(); return }
+        live = true
+        speed = 1
+        ready = false
+        target = nil
+        stall = Stall()
+        let item = AVPlayerItem(url: url)
+        status = item.observe(\.status) { [weak self] item, _ in
+            DispatchQueue.main.async {
+                guard let self, self.player.currentItem === item, item.status == .failed else { return }
+                self.lost()
+            }
+        }
+        player.replaceCurrentItem(with: item)
+        play(speed: 1)
+        checks?.invalidate()
+        checks = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            guard let self, self.stall.stuck(self.player) else { return }
+            self.lost()
+        }
+    }
+
+    private func lost() {
+        // With no sound, a locked phone would suspend the app before it can ask again.
+        if live { stayAwake(30) }
+        events?.failed()
+    }
+
     private func open(_ url: URL, at position: Int64) {
         opening = nil
         let item = AVPlayerItem(url: url)
@@ -234,7 +305,7 @@ private final class Narration: NSObject, Speaker {
         wanted = true
         takeCommands()
         do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio)
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: live ? .default : .spokenAudio, policy: .longFormAudio)
             try AVAudioSession.sharedInstance().setActive(true)
         } catch { events?.failed(); return }
         if target == nil { go() }
@@ -245,7 +316,15 @@ private final class Narration: NSObject, Speaker {
         player.rate = speed
     }
 
-    func pause() { wanted = false; player.pause() }
+    func pause() {
+        if wanted { pausedAt = Date() }
+        wanted = false
+        player.pause()
+        guard live else { return }
+        // Even paused, a live item keeps asking for its stream and holds the tuner.
+        checks?.invalidate()
+        player.replaceCurrentItem(with: nil)
+    }
 
     func seek(position: Int64) {
         target = position
@@ -283,6 +362,17 @@ private final class Narration: NSObject, Speaker {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
+    func station(name: String, title: String?, playing: Bool) {
+        guard !commands.isEmpty else { return }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: title ?? name,
+            MPNowPlayingInfoPropertyIsLiveStream: true,
+            MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0]
+        if title != nil { info[MPMediaItemPropertyArtist] = name }
+        info[MPMediaItemPropertyArtwork] = artwork
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
     func cover(data: String) {
         guard let bytes = Data(base64Encoded: data), let image = UIImage(data: bytes) else { return }
         artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
@@ -311,7 +401,7 @@ private final class Narration: NSObject, Speaker {
     private func takeCommands() {
         guard commands.isEmpty else { return }
         let center = MPRemoteCommandCenter.shared()
-        center.skipBackwardCommand.preferredIntervals = [NSNumber(value: back)]
+        if !live { center.skipBackwardCommand.preferredIntervals = [NSNumber(value: back)] }
         center.skipForwardCommand.preferredIntervals = [30]
         func on(_ command: MPRemoteCommand, _ act: @escaping (SpeakerEvents, MPRemoteCommandEvent) -> Void) {
             commands.append((command, command.addTarget { [weak self] event in
@@ -320,11 +410,12 @@ private final class Narration: NSObject, Speaker {
                 return .success
             }))
         }
-        on(center.playCommand) { events, _ in events.remotePlay() }
+        on(center.playCommand) { events, _ in stayAwake(30); events.remotePlay() }
         on(center.pauseCommand) { events, _ in events.remotePause() }
         on(center.togglePlayPauseCommand) { [weak self] events, _ in
-            if self?.player.timeControlStatus == .paused { events.remotePlay() } else { events.remotePause() }
+            if self?.player.timeControlStatus == .paused { stayAwake(30); events.remotePlay() } else { events.remotePause() }
         }
+        guard !live else { return }
         on(center.skipBackwardCommand) { [weak self] events, _ in events.remoteSkip(seconds: -Int32(self?.back ?? 30)) }
         on(center.skipForwardCommand) { events, _ in events.remoteSkip(seconds: 30) }
         on(center.changePlaybackPositionCommand) { events, event in
@@ -338,7 +429,7 @@ private final class Narration: NSObject, Speaker {
     }
 
     @objc private func broke(_ note: Notification) {
-        DispatchQueue.main.async { if note.object as? AVPlayerItem === self.player.currentItem { self.events?.failed() } }
+        DispatchQueue.main.async { if note.object as? AVPlayerItem === self.player.currentItem { self.lost() } }
     }
 
     /// A call or an alarm. iOS pauses the player itself; go on after it if iOS says so.
@@ -346,10 +437,11 @@ private final class Narration: NSObject, Speaker {
         let kind = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
         let options = AVAudioSession.InterruptionOptions(rawValue: note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
         DispatchQueue.main.async {
-            if kind == .began { self.interrupted = self.wanted }
+            // A station has already stopped by now.
+            if kind == .began { self.interrupted = self.wanted || self.live && Date().timeIntervalSince(self.pausedAt) < 1 }
             else if self.interrupted {
                 self.interrupted = false
-                if options.contains(.shouldResume) { self.events?.remotePlay() }
+                if options.contains(.shouldResume) { stayAwake(30); self.events?.remotePlay() }
             }
         }
     }
@@ -775,6 +867,237 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         if presentingViewController == nil { finish(false) }
+    }
+}
+
+/// The live TV screen. `LiveTv` (shared Kotlin) picks and tunes the channel and
+/// keeps the session; this plays its stream and shows what is on.
+private final class LiveWatch: UIViewController, LiveScreen, AVPlayerViewControllerDelegate, UIGestureRecognizerDelegate {
+    private let live: LiveTv
+    private let player = AVPlayer()
+    private var status: NSKeyValueObservation?
+    private var timer: Timer?
+    private var stall = Stall()
+    private var touched = Date()
+    private var pausedAt: Date?
+    private var state: LiveState?
+    private var closed = false
+
+    private let spinner = UIActivityIndicatorView(style: .large)
+    private let controls = UIStackView()
+    private let up = UIButton(configuration: .gray())
+    private let down = UIButton(configuration: .gray())
+    private let panel = UIStackView()
+    private let name = UILabel()
+    private let now = UILabel()
+    private let bar = UIProgressView(progressViewStyle: .default)
+    private let later = UILabel()
+    private let trouble = UIStackView()
+    private let reason = UILabel()
+    private let another = UIButton(configuration: .gray())
+    /// On a wide screen the panel is level with the system player's pause button.
+    private lazy var beside = panel.trailingAnchor.constraint(lessThanOrEqualTo: view.centerXAnchor, constant: -48)
+
+    init(live: LiveTv) {
+        self.live = live
+        super.init(nibName: nil, bundle: nil)
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        try? AVAudioSession.sharedInstance().setActive(true)
+        overrideUserInterfaceStyle = .dark
+        view.tintColor = UIColor(red: 0.93, green: 0.70, blue: 0.40, alpha: 1)
+        // The system's controls: pause, the last seconds of the channel, and back to live.
+        let video = AVPlayerViewController()
+        video.speeds = [] // Live has only one.
+        video.player = player
+        video.delegate = self
+        video.canStartPictureInPictureAutomaticallyFromInline = true
+        addChild(video)
+        video.view.frame = view.bounds
+        video.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(video.view)
+        video.didMove(toParent: self)
+        layOut()
+        let touch = UILongPressGestureRecognizer(target: self, action: #selector(touchedPlayer))
+        touch.minimumPressDuration = 0
+        touch.cancelsTouchesInView = false
+        touch.delegate = self
+        view.addGestureRecognizer(touch)
+        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.tick() }
+        live.start(screen: self)
+    }
+
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        beside.isActive = view.bounds.width > view.bounds.height
+    }
+
+    private func layOut() {
+        for (button, title, isUp) in [(down, "CH −", false), (up, "CH +", true)] {
+            button.configuration?.title = title
+            button.addAction(UIAction { [weak self] _ in self?.touched = Date(); self?.live.step(up: isUp) }, for: .touchUpInside)
+        }
+        let close = UIButton(configuration: .filled(), primaryAction: UIAction(title: "Done") { [weak self] _ in self?.finish() })
+        let again = UIButton(configuration: .filled(), primaryAction: UIAction(title: "Try again") { [weak self] _ in self?.live.retry() })
+        for button in [close, again] { button.configuration?.baseForegroundColor = .black }
+        another.addAction(UIAction { [weak self] _ in self?.live.step(up: true) }, for: .touchUpInside)
+        for button in [down, up, close] { controls.addArrangedSubview(button) }
+        controls.spacing = 8
+
+        name.font = .preferredFont(forTextStyle: .headline)
+        now.font = .preferredFont(forTextStyle: .subheadline)
+        later.font = .preferredFont(forTextStyle: .footnote)
+        later.textColor = .secondaryLabel
+        for label in [name, now, later] { label.numberOfLines = 2 }
+        for row in [name, now, bar, later] { panel.addArrangedSubview(row) }
+        reason.numberOfLines = 0
+        reason.textAlignment = .center
+        for row in [reason, again, another] { trouble.addArrangedSubview(row) }
+        for (box, gap) in [(panel, 6.0), (trouble, 12.0)] {
+            box.axis = .vertical
+            box.spacing = gap
+            box.isLayoutMarginsRelativeArrangement = true
+            box.layoutMargins = UIEdgeInsets(top: 12, left: 14, bottom: 12, right: 14)
+            box.backgroundColor = UIColor(red: 0.04, green: 0.05, blue: 0.08, alpha: 0.92)
+            box.layer.cornerRadius = 12
+        }
+        panel.isUserInteractionEnabled = false
+        // It covers the system player's own buttons.
+        trouble.backgroundColor = trouble.backgroundColor?.withAlphaComponent(1)
+        trouble.isHidden = true
+        spinner.hidesWhenStopped = true
+        spinner.isUserInteractionEnabled = false
+        for part in [spinner, controls, panel, trouble] {
+            part.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(part)
+        }
+        let safe = view.safeAreaLayoutGuide
+        let wide = panel.widthAnchor.constraint(equalToConstant: 420)
+        wide.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            // Below the system player's own top row.
+            controls.topAnchor.constraint(equalTo: safe.topAnchor, constant: 72),
+            controls.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -8),
+            spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            spinner.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            wide, panel.widthAnchor.constraint(lessThanOrEqualTo: safe.widthAnchor, constant: -32),
+            panel.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
+            // Above the system player's own bottom row.
+            panel.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -110),
+            trouble.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+            trouble.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
+            trouble.widthAnchor.constraint(lessThanOrEqualTo: safe.widthAnchor, constant: -32),
+            trouble.widthAnchor.constraint(lessThanOrEqualToConstant: 420)])
+    }
+
+    // MARK: What `LiveTv` asks for
+
+    func show(state: LiveState) {
+        let before = self.state
+        self.state = state
+        if state.label != before?.label { touched = Date() }
+        let channel = state.channel
+        name.text = state.label
+        let on = channel?.now
+        now.text = on.map { LiveScreensKt.hours(programme: $0) + "\n" + $0.title }
+            ?? (channel == nil ? nil : channel?.hasGuide == true ? "Nothing listed now" : "No guide information")
+        later.text = channel?.next.map { "Next · \(LiveScreensKt.startTime(programme: $0)) · \($0.title)" }
+        for label in [now, later] { label.isHidden = label.text == nil }
+        bar.isHidden = on == nil
+        up.isEnabled = channel == nil || channel?.up != nil
+        down.isEnabled = channel == nil || channel?.down != nil
+        if state.tuning { spinner.startAnimating() } else if state.problem != nil { spinner.stopAnimating() }
+        reason.text = state.problem
+        trouble.isHidden = state.problem == nil
+        another.isHidden = channel?.up == nil
+        another.configuration?.title = channel?.up.map { "Next channel: " + $0.label }
+        if state.problem != nil && before?.problem == nil { UIAccessibility.post(notification: .screenChanged, argument: reason) }
+        tick()
+    }
+
+    func open(url: String) {
+        guard let url = URL(string: url) else { live.lost(); return }
+        stall = Stall()
+        pausedAt = nil
+        let item = AVPlayerItem(url: url)
+        NotificationCenter.default.removeObserver(self)
+        for ending in [AVPlayerItem.didPlayToEndTimeNotification, AVPlayerItem.failedToPlayToEndTimeNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(ended), name: ending, object: item)
+        }
+        status = item.observe(\.status) { [weak self] item, _ in
+            DispatchQueue.main.async {
+                guard let self, self.player.currentItem === item, item.status == .failed else { return }
+                self.live.lost()
+            }
+        }
+        player.replaceCurrentItem(with: item)
+        player.play()
+    }
+
+    func shut() {
+        status = nil
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+    }
+
+    @objc private func ended(_ note: Notification) {
+        DispatchQueue.main.async { if note.object as? AVPlayerItem === self.player.currentItem { self.live.lost() } }
+    }
+
+    // MARK: The clock, touches and closing
+
+    private func tick() {
+        guard !closed else { return }
+        let playing = player.timeControlStatus == .playing
+        if playing {
+            if spinner.isAnimating { spinner.stopAnimating(); touched = Date() }
+            live.playing()
+        }
+        if player.currentItem != nil {
+            if stall.stuck(player) { live.lost() }
+            if player.timeControlStatus == .paused { pausedAt = pausedAt ?? Date() }
+            else if let since = pausedAt {
+                pausedAt = nil
+                // The server keeps 24 seconds, and stops a channel nobody asks for.
+                if Date().timeIntervalSince(since) > 20 { live.retry() }
+            }
+        }
+        if let on = state?.channel?.now { bar.progress = on.progress(now: Int64(Date().timeIntervalSince1970 * 1000)) }
+        let quiet = playing && !UIAccessibility.isVoiceOverRunning && Date().timeIntervalSince(touched) > 6
+        let alpha: CGFloat = quiet ? 0 : 1
+        if controls.alpha != alpha { UIView.animate(withDuration: 0.25) { self.controls.alpha = alpha } }
+        let shown: CGFloat = quiet || state?.problem != nil ? 0 : 1
+        if panel.alpha != shown { UIView.animate(withDuration: 0.25) { self.panel.alpha = shown } }
+    }
+
+    @objc private func touchedPlayer(_ touch: UIGestureRecognizer) { if touch.state == .began { touched = Date(); tick() } }
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+
+    func playerViewControllerShouldAutomaticallyDismissAtPictureInPictureStart(_ controller: AVPlayerViewController) -> Bool { false }
+    func playerViewController(_ controller: AVPlayerViewController,
+                              restoreUserInterfaceForPictureInPictureStopWithCompletionHandler done: @escaping (Bool) -> Void) {
+        done(true) // This screen is still open underneath.
+    }
+
+    private func finish() {
+        guard !closed else { return }
+        closed = true
+        timer?.invalidate()
+        NotificationCenter.default.removeObserver(self)
+        live.close()
+        shut()
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        if presentingViewController != nil { dismiss(animated: true) }
+    }
+
+    // The system player's own close button dismisses this screen by itself.
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if presentingViewController == nil { finish() }
     }
 }
 
