@@ -34,12 +34,21 @@ skips HTTP entries, even on a private network. Sign in again after changing
 the address list. No Google Play Services dependency is required.
 
 Check Home, search and a series down to an episode. Try a direct MKV with
-embedded PGS and multiple audio tracks, then an HLS conversion. Use the
-Media3 settings and captions controls. Only tracks carried by the stream
-or supplied as WebVTT are available; a converted stream can lose PGS or
-alternate audio. Leave after 30 seconds and reopen to check progress.
+embedded PGS and multiple audio tracks, then an HLS conversion. **Audio** in
+the player's bottom row changes the track in both; a converted stream can lose
+PGS captions. Leave after 30 seconds and reopen to check progress.
 Switch networks during playback to check that a new plan starts near the
 old position. The app retries other matching origins once each.
+
+The player follows the profile's skip and autoplay preferences with the same
+`PlayerGuide.kt` as iOS; `Viewing.kt` runs it and `Watch.kt` draws it (D128).
+The unit tests use a stand-in for the player, so check on a phone: skip an
+intro, let the card start the next episode, change the audio track and captions
+in the middle, and watch until "Still watching?" after three episodes nobody
+touched. Go to the phone's home screen during playback: the video shrinks,
+goes on to the next episode, and pauses when its window is closed. When the
+last episode ends in that window, it should go away. Start sound in another
+app and unplug headphones: both pause the video. The screen stays on.
 
 Admin accounts see **Server admin** at the end of Home (D120): the server's
 web admin, with its own sign-in that lasts 30 days, until Sign out there or
@@ -67,6 +76,10 @@ sign in with the remote. Check the gold outline moves between profiles,
 libraries and posters. Press Select on a poster, then Back to return to it.
 Check playback, seeking, subtitles, audio and resume on direct and HLS
 titles. Watch a full episode and check for stalls or app restarts.
+When Skip or the next-episode card appears, it should have the gold outline, so
+Select uses it. Up, Down and Play/Pause should still reach the player, and the
+outline should return to the button once the player's controls go away. Let an
+episode end by itself and check that the card can still be reached.
 
 ## Phone clients — D56
 The [KMP0 spike](spike/README.md) tests shared Compose screens with

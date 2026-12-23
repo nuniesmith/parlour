@@ -3273,3 +3273,16 @@ with a word.
   years of the titles the profile can see, under the same grant and rating
   cap as the list. A choice stays offered when another filter leaves it no
   titles, as on the web. The web page keeps its own menus.
+- **D128. The Android player follows the same rules, and its own controls
+  stay Media3's.** Skipping, the next-episode card and "Still watching?" run
+  on the shared `PlayerGuide.kt` (D22 to D24). One coroutine
+  (`Viewing.kt`) changes the stream, so a new episode, another audio track
+  and a lost address can't overlap. A file played whole already carries every
+  audio track, but a choice still asks for a new plan (D121), because the
+  device may not decode that one. The first report waits until there is
+  something to play, as on iOS, so leaving earlier counts no play. The countdown
+  and automatic skips wait while the stream loads. Phones get
+  picture-in-picture; off screen without it, the video pauses and no next
+  episode starts. On Fire TV, Media3's controls come only with a key, so
+  Skip and the card get the remote first. Another app's sound pauses the
+  video.
