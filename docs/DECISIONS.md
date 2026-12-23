@@ -3201,7 +3201,8 @@ with a word.
   or on Sign out. The app offers admin only to accounts the sign-in names
   as admins, and to sign-ins saved before it kept the role; the server
   decides either way. Forget clears the admin sign-in, for every saved
-  server. Android gets the same screen next.
+  server. Android phones have the same screen. Fire TV leaves it out: the
+  admin pages need a touch screen.
 - **D121. A viewer can choose the audio track, and the iOS player follows
   the web's rules.** `playback-info` takes `?audio=<stream_index>`, which
   wins over the profile's language for that playback only. A track the

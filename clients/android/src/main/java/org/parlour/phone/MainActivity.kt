@@ -91,6 +91,8 @@ private fun Phone(accounts: Accounts) {
     val pages = remember { mutableStateListOf<Page>() }
     var playing by remember { mutableStateOf<Video?>(null) }
     var saved by remember { mutableStateOf(accounts.names()) }
+    var admin by remember { mutableStateOf(false) }
+    var managing by remember { mutableStateOf<String?>(null) }
 
     fun request(action: suspend () -> Unit) {
         if (job != null) return
@@ -132,15 +134,25 @@ private fun Phone(accounts: Accounts) {
         return
     }
 
-    suspend fun login(viewer: Viewer?) = accounts.at(address).read<Login>("auth/devices/sign-in", buildJsonObject {
-        put("username", username.trim()); put("password", password); put("label", "Parlour Android")
-        viewer?.let { put("profile_id", it.id); if (it.hasPin) put("pin", pin) }
-    })
+    managing?.let { base ->
+        Admin(base) { managing = null }
+        return
+    }
+
+    suspend fun login(viewer: Viewer?): Login {
+        val answer = accounts.at(address).read<JsonObject>("auth/devices/sign-in", buildJsonObject {
+            put("username", username.trim()); put("password", password); put("label", "Parlour Android")
+            viewer?.let { put("profile_id", it.id); if (it.hasPin) put("pin", pin) }
+        })
+        // Only this first answer names the account's role; the token's says false.
+        if (viewer == null) admin = (answer["user"] as? JsonObject)?.get("is_admin")?.jsonPrimitive?.booleanOrNull == true
+        return wire.decodeFromJsonElement(answer)
+    }
     fun choose(viewer: Viewer) = request {
         val existing = api
         val active = if (existing == null) {
             val signed = accounts.at(address, requireNotNull(login(viewer).token))
-            accounts.save(signed)
+            accounts.save(signed, admin)
             address = signed.base
             password = ""
             api = signed
@@ -195,9 +207,9 @@ private fun Phone(accounts: Accounts) {
                         OutlinedButton({ request {
                             val active = accounts.connect(name)
                             val viewers = active.read<List<Viewer>>("profiles")
-                            address = name; api = active; profiles = viewers; password = ""
+                            address = name; api = active; profiles = viewers; password = ""; admin = accounts.admin(name)
                         } }, Modifier.weight(1f).remoteFocus(name == saved.first()), enabled = !busy) { Text(name.removePrefix("https://")) }
-                        TextButton({ accounts.forget(name); saved = accounts.names() }, Modifier.remoteFocus(), enabled = !busy) { Text("Forget") }
+                        TextButton({ accounts.forget(name); if (!isTv) forgetAdmin(); saved = accounts.names() }, Modifier.remoteFocus(), enabled = !busy) { Text("Forget") }
                     }
                 }
                 Heading("Connect to a server")
@@ -260,6 +272,10 @@ private fun Phone(accounts: Accounts) {
                     itemsIndexed(data.items.orEmpty()) { i, video ->
                         Tile(active, video, initial = i == page.returnIndex) { open(video, i) }
                     }
+                }
+                // The web's admin pages need a touch screen.
+                if (pages.size == 1 && admin && !isTv) item {
+                    OutlinedButton({ managing = active.base }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Server admin") }
                 }
                 page.detail?.let { detail ->
                     item {
