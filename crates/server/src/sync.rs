@@ -42,8 +42,10 @@ use axum::{Json, Router};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use chrono::{DateTime, Duration, Utc};
+use parlour_catalog::podcast_feed::{Funding, ValueBlock};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use sqlx::types::Json as DbJson;
 use sqlx::FromRow;
 use uuid::Uuid;
 
@@ -357,6 +359,10 @@ struct ShowEntry {
     explicit: bool,
     podcast_type: Option<String>,
     genres: Vec<String>,
+    podcast_guid: Option<Uuid>,
+    medium: Option<String>,
+    funding: DbJson<Vec<Funding>>,
+    value: Option<DbJson<ValueBlock>>,
     #[serde(skip)]
     image_path: Option<String>,
     /// Parlour's cached copy (never the publisher's address), or `null`.
@@ -387,6 +393,8 @@ struct EpisodeEntry {
     size_bytes: Option<i64>,
     /// The type the feed announces for its audio.
     enclosure_type: Option<String>,
+    /// The episode's own block. `null`: the show's applies.
+    value: Option<DbJson<ValueBlock>>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
 }
@@ -521,7 +529,8 @@ const COLLECTIONS_SQL: &str = "
 
 const SHOWS_SQL: &str = "
     SELECT p.id, p.library_id, p.title, p.sort_title, p.author, p.description, p.language,
-           p.explicit, p.podcast_type, p.genres, p.image_path, p.created_at, p.updated_at
+           p.explicit, p.podcast_type, p.genres, p.podcast_guid, p.medium, p.funding,
+           p.value_block AS value, p.image_path, p.created_at, p.updated_at
     FROM podcasts p
     JOIN library_access a ON a.library_id = p.library_id AND a.profile_id = $1
     JOIN profiles pr ON pr.id = $1
@@ -536,7 +545,7 @@ const EPISODES_SQL: &str = "
                 THEN COALESCE(e.file_duration_ms, e.duration_ms) END AS length_ms,
            e.file_path IS NOT NULL AS downloaded, e.downloaded_at,
            COALESCE(e.file_size_bytes, e.enclosure_length) AS size_bytes,
-           e.enclosure_type, e.created_at, e.updated_at
+           e.enclosure_type, e.value_block AS value, e.created_at, e.updated_at
     FROM podcast_episodes e
     JOIN podcasts p ON p.id = e.podcast_id
     JOIN library_access a ON a.library_id = p.library_id AND a.profile_id = $1

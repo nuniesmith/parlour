@@ -393,6 +393,12 @@ cut.
     {"id": "c41f…", "library_id": "0d8b…", "title": "Calm Show", "sort_title": "Calm Show",
      "author": "Calm Media", "description": "…", "language": "en", "explicit": false,
      "podcast_type": "episodic", "genres": ["Science"],
+     "podcast_guid": "917393e3-…", "medium": "podcast",
+     "funding": [{"url": "https://example.com/support", "text": "Support us"}],
+     "value": {"type": "lightning", "method": "keysend", "suggested": null,
+               "recipients": [{"name": "Host", "type": "lnaddress",
+                               "address": "tips@example.com", "custom_key": null,
+                               "custom_value": null, "split": 100, "fee": false}]},
      "artwork_url": "/api/v1/podcasts/c41f…/artwork?v=…",
      "created_at": "2026-11-26T09:00:00Z", "updated_at": "2026-11-26T09:00:00Z"}
   ],
@@ -402,7 +408,7 @@ cut.
      "published_at": "2026-11-27T05:00:00Z", "season": null, "episode_number": 12,
      "episode_type": "full", "duration_ms": 3540000, "length_ms": 3541880,
      "downloaded": true, "downloaded_at": "2026-11-27T06:00:11Z",
-     "size_bytes": 56670208, "enclosure_type": "audio/mpeg",
+     "size_bytes": 56670208, "enclosure_type": "audio/mpeg", "value": null,
      "created_at": "2026-11-27T06:00:02Z", "updated_at": "2026-11-27T06:00:11Z"}
   ],
   "listening_sessions": [
@@ -496,10 +502,20 @@ cut.
   longer. Ask the detail or the manifest when playing or downloading
   (§5, §7).
 - **Publisher addresses.** No feed, enclosure, chapters or transcript
-  URL. A paid feed's address can hold a private token.
+  URL. A paid feed's address can hold a private token. A show's `funding`
+  links and `value` recipients are the two exceptions (D52): they are there
+  to be shown.
+- **An episode's transcripts.** `GET /podcast-episodes/{id}` lists them as
+  `transcripts: [{id, language, kind}]`, with `kind` either `captions` or
+  `transcript`. Reading one is P2.0-2.
 - **On-device state** (D35): the Up Next queue, playback speed, sleep
   timer and skip intervals (§8.4).
 - **Credentials**, anywhere.
+
+**Podcast payments (`value`).** An episode's `value` is its own block, and
+`null` means its show's applies. `GET /podcast-episodes/{id}` has already
+chosen. Empty `recipients` means there is nobody to pay: offer nothing, and
+don't fall back to the show (D132).
 
 **Who sees what.** The feed shows exactly what the per-resource routes
 show the same profile:

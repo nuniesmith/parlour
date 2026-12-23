@@ -3317,3 +3317,10 @@ with a word.
   TestFlight (D106). Testers use the image that `main` publishes; there are no
   numbered releases yet. The README names what hasn't run on real hardware
   until someone reports that it has.
+- **D132. A payment block with a recipient Parlour can't read pays nobody.**
+  P2.0-1 (2026-12-23). Shares are relative, so leaving one recipient out
+  would hand its money to the others. The block is kept with no recipients,
+  and an episode with such a block doesn't fall back to its show's, because
+  the feed named someone else for it. Every Podcasting 2.0 tag is stored as
+  the feed gave it, so a better reader can go back over it. That raw copy
+  holds publisher addresses and is never answered (POD5, D52).

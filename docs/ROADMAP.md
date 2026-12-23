@@ -19,8 +19,8 @@ not an order.
 
 **Next, in order:**
 
-1. Podcast transcripts: store them, then read and search them (P2.0-1,
-   P2.0-2). Funding links and payments follow (D51–D55).
+1. Podcast transcripts: read and search them (P2.0-2). Their storage is
+   built (P2.0-1). Funding links and payments follow (D51–D55).
 2. Prove GPU transcoding on real cards, one vendor at a time (T26). This
    needs testers with the hardware.
 3. Check the Android and Fire TV apps on real devices (N5).

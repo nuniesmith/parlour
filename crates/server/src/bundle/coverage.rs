@@ -603,6 +603,11 @@ pub const SCHEMA: &[Table] = &[
               downloaded files live in this host's own podcast folder",
     },
     Table::LeftOut {
+        name: "podcast_transcripts",
+        why: "the transcripts an episode's feed lists (P2.0-1); the new host's feed checks \
+              rebuild the list, as they do podcast_episodes",
+    },
+    Table::LeftOut {
         name: "playlists",
         why: "a profile's own playlists, per library (POD8, D35); per-profile audio state \
               that D36(a)'s format v3 did not take up, so their place in the bundle is a \

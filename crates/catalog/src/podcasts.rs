@@ -22,13 +22,15 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use parlour_jobs::cron::CronSchedule;
 use serde::Serialize;
+use sqlx::types::Json;
 use uuid::Uuid;
 
 use crate::podcast_download::{
     apply_retention, download_episode, new_episodes, DownloadOutcome, RetentionOutcome,
 };
 use crate::podcast_feed::{
-    parse_episode_type, parse_feed_bytes, Feed, FeedEpisode, FeedTranscript,
+    funding, medium, parse_episode_type, parse_feed_bytes, show_guid, value_block, Feed,
+    FeedEpisode, FeedTag, FeedTranscript,
 };
 
 /// D32: a show's scheduled check turns itself off (its `auto_download`
@@ -220,17 +222,8 @@ fn differs(a: &FeedEpisode, b: &FeedEpisode) -> bool {
         || a.enclosure_type != b.enclosure_type
         || a.enclosure_length != b.enclosure_length
         || a.chapters_url != b.chapters_url
-        || stored_transcript(a) != stored_transcript(b)
-}
-
-/// The address and type of the transcript a row holds: the first.
-/// P2.0-1 stores them all.
-fn stored_transcript(e: &FeedEpisode) -> (Option<&str>, Option<&str>) {
-    let first = e.transcripts.first();
-    (
-        first.map(|t| t.url.as_str()),
-        first.and_then(|t| t.mime_type.as_deref()),
-    )
+        || a.transcripts != b.transcripts
+        || a.tags != b.tags
 }
 
 /// Match a feed against the stored episodes. A feed episode is a
@@ -440,8 +433,7 @@ type EpisodeRow = (
     Option<String>,
     Option<i64>,
     Option<String>,
-    Option<String>,
-    Option<String>,
+    Json<Vec<FeedTag>>,
 );
 
 /// A successful 200: the show as the feed describes it, the new
@@ -487,15 +479,21 @@ async fn store_feed_in(
              image_url = $10,
              etag = $11,
              last_modified = $12,
+             podcast_guid = $13,
+             medium = $14,
+             funding = $15,
+             value_block = $16,
+             ns_extra = $17,
              last_checked_at = now(),
              last_error = NULL,
              consecutive_failures = 0,
              updated_at = CASE
                  WHEN (title, sort_title, author, description, language, explicit,
-                       podcast_type, genres, image_url)
+                       podcast_type, genres, image_url, podcast_guid, medium, funding,
+                       value_block)
                       IS DISTINCT FROM
                       (COALESCE($2, title), COALESCE($3, sort_title), $4, $5, $6, $7,
-                       $8, $9, $10)
+                       $8, $9, $10, $13, $14, $15, $16)
                  THEN now() ELSE updated_at END
          WHERE id = $1",
     )
@@ -511,6 +509,11 @@ async fn store_feed_in(
     .bind(show.image_url.as_deref())
     .bind(etag)
     .bind(last_modified)
+    .bind(show_guid(&show.tags))
+    .bind(medium(&show.tags))
+    .bind(Json(funding(&show.tags)))
+    .bind(value_block(&show.tags).map(Json))
+    .bind(Json(&show.tags))
     .execute(&mut **tx)
     .await?;
     if done.rows_affected() == 0 {
@@ -520,7 +523,7 @@ async fn store_feed_in(
     let rows: Vec<EpisodeRow> = sqlx::query_as(
         "SELECT id, guid, title, subtitle, description, published_at, duration_ms, season,
                 episode_number, episode_type, enclosure_url, enclosure_type,
-                enclosure_length, chapters_url, transcript_url, transcript_type
+                enclosure_length, chapters_url, ns_extra
          FROM podcast_episodes WHERE podcast_id = $1
          ORDER BY created_at, id
          FOR UPDATE",
@@ -528,6 +531,29 @@ async fn store_feed_in(
     .bind(podcast_id)
     .fetch_all(&mut **tx)
     .await?;
+    type TranscriptRow = (Uuid, String, Option<String>, Option<String>, Option<String>);
+    let listed: Vec<TranscriptRow> = sqlx::query_as(
+        "SELECT t.episode_id, t.url, t.mime_type, t.language, t.rel
+         FROM podcast_transcripts t
+         JOIN podcast_episodes e ON e.id = t.episode_id
+         WHERE e.podcast_id = $1
+         ORDER BY t.episode_id, t.position",
+    )
+    .bind(podcast_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut transcripts: HashMap<Uuid, Vec<FeedTranscript>> = HashMap::new();
+    for (episode, url, mime_type, language, rel) in listed {
+        transcripts
+            .entry(episode)
+            .or_default()
+            .push(FeedTranscript {
+                url,
+                mime_type,
+                language,
+                rel,
+            });
+    }
     let stored: Vec<StoredEpisode> = rows
         .into_iter()
         .map(|r| StoredEpisode {
@@ -546,16 +572,8 @@ async fn store_feed_in(
                 enclosure_type: r.11,
                 enclosure_length: r.12,
                 chapters_url: r.13,
-                transcripts: r
-                    .14
-                    .map(|url| FeedTranscript {
-                        url,
-                        mime_type: r.15,
-                        ..FeedTranscript::default()
-                    })
-                    .into_iter()
-                    .collect(),
-                tags: Vec::new(),
+                transcripts: transcripts.remove(&r.0).unwrap_or_default(),
+                tags: r.14 .0,
             },
         })
         .collect();
@@ -564,14 +582,14 @@ async fn store_feed_in(
     let mut inserted = 0usize;
     for &fi in &plan.inserts {
         let e = &feed.episodes[fi];
-        let (transcript_url, transcript_type) = stored_transcript(e);
-        let done = sqlx::query(
+        let id: Option<(Uuid,)> = sqlx::query_as(
             "INSERT INTO podcast_episodes
                  (podcast_id, guid, title, subtitle, description, published_at, duration_ms,
                   season, episode_number, episode_type, enclosure_url, enclosure_type,
-                  enclosure_length, chapters_url, transcript_url, transcript_type)
+                  enclosure_length, chapters_url, value_block, ns_extra)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
-             ON CONFLICT (podcast_id, guid) DO NOTHING",
+             ON CONFLICT (podcast_id, guid) DO NOTHING
+             RETURNING id",
         )
         .bind(podcast_id)
         .bind(&e.guid)
@@ -587,21 +605,23 @@ async fn store_feed_in(
         .bind(e.enclosure_type.as_deref())
         .bind(e.enclosure_length)
         .bind(e.chapters_url.as_deref())
-        .bind(transcript_url)
-        .bind(transcript_type)
-        .execute(&mut **tx)
+        .bind(value_block(&e.tags).map(Json))
+        .bind(Json(&e.tags))
+        .fetch_optional(&mut **tx)
         .await?;
-        inserted += done.rows_affected() as usize;
+        if let Some((id,)) = id {
+            store_transcripts(tx, id, &e.transcripts).await?;
+            inserted += 1;
+        }
     }
     for &(id, fi) in &plan.updates {
         let e = &feed.episodes[fi];
-        let (transcript_url, transcript_type) = stored_transcript(e);
         sqlx::query(
             "UPDATE podcast_episodes SET
                  title = $2, subtitle = $3, description = $4, published_at = $5,
                  duration_ms = $6, season = $7, episode_number = $8, episode_type = $9,
                  enclosure_url = $10, enclosure_type = $11, enclosure_length = $12,
-                 chapters_url = $13, transcript_url = $14, transcript_type = $15,
+                 chapters_url = $13, value_block = $14, ns_extra = $15,
                  updated_at = now()
              WHERE id = $1",
         )
@@ -618,15 +638,50 @@ async fn store_feed_in(
         .bind(e.enclosure_type.as_deref())
         .bind(e.enclosure_length)
         .bind(e.chapters_url.as_deref())
-        .bind(transcript_url)
-        .bind(transcript_type)
+        .bind(value_block(&e.tags).map(Json))
+        .bind(Json(&e.tags))
         .execute(&mut **tx)
         .await?;
+        store_transcripts(tx, id, &e.transcripts).await?;
     }
     Ok(Some(CheckOutcome::Updated {
         new_episodes: inserted,
         changed_episodes: plan.updates.len(),
     }))
+}
+
+/// An episode's transcripts as its feed now lists them. One the feed
+/// still lists keeps its id.
+async fn store_transcripts(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    episode_id: Uuid,
+    transcripts: &[FeedTranscript],
+) -> Result<(), sqlx::Error> {
+    let urls: Vec<&str> = transcripts.iter().map(|t| t.url.as_str()).collect();
+    sqlx::query("DELETE FROM podcast_transcripts WHERE episode_id = $1 AND url <> ALL($2)")
+        .bind(episode_id)
+        .bind(&urls)
+        .execute(&mut **tx)
+        .await?;
+    for (position, t) in transcripts.iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO podcast_transcripts
+                 (episode_id, position, url, mime_type, language, rel)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             ON CONFLICT (episode_id, url) DO UPDATE SET
+                 position = EXCLUDED.position, mime_type = EXCLUDED.mime_type,
+                 language = EXCLUDED.language, rel = EXCLUDED.rel",
+        )
+        .bind(episode_id)
+        .bind(position as i32)
+        .bind(&t.url)
+        .bind(t.mime_type.as_deref())
+        .bind(t.language.as_deref())
+        .bind(t.rel.as_deref())
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
 }
 
 /// What a `refresh_podcasts` job did, for its result.

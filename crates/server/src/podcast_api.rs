@@ -46,7 +46,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
+use parlour_catalog::podcast_feed::{Funding, ValueBlock};
 use serde::{Deserialize, Serialize};
+use sqlx::types::Json as DbJson;
 use sqlx::FromRow;
 use uuid::Uuid;
 
@@ -107,6 +109,14 @@ struct ShowDto {
     /// `episodic` or `serial` (a serial show lists oldest first).
     podcast_type: Option<String>,
     genres: Vec<String>,
+    /// The show's own id, the same wherever its feed moves.
+    podcast_guid: Option<Uuid>,
+    /// `podcast`, `music` and so on; `null` when the feed doesn't say.
+    medium: Option<String>,
+    /// Where a listener can support the show (https only, D52).
+    funding: DbJson<Vec<Funding>>,
+    /// Who a listener can pay (D52, D132).
+    value: Option<DbJson<ValueBlock>>,
     created_at: DateTime<Utc>,
     last_checked_at: Option<DateTime<Utc>>,
     episode_count: i64,
@@ -137,7 +147,8 @@ impl ShowDto {
 /// POD1's join through `library_access`, plus D41's explicit flag.
 const SHOWS_SQL: &str = "
     SELECT p.id, p.library_id, p.title, p.sort_title, p.author, p.description, p.language,
-           p.explicit, p.podcast_type, p.genres, p.created_at, p.last_checked_at,
+           p.explicit, p.podcast_type, p.genres, p.podcast_guid, p.medium, p.funding,
+           p.value_block AS value, p.created_at, p.last_checked_at,
            (SELECT count(*) FROM podcast_episodes e WHERE e.podcast_id = p.id) AS episode_count,
            (SELECT count(*) FROM podcast_episodes e
             WHERE e.podcast_id = p.id AND e.file_path IS NOT NULL) AS downloaded_count,
@@ -553,13 +564,34 @@ async fn get_show(
     Ok(Json(ShowDetailDto { show, episodes }))
 }
 
+/// One transcript an episode has. Its address stays here (POD5).
+#[derive(Serialize, FromRow)]
+struct TranscriptDto {
+    id: Uuid,
+    /// The transcript's own language, else the show's.
+    language: Option<String>,
+    /// `captions` when it is timed for captions, else `transcript`.
+    kind: String,
+}
+
+#[derive(Serialize)]
+struct EpisodeDetailDto {
+    #[serde(flatten)]
+    episode: EpisodeDto,
+    transcripts: Vec<TranscriptDto>,
+    /// The show's.
+    funding: DbJson<Vec<Funding>>,
+    /// The episode's own, else the show's.
+    value: Option<DbJson<ValueBlock>>,
+}
+
 async fn get_episode(
     State(app): State<AppState>,
     user: AuthUser,
     ClientIp(ip): ClientIp,
     Path(id): Path<String>,
     Query(q): Query<ClientQuery>,
-) -> Result<Json<EpisodeDto>, AppError> {
+) -> Result<Json<EpisodeDetailDto>, AppError> {
     let profile_id = active_profile(&user)?;
     let episode_id = parse_id(&id, "episode")?;
     let client = parse_client(&q)?;
@@ -582,7 +614,35 @@ async fn get_episode(
     if let Some(plan) = plan {
         crate::playback::remember_book_plan(&app.playback, profile_id, episode_id, plan);
     }
-    Ok(Json(dto))
+    let (funding, value) = sqlx::query_as(
+        "SELECT p.funding, COALESCE(e.value_block, p.value_block)
+         FROM podcast_episodes e JOIN podcasts p ON p.id = e.podcast_id
+         WHERE e.id = $1",
+    )
+    .bind(episode_id)
+    .fetch_optional(&app.pool)
+    .await
+    .map_err(AppError::from)?
+    .ok_or_else(not_found_episode)?;
+    let transcripts = sqlx::query_as(
+        "SELECT t.id, COALESCE(t.language, p.language) AS language,
+                CASE WHEN lower(t.rel) = 'captions' THEN 'captions' ELSE 'transcript' END AS kind
+         FROM podcast_transcripts t
+         JOIN podcast_episodes e ON e.id = t.episode_id
+         JOIN podcasts p ON p.id = e.podcast_id
+         WHERE t.episode_id = $1
+         ORDER BY t.position",
+    )
+    .bind(episode_id)
+    .fetch_all(&app.pool)
+    .await
+    .map_err(AppError::from)?;
+    Ok(Json(EpisodeDetailDto {
+        episode: dto,
+        transcripts,
+        funding,
+        value,
+    }))
 }
 
 // ----------------------------------------------------------------- stream
