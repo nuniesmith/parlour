@@ -1,17 +1,9 @@
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.toComposeImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.style.TextOverflow
-import kotlin.io.encoding.Base64
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -28,6 +20,8 @@ import parlour.api.Plan
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.coroutines.resume
+import platform.UIKit.UIDevice
+import platform.UIKit.UIUserInterfaceIdiomPad
 
 interface Transport {
     fun send(origin: String, path: String, body: String?, token: String?, done: (String?, String?) -> Unit)
@@ -52,37 +46,10 @@ private suspend fun Transport.call(origin: String, path: String, body: String? =
         }
     }
 
-private data class Page(val title: String, val videos: List<Video>, val detail: Video? = null)
-
-@OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
-@Composable
-private fun Cover(api: Phone, video: Video, enabled: Boolean, open: () -> Unit) {
-    val image by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, api, video.id, video.hasPoster) {
-        value = null
-        if (video.hasPoster == true) try {
-            val bytes = Base64.decode(api.poster(video.id))
-            value = withContext(Dispatchers.Default) { org.jetbrains.skia.Image.makeFromEncoded(bytes).toComposeImageBitmap() }
-        } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { /* Keep the title cover when artwork is unavailable. */ }
-    }
-    Column(Modifier.width(132.dp).clickable(enabled = enabled, onClick = open)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3).clip(RoundedCornerShape(10.dp))) {
-            val poster = image
-            if (poster != null) Image(poster, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            else {
-                val tint = listOf(0xff405465, 0xff654333, 0xff354f49, 0xff564462)[video.id.hashCode().mod(4)]
-                Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(tint), Color(0xff171921)))).padding(12.dp),
-                    verticalArrangement = Arrangement.Bottom) {
-                    Text(video.kind.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                    Text(video.seriesTitle ?: video.title, style = MaterialTheme.typography.titleMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(video.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(video.seriesTitle ?: video.year?.toString() ?: video.kind.replaceFirstChar { it.uppercase() },
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
+/** One screen on the back stack. It keeps its own scroll position. */
+private class Page(val title: String, val detail: Video? = null, val context: String? = null,
+                   val library: LibraryTitles? = null, val finder: Finder? = null) {
+    val scroll = LazyListState()
 }
 
 fun phoneController(transport: Transport) = ComposeUIViewController {
@@ -101,6 +68,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     var restored by remember { mutableStateOf(false) }
     var phone by remember { mutableStateOf<Phone?>(null) }
     val pages = remember { mutableStateListOf<Page>() }
+    val homeScroll = rememberLazyListState()
     fun connect(address: String) = Phone { path, body, token -> transport.call(address, path, body, token) }
     fun run(block: suspend () -> Unit) {
         if (busy) return
@@ -134,7 +102,10 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     }
     fun open(video: Video) = run {
         val detail = phone!!.detail(video.id)
-        pages.add(Page(detail.title, detail.children.orEmpty(), detail))
+        // Seasons and episodes don't name their show; the page they came from does.
+        val parent = pages.lastOrNull()?.takeIf { page -> page.detail?.children.orEmpty().any { it.id == video.id } }
+        val context = video.seriesTitle ?: parent?.let { listOfNotNull(it.context, it.title).joinToString(" · ") }
+        pages.add(Page(detail.title, detail, context))
     }
     fun watch(video: Video) = run {
         val api = phone!!
@@ -167,51 +138,46 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     val amber = Color(0xffedb266)
     MaterialTheme(colorScheme = darkColorScheme(primary = amber, background = Color(0xff0b0e14))) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            LazyColumn(Modifier.safeContentPadding().imePadding().padding(horizontal = 22.dp),
-                contentPadding = PaddingValues(vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                item { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            BoxWithConstraints(Modifier.safeContentPadding().imePadding().padding(horizontal = 22.dp)) {
+            val columns = coverColumns(maxWidth)
+            // An iPad window's own buttons sit in the top corner, outside the safe area's count.
+            val pad = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad
+            Column(Modifier.padding(top = if (pad) 32.dp else 0.dp)) {
+            // Above the list, so they stay in reach and in sight however far it is scrolled.
+            if (pages.isNotEmpty()) TextButton({ pages.removeAt(pages.lastIndex); error = "" }, enabled = !busy) { Text("Back") }
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (error.isNotEmpty()) Text(error, Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.error)
+            LazyColumn(Modifier.fillMaxSize(), state = pages.lastOrNull()?.scroll ?: homeScroll,
+                contentPadding = PaddingValues(vertical = if (pages.isEmpty()) 24.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (pages.isEmpty()) item { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Parlour", color = amber, style = MaterialTheme.typography.headlineMedium)
-                    if (signed && pages.isEmpty()) TextButton(onClick = { run { home = phone!!.home() } }, enabled = !busy) { Text("Refresh") }
+                    if (signed) TextButton(onClick = { run { home = phone!!.home() } }, enabled = !busy) { Text("Refresh") }
                 } }
-                if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                if (error.isNotEmpty()) item { Text(error, color = MaterialTheme.colorScheme.error) }
                 when {
                     pages.isNotEmpty() -> {
                         val page = pages.last()
-                        item { TextButton({ pages.removeAt(pages.lastIndex); error = "" }, enabled = !busy) { Text("Back") } }
-                        item { Text(page.title, style = MaterialTheme.typography.headlineMedium) }
-                        page.detail?.let { video ->
-                            if (video.kind in listOf("movie", "episode")) item {
-                                Button({ watch(video) }, Modifier.fillMaxWidth(), enabled = !busy && video.available != false) {
-                                    Text(if (video.available == false) "Unavailable" else "Play")
-                                }
-                            }
-                            video.overview?.let { overview -> item { Text(overview) } }
-                        }
-                        if (page.videos.isEmpty() && page.detail == null) item { Text("No titles here yet.") }
-                        items(page.videos) { video ->
-                            OutlinedButton({ open(video) }, Modifier.fillMaxWidth(), enabled = !busy) { Text(video.title) }
-                        }
+                        val api = phone!!
+                        page.detail?.let { detail(api, it, page.context, !busy, ::watch, ::open) }
+                            ?: item { Text(page.title, style = MaterialTheme.typography.headlineMedium) }
+                        page.library?.let { library(api, it, columns, !busy, ::open) }
+                        page.finder?.let { search(api, it, columns, !busy, ::open) }
                     }
                     signed -> {
+                        item { OutlinedButton({ pages.add(Page("Search", finder = Finder(phone!!::search))) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Search") } }
                         home?.let { data ->
                             val libraries = data.libraries.orEmpty().filter { it.kind in listOf("movies", "shows") }
                             if (libraries.isNotEmpty()) item { LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 items(libraries) { library ->
-                                    FilledTonalButton({ run { pages.add(Page(library.name, phone!!.library(library.id))) } }, enabled = !busy) { Text(library.name) }
+                                    FilledTonalButton({
+                                        val api = phone!!
+                                        pages.add(Page(library.name, library = LibraryTitles { sort, unwatched, after -> api.library(library.id, sort, unwatched, after) }))
+                                    }, enabled = !busy) { Text(library.name) }
                                 }
                             } }
                             val rows = listOf("Continue watching" to data.continueWatching, "Next up" to data.nextUp, "Recently added" to data.recentlyAdded)
                             if (rows.all { it.second.isNullOrEmpty() }) item { Text("No videos on Home yet.") }
                             rows.forEach { (title, videos) ->
-                                if (!videos.isNullOrEmpty()) {
-                                    item(key = title) { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        Text(title, style = MaterialTheme.typography.titleLarge)
-                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                            items(videos) { video -> key(video.id) { Cover(phone!!, video, !busy) { open(video) } } }
-                                        }
-                                    } }
-                                }
+                                shelf(phone!!, title, videos, !busy, ::open)
                             }
                         }
                         if (phone?.admin == true) item { OutlinedButton({ transport.admin(origin) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Server admin") } }
@@ -266,6 +232,8 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                         }
                     }
                 }
+            }
+            }
             }
         }
     }

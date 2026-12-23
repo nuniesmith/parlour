@@ -87,6 +87,7 @@ paths:
     get:
       parameters:
         - {name: sort, in: query, schema: {type: string, enum: [title, added, year, rating]}}
+        - {name: unwatched, in: query, schema: {type: boolean}}
         - {name: limit, in: query, description: 'At most this many titles; without it, all of them.', schema: {type: integer, minimum: 1, maximum: 500}}
         - {name: after, in: query, description: 'The last title of the previous page, with the same sort and filters. A page shorter than limit is the last.', schema: {type: string, format: uuid}}
       responses:
@@ -228,8 +229,41 @@ components:
         year: {type: integer, nullable: true}
         available: {type: boolean}
         has_poster: {type: boolean}
+        season_number: {type: integer, nullable: true}
+        episode_number: {type: integer, nullable: true}
+        content_rating: {type: string, nullable: true}
+        vote_average: {type: number, format: double, nullable: true}
+        genres: {type: array, items: {type: string}}
         series_title: {type: string, nullable: true}
+        poster_item_id: {type: string, nullable: true, description: 'Episode rows: the item whose poster to show.'}
         children: {type: array, items: {$ref: '#/components/schemas/Video'}}
+        similar: {type: array, description: Item detail only, items: {$ref: '#/components/schemas/Video'}}
+        cast: {type: array, description: Item detail only, items: {$ref: '#/components/schemas/CastMember'}}
+        files: {type: array, description: Item detail only, items: {$ref: '#/components/schemas/MediaFile'}}
+        images: {type: array, description: Item detail only, items: {$ref: '#/components/schemas/Artwork'}}
+    CastMember:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+        character_name: {type: string, nullable: true}
+    MediaFile:
+      type: object
+      properties:
+        duration_ms: {type: integer, format: int64, nullable: true}
+    Artwork:
+      type: object
+      required: [kind, path]
+      properties:
+        kind: {type: string}
+        path: {type: string, description: 'Empty or pending: until the picture is stored.'}
+    Person:
+      type: object
+      required: [id, name, items]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        items: {type: array, items: {$ref: '#/components/schemas/Video'}}
     Browse:
       type: object
       properties:
@@ -238,6 +272,8 @@ components:
         next_up: {type: array, items: {$ref: '#/components/schemas/Video'}}
         recently_added: {type: array, items: {$ref: '#/components/schemas/Video'}}
         items: {type: array, items: {$ref: '#/components/schemas/Video'}}
+        episodes: {type: array, description: Search only, items: {$ref: '#/components/schemas/Video'}}
+        people: {type: array, description: Search only, items: {$ref: '#/components/schemas/Person'}}
     Caption:
       type: object
       required: [id]

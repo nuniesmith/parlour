@@ -126,7 +126,7 @@ final class Connection: NSObject, Transport {
         session.dataTask(with: request) { data, response, _ in
             switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
             case 200...299:
-                if path.contains("/artwork/poster?") {
+                if path.contains("/artwork/") {
                     done(data?.base64EncodedString(), nil)
                     return
                 }

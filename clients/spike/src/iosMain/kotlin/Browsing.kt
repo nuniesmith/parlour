@@ -1,0 +1,215 @@
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.*
+import parlour.api.Video
+import kotlin.io.encoding.Base64
+
+private val GAP = 14.dp
+
+/** As many covers across as fit at 104 points: three on an iPhone. */
+internal fun coverColumns(width: Dp) = ((width + GAP) / (104.dp + GAP)).toInt().coerceAtLeast(2)
+
+/** Pictures shown lately, so scrolling back doesn't load them again: the
+ *  server sends artwork without cache headers. Used on the main thread only. */
+private val shown = LinkedHashMap<String, ImageBitmap>()
+
+/** At 4 bytes a pixel, 64 MB: about 118 posters, or a few full-size backdrops. */
+private const val SHOWN_PIXELS = 16_000_000
+
+@OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
+@Composable
+private fun artwork(kind: String, id: String?, load: suspend (String) -> String): State<ImageBitmap?> {
+    val key = "$kind/$id"
+    return key(key) { produceState(shown[key]) {
+        if (id != null && value == null) try {
+            val bytes = Base64.decode(load(id))
+            val picture = withContext(Dispatchers.Default) { org.jetbrains.skia.Image.makeFromEncoded(bytes).toComposeImageBitmap() }
+            shown[key] = picture
+            while (shown.values.sumOf { it.width * it.height } > SHOWN_PIXELS) shown.remove(shown.keys.first())
+            value = picture
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* The caller shows its own stand-in. */ }
+    } }
+}
+
+@Composable
+private fun Poster(api: Phone, video: Video, modifier: Modifier) {
+    val image by artwork("poster", video.posterId, api::poster)
+    Box(modifier.aspectRatio(2f / 3).clip(RoundedCornerShape(10.dp))) {
+        val poster = image
+        if (poster != null) Image(poster, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else {
+            val tint = listOf(0xff405465, 0xff654333, 0xff354f49, 0xff564462)[video.id.hashCode().mod(4)]
+            Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(tint), Color(0xff171921)))).padding(10.dp),
+                verticalArrangement = Arrangement.Bottom) {
+                Text(video.kind.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                Text(video.seriesTitle ?: video.title, style = MaterialTheme.typography.titleSmall, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Cover(api: Phone, video: Video, enabled: Boolean, modifier: Modifier, open: (Video) -> Unit) {
+    // An episode reads as its show first, as on the web.
+    val show = video.seriesTitle
+    val line = if (video.available == false) "Unavailable"
+        else if (show != null) listOfNotNull(video.episodeLabel, video.title).joinToString(" · ")
+        else video.year?.toString() ?: video.kind.replaceFirstChar { it.uppercase() }
+    Column(modifier.clickable(enabled = enabled) { open(video) }) {
+        Poster(api, video, Modifier.fillMaxWidth())
+        Spacer(Modifier.height(8.dp))
+        Text(show ?: video.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** A titled row of covers; nothing when it is empty. */
+internal fun LazyListScope.shelf(api: Phone, title: String, videos: List<Video>?, enabled: Boolean, open: (Video) -> Unit) {
+    if (videos.isNullOrEmpty()) return
+    item { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(title, style = MaterialTheme.typography.titleLarge)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(GAP)) {
+            items(videos) { video -> key(video.id) { Cover(api, video, enabled, Modifier.width(132.dp), open) } }
+        }
+    } }
+}
+
+private fun LazyListScope.grid(api: Phone, videos: List<Video>, columns: Int, enabled: Boolean, open: (Video) -> Unit) =
+    items(videos.chunked(columns)) { row ->
+        Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
+            row.forEach { video -> key(video.id) { Cover(api, video, enabled, Modifier.weight(1f), open) } }
+            repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+        }
+    }
+
+@Composable
+private fun Retry(message: String, retry: () -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
+    Text(message, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
+    TextButton(retry) { Text("Retry") }
+}
+
+internal fun LazyListScope.library(api: Phone, titles: LibraryTitles, columns: Int, enabled: Boolean, open: (Video) -> Unit) {
+    item { Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf("title" to "Title", "added" to "Recently added", "year" to "Newest", "rating" to "Top rated").forEach { (sort, label) ->
+            FilterChip(titles.sort == sort, { if (titles.sort != sort) titles.show(sort = sort) }, { Text(label) })
+        }
+        FilterChip(titles.unwatched, { titles.show(unwatched = !titles.unwatched) }, { Text("Unwatched only") })
+    } }
+    grid(api, titles.videos, columns, enabled, open)
+    if (titles.done) {
+        if (titles.videos.isEmpty()) item { Text(if (titles.unwatched) "Everything here is watched." else "No titles here yet.") }
+    } else item(key = "more") {
+        // Composed only near the end of the list, so scrolling asks for the next page.
+        var tries by remember { mutableStateOf(0) }
+        var failed by remember { mutableStateOf(false) }
+        LaunchedEffect(titles.sort, titles.unwatched, titles.videos.size, tries) {
+            failed = false
+            try { titles.more() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { failed = true }
+        }
+        // One height for both, so Retry doesn't grow past the end of the screen.
+        Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
+            if (failed) Retry("Could not load more titles.") { tries++ } else LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+    }
+}
+
+internal fun LazyListScope.search(api: Phone, finder: Finder, columns: Int, enabled: Boolean, open: (Video) -> Unit) {
+    item(key = "field") {
+        val focus = remember { FocusRequester() }
+        val keyboard = LocalFocusManager.current
+        var tries by remember { mutableStateOf(0) }
+        var failed by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { if (finder.query.isEmpty()) focus.requestFocus() }
+        LaunchedEffect(finder.query, tries) {
+            failed = false
+            try { finder.settle() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { failed = true }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(finder.query, { finder.query = it }, Modifier.fillMaxWidth().focusRequester(focus),
+                label = { Text("Title, episode or person") }, singleLine = true,
+                trailingIcon = { if (finder.query.isNotEmpty()) TextButton({ finder.query = "" }) { Text("Clear") } },
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { keyboard.clearFocus() }))
+            if (failed) Retry("Could not search.") { tries++ }
+        }
+    }
+    val results = finder.results ?: return
+    if (results.foundNothing) item { Text("No matches for “${finder.answered}”.") }
+    grid(api, results.items.orEmpty(), columns, enabled, open)
+    shelf(api, "Episodes", results.episodes, enabled, open)
+    results.people.orEmpty().forEach { shelf(api, it.name, it.items, enabled, open) }
+}
+
+internal fun LazyListScope.detail(api: Phone, video: Video, context: String?, enabled: Boolean, watch: (Video) -> Unit, open: (Video) -> Unit) {
+    if (video.hasBackdrop) item {
+        val image by artwork("backdrop", video.id, api::backdrop)
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(10.dp)).background(Color(0xff171921))) {
+            image?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        }
+    }
+    item { Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
+        if (video.posterId != null) Poster(api, video, Modifier.width(110.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            context?.let { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall) }
+            Text(video.title, style = MaterialTheme.typography.headlineSmall)
+            if (video.facts.isNotEmpty()) Text(video.facts, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (!video.genres.isNullOrEmpty()) Text(video.genres.joinToString(", "), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    } }
+    if (video.kind in listOf("movie", "episode")) item {
+        Button({ watch(video) }, Modifier.fillMaxWidth(), enabled = enabled && video.available != false) {
+            Text(if (video.available == false) "Unavailable" else "Play")
+        }
+    }
+    video.overview?.let { overview -> item { Text(overview) } }
+    items(video.children.orEmpty()) { child ->
+        OutlinedButton({ open(child) }, Modifier.fillMaxWidth(), enabled = enabled, shape = RoundedCornerShape(10.dp)) {
+            Text(listOfNotNull(child.episodeNumber?.toString(), child.title).joinToString(". "), Modifier.weight(1f))
+            if (child.available == false) Text("Unavailable", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    if (!video.cast.isNullOrEmpty()) item { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Cast", style = MaterialTheme.typography.titleLarge)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(GAP)) {
+            items(video.cast) { person -> Column(Modifier.widthIn(max = 150.dp)) {
+                Text(person.name, style = MaterialTheme.typography.titleSmall)
+                person.characterName?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            } }
+        }
+    } }
+    shelf(api, "More like this", video.similar, enabled, open)
+}

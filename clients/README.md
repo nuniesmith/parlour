@@ -81,7 +81,12 @@ to saved servers. Reopening checks the server ID over HTTPS in LAN, tailnet,
 public and original address order before sending the token. Forget removes the
 local entry. Revoke devices in web Settings → Devices.
 
-Open a movie or episode from Home or a library. Play offers available WebVTT
+Search finds titles, episodes and people as you type. A library is a grid of
+posters, loaded 60 at a time as you scroll, with four sort orders and an
+unwatched filter. Details show the artwork, rating, length, genres, cast and
+similar titles.
+
+Open a movie or episode from Home, Search or a library. Play offers available WebVTT
 tracks or Off before AVPlayer resumes the HLS stream. Done closes the player.
 Check progress on another client after ten seconds and again after Done.
 Captions display plain text without positioning or styling.

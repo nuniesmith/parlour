@@ -2310,13 +2310,15 @@ the shared screens. The S tasks below stay as the iOS checklist.
   - [x] Admin on iOS: the web's admin pages inside the app, with
     confirmations and file downloads.
   - [ ] Admin on Android: the same screen.
-  - [ ] Find: search, posters in libraries, fuller details, collections.
-    The server already allows these to a device token.
+  - [x] Find on iOS: search for titles, episodes and people, library
+    poster grids with sorting and an unwatched filter, fuller details.
+  - [ ] Find, the rest: genre, rating and year filters on iOS, and the
+    same screens on Android and Fire TV.
   - [ ] Player: skip intro and credits, next episode, audio choice,
     captions during playback, picture-in-picture. `playback-info` already
     answers segments, the next episode and audio streams.
-  - [ ] Listening: audiobooks, podcasts, bookmarks, playlists, stats. The
-    routes are open. Settles whether listening and video share one app
+  - [ ] Listening: audiobooks and their collections, podcasts, bookmarks,
+    playlists, stats. The routes are open. Settles whether listening and video share one app
     (D26, D34).
   - [ ] Personal: mark watched, recommendations, profile preferences.
     Needs routes opened to device tokens.
