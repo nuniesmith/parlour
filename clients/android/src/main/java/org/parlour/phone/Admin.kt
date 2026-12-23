@@ -32,15 +32,15 @@ internal fun forgetAdmin() {
     WebStorage.getInstance().deleteAllData()
 }
 
-/** Keeps the web view on one server's pages, and on the admin ones after signing in. */
-internal class AdminPages(private val base: String, private val failed: () -> Unit, private val gone: () -> Unit) : WebViewClient() {
+/** Keeps the web view on one server's pages, and on [start] after signing in. */
+internal class AdminPages(private val base: String, private val start: String, private val failed: () -> Unit, private val gone: () -> Unit) : WebViewClient() {
     private val origin = base.toHttpUrlOrNull()
     /** On the web's sign-in. Going back from there only leads to it again. */
     var signingIn = false
         private set
     private var signedIn = false
 
-    fun open(web: WebView) = web.loadUrl("$base/admin")
+    fun open(web: WebView) = web.loadUrl("$base$start")
 
     fun ours(url: String?) = url?.toHttpUrlOrNull()
         ?.let { it.scheme == origin?.scheme && it.host == origin?.host && it.port == origin?.port } == true
@@ -64,7 +64,7 @@ internal class AdminPages(private val base: String, private val failed: () -> Un
 
     override fun onPageFinished(view: WebView, url: String) {
         // Back then closes the screen instead of returning to the sign-in.
-        if (signedIn && url.toHttpUrlOrNull()?.encodedPath?.startsWith("/admin") == true) { signedIn = false; view.clearHistory() }
+        if (signedIn && url.toHttpUrlOrNull()?.encodedPath?.startsWith(start) == true) { signedIn = false; view.clearHistory() }
     }
 
     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -79,10 +79,10 @@ internal class AdminPages(private val base: String, private val failed: () -> Un
 
 /** D120: the server's web admin inside the app. The phone's device token is
  *  never an admin (D57), so this keeps the web's own session cookie, which
- *  the web's Sign out ends. */
+ *  the web's Sign out ends. [start]: the page to open. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-internal fun Admin(base: String, close: () -> Unit) {
+internal fun Admin(base: String, start: String = "/admin", close: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val background = MaterialTheme.colorScheme.background
@@ -91,7 +91,7 @@ internal fun Admin(base: String, close: () -> Unit) {
     var saving by remember { mutableStateOf<Job?>(null) }
     var wanted by remember { mutableStateOf<String?>(null) }
     var upload by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
-    val pages = remember(base) { AdminPages(base, { failed = true }, close) }
+    val pages = remember(base) { AdminPages(base, start, { failed = true }, close) }
 
     // Every picker must be answered, or the page can't open another.
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { file ->

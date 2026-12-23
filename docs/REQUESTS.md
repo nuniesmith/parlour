@@ -25,9 +25,10 @@ the preceding 30 days. Zero disables that category. Changes apply to future
 submissions. Books share the movie allowance. A decline gives the quota back. Approving a request lets the
 worker send it to the configured service, which may start a download.
 
-The iOS app has **Discover** and **Requests** on Home, with the same limits.
-It lists only the profile's own requests. Admins tap **Review everyone's
-requests** to approve on this web page inside the app (D125).
+The iOS, Android and Fire TV apps have **Discover** and **Requests** on Home,
+with the same limits. They list only the profile's own requests. On a phone,
+admins tap **Review everyone's requests** to approve on this web page inside the
+app (D125). Fire TV leaves that out, because the page needs a touch screen.
 
 ## Books
 

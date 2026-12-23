@@ -1,12 +1,14 @@
 package org.parlour.phone
 
 import android.os.Bundle
+import Asking
 import Personal
 import RAIL_LABELS
 import asBook
 import rails
 import related
 import title
+import Wish
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -92,6 +94,8 @@ private fun Phone(accounts: Accounts, listening: Listening) {
     val settings = LocalContext.current.let { remember { it.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE) } }
     var shelves by remember { mutableStateOf<Shelves?>(null) }
     var personal by remember { mutableStateOf<Personal?>(null) }
+    var asking by remember { mutableStateOf<Asking?>(null) }
+    /** The web admin page that is open. */
     var managing by remember { mutableStateOf<String?>(null) }
 
     fun request(action: suspend () -> Unit) {
@@ -123,7 +127,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
         request {
             val active = accounts.connect(address)
             // Another address may answer now.
-            if (active.base != api?.base) personal = personal?.let { Personal(active.phone, it.viewer) }
+            if (active.base != api?.base) { personal = personal?.let { Personal(active.phone, it.viewer) }; asking = Asking(active.phone) }
             personal?.stale = true
             api = active
             val seen = pages.lastOrNull()
@@ -136,6 +140,12 @@ private fun Phone(accounts: Accounts, listening: Listening) {
         if (own.stale && pages.size == 1 && playing == null) try { pages.first().browse = api!!.read("home"); own.load() }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { /* The rows from before still stand. */ }
+    }
+    // Requests that arrived, each time Home comes back into view.
+    LaunchedEffect(asking, pages.size == 1, playing == null) {
+        if (pages.size == 1 && playing == null) try { asking?.news() }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* The rest of Home still shows. */ }
     }
     LaunchedEffect(pages.lastOrNull(), playing == null) {
         val seen = pages.lastOrNull() ?: return@LaunchedEffect
@@ -156,8 +166,8 @@ private fun Phone(accounts: Accounts, listening: Listening) {
         return
     }
 
-    managing?.let { base ->
-        Admin(base) { managing = null }
+    managing?.let { start ->
+        Admin(api!!.base, start) { managing = null }
         return
     }
 
@@ -191,6 +201,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
         viewer = chosen.id
         shelves = null
         personal = own
+        asking = Asking(active.phone)
         pages.add(Page("Home", first))
         profiles = null
         selected = null
@@ -295,15 +306,24 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                     pages.add(Page(detail.title, detail = detail, context = context))
                 }
             }
+            fun openWish(wish: Wish) { pages.add(Page(wish.title.title, wish = wish)) }
+            fun openRequests() { if (page.browse != null) page.left = "requests"; pages.add(Page("Requests", requests = true)) }
             val columns = coverColumns(LocalConfiguration.current.screenWidthDp.dp - if (isTv) 88.dp else 36.dp)
             val loading = page.library?.let { loadAhead(it, page.scroll) }
             key(page) { LazyColumn(state = page.scroll, verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
-                if (page.detail == null && page.heard == null && page.show == null && page.playlist == null && page.collection == null && page.series == null && page.author == null) item { Heading(page.title) }
+                if (page.detail == null && page.heard == null && page.show == null && page.playlist == null && page.collection == null && page.series == null && page.author == null && page.wish == null) item { Heading(page.title) }
                 page.browse?.let { data ->
                     val libraries = data.libraries.orEmpty().filter { it.kind in listOf("movies", "shows", "audiobooks", "podcasts") }
-                    item { OutlinedButton({ page.left = "search"; pages.add(Page("Search", finder = active.finder())) },
+                    item(key = "search") { OutlinedButton({ page.left = "search"; pages.add(Page("Search", finder = active.finder())) },
                         Modifier.fillMaxWidth().remoteFocus(page.left == "search" || page.left == null && libraries.isEmpty())) { Text("Search") } }
-                    if (libraries.isNotEmpty()) item {
+                    // Next to wide buttons: from the small library ones, the remote would pass it by.
+                    asking?.let { news(it, ::openRequests) { change -> request { change() } } }
+                    item(key = "asking") { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton({ asking?.forgetPicks(); page.left = "discover"; pages.add(Page("Discover", discover = true)) },
+                            Modifier.weight(1f).remoteFocus(page.left == "discover")) { Text("Discover") }
+                        OutlinedButton(::openRequests, Modifier.weight(1f).remoteFocus(page.left == "requests")) { Text("Requests") }
+                    } }
+                    if (libraries.isNotEmpty()) item(key = "libraries") {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(libraries) { lib ->
                                 OutlinedButton({ page.left = lib.id; pages.add(when (lib.kind) {
@@ -350,6 +370,12 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                 page.detail?.let { video -> detail(active, page, video, personal?.feedback?.get(video.id), { if (job == null) { listening.rest(); playing = video } }, ::open,
                     { played, favorite -> request { page.detail = video.copy(userState = active.phone.mark(video.id, played, favorite)); personal?.stale = true } },
                     { signal -> request { personal?.rate(video.id, signal) } }) }
+                asking?.let { asking ->
+                    if (page.discover) discover(active, page, asking, ::openWish)
+                    // The web's page needs a touch screen, as the admin ones do.
+                    if (page.requests) requests(page, asking, { managing = "/requests" }.takeIf { admin && !isTv }, ::openWish) { change -> request { change() } }
+                    page.wish?.let { wish(active, it, asking, ::openRequests) { change -> request { change() } } }
+                }
                 if (page.preferences) personal?.let { preferences(page, it) { change -> request { change() } } }
                 if (page.browse?.libraries.orEmpty().any { it.kind == "audiobooks" || it.kind == "podcasts" }) item {
                     OutlinedButton({ page.left = "listened"; pages.add(Page("Your listening", listened = HeardPage())) },
@@ -361,7 +387,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                 }
                 // The web's admin pages need a touch screen.
                 if (pages.size == 1 && admin && !isTv) item {
-                    OutlinedButton({ managing = active.base }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Server admin") }
+                    OutlinedButton({ managing = "/admin" }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Server admin") }
                 }
             } }
         } }

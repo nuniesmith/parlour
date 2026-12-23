@@ -127,7 +127,7 @@ class ListeningTest {
             path == "profiles" -> """[{"id":"p","name":"Alex","has_pin":false},{"id":"q","name":"Sam","has_pin":false}]"""
             path == "auth/me" -> """{"active_profile":{"id":"p","name":"Alex","has_pin":false}}"""
             path == "feedback" -> "{}"
-            path.startsWith("recommendations") -> "[]"
+            path.startsWith("recommendations") || path.startsWith("requests") -> "[]"
             path == "home" -> """{"libraries":[{"name":"Books","id":"b","kind":"audiobooks"},{"name":"Podcasts","id":"o","kind":"podcasts"}]}"""
             path == "audiobooks/home" -> """{"continue_listening":[$tidewater],"recently_added":[$harbour],"continue_series":[{"book":$harbour,"series_name":"The Coast","series_id":"s"}],
                 "recent_series":[${coast(""""book_count":2""")}],"newest_authors":[$mara}]}"""
@@ -617,7 +617,7 @@ class ListeningTest {
         ui.onNode(hasSetTextAction() and hasText("Author name")).assertExists()
         back()
         shown("Continue listening")
-        ui.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToIndex(7)
+        ui.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToIndex(8)
         shown("Newest authors")
         ui.onAllNodesWithText("Mara Finch").onLast().performSemanticsAction(SemanticsActions.OnClick)
         shown("The Coast · 2 books")
@@ -664,7 +664,7 @@ class ListeningTest {
     fun theRemoteReadsYourListening() = inToronto {
         assumeTrue(isTv)
         start()
-        ui.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToIndex(8)
+        ui.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToIndex(9)
         click("Your listening")
         focused("All time")
         picture("heard")

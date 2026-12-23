@@ -18,6 +18,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import okhttp3.RequestBody.Companion.toRequestBody
 import parlour.api.*
 import java.io.ByteArrayOutputStream
@@ -36,11 +37,12 @@ fun origin(input: String): String {
     return url.toString().trimEnd('/')
 }
 
-class HttpFailure(val status: Int, val path: String = "") : Exception()
+/** [reason]: the server's own words, where they name a limit or what isn't set up (D125). */
+class HttpFailure(val status: Int, val path: String = "", val reason: String? = null) : Exception()
 
 /** [signedIn]: the server is known, so a 404 is about what was asked for. */
 fun message(error: Throwable, signedIn: Boolean = false) = when (error) {
-    is HttpFailure -> if (signedIn && error.status == 404) "That is no longer on the server."
+    is HttpFailure -> error.reason ?: if (signedIn && error.status == 404) "That is no longer on the server."
     else if (signedIn && error.status == 409 && error.path.startsWith("profiles/")) "You already have a profile with that name."
     else if (signedIn && error.status == 409) "That changed somewhere else. Check it and try again."
     else when (error.status) {
@@ -60,6 +62,15 @@ class Connection(val base: String, val token: String? = null, private val client
         if ("/artwork" in path) withContext(Dispatchers.Default) { Base64.encodeToString(lighter(answer), Base64.NO_WRAP) } else answer.decodeToString()
     } }
 
+    /** A picture from outside the server, asked for without the sign-in. */
+    suspend fun picture(address: String) = withContext(Dispatchers.IO) {
+        val url = address.toHttpUrlOrNull()?.takeIf { it.isHttps } ?: throw IOException()
+        client.newCall(Request.Builder().url(url).build()).execute().use {
+            if (!it.isSuccessful) throw HttpFailure(it.code)
+            it.body?.bytes() ?: byteArrayOf()
+        }
+    }
+
     suspend fun bytes(path: String, body: JsonObject? = null) = send(if (body == null) "GET" else "POST", path, body?.toString())
 
     private suspend fun send(method: String, path: String, body: String?) = withContext(Dispatchers.IO) {
@@ -68,13 +79,19 @@ class Connection(val base: String, val token: String? = null, private val client
         request.method(method, body?.toRequestBody("application/json".toMediaType()))
         client.newCall(request.build()).execute().use {
             if (path == "playback/progress" && it.code == 409) throw StoppedByAdmin()
-            if (!it.isSuccessful) throw HttpFailure(it.code, path)
+            if (!it.isSuccessful) throw HttpFailure(it.code, path, reason(it, path))
             it.body?.bytes() ?: byteArrayOf()
         }
     }
 
     internal suspend inline fun <reified T> read(path: String, body: JsonObject? = null): T =
         wire.decodeFromString(bytes(path, body).decodeToString())
+}
+
+private fun reason(answer: Response, path: String): String? {
+    if (answer.code == 401 || answer.code == 429 || answer.code == 500 || !(path.startsWith("requests") || path.startsWith("discover/"))) return null
+    return try { ((wire.parseToJsonElement(answer.body!!.string()) as? JsonObject)?.get("error") as? JsonObject)?.get("message")?.jsonPrimitive?.contentOrNull }
+        catch (_: IllegalArgumentException) { null } // Not JSON: a proxy's own page.
 }
 
 /** A picture at no less than [size] px across, where it has that: podcast artwork can be 3000. */
