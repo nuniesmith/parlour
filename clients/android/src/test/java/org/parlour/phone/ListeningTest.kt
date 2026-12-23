@@ -61,7 +61,8 @@ class ListeningTest {
     }.toByteArray()
 
     // Two files of 60 s; chapters at 0, 40 and 80 s.
-    private fun book(id: String, title: String, at: Long) = """{"id":"$id","library_id":"b","title":"$title","authors":["Mara Finch"],"narrators":["Ivo Kerr"],"has_cover":true,
+    private fun book(id: String, title: String, at: Long) = """{"id":"$id","library_id":"b","title":"$title","authors":["Mara Finch"],"author_refs":[{"id":"a","name":"Mara Finch"}],"narrators":["Ivo Kerr"],
+        "series":[{"id":"s","name":"The Coast","sequence":${if (id == "t") "\"1.5\"" else "null"}}],"has_cover":true,
         "duration_ms":120000,"overview":"A keeper’s log.","progress":{"position_ms":$at,"finished":false},
         "tracks":[{"index":0,"start_ms":0,"duration_ms":60000,"stream_url":"/api/v1/$id/one"},{"index":1,"start_ms":60000,"duration_ms":60000,"stream_url":"/api/v1/$id/two"}],
         "chapters":[{"title":"Ebb","start_ms":0,"end_ms":40000},{"title":"Slack","start_ms":40000,"end_ms":80000},{"title":"Flood","start_ms":80000,"end_ms":120000}]}"""
@@ -74,6 +75,16 @@ class ListeningTest {
         "description":"<p>From the publisher.</p><p>See <a href=\"https://calm.example.test/\">our site</a>.</p><script>alert(1)</script>"""")
     private val unknown = episode("e2", "No length given", """"delivery":"enclosure","progress":{"position_ms":0,"finished":false}""")
     private val calm = """{"id":"c","title":"Calm Show","author":"Ann Field","artwork_url":"/api/v1/podcasts/c/artwork","episode_count":2,"finished_count":0,"in_progress_count":1,"description":"Long talks."}"""
+
+    private fun coast(more: String) = """{"id":"s","library_id":"b","name":"The Coast","cover_book_id":"t",$more}"""
+    private val mara = """{"id":"a","name":"Mara Finch","book_count":2"""
+
+    /** Six books, so one is behind "Show all"; two pages of history. */
+    private fun stats() = """{"time_zone":"x","total_ms":7500000,"sessions":31,"days_listened":3,"today_ms":0,
+        "days":[{"date":"${java.time.LocalDate.now().minusDays(1)}","listened_ms":3600000},{"date":"2020-01-01","listened_ms":60000}],
+        "books":[${(1..6).joinToString(",") { """{"item_id":"${if (it == 6) "t" else "k$it"}","title":"Heard $it","listened_ms":${(7 - it) * 60_000},"sessions":$it,"last_listened_at":"2026-12-23T03:30:00.123456Z"}""" }}],
+        "shows":[{"podcast_id":"c","title":"Calm Show","listened_ms":60000,"episodes":1,"last_listened_at":"2026-12-20T12:00:00Z"}]}"""
+    private fun session(id: String, more: String) = """{"id":"$id","started_at":"2026-12-23T03:30:00.123456Z","start_position_ms":0,"position_ms":60000,"duration_ms":120000,"listened_ms":55900,"client_name":"Parlour Web",$more}"""
 
     private fun Kept.json(detail: Boolean, asked: String?) = buildJsonObject {
         put("id", id); put("library_id", library); put("library_kind", if (library == "o") "podcasts" else "audiobooks")
@@ -115,7 +126,8 @@ class ListeningTest {
             path == "server/identity" -> """{"server_id":"test"}"""
             path == "profiles" -> """[{"id":"p","name":"Alex","has_pin":false},{"id":"q","name":"Sam","has_pin":false}]"""
             path == "home" -> """{"libraries":[{"name":"Books","id":"b","kind":"audiobooks"},{"name":"Podcasts","id":"o","kind":"podcasts"}]}"""
-            path == "audiobooks/home" -> """{"continue_listening":[$tidewater],"recently_added":[$harbour],"continue_series":[{"book":$harbour,"series_name":"The Coast","series_id":"s"}]}"""
+            path == "audiobooks/home" -> """{"continue_listening":[$tidewater],"recently_added":[$harbour],"continue_series":[{"book":$harbour,"series_name":"The Coast","series_id":"s"}],
+                "recent_series":[${coast(""""book_count":2""")}],"newest_authors":[$mara}]}"""
             path == "audiobooks" -> if (request.url.queryParameter("q") == "zzz") "[]" else "[$harbour,$tidewater]"
             path == "podcasts" -> """[$calm,{"id":"d","title":"Finished Tales","episode_count":3,"finished_count":3}]"""
             path == "podcasts/c" -> calm.dropLast(1) + ""","episodes":[$cut,$unknown]}"""
@@ -123,6 +135,14 @@ class ListeningTest {
             path == "podcast-episodes/e2" -> unknown
             path == "podcast-episodes/e1/chapters" -> """{"chapters":[{"title":"Hello","start_ms":0},{"title":"Letters","start_ms":30000}]}"""
             path.startsWith("playlists") -> playlists(request, path, sent)
+            path == "series" -> if (request.url.queryParameter("q") == "zzz") "[]" else "[${coast(""""book_count":2,"finished_count":1""")}]"
+            path == "series/s" -> coast(""""book_count":2,"finished_count":1,"books":[$tidewater,$harbour]""")
+            path == "authors" -> "[$mara}]"
+            path == "authors/a" -> mara + ""","series":[${coast(""""book_count":2""")}],"books":[$harbour,$tidewater]}"""
+            path == "listening/stats" -> stats()
+            path == "listening/sessions" -> if (request.url.queryParameter("before") == null)
+                """{"sessions":[${session("s1", """"episode_id":"e1","show_title":"Calm Show","title":"The longer cut","live":true""")}],"next_before":"2026-12-20T10:00:00+00:00"}"""
+                else """{"sessions":[${session("s2", """"item_id":"t","title":"Tidewater","live":false""")}],"next_before":null}"""
             path == "collections" -> collections
             path == "collections/k" -> """{"id":"k","name":"Sea stories","description":"Salt and fog.","book_count":2,"covers":[],"books":[$tidewater,$harbour]}"""
             path == "search" -> """{"items":[],"podcasts":[{"id":"c","title":"Calm Show","author":"Ann Field"}]}"""
@@ -528,7 +548,7 @@ class ListeningTest {
         focused("All")
     }
 
-    @Test @Config(qualifiers = "w320dp-h540dp-mdpi")
+    @Test @Config(qualifiers = "w320dp-h900dp-mdpi")
     fun theRemoteAddsABookAndOpensACollection() {
         assumeTrue(isTv)
         kept += Kept("l", "b", "Evening")
@@ -559,6 +579,143 @@ class ListeningTest {
         focused("Harbour Lights")
         back()
         focused("Sea stories")
+    }
+
+    @Test fun seriesAuthorsAndBooksLeadToEachOther() {
+        assumeFalse(isTv)
+        start()
+        click("Books")
+        click("Series")
+        ui.onNode(hasSetTextAction()).performTextInput("zzz")
+        shown("No series matches that search.")
+        assertTrue("$reads", "series?library_id=b&q=zzz" in reads)
+        ui.onNode(hasSetTextAction()).performTextReplacement("")
+        shown("2 books · 1 finished")
+        picture("series-library")
+        click("The Coast")
+        shown("Book 1.5 · 1 min left")
+        shown("2 min") // Harbour Lights has no number.
+        picture("series-page")
+        click("Mara Finch")
+        shown("The Coast · 2 books")
+        // From a library: only the author's books in it.
+        assertTrue("$reads", "authors/a?library_id=b" in reads)
+        picture("series-author")
+        click("Tidewater")
+        shown("Book 1.5 of The Coast")
+        picture("series-book")
+        click("Book 1.5 of The Coast")
+        shown("Book 1.5 · 1 min left")
+        back(); back(); back(); back()
+        shown("Shelves")
+        click("Authors")
+        shown("2 books")
+        picture("authors")
+        ui.onNode(hasSetTextAction() and hasText("Author name")).assertExists()
+        back()
+        shown("Continue listening")
+        ui.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToIndex(7)
+        shown("Newest authors")
+        ui.onAllNodesWithText("Mara Finch").onLast().performSemanticsAction(SemanticsActions.OnClick)
+        shown("The Coast · 2 books")
+        assertTrue("$reads", "authors/a" in reads)
+    }
+
+    /** Runs [test] in Toronto, where the fixtures' 03:30 UTC is the evening before. */
+    private fun inToronto(test: () -> Unit) {
+        val zone = java.util.TimeZone.getDefault()
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("America/Toronto"))
+        try { test() } finally { java.util.TimeZone.setDefault(zone) }
+    }
+
+    @Test @Config(qualifiers = "w390dp-h2400dp-xhdpi")
+    fun yourListeningAddsUpInTheDevicesOwnDays() = inToronto {
+        assumeFalse(isTv)
+        start()
+        click("Your listening")
+        shown("2 h 5 min")
+        assertTrue("$reads", "listening/stats?tz=America%2FToronto" in reads)
+        // Yesterday's hour; the day in 2020 is not among the last 14.
+        shown("1 h")
+        assertEquals(13, ui.onAllNodesWithText("None").fetchSemanticsNodes().size)
+        shown("Heard 5")
+        assertTrue(ui.onAllNodesWithText("Heard 6").fetchSemanticsNodes().isEmpty())
+        assertEquals(5, ui.onAllNodesWithText("Last Dec 22, 2026", substring = true).fetchSemanticsNodes().size)
+        ui.onNodeWithText("· now", substring = true).assertExists()
+        shown("0:00 to 1:00 · 55 s")
+        picture("heard")
+        click("Load older")
+        shown("Tidewater")
+        assertTrue("$reads", "listening/sessions?limit=30&before=2026-12-20T10%3A00%3A00%2B00%3A00" in reads)
+        gone("Load older")
+        click("Calm Show · The longer cut")
+        shown("Resume at 0:20")
+        back()
+        shown("Tidewater") // The older ones are still there.
+        click("Show all 6")
+        click("Heard 6")
+        shown("Resume at 1:10")
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun theRemoteReadsYourListening() = inToronto {
+        assumeTrue(isTv)
+        start()
+        ui.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToIndex(8)
+        click("Your listening")
+        focused("All time")
+        picture("heard")
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("The last 14 days")
+        picture("heard-days")
+        repeat(5) { press(KeyEvent.KEYCODE_DPAD_DOWN); ui.mainClock.advanceTimeBy(300) }
+        focused("Heard 5")
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("Show all 6")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Heard 6")
+        repeat(3) { press(KeyEvent.KEYCODE_DPAD_DOWN); ui.mainClock.advanceTimeBy(300) }
+        focused("Load older")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Tidewater")
+        picture("heard-history")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Resume at 1:10")
+        back()
+        focused("Tidewater")
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun theRemoteFollowsABookToItsSeriesAndAuthor() {
+        assumeTrue(isTv)
+        start()
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Shelves")
+        repeat(4) { press(KeyEvent.KEYCODE_DPAD_RIGHT) }
+        focused("Series")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        shown("2 books · 1 finished")
+        picture("series-library")
+        press(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("The Coast")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Tidewater")
+        picture("series-page")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Resume at 1:10")
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        focused("Book 1.5 of The Coast")
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        focused("Mara Finch")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("The Coast · 2 books")
+        picture("series-author")
+        back()
+        focused("Mara Finch")
+        back()
+        focused("Tidewater")
+        back()
+        focused("The Coast")
     }
 
     @Test fun aPublisherIsAskedOverHttpsAndOnlyOnce() {

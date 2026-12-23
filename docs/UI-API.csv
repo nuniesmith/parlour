@@ -359,12 +359,12 @@ Android + Fire TV + iOS,move playlist entry,PUT,/api/v1/playlists/{id}/items,pro
 Android + Fire TV + iOS,remove playlist entry,DELETE,/api/v1/playlists/{id}/items/{entry},profile,own playlist; visible entries,yes,remove item; the last one deletes the playlist,PlaylistsTest: request; ListeningTest: Android; gap: iOS checked by hand,Phone.kt → playlists.rs
 Android + Fire TV + iOS,list collections,GET,/api/v1/collections,profile,visible library + content policy,yes,Read,ListeningTest: Android; gap: iOS checked by hand,Phone.kt → collections.rs
 Android + Fire TV + iOS,collection page,GET,/api/v1/collections/{id},profile,visible library + content policy,yes,Read,ListeningTest: Android; gap: iOS checked by hand,Phone.kt → collections.rs
-iOS,list and search series,GET,/api/v1/series,profile,visible library + content policy,yes,Read,ListenedTest: request,Phone.kt → series.rs
-iOS,series page,GET,/api/v1/series/{id},profile,visible library + content policy,yes,Read,"ListenedTest: authors, counts and places",Phone.kt → series.rs
-iOS,list and search authors,GET,/api/v1/authors,profile,visible library + content policy,yes,Read,ListenedTest: request,Phone.kt → series.rs
-iOS,author page,GET,/api/v1/authors/{id},profile,visible library + content policy,yes,Read,gap: checked by hand on a simulator,Phone.kt → series.rs
-iOS,listening stats,GET,/api/v1/listening/stats,profile,none,yes,Read,ListenedTest: time zone and days without listening,Phone.kt → listening.rs
-iOS,listening history,GET,/api/v1/listening/sessions,profile,none,yes,Read,ListenedTest: paging and labels,Phone.kt → listening.rs
+Android + Fire TV + iOS,list and search series,GET,/api/v1/series,profile,visible library + content policy,yes,Read,ListenedTest: request; ListeningTest: Android,Phone.kt → series.rs
+Android + Fire TV + iOS,series page,GET,/api/v1/series/{id},profile,visible library + content policy,yes,Read,"ListenedTest: authors, counts and places; ListeningTest: Android",Phone.kt → series.rs
+Android + Fire TV + iOS,list and search authors,GET,/api/v1/authors,profile,visible library + content policy,yes,Read,ListenedTest: request; ListeningTest: Android list,Phone.kt → series.rs
+Android + Fire TV + iOS,author page,GET,/api/v1/authors/{id},profile,visible library + content policy,yes,Read,"ListeningTest: Android, kept to its library; gap: iOS checked by hand",Phone.kt → series.rs
+Android + Fire TV + iOS,listening stats,GET,/api/v1/listening/stats,profile,none,yes,Read,ListenedTest: time zone and days without listening; ListeningTest: Android,Phone.kt → listening.rs
+Android + Fire TV + iOS,listening history,GET,/api/v1/listening/sessions,profile,none,yes,Read,"ListenedTest: paging and labels; ListeningTest: Android, paging and local time",Phone.kt → listening.rs
 iOS,profile in use,GET,/api/v1/auth/me,profile,none,yes,Read,device_tokens_flow: server; screen checked by hand on a simulator,Phone.kt → auth.rs
 iOS,change preferences,PATCH,/api/v1/profiles/{id},profile,active profile only; never its PIN,yes,update profile,PersonalTest: requests; device_tokens_flow: 404 for another profile and 400 for a PIN,Phone.kt → profiles.rs
 iOS,mark watched / favourite,POST,/api/v1/items/{id}/mark,profile,visible library + content policy,yes,Change watched state,device_tokens_flow: server; screen checked by hand on a simulator,Phone.kt → playback.rs

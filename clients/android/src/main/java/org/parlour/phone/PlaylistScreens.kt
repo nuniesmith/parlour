@@ -46,7 +46,7 @@ internal class CollectionPage(collection: BookCollection) { var collection by mu
 
 /** Runs again when its page comes back, keeping what was there if it fails. */
 @Composable
-private fun Refresh(page: Any, load: suspend () -> Unit) = LaunchedEffect(page) {
+internal fun Refresh(page: Any, load: suspend () -> Unit) = LaunchedEffect(page) {
     try { load() }
     catch (e: CancellationException) { throw e }
     catch (_: Exception) { /* What was loaded before still stands. */ }
