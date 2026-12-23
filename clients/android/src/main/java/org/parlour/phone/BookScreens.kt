@@ -32,11 +32,12 @@ private val PANEL = Color(0xff171921)
 private val SPEEDS = listOf(0.8, 1.0, 1.2, 1.5, 1.75, 2.0, 2.5, 3.0)
 private val NAPS = listOf(15, 30, 45, 60)
 
-internal enum class BookView(val label: String) { Shelves("Shelves"), Title("All books"), Added("Newest"), Recent("Last heard") }
+internal enum class BookView(val label: String) { Shelves("Shelves"), Title("All books"), Added("Newest"), Recent("Last heard"), Lists("Playlists and collections") }
 
 /** An audiobooks library: its shelves, or its books once someone looks for one. */
 @Stable
 internal class BookLibrary(private val id: String) {
+    val lists = Lists(id, books = true)
     var view by mutableStateOf(BookView.Shelves)
     var shelves by mutableStateOf<Shelves?>(null)
     var books by mutableStateOf<List<Book>?>(null)
@@ -44,10 +45,13 @@ internal class BookLibrary(private val id: String) {
 
     suspend fun load(api: Connection) {
         val asked = query.trim()
-        if (view == BookView.Shelves) shelves = api.phone.shelves(id)
-        else {
-            if (asked.isNotEmpty()) delay(300)
-            books = api.phone.books(id, asked, view.name.lowercase())
+        when (view) {
+            BookView.Shelves -> shelves = api.phone.shelves(id)
+            BookView.Lists -> {} // They load themselves.
+            else -> {
+                if (asked.isNotEmpty()) delay(300)
+                books = api.phone.books(id, asked, view.name.lowercase())
+            }
         }
     }
 }
@@ -60,11 +64,12 @@ internal class BookPage(book: Book) {
     var error by mutableStateOf<String?>(null)
 }
 
-private val Book.byline get() = authors.joinToString(", ")
+internal val Book.byline get() = authors.joinToString(", ")
 private val Book.timeLeft get() = spokenLength(durationMs - (progress?.positionMs ?: 0)) + " left"
+internal val Book.heardLine get() = if (progress?.finished == true) "Finished" else if (resumePosition > 0) timeLeft else spokenLength(durationMs)
 
 @Composable
-private fun BookCover(api: Connection, book: Book, modifier: Modifier) =
+internal fun BookCover(api: Connection, book: Book, modifier: Modifier) =
     SquareCover(api, "items/${book.id}/artwork/poster?v=w300".takeIf { book.hasCover == true }, book.title, modifier)
 
 /** [url]: a show's artwork, as the server names it. */
@@ -82,7 +87,7 @@ private fun SquareCover(api: Connection, path: String?, title: String, modifier:
 }
 
 @Composable
-private fun BookTile(api: Connection, book: Book, line: String, modifier: Modifier, open: () -> Unit) = ShelfCard(modifier, open) {
+internal fun BookTile(api: Connection, book: Book, line: String, modifier: Modifier, open: () -> Unit) = ShelfCard(modifier, open) {
     BookCover(api, book, Modifier.fillMaxWidth())
     Text(book.title, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
     Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -99,7 +104,7 @@ internal fun LazyListScope.bookShelves(api: Connection, page: Page, shelves: She
     shelf("listen_again", shelves.listenAgain.lines())
 }
 
-internal fun LazyListScope.bookLibrary(api: Connection, page: Page, library: BookLibrary, columns: Int, open: (Book) -> Unit) {
+internal fun LazyListScope.bookLibrary(api: Connection, page: Page, library: BookLibrary, columns: Int, open: (Book) -> Unit, showLists: () -> Unit) {
     item(key = "books") {
         var tries by remember { mutableIntStateOf(0) }
         var failed by remember { mutableStateOf(false) }
@@ -116,13 +121,14 @@ internal fun LazyListScope.bookLibrary(api: Connection, page: Page, library: Boo
                     FilterChip(library.view == view, { library.view = view }, { Text(view.label) }, Modifier.remoteFocus(page.left == null && view == library.view))
                 }
             }
-            if (library.view != BookView.Shelves) OutlinedTextField(library.query, { library.query = it }, Modifier.fillMaxWidth().remoteField().remoteFocus(),
+            if (library.view != BookView.Shelves && library.view != BookView.Lists) OutlinedTextField(library.query, { library.query = it }, Modifier.fillMaxWidth().remoteField().remoteFocus(),
                 label = { Text("Title, author, narrator or series") }, singleLine = true,
                 trailingIcon = if (isTv || library.query.isEmpty()) null else ({ TextButton({ library.query = "" }) { Text("Clear") } }))
             if (failed) Retry("Could not load this list.") { tries++ }
         }
     }
-    if (library.view == BookView.Shelves) {
+    if (library.view == BookView.Lists) showLists()
+    else if (library.view == BookView.Shelves) {
         val shelves = library.shelves ?: return
         bookShelves(api, page, shelves, open)
         if (shelves.continueListening.isEmpty() && shelves.recentlyAdded.isEmpty() && shelves.discover.isNullOrEmpty() && shelves.listenAgain.isNullOrEmpty())
@@ -249,6 +255,7 @@ internal fun LazyListScope.book(api: Connection, page: Page, open: BookPage, lis
             Act(if (finished) "Mark as not finished" else "Mark as finished") { manage(finished) { api.phone.progress(book.id, finished = !finished) } }
             if (started || finished) Act("Start over") { manage(true) { api.phone.startOver(book.id); BookProgress(positionMs = 0, finished = false) } }
             if (started && !finished) Act(if (hidden) "Show in Continue listening" else "Hide from Continue listening") { manage { api.phone.progress(book.id, hidden = !hidden) } }
+            AddToPlaylist(api, book.libraryId, book = book.id)
         }
     }
     book.overview?.let { item { Text(it, Modifier.remoteStop()) } }

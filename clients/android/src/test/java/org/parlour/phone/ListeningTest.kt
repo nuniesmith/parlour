@@ -49,6 +49,13 @@ class ListeningTest {
     /** How long the server takes to save a place. */
     private var slow = 0L
 
+    /** The server's playlists: entry id to the book or episode it holds. */
+    private class Kept(val id: String, val library: String, var name: String, var description: String = "", val entries: MutableList<Pair<String, String>> = mutableListOf())
+    private val kept = CopyOnWriteArrayList<Kept>()
+    private var collections = "[]"
+    /** One request to refuse, as "METHOD path", and the status it gets. */
+    private var refusal: Pair<String, Int>? = null
+
     private val picture = ByteArrayOutputStream().also { out ->
         Bitmap.createBitmap(300, 300, Bitmap.Config.ARGB_8888).also { Canvas(it).drawColor(0xff2e5a7a.toInt()) }.compress(Bitmap.CompressFormat.PNG, 100, out)
     }.toByteArray()
@@ -68,12 +75,41 @@ class ListeningTest {
     private val unknown = episode("e2", "No length given", """"delivery":"enclosure","progress":{"position_ms":0,"finished":false}""")
     private val calm = """{"id":"c","title":"Calm Show","author":"Ann Field","artwork_url":"/api/v1/podcasts/c/artwork","episode_count":2,"finished_count":0,"in_progress_count":1,"description":"Long talks."}"""
 
+    private fun Kept.json(detail: Boolean, asked: String?) = buildJsonObject {
+        put("id", id); put("library_id", library); put("library_kind", if (library == "o") "podcasts" else "audiobooks")
+        put("name", name); if (description.isNotEmpty()) put("description", description)
+        put("item_count", entries.size); put("duration_ms", entries.size * 120_000L); putJsonArray("covers") { }
+        asked?.let { put("contains", entries.any { (_, title) -> title == it }) }
+        if (detail) putJsonArray("items") { entries.forEach { (entry, title) -> addJsonObject {
+            put("id", entry); put(if (library == "o") "episode" else "book", Json.parseToJsonElement(mapOf("t" to tidewater, "h" to harbour, "e1" to cut, "e2" to unknown).getValue(title)))
+        } } }
+    }
+
+    private fun playlists(request: Request, path: String, sent: JsonObject?): String {
+        val parts = path.split("/")
+        val one = parts.getOrNull(1)?.let { id -> kept.single { it.id == id } }
+        val title = sent?.let { it["item_id"] ?: it["episode_id"] }?.jsonPrimitive?.content
+        when {
+            one == null && request.method == "POST" -> return Kept("l${kept.size + 1}", sent!!["library_id"]!!.jsonPrimitive.content, sent["name"]!!.jsonPrimitive.content).also { kept += it }.json(false, null).toString()
+            one == null -> return buildJsonArray { kept.filter { it.library == request.url.queryParameter("library_id") }
+                .forEach { add(it.json(false, request.url.queryParameter("item_id") ?: request.url.queryParameter("episode_id"))) } }.toString()
+            request.method == "PATCH" -> { one.name = sent!!["name"]!!.jsonPrimitive.content; one.description = sent["description"]!!.jsonPrimitive.content }
+            request.method == "POST" -> one.entries += "n${one.entries.size}" to title!!
+            request.method == "PUT" -> { val order = sent!!["items"]!!.jsonArray.map { it.jsonPrimitive.content }; one.entries.sortBy { order.indexOf(it.first) } }
+            request.method == "DELETE" && parts.size == 4 -> { one.entries.removeIf { it.first == parts[3] }; if (one.entries.isEmpty()) kept -= one
+                return """{"playlist_deleted":${one.entries.isEmpty()}}""" }
+            request.method == "DELETE" -> kept -= one
+        }
+        return one!!.json(true, null).toString()
+    }
+
     private fun answer(request: Request): String {
         val path = request.url.encodedPath.substringAfter("/api/v1/")
         val sent = request.body?.let { okio.Buffer().also(it::writeTo).readUtf8() }?.takeIf { it.isNotEmpty() }?.let { Json.parseToJsonElement(it).jsonObject }
         if (request.method != "GET") {
             if (path == "audiobooks/t/progress") Thread.sleep(slow)
-            writes += listOfNotNull(request.method, path, sent?.get("position_ms"), sent?.get("finished"), sent?.get("title"), sent?.get("client_name")).joinToString(" ")
+            writes += listOfNotNull(request.method, path, sent?.get("position_ms"), sent?.get("finished"), sent?.get("title"), sent?.get("client_name"),
+                sent?.get("name"), sent?.get("description"), sent?.get("item_id"), sent?.get("episode_id"), sent?.get("items")).joinToString(" ")
         } else reads += path + request.url.encodedQuery?.let { "?$it" }.orEmpty()
         return when {
             path == "server/identity" -> """{"server_id":"test"}"""
@@ -86,6 +122,9 @@ class ListeningTest {
             path == "podcast-episodes/e1" -> cut
             path == "podcast-episodes/e2" -> unknown
             path == "podcast-episodes/e1/chapters" -> """{"chapters":[{"title":"Hello","start_ms":0},{"title":"Letters","start_ms":30000}]}"""
+            path.startsWith("playlists") -> playlists(request, path, sent)
+            path == "collections" -> collections
+            path == "collections/k" -> """{"id":"k","name":"Sea stories","description":"Salt and fog.","book_count":2,"covers":[],"books":[$tidewater,$harbour]}"""
             path == "search" -> """{"items":[],"podcasts":[{"id":"c","title":"Calm Show","author":"Ann Field"}]}"""
             path == "audiobooks/t" -> tidewater
             path == "audiobooks/h" -> harbour
@@ -99,8 +138,10 @@ class ListeningTest {
     private fun start() {
         androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(!isTv)
         val client = OkHttpClient.Builder().addInterceptor { chain ->
-            val body = if ("artwork" in chain.request().url.encodedPath) picture.toResponseBody() else answer(chain.request()).toResponseBody()
-            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("").body(body).build()
+            val asked = chain.request().run { "$method ${url.encodedPath.substringAfter("/api/v1/")}" }
+            val refused = refusal?.takeIf { it.first == asked }?.second
+            val body = if (refused != null) "{}".toResponseBody() else if ("artwork" in asked) picture.toResponseBody() else answer(chain.request()).toResponseBody()
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(refused ?: 200).message("").body(body).build()
         }.build()
         val store = RuntimeEnvironment.getApplication().getSharedPreferences("listening", 0)
         store.edit().putString("https://home.example.com", """{"identity":{"server_id":"test"},"addresses":{},"token":"t","admin":false}""").commit()
@@ -134,6 +175,10 @@ class ListeningTest {
         val image = ui.runOnIdle { ui.activity.window.decorView.drawToBitmap() }
         File("build/$name-${BuildConfig.FLAVOR}.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
+    private fun dialogPicture(name: String) {
+        val image = ui.runOnIdle { org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView.drawToBitmap() }
+        File("build/$name-${BuildConfig.FLAVOR}.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
     private fun loaded(url: String, at: Long) = until("not loaded: ${decoder.opened.map { it.localConfiguration?.uri }}") {
         ui.runOnIdle { decoder.opened.lastOrNull()?.localConfiguration?.uri.toString() == "https://home.example.com$url" && decoder.currentPosition == at && decoder.playWhenReady }
     }
@@ -147,7 +192,7 @@ class ListeningTest {
         click("Resume at 1:10")
         loaded("/api/v1/t/two", 10_000)
         assertTrue("$reads", "audiobooks/t?client=android" in reads)
-        wrote("""POST playback/start 70000 "Parlour Android"""")
+        wrote("""POST playback/start 70000 "Parlour Android" "t"""")
         shown("Slack")
         picture("listen-book")
         click("Pause")
@@ -203,7 +248,7 @@ class ListeningTest {
         click("Tidewater")
         click("Resume at 1:10")
         loaded("/api/v1/t/two", 10_000)
-        wrote("""POST playback/start 70000 "Parlour Android"""")
+        wrote("""POST playback/start 70000 "Parlour Android" "t"""")
         back()
         shown("1 min left")
         picture("listen-mini")
@@ -219,7 +264,7 @@ class ListeningTest {
         ui.runOnIdle { assertNull(listening.player) }
         val all = writes.toList()
         assertTrue("$all", all.indexOf("PUT audiobooks/t/progress 70000") in 0 until all.indexOf("POST profiles/q/select"))
-        assertTrue("$all", all.indexOf("POST playback/stopped 70000") in 0 until all.indexOf("POST profiles/q/select"))
+        assertTrue("$all", all.indexOf("POST playback/stopped 70000 \"t\"") in 0 until all.indexOf("POST profiles/q/select"))
         assertTrue("$all", all.last() == "POST profiles/q/select")
     }
 
@@ -300,7 +345,7 @@ class ListeningTest {
         assertTrue(ui.onAllNodesWithText("alert(1)", substring = true).fetchSemanticsNodes().isEmpty())
         click("Resume at 0:20")
         loaded("/api/v1/podcast-episodes/e1/stream?token=x", 20_000)
-        wrote("""POST playback/start 20000 "Parlour Android"""")
+        wrote("""POST playback/start 20000 "Parlour Android" "e1"""")
         picture("podcast-episode")
         ui.onNodeWithContentDescription("Back 15 seconds").performClick()
         loaded("/api/v1/podcast-episodes/e1/stream?token=x", 5_000)
@@ -326,6 +371,194 @@ class ListeningTest {
         ui.onNode(hasSetTextAction()).performTextInput("calm")
         click("Calm Show")
         shown("The longer cut")
+    }
+
+    private fun gone(text: String) = until("still “$text”") { ui.onAllNodesWithText(text).fetchSemanticsNodes().isEmpty() }
+    private fun field(label: String) = ui.onNode(hasSetTextAction() and hasText(label))
+    private fun change(title: String, act: String) {
+        until("no $title") { ui.onAllNodesWithContentDescription("Change $title").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithContentDescription("Change $title").performClick(); click(act)
+    }
+
+    // A narrow screen: on a wider one Robolectric never settles while any dialog shows a text field.
+    @Test @Config(qualifiers = "w320dp-h820dp-xhdpi") fun anEpisodeGoesIntoPlaylistsOldAndNew() {
+        assumeFalse(isTv)
+        start()
+        click("Podcasts")
+        shown("None yet. Make one here, or from an episode. Only this profile sees them.")
+        click("New playlist")
+        field("Playlist name").performTextInput(" Walks ")
+        click("Create")
+        wrote("""POST playlists "Walks"""")
+        shown("0 episodes")
+        click("Calm Show")
+        click("The longer cut")
+        click("Add to playlist")
+        click("Walks")
+        wrote("""POST playlists/l1/items "e1"""")
+        shown("✓ Walks")
+        assertTrue("$reads", "playlists?library_id=o&episode_id=e1" in reads)
+        field("New playlist").performTextInput("Later")
+        refusal = "POST playlists" to 500
+        click("Create")
+        shown("Could not make the playlist.")
+        refusal = null
+        click("Create")
+        wrote("""POST playlists/l2/items "e1"""")
+        shown("✓ Later")
+        gone("Could not make the playlist.")
+        dialogPicture("lists-add")
+        click("Done")
+        back(); back()
+        shown("Later")
+        click("Walks")
+        shown("1 episode · 2 min")
+        shown("Calm Show · 20 Dec 2026 · 1 min left")
+        click("The longer cut")
+        shown("Resume at 0:20")
+    }
+
+    @Test @Config(qualifiers = "w320dp-h820dp-xhdpi") fun aPlaylistIsRenamedReorderedAndEmptied() {
+        assumeFalse(isTv)
+        kept += Kept("l", "b", "Evening", entries = mutableListOf("x" to "t", "y" to "h"))
+        collections = """[{"id":"k","name":"Sea stories","book_count":2,"covers":[]}]"""
+        start()
+        click("Books")
+        click("Playlists and collections")
+        shown("Sea stories")
+        click("Sea stories")
+        shown("2 books · shared with everyone who has this library")
+        picture("lists-collection")
+        click("Harbour Lights")
+        shown("Play")
+        back(); back()
+        click("Evening")
+        shown("Mara Finch · 1 min left")
+        shown("Mara Finch · 2 min")
+        change("Tidewater", "Move down")
+        wrote("""PUT playlists/l/items ["y","x"]""")
+        until("not moved") { ui.onAllNodes(hasContentDescription("Change ", substring = true)).fetchSemanticsNodes().map { it.config[androidx.compose.ui.semantics.SemanticsProperties.ContentDescription].single() } == listOf("Change Harbour Lights", "Change Tidewater") }
+        // Another device changed it first: say so, and show what it is now.
+        refusal = "PUT playlists/l/items" to 409
+        kept.single().entries += "z" to "t"
+        change("Tidewater", "Move up")
+        shown("That changed somewhere else. Check it and try again.")
+        shown("3 books · 6 min")
+        refusal = null
+        kept.single().entries.removeIf { it.first == "z" }
+        click("Rename")
+        field("Playlist name").performTextReplacement("Night")
+        field("Description").performTextInput("For the dark")
+        click("Save")
+        wrote("""PATCH playlists/l "Night" "For the dark"""")
+        shown("For the dark")
+        change("Harbour Lights", "Remove")
+        wrote("DELETE playlists/l/items/y")
+        gone("Harbour Lights")
+        change("Tidewater", "Remove")
+        shown("Remove the last one?")
+        click("Cancel")
+        gone("Remove the last one?")
+        assertFalse("$writes", "DELETE playlists/l/items/x" in writes)
+        change("Tidewater", "Remove")
+        shown("Remove the last one?")
+        click("Remove")
+        wrote("DELETE playlists/l/items/x")
+        shown("None yet. Make one here, or from a book. Only this profile sees them.")
+    }
+
+    @Test fun aDeletedPlaylistLeavesItsBooks() {
+        assumeFalse(isTv)
+        kept += Kept("l", "b", "Evening", entries = mutableListOf("x" to "t"))
+        start()
+        click("Books")
+        click("Playlists and collections")
+        shown("1 book · 2 min")
+        picture("lists-books")
+        click("Evening")
+        shown("Mara Finch · 1 min left")
+        picture("lists-playlist")
+        refusal = "DELETE playlists/l" to 404
+        click("Delete")
+        shown("Its books stay in the library.")
+        ui.onAllNodesWithText("Delete").onLast().performClick()
+        shown("That is no longer on the server.")
+        refusal = null
+        click("Delete")
+        shown("Its books stay in the library.")
+        ui.onAllNodesWithText("Delete").onLast().performClick()
+        wrote("DELETE playlists/l")
+        gone("Evening")
+        shown("Your playlists")
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun theRemoteReordersAndEmptiesAPlaylist() {
+        assumeTrue(isTv)
+        kept += Kept("l", "o", "Walks", entries = mutableListOf("x" to "e1", "y" to "e2"))
+        start()
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        focused("Podcasts")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("All")
+        shown("Walks")
+        picture("lists-podcasts")
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        focused("Walks")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("The longer cut")
+        picture("lists-playlist")
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        fun on(title: String) = until("the remote isn't on $title") { ui.onAllNodes(isFocused() and hasContentDescription("Change $title")).fetchSemanticsNodes().isNotEmpty() }
+        on("The longer cut")
+        ui.onNode(isFocused()).performSemanticsAction(SemanticsActions.OnClick)
+        focused("Move down")
+        ui.onNode(isFocused() and hasText("Move down")).performKeyInput { pressKey(androidx.compose.ui.input.key.Key.DirectionCenter) }
+        wrote("""PUT playlists/l/items ["y","x"]""")
+        // It stays with the episode it moved, to move it again.
+        on("The longer cut")
+        change("The longer cut", "Remove")
+        wrote("DELETE playlists/l/items/x")
+        gone("The longer cut")
+        on("No length given")
+        change("No length given", "Remove")
+        shown("Remove the last one?")
+        click("Remove")
+        gone("Walks")
+        focused("All")
+    }
+
+    @Test @Config(qualifiers = "w320dp-h540dp-mdpi")
+    fun theRemoteAddsABookAndOpensACollection() {
+        assumeTrue(isTv)
+        kept += Kept("l", "b", "Evening")
+        collections = """[{"id":"k","name":"Sea stories","book_count":2,"covers":[]}]"""
+        start()
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("Tidewater")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Resume at 1:10")
+        click("Add to playlist")
+        focused("Evening")
+        ui.onNode(isFocused() and hasText("Evening")).performKeyInput { pressKey(androidx.compose.ui.input.key.Key.DirectionCenter) }
+        wrote("""POST playlists/l/items "t"""")
+        focused("✓ Evening")
+        dialogPicture("lists-add")
+        click("Done")
+        back()
+        focused("Tidewater")
+        click("Books")
+        click("Playlists and collections")
+        click("Sea stories")
+        focused("Tidewater")
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        focused("Harbour Lights")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Play")
+        back()
+        focused("Harbour Lights")
+        back()
+        focused("Sea stories")
     }
 
     @Test fun aPublisherIsAskedOverHttpsAndOnlyOnce() {

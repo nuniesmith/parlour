@@ -38,8 +38,11 @@ fun origin(input: String): String {
 
 class HttpFailure(val status: Int) : Exception()
 
-fun message(error: Throwable) = when (error) {
-    is HttpFailure -> when (error.status) {
+/** [signedIn]: the server is known, so a 404 is about what was asked for. */
+fun message(error: Throwable, signedIn: Boolean = false) = when (error) {
+    is HttpFailure -> if (signedIn && error.status == 404) "That is no longer on the server."
+    else if (signedIn && error.status == 409) "That changed somewhere else. Check it and try again."
+    else when (error.status) {
         401 -> "Check your sign-in or profile PIN. Saved sign-ins may need renewing."
         429 -> "Too many attempts. Wait before trying again."
         else -> "Server returned ${error.status}. Check your server version and access."

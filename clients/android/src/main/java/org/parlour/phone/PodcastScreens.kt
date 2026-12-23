@@ -27,6 +27,7 @@ import resumePosition
 /** A podcasts library. Current leaves out shows with nothing left to hear. */
 @Stable
 internal class ShowLibrary(private val id: String, private val settings: SharedPreferences) {
+    val lists = Lists(id, books = false)
     var shows by mutableStateOf<List<Show>?>(null)
     var query by mutableStateOf("")
     var current by mutableStateOf(settings.getBoolean("podcasts.current", false))
@@ -58,7 +59,7 @@ internal class EpisodePage(episode: Episode) {
 }
 
 @Composable
-private fun Quiet(text: String, lines: Int = Int.MAX_VALUE) = Text(text, style = MaterialTheme.typography.bodySmall,
+internal fun Quiet(text: String, lines: Int = Int.MAX_VALUE) = Text(text, style = MaterialTheme.typography.bodySmall,
     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = lines, overflow = TextOverflow.Ellipsis)
 
 @Composable
@@ -87,7 +88,8 @@ internal fun ShowTile(api: Connection, show: Show, modifier: Modifier, open: () 
     (if (show.episodeCount == null) show.author else show.counts)?.let { Quiet(it, 2) }
 }
 
-internal fun LazyListScope.showLibrary(api: Connection, page: Page, library: ShowLibrary, columns: Int, open: (Show) -> Unit) {
+internal fun LazyListScope.showLibrary(api: Connection, page: Page, library: ShowLibrary, columns: Int, open: (Show) -> Unit, showLists: () -> Unit) {
+    showLists()
     item(key = "shows") {
         var tries by remember { mutableIntStateOf(0) }
         var failed by remember { mutableStateOf(false) }
@@ -215,6 +217,7 @@ internal fun LazyListScope.episode(api: Connection, page: Page, open: EpisodePag
             if (finished || (player?.position ?: book.resumePosition) > 0) OutlinedButton({
                 manage(true) { api.phone.startOver(episode.id, episode = true); BookProgress(positionMs = 0, finished = false) }
             }, Modifier.remoteFocus(), enabled = enabled) { Text("Start over") }
+            AddToPlaylist(api, episode.libraryId, episode = episode.id)
         }
     }
     if (!episode.description.isNullOrBlank()) item(key = "notes") { Notes(episode.description) }
