@@ -1,33 +1,55 @@
 package org.parlour.phone
 
-import StoppedByAdmin
+import android.app.PictureInPictureParams
+import android.content.pm.PackageManager
 import android.media.MediaCodecList
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.net.Uri
+import android.util.Rational
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.app.PictureInPictureModeChangedInfo
+import androidx.core.util.Consumer
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.media3.common.*
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.ui.PlayerView
+import java.util.Locale
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
-import parlour.api.Plan
-import parlour.api.Started
+import parlour.api.AudioTrack
 import parlour.api.Video
-import java.io.IOException
 
 private fun capabilities(): Pair<JsonObject, Pair<Int, Int>?> {
     val decoders = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filterNot { it.isEncoder }
@@ -64,26 +86,22 @@ internal fun TrackSelectionParameters.phoneLimits(size: Pair<Int, Int>?, cellula
         setMaxVideoBitrate(if (cellular) 4_000_000 else Int.MAX_VALUE)
     }.build()
 
-private fun Plan.media(base: String): MediaItem {
-    fun source(path: String): Uri {
-        require(path.startsWith("/api/v1/"))
-        return Uri.parse(base + path)
-    }
-    val captions = subtitles.mapNotNull { caption ->
-        val url = caption.url ?: return@mapNotNull null
-        MediaItem.SubtitleConfiguration.Builder(source(url)).setMimeType(MimeTypes.TEXT_VTT)
-            .setLanguage(caption.language).setLabel(caption.title ?: caption.language)
-            .setSelectionFlags(if (caption.id == defaultSubtitleId) C.SELECTION_FLAG_DEFAULT else 0).build()
-    }
-    return MediaItem.Builder().setUri(source(streamUrl)).setSubtitleConfigurations(captions)
-        .apply { if (streamKind == "hls") setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
-}
+/** A stream that is still being made answers 503 until its first segments
+ *  exist. Its playlist is asked for again for two minutes, as on iOS. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal class WaitForStream : DefaultLoadErrorHandlingPolicy() {
+    override fun getMinimumLoadableRetryCount(dataType: Int) =
+        if (dataType == C.DATA_TYPE_MANIFEST) 120 else super.getMinimumLoadableRetryCount(dataType)
 
-private fun Plan.report(position: Long, session: String?) = buildJsonObject {
-    put("item_id", itemId); put("file_id", fileId); put("position_ms", position)
-    durationMs?.let { put("duration_ms", it) }
-    transcodeId?.let { put("transcode_id", it) }
-    if (session == null) put("client_name", "Parlour Android") else put("session_id", session)
+    override fun getRetryDelayMsFor(error: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+        val preparing = (error.exception as? HttpDataSource.InvalidResponseCodeException)?.responseCode == 503
+        return when {
+            error.mediaLoadData.dataType != C.DATA_TYPE_MANIFEST -> super.getRetryDelayMsFor(error)
+            preparing && error.errorCount <= 120 -> 1_000
+            error.errorCount > DEFAULT_MIN_LOADABLE_RETRY_COUNT -> C.TIME_UNSET
+            else -> super.getRetryDelayMsFor(error)
+        }
+    }
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -94,127 +112,225 @@ fun Watch(accounts: Accounts, server: String, video: Video, exit: () -> Unit) {
         val buffer = if (isTv) DefaultLoadControl.Builder()
             .setTargetBufferBytes(32 * 1024 * 1024)
             .setBufferDurationsMs(15_000, 45_000, 2_500, 5_000).build() else phoneBuffer()
-        ExoPlayer.Builder(context).setLoadControl(buffer).build()
+        ExoPlayer.Builder(context).setLoadControl(buffer)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(context).setLoadErrorHandlingPolicy(WaitForStream()))
+            // Another app's sound pauses the video, which can now play outside the app.
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+            .setHandleAudioBecomingNoisy(true).build()
     }
     val connectivity = remember { context.getSystemService(ConnectivityManager::class.java)!! }
-    fun cellular() = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
-        ?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
-    var failed by remember { mutableStateOf(emptySet<String>()) }
-    var attempt by remember { mutableIntStateOf(0) }
-    var position by remember { mutableStateOf<Long?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var loading by remember { mutableStateOf(true) }
-    var current by remember { mutableStateOf<String?>(null) }
-    var reportingError by remember { mutableStateOf(false) }
-    var adminStop by remember { mutableStateOf(false) }
-    val mediaError = remember(attempt) { CompletableDeferred<PlaybackException>() }
-
-    fun recover() {
-        val address = current
-        if (address != null && address !in failed) {
-            failed = failed + address
-            attempt++
-        } else error = "Playback stopped. Check your connection or choose another title."
-    }
-    LifecycleStartEffect(player) { onStopOrDispose { player.pause() } }
-    val pendingError by rememberUpdatedState(mediaError)
     DisposableEffect(player) {
+        fun limit(caps: NetworkCapabilities?, size: Pair<Int, Int>? = null) {
+            if (!player.isReleased) player.trackSelectionParameters = player.trackSelectionParameters
+                .phoneLimits(size, caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true)
+        }
+        limit(connectivity.getNetworkCapabilities(connectivity.activeNetwork))
         val network = object : ConnectivityManager.NetworkCallback() {
-            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                if (!player.isReleased) player.trackSelectionParameters = player.trackSelectionParameters
-                    .phoneLimits(null, caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR))
-            }
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = limit(caps)
         }
         connectivity.registerDefaultNetworkCallback(network, Handler(Looper.getMainLooper()))
-        val listener = object : Player.Listener {
-            override fun onPlaybackStateChanged(state: Int) {
-                loading = state == Player.STATE_BUFFERING
-                if (state == Player.STATE_ENDED) exit()
-            }
-            override fun onPlayerError(e: PlaybackException) {
-                position = player.currentPosition
-                pendingError.complete(e)
-            }
-        }
-        player.addListener(listener)
         onDispose {
             connectivity.unregisterNetworkCallback(network)
-            position = player.currentPosition
-            player.removeListener(listener)
             player.release()
         }
     }
-    LaunchedEffect(attempt) {
-        loading = true
-        current = null
-        try {
-            val api = accounts.connect(server, failed)
-            current = api.base
-            val (caps, size) = withContext(Dispatchers.Default) { capabilities() }
-            val plan = api.read<Plan>("items/${video.id}/playback-info?client=android", caps)
-            val start = position ?: plan.resumePositionMs
-            val media = plan.media(api.base)
-            val session = api.read<Started>("playback/start", plan.report(start, null)).sessionId
-            try {
-                player.trackSelectionParameters = player.trackSelectionParameters.phoneLimits(size, cellular())
-                player.setMediaItem(media, start)
-                player.prepare()
-                player.play()
-                while (true) {
-                    // A revoked stream can fail before the heartbeat. Ask the
-                    // original session before ending it or switching origins.
-                    val failure = withTimeoutOrNull(10_000) { mediaError.await() }
-                    try {
-                        api.bytes("playback/progress", plan.report(player.currentPosition, session))
-                        reportingError = false
-                    } catch (_: IOException) { reportingError = true }
-                    catch (stop: StoppedByAdmin) {
-                        adminStop = true
-                        player.stop()
-                        reportingError = false
-                        return@LaunchedEffect
-                    }
-                    if (failure != null) {
-                        if (failure.errorCode in listOf(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-                                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
-                                PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)) recover()
-                        else error = "Cannot play this stream (${failure.errorCodeName})."
-                        break
-                    }
-                }
-            } finally {
-                val last = if (player.isReleased) position ?: start else player.currentPosition
-                if (!adminStop) withContext(NonCancellable) {
-                    try { api.bytes("playback/stopped", plan.report(last, session)) }
-                    catch (_: IOException) { reportingError = true }
-                    catch (_: HttpFailure) { reportingError = true }
-                }
-            }
-        } catch (e: CancellationException) { throw e }
-        catch (_: IOException) { recover() }
-        catch (e: Exception) { player.pause(); error = message(e) }
-    }
-    if (adminStop) {
-        AdminStopNotice(exit)
-        return
-    }
-    Box(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
-        AndroidView(factory = { PlayerView(it).apply {
-            this.player = player
-            setShowSubtitleButton(true)
-            setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
-            if (isTv) { isFocusable = true; requestFocus() }
-        } }, modifier = Modifier.fillMaxSize())
-        if (!isTv) TextButton(exit, Modifier.align(Alignment.TopStart)) { Text("Back") }
-        if (reportingError) Text("Progress not saved", Modifier.align(Alignment.TopCenter))
-        if (loading && error == null) CircularProgressIndicator(Modifier.align(Alignment.Center))
-        error?.let {
-            Column(Modifier.align(Alignment.Center).background(Color.Black)) {
-                Text(it)
-                Button({ error = null; failed = emptySet(); attempt++ }, Modifier.remoteFocus(true)) { Text("Retry") }
+    val viewing = remember {
+        var known: JsonObject? = null
+        Viewing(accounts, server, video, player) {
+            known ?: withContext(Dispatchers.Default) { capabilities() }.let { (caps, size) ->
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .apply { size?.let { setMaxVideoSize(it.first, it.second) } }.build()
+                caps.also { known = it }
             }
         }
     }
+    Screen(viewing, player, exit)
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable
+internal fun Screen(viewing: Viewing, player: Player, exit: () -> Unit) {
+    val context = LocalContext.current
+    val activity = LocalActivity.current
+    val small = pictureInPicture(player)
+    val leave by rememberUpdatedState({
+        // A picture-in-picture window would otherwise go on, showing Home.
+        if (small) activity?.moveTaskToBack(true)
+        exit()
+    })
+    LaunchedEffect(viewing) {
+        viewing.run()
+        if (!viewing.stoppedByAdmin) leave()
+    }
+    // Picture-in-picture doesn't stop the activity; closing its window does.
+    LifecycleStartEffect(viewing) {
+        viewing.away = false
+        onStopOrDispose { viewing.away = true }
+    }
+    if (viewing.stoppedByAdmin) {
+        AdminStopNotice(exit)
+        return
+    }
+
+    var controls by remember { mutableStateOf(false) }
+    var choosing by remember { mutableStateOf(false) }
+    val audio = remember { android.widget.Button(context, null, android.R.attr.borderlessButtonStyle).apply {
+        text = "Audio"
+        isAllCaps = false
+        setTextColor(android.graphics.Color.WHITE)
+        setOnClickListener { choosing = true }
+    } }
+    val view = remember {
+        object : PlayerView(context) {
+            override fun dispatchTouchEvent(event: MotionEvent): Boolean { viewing.touched(); return super.dispatchTouchEvent(event) }
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean { viewing.touched(); return super.dispatchKeyEvent(event) }
+        }.apply {
+            this.player = player
+            setShowSubtitleButton(true)
+            // There is only ever one title to move in, and the card needs the room.
+            setShowPreviousButton(false)
+            setShowNextButton(false)
+            setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
+            setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { controls = it == View.VISIBLE })
+            findViewById<ViewGroup>(androidx.media3.ui.R.id.exo_basic_controls).addView(audio, 0)
+            if (isTv) {
+                isFocusable = true
+                requestFocus()
+                // Only a key brings them, so they never cover the card at the end.
+                controllerAutoShow = false
+            }
+        }
+    }
+    val tracks = viewing.plan?.audioStreams.orEmpty()
+    val step = viewing.step
+    val card = step.countdown != null && !small
+    val skip = step.offer != null && !card && !small
+    LaunchedEffect(tracks.size) { audio.visibility = if (tracks.size > 1) View.VISIBLE else View.GONE }
+    LaunchedEffect(small) { view.useController = !small }
+    DisposableEffect(player) {
+        // The screen would otherwise go dark during a film.
+        fun follow() {
+            view.keepScreenOn = player.playWhenReady && player.playbackState != Player.STATE_IDLE
+        }
+        val listener = object : Player.Listener { override fun onEvents(player: Player, events: Player.Events) = follow() }
+        follow()
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
+    // The remote goes to our buttons while the player's own controls are away.
+    val target = remember { FocusRequester() }
+    if (isTv) LaunchedEffect(card, skip, controls, choosing, viewing.error) {
+        if (controls || choosing || viewing.error != null) return@LaunchedEffect
+        if (card || skip) target.requestFocus() else view.requestFocus()
+    }
+    /** Keys our buttons don't use still work the player. */
+    fun Modifier.remoteToPlayer(row: Boolean) = if (!isTv) this else onPreviewKeyEvent {
+        val across = it.key == Key.DirectionLeft || it.key == Key.DirectionRight
+        val ours = it.key == Key.DirectionCenter || it.key == Key.Enter || it.key == Key.NumPadEnter || it.key == Key.Back
+        if (ours || row && across) return@onPreviewKeyEvent false
+        val direction = across || it.key == Key.DirectionUp || it.key == Key.DirectionDown
+        if (direction && it.type == KeyEventType.KeyDown) view.requestFocus()
+        view.dispatchKeyEvent(it.nativeKeyEvent)
+    }
+
+    Box(Modifier.fillMaxSize().background(Color.Black).then(if (small) Modifier else Modifier.safeDrawingPadding())) {
+        AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+        if (small) return@Box
+        if (!isTv) TextButton(leave, Modifier.align(Alignment.TopStart)) { Text("Back") }
+        Column(Modifier.align(Alignment.TopCenter).padding(top = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (viewing.unsaved) Note("Progress not saved")
+            viewing.notice?.let { Note(it) }
+        }
+        if (viewing.loading) CircularProgressIndicator(Modifier.align(Alignment.Center))
+        // Above the player's own time bar.
+        val corner = Modifier.align(Alignment.BottomEnd).padding(end = if (isTv) 48.dp else 16.dp, bottom = 112.dp)
+        if (skip) Button(viewing::skip, corner.remoteToPlayer(false).focusRequester(target).remoteFocus()) { Text(step.offer.orEmpty()) }
+        if (card) Surface(corner.width(300.dp).remoteToPlayer(true), RoundedCornerShape(12.dp), Color(0xeb0b0e14), Color.White) {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), Arrangement.spacedBy(6.dp)) {
+                Text("Next episode", style = MaterialTheme.typography.labelMedium)
+                Text(viewing.nextLine, style = MaterialTheme.typography.titleMedium, maxLines = 2)
+                Text(if (step.asking) "Still watching?" else "Starts in ${step.countdown} s")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(viewing::playNow, Modifier.focusRequester(target).remoteFocus()) { Text(if (step.asking) "Keep watching" else "Play now") }
+                    TextButton(viewing::cancel, Modifier.remoteFocus()) { Text(if (step.asking) "Stop" else "Cancel") }
+                }
+            }
+        }
+        viewing.error?.let {
+            Column(Modifier.align(Alignment.Center).background(Color.Black)) {
+                Text(it, color = Color.White)
+                Button(viewing::retry, Modifier.remoteFocus(true)) { Text("Retry") }
+            }
+        }
+    }
+    if (choosing && !small) AudioChoice(tracks, viewing.heard, { choosing = false }) { choosing = false; viewing.listen(it) }
+}
+
+@Composable
+private fun Note(text: String) = Text(text, Modifier.background(Color(0xbf000000)).padding(horizontal = 8.dp, vertical = 4.dp), Color.White)
+
+@Composable
+private fun AudioChoice(tracks: List<AudioTrack>, heard: Int?, close: () -> Unit, choose: (Int) -> Unit) {
+    val names = remember(tracks) {
+        val used = mutableMapOf<String, Int>()
+        tracks.map { track ->
+            val language = track.language?.let { Locale.forLanguageTag(it).displayLanguage.ifEmpty { it } } ?: "Unknown language"
+            val name = listOfNotNull(language, track.codec?.uppercase()).joinToString(" · ")
+            val count = (used[name] ?: 0) + 1
+            used[name] = count
+            if (count == 1) name else "$name ($count)"
+        }
+    }
+    AlertDialog(close, confirmButton = { TextButton(close, Modifier.remoteFocus()) { Text("Close") } }, title = { Text("Audio") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            tracks.forEachIndexed { i, track ->
+                val on = track.streamIndex == heard
+                Row(Modifier.fillMaxWidth().remoteFocus(on || heard == null && i == 0)
+                    .selectable(on, role = Role.RadioButton) { choose(track.streamIndex) }.padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(on, null)
+                    Text(names[i], Modifier.padding(start = 12.dp))
+                }
+            }
+        }
+    })
+}
+
+/** Leaving the app during playback shrinks the video, on phones that can.
+ *  Answers whether it is small now. */
+@Composable
+private fun pictureInPicture(player: Player): Boolean {
+    val activity = LocalActivity.current as? ComponentActivity
+    var small by remember { mutableStateOf(false) }
+    if (isTv || activity == null || !activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return false
+    DisposableEffect(activity, player) {
+        fun playing() = player.playWhenReady && player.playbackState in listOf(Player.STATE_BUFFERING, Player.STATE_READY)
+        fun shape(offer: Boolean) = PictureInPictureParams.Builder().apply {
+            val size = player.videoSize
+            // Android refuses anything narrower or wider.
+            if (size.width > 0 && size.height > 0 && size.width.toFloat() / size.height in 0.42f..2.39f)
+                setAspectRatio(Rational(size.width, size.height)) else setAspectRatio(Rational(16, 9))
+            if (Build.VERSION.SDK_INT >= 31) setAutoEnterEnabled(offer)
+        }.build()
+        val listener = object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) = activity.setPictureInPictureParams(shape(playing()))
+        }
+        // Android 12 and later shrink it by themselves.
+        val leaving = Runnable { if (Build.VERSION.SDK_INT < 31 && playing()) activity.enterPictureInPictureMode(shape(true)) }
+        val changed = Consumer<PictureInPictureModeChangedInfo> { small = it.isInPictureInPictureMode }
+        activity.setPictureInPictureParams(shape(playing()))
+        player.addListener(listener)
+        activity.addOnUserLeaveHintListener(leaving)
+        activity.addOnPictureInPictureModeChangedListener(changed)
+        onDispose {
+            player.removeListener(listener)
+            activity.removeOnUserLeaveHintListener(leaving)
+            activity.removeOnPictureInPictureModeChangedListener(changed)
+            activity.setPictureInPictureParams(shape(false))
+        }
+    }
+    return small
 }
 
 @Composable

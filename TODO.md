@@ -2321,8 +2321,10 @@ the shared screens. The S tasks below stay as the iOS checklist.
   - [x] Player on iOS: skip intro and credits, next episode, "Still
     watching?", audio choice, captions during playback, picture-in-picture
     (D121).
-  - [ ] Player on Android and Fire TV: the same, on the shared rules in
-    `PlayerGuide.kt`.
+  - [x] Player on Android and Fire TV: the same, on the shared rules in
+    `PlayerGuide.kt`. Picture-in-picture is on phones only (D128).
+  - [ ] Check the player on an Android phone and a Fire TV: the steps are in
+    `clients/README.md`.
   - [x] Audiobooks on iOS: shelves, search, the book page, and a player
     with chapters, bookmarks, speed, sleep timer, background play and
     lock-screen controls. Listening and video share one app (D122).
