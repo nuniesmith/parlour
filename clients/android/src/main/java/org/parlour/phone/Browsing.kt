@@ -43,7 +43,7 @@ import parlour.api.*
 import posterId
 import queryValue
 
-private val GAP = 14.dp
+internal val GAP = 14.dp
 
 /** As many covers across as fit at 104 dp: three on a phone held upright. */
 internal fun coverColumns(width: Dp) = ((width + GAP) / (104.dp + GAP)).toInt().coerceAtLeast(2)
@@ -57,7 +57,8 @@ internal fun Connection.finder() = Finder { read<Browse>("search?q=${queryValue(
 /** One screen on the back stack. It keeps its own scroll position. */
 @Stable
 internal class Page(val title: String, browse: Browse? = null, val detail: Video? = null, val context: String? = null,
-                    val library: LibraryTitles? = null, val finder: Finder? = null) {
+                    val library: LibraryTitles? = null, val finder: Finder? = null,
+                    val books: BookLibrary? = null, val book: BookPage? = null) {
     var browse by mutableStateOf(browse)
     val scroll = LazyListState()
     /** What was opened from here, so the remote comes back to it. */
@@ -71,7 +72,7 @@ private val shown = object : LruCache<String, ImageBitmap>((Runtime.getRuntime()
 }
 
 @Composable
-private fun artwork(api: Connection, path: String?): ImageBitmap? = key(path) {
+internal fun artwork(api: Connection, path: String?): ImageBitmap? = key(path) {
     produceState(path?.let(shown::get)) {
         if (path != null && value == null) try {
             val bytes = api.bytes(path)
@@ -108,32 +109,40 @@ private fun Cover(api: Connection, video: Video, modifier: Modifier, open: () ->
 }
 
 /** A titled row of covers; nothing when it is empty. */
-internal fun LazyListScope.shelf(api: Connection, page: Page, title: String, videos: List<Video>?, open: (Video) -> Unit) {
-    if (videos.isNullOrEmpty()) return
+internal fun LazyListScope.shelf(api: Connection, page: Page, title: String, videos: List<Video>?, open: (Video) -> Unit) =
+    tileShelf(page, title, videos, Video::id, open) { video, modifier, click -> Cover(api, video, modifier, click) }
+
+internal fun <T> LazyListScope.tileShelf(page: Page, title: String, all: List<T>?, id: (T) -> String, open: (T) -> Unit,
+                                         tile: @Composable (T, Modifier, () -> Unit) -> Unit) {
+    if (all.isNullOrEmpty()) return
     item { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(title, style = MaterialTheme.typography.titleLarge)
-        val back = remember { videos.indexOfFirst { page.left == "$title/${it.id}" } }
+        val back = remember { all.indexOfFirst { page.left == "$title/${id(it)}" } }
         LazyRow(state = rememberLazyListState(back.coerceAtLeast(0)), horizontalArrangement = Arrangement.spacedBy(GAP),
             contentPadding = PaddingValues(vertical = 6.dp)) {
-            itemsIndexed(videos) { i, video ->
-                Cover(api, video, Modifier.width(if (isTv) 112.dp else 126.dp).remoteFocus(i == back)) { page.left = "$title/${video.id}"; open(video) }
+            itemsIndexed(all) { i, one ->
+                tile(one, Modifier.width(if (isTv) 112.dp else 126.dp).remoteFocus(i == back)) { page.left = "$title/${id(one)}"; open(one) }
             }
         }
     } }
 }
 
 private fun LazyListScope.grid(api: Connection, page: Page, videos: List<Video>, columns: Int, open: (Video) -> Unit) =
-    items(videos.chunked(columns)) { row ->
+    tileGrid(page, videos, columns, Video::id, open) { video, modifier, click -> Cover(api, video, modifier, click) }
+
+internal fun <T> LazyListScope.tileGrid(page: Page, all: List<T>, columns: Int, id: (T) -> String, open: (T) -> Unit,
+                                        tile: @Composable (T, Modifier, () -> Unit) -> Unit) =
+    items(all.chunked(columns)) { row ->
         Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
-            row.forEach { video -> key(video.id) {
-                Cover(api, video, Modifier.weight(1f).remoteFocus(page.left == video.id)) { page.left = video.id; open(video) }
+            row.forEach { one -> key(id(one)) {
+                tile(one, Modifier.weight(1f).remoteFocus(page.left == id(one))) { page.left = id(one); open(one) }
             } }
             repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
         }
     }
 
 @Composable
-private fun Retry(message: String, retry: () -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
+internal fun Retry(message: String, retry: () -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
     Text(message, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
     TextButton(retry, Modifier.remoteFocus()) { Text("Retry") }
 }
@@ -264,7 +273,7 @@ internal fun LazyListScope.search(api: Connection, page: Page, finder: Finder, c
 
 /** Text the remote can stop on, so a long page scrolls. */
 @Composable
-private fun Modifier.remoteStop() = if (isTv) remoteFocus().focusable() else this
+internal fun Modifier.remoteStop() = if (isTv) remoteFocus().focusable() else this
 
 internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, watch: () -> Unit, open: (Video) -> Unit) {
     val plays = video.kind in listOf("movie", "episode", "video")

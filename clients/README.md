@@ -56,6 +56,19 @@ goes on to the next episode, and pauses when its window is closed. When the
 last episode ends in that window, it should go away. Start sound in another
 app and unplug headphones: both pause the video. The screen stays on.
 
+An audiobooks library has the shelves, search and book page iOS has, without
+its series and author pages for now. A book resumes where any client left it. It keeps playing while you browse, in
+other apps and with the phone locked. The rules are in `BookPlayer.kt`;
+`Narration.kt` plays the files and `BookScreens.kt` draws them (D129). The unit
+tests use a stand-in decoder, so check on a phone: play a book with several
+files, lock the phone and let it cross from one file to the next; use the
+notification's and a headset's buttons, and drag its time bar, which covers the
+chapter. Swipe the app away while it plays, then open it again from the
+notification. Take a call, start sound in another app and unplug headphones:
+each pauses the book. Play an MP3, an M4B, an Opus and a FLAC book; the FLAC may say
+"Preparing…" first. Start a video: the book pauses and its notification goes.
+Set the sleep timer and lock the phone. Then switch profiles: the book stops.
+
 Admin accounts see **Server admin** at the end of Home (D120): the server's
 web admin, with its own sign-in that lasts 30 days, until Sign out there or
 Forget. Back goes back a page, then closes it. Downloads ask where to save.
@@ -88,6 +101,10 @@ When Skip or the next-episode card appears, it should have the gold outline, so
 Select uses it. Up, Down and Play/Pause should still reach the player, and the
 outline should return to the button once the player's controls go away. Let an
 episode end by itself and check that the card can still be reached.
+Play an audiobook, go down through its chapters and back up, and leave the page:
+the bar at the bottom should be reachable with Down. The time bar only shows the
+place; use −30 s, +30 s and the chapters. Press Home on the remote and check
+whether the book goes on, and whether Play/Pause on the remote still works it.
 
 ## Phone clients — D56
 The [KMP0 spike](spike/README.md) tests shared Compose screens with

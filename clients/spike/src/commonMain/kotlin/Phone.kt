@@ -10,11 +10,13 @@ internal fun phoneOrigin(input: String): String {
 
 internal fun List<Viewer>.automaticViewer() = singleOrNull()?.takeUnless { it.hasPin }
 
-class Phone(private val request: suspend (method: String, path: String, body: String?, token: String?) -> String) {
+/** [client]: the server's name for the kind of device, which decides the formats it sends. */
+class Phone(private val client: String = "ios", private var token: String? = null,
+            private val request: suspend (method: String, path: String, body: String?, token: String?) -> String) {
+    private val app = if (client == "ios") "Parlour iOS" else "Parlour Android"
+
     private suspend fun send(path: String, body: String?, token: String?) =
         request(if (body == null) "GET" else "POST", path, body, token)
-
-    private var token: String? = null
 
     /** Whether to offer the web admin (D120). It only shows the button: the
      *  token is never an admin, and the web admin has its own sign-in. */
@@ -25,7 +27,7 @@ class Phone(private val request: suspend (method: String, path: String, body: St
         val body = buildJsonObject {
             put("username", username.trim())
             put("password", password)
-            put("label", "Parlour iOS")
+            put("label", app)
             viewer?.let {
                 put("profile_id", it.id)
                 if (it.hasPin) put("pin", pin)
@@ -143,7 +145,7 @@ class Phone(private val request: suspend (method: String, path: String, body: St
     /** [audio]: the `stream_index` of the track to play (D121). */
     suspend fun plan(id: String, audio: Int? = null): Plan {
         val caps = """{"caps":{"direct":[],"hls":{"video":["h264"],"audio":["aac"]}}}"""
-        val plan = phoneWire.decodeFromString<Plan>(send("items/$id/playback-info?client=ios" + (audio?.let { "&audio=$it" } ?: ""), caps, checkNotNull(token)))
+        val plan = phoneWire.decodeFromString<Plan>(send("items/$id/playback-info?client=$client" + (audio?.let { "&audio=$it" } ?: ""), caps, checkNotNull(token)))
         require(plan.itemId == id && plan.streamKind == "hls" && plan.streamUrl.startsWith("/api/v1/"))
         return plan
     }
@@ -156,15 +158,15 @@ class Phone(private val request: suspend (method: String, path: String, body: St
             null, checkNotNull(token)))
 
     suspend fun book(id: String) = phoneWire.decodeFromString<Book>(
-        send("audiobooks/$id?client=ios", null, checkNotNull(token)))
+        send("audiobooks/$id?client=$client", null, checkNotNull(token)))
 
     suspend fun shows(library: String, query: String) = phoneWire.decodeFromString<List<Show>>(
         send("podcasts?library_id=$library" + (if (query.isEmpty()) "" else "&q=${queryValue(query)}"), null, checkNotNull(token)))
 
-    suspend fun show(id: String) = phoneWire.decodeFromString<Show>(send("podcasts/$id?client=ios", null, checkNotNull(token)))
+    suspend fun show(id: String) = phoneWire.decodeFromString<Show>(send("podcasts/$id?client=$client", null, checkNotNull(token)))
 
     suspend fun episode(id: String) = phoneWire.decodeFromString<Episode>(
-        send("podcast-episodes/$id?client=ios", null, checkNotNull(token)))
+        send("podcast-episodes/$id?client=$client", null, checkNotNull(token)))
 
     suspend fun chapters(episode: String) = phoneWire.decodeFromString<EpisodeChapters>(
         send("podcast-episodes/$episode/chapters", null, checkNotNull(token))).chapters
@@ -173,7 +175,7 @@ class Phone(private val request: suspend (method: String, path: String, body: St
     suspend fun playlists(library: String, book: String? = null, episode: String? = null) = phoneWire.decodeFromString<List<Playlist>>(
         send("playlists?library_id=$library" + (book?.let { "&item_id=$it" } ?: "") + (episode?.let { "&episode_id=$it" } ?: ""), null, checkNotNull(token)))
 
-    suspend fun playlist(id: String) = phoneWire.decodeFromString<Playlist>(send("playlists/$id?client=ios", null, checkNotNull(token)))
+    suspend fun playlist(id: String) = phoneWire.decodeFromString<Playlist>(send("playlists/$id?client=$client", null, checkNotNull(token)))
 
     suspend fun createPlaylist(library: String, name: String) = phoneWire.decodeFromString<Playlist>(
         send("playlists", buildJsonObject { put("library_id", library); put("name", name) }.toString(), checkNotNull(token)))
@@ -237,7 +239,7 @@ class Phone(private val request: suspend (method: String, path: String, body: St
 
     /** Starts a channel or a station. This can take the server 45 s. */
     suspend fun live(channel: String): LivePlan {
-        val plan = phoneWire.decodeFromString<LivePlan>(send("livetv/channels/$channel/playback-info?client=ios", null, checkNotNull(token)))
+        val plan = phoneWire.decodeFromString<LivePlan>(send("livetv/channels/$channel/playback-info?client=$client", null, checkNotNull(token)))
         require(plan.channelId == channel && plan.streamUrl.startsWith("/api/v1/"))
         return plan
     }
@@ -247,7 +249,7 @@ class Phone(private val request: suspend (method: String, path: String, body: St
         val event = if (session == null) "start" else if (stopped) "stopped" else "progress"
         val answer = send("playback/$event", buildJsonObject {
             put("channel_id", channel); put("position_ms", 0)
-            if (session == null) put("client_name", "Parlour iOS") else put("session_id", session)
+            if (session == null) put("client_name", app) else put("session_id", session)
         }.toString(), checkNotNull(token))
         return session ?: phoneWire.decodeFromString<Started>(answer).sessionId
     }
@@ -309,7 +311,7 @@ class Phone(private val request: suspend (method: String, path: String, body: St
         val answer = send("playback/$event", buildJsonObject {
             put(if (episode) "episode_id" else "item_id", book.id); put("position_ms", position)
             if (book.durationMs > 0) put("duration_ms", book.durationMs)
-            if (session == null) put("client_name", "Parlour iOS")
+            if (session == null) put("client_name", app)
             else { put("session_id", session); put("listened_ms", listened) }
         }.toString(), checkNotNull(token))
         return if (stopped) null else phoneWire.decodeFromString<Started>(answer).sessionId
@@ -321,7 +323,7 @@ class Phone(private val request: suspend (method: String, path: String, body: St
             put("item_id", plan.itemId); put("file_id", plan.fileId); put("position_ms", position)
             plan.durationMs?.let { put("duration_ms", it) }
             plan.transcodeId?.let { put("transcode_id", it) }
-            if (session == null) put("client_name", "Parlour iOS") else put("session_id", session)
+            if (session == null) put("client_name", app) else put("session_id", session)
         }
         val result = send("playback/$event", body.toString(), checkNotNull(token))
         return session ?: phoneWire.decodeFromString<Started>(result).sessionId

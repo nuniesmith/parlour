@@ -329,15 +329,15 @@ Android + Fire TV + iOS,change audio track,POST,/api/v1/items/{id}/playback-info
 Android + Fire TV + iOS,skip segment / next episode card,local,—,open player,none,—,Rules from playback-info,PlayerGuideTest; WatchTest,PlayerGuide.kt
 iOS,Keychain store/forget,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 iOS,admin web view,local,—,admin web session,none,—,Opens the web /admin pages; the Web rows cover their calls,PhoneTest.onlyAdminAccountsAreOfferedTheWebAdmin: button only; gap: file upload,PhoneController.kt → App.swift Admin
-iOS,add bookmark,POST,/api/v1/audiobooks/{id}/bookmarks,profile,visible library + content policy,yes,create,gap: checked by hand on a simulator,Phone.kt → bookmarks.rs
-iOS,book page,GET,/api/v1/audiobooks/{id},profile,visible library + content policy,yes,Read,BookPlayerTest: parsing and playback; metadata_flow_end_to_end: 200,Phone.kt → audiobooks.rs
-iOS,book bookmarks,GET,/api/v1/audiobooks/{id}/bookmarks,profile,visible library + content policy,yes,Read,gap: checked by hand on a simulator,Phone.kt → bookmarks.rs
-iOS,books list and search,GET,/api/v1/audiobooks,profile,visible library + content policy,yes,Read,metadata_flow_end_to_end: server only,Phone.kt → audiobooks.rs
-iOS,book shelves,GET,/api/v1/audiobooks/home,profile,visible library + content policy,yes,Read,ShelvesTest (model only),Phone.kt → shelves.rs
-iOS,delete bookmark,DELETE,/api/v1/audiobooks/{id}/bookmarks/{bookmark},profile,visible library + content policy,yes,remove,gap: checked by hand on a simulator,Phone.kt → bookmarks.rs
-iOS,rename bookmark,PATCH,/api/v1/audiobooks/{id}/bookmarks/{bookmark},profile,visible library + content policy,yes,rename,gap: checked by hand on a simulator,Phone.kt → bookmarks.rs
-iOS,save book place / finished / hidden,PUT,/api/v1/audiobooks/{id}/progress,profile,visible library + content policy,yes,put progress,"BookPlayerTest: every 15 s, on pause, at the end; gap: hidden",Phone.kt → audiobooks.rs
-iOS,start book over,DELETE,/api/v1/audiobooks/{id}/progress,profile,visible library + content policy,yes,delete progress,gap: checked by hand on a simulator,Phone.kt → audiobooks.rs
+Android + Fire TV + iOS,add bookmark,POST,/api/v1/audiobooks/{id}/bookmarks,profile,visible library + content policy,yes,create,ListeningTest: Android body; gap: iOS checked by hand,Phone.kt → bookmarks.rs
+Android + Fire TV + iOS,book page,GET,/api/v1/audiobooks/{id},profile,visible library + content policy,yes,Read,BookPlayerTest and ListeningTest: parsing and playback; metadata_flow_end_to_end: 200,Phone.kt → audiobooks.rs
+Android + Fire TV + iOS,book bookmarks,GET,/api/v1/audiobooks/{id}/bookmarks,profile,visible library + content policy,yes,Read,ListeningTest: Android list; gap: iOS checked by hand,Phone.kt → bookmarks.rs
+Android + Fire TV + iOS,books list and search,GET,/api/v1/audiobooks,profile,visible library + content policy,yes,Read,ListeningTest: Android query; metadata_flow_end_to_end: server,Phone.kt → audiobooks.rs
+Android + Fire TV + iOS,book shelves,GET,/api/v1/audiobooks/home,profile,visible library + content policy,yes,Read,ShelvesTest (model only); ListeningTest: Android rows,Phone.kt → shelves.rs
+Android + Fire TV + iOS,delete bookmark,DELETE,/api/v1/audiobooks/{id}/bookmarks/{bookmark},profile,visible library + content policy,yes,remove,ListeningTest: Android; gap: iOS checked by hand,Phone.kt → bookmarks.rs
+Android + Fire TV + iOS,rename bookmark,PATCH,/api/v1/audiobooks/{id}/bookmarks/{bookmark},profile,visible library + content policy,yes,rename,ListeningTest: Android; gap: iOS checked by hand,Phone.kt → bookmarks.rs
+Android + Fire TV + iOS,save book place / finished / hidden,PUT,/api/v1/audiobooks/{id}/progress,profile,visible library + content policy,yes,put progress,"BookPlayerTest: every 15 s, on pause, at the end; ListeningTest: finished; gap: hidden",Phone.kt → audiobooks.rs
+Android + Fire TV + iOS,start book over,DELETE,/api/v1/audiobooks/{id}/progress,profile,visible library + content policy,yes,delete progress,ListeningTest: Android; gap: iOS checked by hand,Phone.kt → audiobooks.rs
 iOS,book listening session,POST,/api/v1/playback/start,profile,visible library + content policy,yes,Open listening session,"BookPlayerTest: start, played time, stop, admin stop; same for progress and stopped",Phone.kt → playback.rs
 iOS,"book speed, sleep timer, background and lock-screen controls",local,—,open player,none,—,device/UI only,BookPlayerTest: speed and sleep; gap: lock-screen controls need an iPhone,BookPlayer.kt → App.swift Narration
 iOS,wait for a book's AAC copy,HEAD,/api/v1/stream/{file_id}/aac.m4a,media authorization,source access; see media notes,yes,May start the conversion,BookPlayerTest: waits for the copy,Phone.kt → stream_aac playback.rs

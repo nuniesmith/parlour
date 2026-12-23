@@ -2339,8 +2339,13 @@ the shared screens. The S tasks below stay as the iOS checklist.
   - [x] Series, authors and listening stats on iOS: both lists with search,
     their pages, links from a book, and "Your listening" with totals, the
     last 14 days and history.
-  - [ ] Listening on Android: all of the above. The routes are open, except
-    changing collections.
+  - [x] Audiobooks on Android and Fire TV: the same shelves, search, book
+    page and player, with notification and headset controls (D129).
+  - [ ] Check audiobooks on an Android phone and a Fire TV: the steps are in
+    `clients/README.md`.
+  - [ ] Podcasts, playlists and collections, series, authors and listening
+    stats on Android: the same. The routes are open, except changing
+    collections.
   - [x] Personal on iOS: watched and favourite marks, ratings,
     recommendations, "More like this", genre picks, and the profile's
     preferences with its Home rows. The PIN stays on the web (D124).
