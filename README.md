@@ -43,6 +43,7 @@ image, for 64-bit Intel and AMD machines (`linux/amd64`) only.
   subtitles drawn into the video when a device can't show them.
 - **Audiobooks and podcasts.** Chapters, bookmarks, speed, a sleep timer,
   series and authors, and playlists. Your place follows you between devices.
+  On the web, read a podcast's transcript and search what was said.
 - **Live TV and radio.** M3U playlists, XMLTV guides, HDHomeRun tuners and
   internet radio. Watch-live only: there is no recording.
 - **Requests.** People ask for a title in Parlour, and it goes to Radarr or
@@ -141,7 +142,7 @@ first, because many designs are already settled.
 
 ## Next
 
-- Podcast transcripts you can read and search.
+- "Support this show" links on podcasts.
 - GPU transcoding proven on real cards.
 - Android and Fire TV checked on real devices.
 - Editions and films split over several files

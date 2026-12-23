@@ -690,6 +690,7 @@ async fn podcast_refresh_flow() {
     assert_eq!(a.etag.as_deref(), Some("\"lantern-v2\""));
 
     podcasting_2(&app, &pool, &http, &stub, &feeds, library).await;
+    transcripts_and_search(&app, &pool, &http, &stub, &feeds, library).await;
 
     // ----------------------------------------- 6. failures and the notice
     // Two failures: below the notice's threshold.
@@ -974,7 +975,7 @@ async fn podcasting_2(
     let (one, two) = (episode("Three transcripts"), episode("No tags of its own"));
     let (s, e1) = app.req(Method::GET, &one, None).await;
     assert_eq!(s, 200, "{e1}");
-    let row = |i: usize, language: &str, kind: &str| json!({"id": first[i].0, "language": language, "kind": kind});
+    let row = |i: usize, language: &str, kind: &str| json!({"id": first[i].0, "language": language, "kind": kind, "ready": false, "timed": false});
     assert_eq!(
         e1["transcripts"],
         json!([
@@ -1024,4 +1025,264 @@ async fn podcasting_2(
         json!([]),
         "an unreadable block of its own doesn't pay the show's people"
     );
+}
+
+/// Queue and run a `fetch_transcripts` job as the tick and the worker do.
+async fn fetch_transcripts(pool: &PgPool, http: &reqwest::Client) -> Option<parlour_jobs::Job> {
+    let id = parlour_server::podcasts::tick_transcripts(pool)
+        .await
+        .unwrap()?;
+    assert_eq!(
+        parlour_server::podcasts::tick_transcripts(pool)
+            .await
+            .unwrap(),
+        None,
+        "one waiting job is enough"
+    );
+    let job = parlour_jobs::claim_next(pool, parlour_jobs::JobKind::FetchTranscripts)
+        .await
+        .unwrap()
+        .expect("a queued fetch_transcripts job");
+    parlour_server::podcasts::run_transcripts_job_claimed(pool, http, job).await;
+    parlour_jobs::get(pool, id).await.unwrap()
+}
+
+/// P2.0-2: one format per language is fetched, a failure falls back to the
+/// next, and what was fetched is read and found by those who may.
+async fn transcripts_and_search(
+    app: &TestApp,
+    pool: &PgPool,
+    http: &reqwest::Client,
+    stub: &Stub,
+    feeds: &str,
+    library: Uuid,
+) {
+    // The other shows' transcripts are addresses nobody answers here.
+    sqlx::query("UPDATE podcast_transcripts SET attempts = 5")
+        .execute(pool)
+        .await
+        .unwrap();
+    assert!(fetch_transcripts(pool, http).await.is_none());
+
+    let item = |n: u32, transcripts: &str| {
+        format!(
+            "<item><title>Talk {n}</title><guid>talk-{n}</guid><pubDate>Thu, 0{n} Oct 2026 10:00:00 +0000</pubDate><enclosure url='https://media.example.com/{n}.mp3'/>{transcripts}</item>"
+        )
+    };
+    let link = |name: &str, kind: &str, more: &str| {
+        format!(
+            "<podcast:transcript url='{feeds}/{name}?token=fake-feed-token' type='{kind}' {more}/>"
+        )
+    };
+    let one = [
+        link("one.srt", "application/x-subrip", ""),
+        link("one.vtt", "text/vtt", "rel='captions'"),
+        link("one.json", "application/json", "language='en-GB'"),
+    ]
+    .concat();
+    let two = link("two.html", "text/html", "language='es'") + &link("two.vtt", "text/vtt", "");
+    let feed = format!(
+        "<rss><channel><title>Talks</title><language>en</language>{}{}</channel></rss>",
+        item(1, &one),
+        item(2, &two)
+    );
+    stub.serve("talks", ok(&feed, None, None));
+    stub.serve("one.json", failing(503));
+    stub.serve(
+        "one.vtt",
+        ok(
+            "WEBVTT\n\n00:01.000 --> 00:02.000\n<v Ada>The robots\n\n00:02.000 --> 00:03.000\nbuilt a <b>lighthouse</b> &lt;b&gt;.\n\n00:30.000 --> 00:31.000\nRobots again, no buildings.\n",
+            None,
+            None,
+        ),
+    );
+    stub.serve(
+        "two.html",
+        ok(
+            "<html><body><cite>Eva:</cite><p>Un faro y un robot.</p></body></html>",
+            None,
+            None,
+        ),
+    );
+    stub.serve("two.vtt", ok("<html>Not found</html>", None, None));
+    let show_id = add_show(pool, library, &format!("{feeds}/talks"), "Pending D").await;
+    check(pool, http, show_id).await;
+
+    // First the best of each language: English JSON for the first episode,
+    // and both languages of the second. Two fail, saying why.
+    let job = fetch_transcripts(pool, http).await.expect("a job");
+    assert_eq!(job.status, "succeeded");
+    assert_eq!(job.result.unwrap(), json!({"fetched": 1, "failed": 2}));
+    let errors = job.errors.to_string();
+    for part in [
+        "Talks — Talk 1",
+        "the transcript answered HTTP 503",
+        "it isn't the kind of file the feed says",
+    ] {
+        assert!(errors.contains(part), "{part} in {errors}");
+    }
+    assert!(
+        !errors.contains("token") && !errors.contains(feeds),
+        "{errors}"
+    );
+    assert_eq!((stub.requests("one.vtt"), stub.requests("one.srt")), (0, 0));
+    // Then the next format, and nothing more until a retry is due.
+    let job = fetch_transcripts(pool, http).await.expect("a job");
+    assert_eq!(job.result.unwrap(), json!({"fetched": 1, "failed": 0}));
+    assert!(fetch_transcripts(pool, http).await.is_none());
+    let later =
+        "UPDATE podcast_transcripts SET last_tried_at = last_tried_at - interval '61 minutes'
+                 WHERE fetched_at IS NULL AND attempts = 1";
+    sqlx::query(later).execute(pool).await.unwrap();
+    let job = fetch_transcripts(pool, http).await.expect("a retry");
+    assert_eq!(
+        job.result.unwrap(),
+        json!({"fetched": 0, "failed": 1}),
+        "the first episode has its English transcript"
+    );
+    assert_eq!(
+        (stub.requests("one.json"), stub.requests("one.srt")),
+        (1, 0)
+    );
+    sqlx::query(
+        "UPDATE podcast_transcripts SET last_tried_at = last_tried_at - interval '5 hours'
+                 WHERE fetched_at IS NULL",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    assert!(fetch_transcripts(pool, http).await.is_none(), "6 hours now");
+
+    // Reading one.
+    let episode = |title: &'static str| async move {
+        let (id,): (Uuid,) = sqlx::query_as("SELECT id FROM podcast_episodes WHERE title = $1")
+            .bind(title)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        let path = format!("/api/v1/podcast-episodes/{id}");
+        let (s, e) = app.req(Method::GET, &path, None).await;
+        assert_eq!(s, 200, "{e}");
+        e
+    };
+    let one = episode("Talk 1").await;
+    let states: Vec<(bool, bool)> = one["transcripts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| (t["ready"] == true, t["timed"] == true))
+        .collect();
+    assert_eq!(states, [(false, false), (true, true), (false, false)]);
+    let path = |e: &Value, i: usize| {
+        let id = e["transcripts"][i]["id"].as_str().unwrap();
+        format!("/api/v1/podcast-transcripts/{id}")
+    };
+    let read = path(&one, 1);
+    let (s, text) = app.req(Method::GET, &read, None).await;
+    assert_eq!(s, 200, "{text}");
+    assert_eq!(text["episode_id"], one["id"]);
+    assert_eq!(
+        text["passages"],
+        json!([
+            {"start_ms": 1000, "end_ms": 3000, "speaker": "Ada",
+             "text": "The robots built a lighthouse <b>."},
+            {"start_ms": 30000, "end_ms": 31000, "speaker": "Ada",
+             "text": "Robots again, no buildings."},
+        ])
+    );
+    let vtt = app
+        .client
+        .get(format!("{}{read}?format=vtt", app.base))
+        .header("Cookie", format!("parlour_session={}", app.cookie))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(vtt.headers()["content-type"], "text/vtt; charset=utf-8");
+    assert!(vtt.text().await.unwrap().contains(
+        "00:00:01.000 --> 00:00:03.000\n<v Ada>The robots built a lighthouse &lt;b&gt;."
+    ));
+    let two = episode("Talk 2").await;
+    let (s, _) = app
+        .req(Method::GET, &format!("{}?format=vtt", path(&two, 0)), None)
+        .await;
+    assert_eq!(s, 404, "no times, no captions");
+    let (s, _) = app.req(Method::GET, &path(&one, 0), None).await;
+    assert_eq!(s, 404, "not fetched");
+
+    // Finding one: every word, as a prefix, in one passage.
+    let search = |q: &'static str| async move {
+        let path = format!("/api/v1/podcasts/transcript-search?q={q}");
+        let (s, v) = app.req(Method::GET, &path, None).await;
+        assert_eq!(s, 200, "{v}");
+        v
+    };
+    let titles = |v: &Value| -> Vec<String> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["title"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let found = search("ROBOT").await;
+    assert_eq!(titles(&found), ["Talk 2", "Talk 1"], "newest first");
+    let hit = &found[1];
+    assert_eq!(hit["mentions"], 2);
+    assert_eq!(
+        (&hit["start_ms"], &hit["speaker"]),
+        (&json!(1000), &json!("Ada"))
+    );
+    assert_eq!(
+        hit["snippet"],
+        json!([
+            {"text": "The ", "hit": false},
+            {"text": "robots", "hit": true},
+            // Postgres leaves what looks like a tag out of a snippet.
+            {"text": " built a lighthouse  .", "hit": false},
+        ])
+    );
+    // Which passage it is, in the transcript the read route answers.
+    assert_eq!(hit["transcript_id"], one["transcripts"][1]["id"]);
+    assert_eq!(hit["passage"], 0);
+    let again = search("again").await;
+    assert_eq!(
+        (&again[0]["passage"], &again[0]["start_ms"]),
+        (&json!(1), &json!(30000))
+    );
+    assert_eq!(found[0]["start_ms"], Value::Null);
+    assert_eq!(titles(&search("robots%20lighthouse").await), ["Talk 1"]);
+    for nothing in [
+        "lighthouse%20again",
+        "zebra",
+        "r",
+        "",
+        "%27%20%26%20%21%5C",
+        "%3A*",
+    ] {
+        assert_eq!(search(nothing).await, json!([]), "{nothing}");
+    }
+
+    // Only for those who may hear the show.
+    let elsewhere = format!(
+        "/api/v1/podcasts/transcript-search?q=robot&library_id={}",
+        Uuid::new_v4()
+    );
+    assert_eq!(app.req(Method::GET, &elsewhere, None).await.1, json!([]));
+    for (lock, unlock) in [
+        (
+            "UPDATE podcasts SET explicit = true WHERE title = 'Talks'",
+            "UPDATE podcasts SET explicit = false WHERE title = 'Talks'",
+        ),
+        ("DELETE FROM library_access", ""),
+    ] {
+        sqlx::query("UPDATE profiles SET allow_explicit = false")
+            .execute(pool)
+            .await
+            .unwrap();
+        sqlx::query(lock).execute(pool).await.unwrap();
+        assert_eq!(search("robot").await, json!([]), "{lock}");
+        assert_eq!(app.req(Method::GET, &read, None).await.0, 404, "{lock}");
+        if !unlock.is_empty() {
+            sqlx::query(unlock).execute(pool).await.unwrap();
+        }
+    }
 }

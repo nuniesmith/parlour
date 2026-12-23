@@ -14,7 +14,9 @@
     recordSearch,
   } from '$lib/recentSearches.svelte';
   import { session } from '$lib/session.svelte';
-  import type { Item, RailItem } from '$lib/types';
+  import ShowArt from '$lib/ShowArt.svelte';
+  import { hitHref, type TranscriptHit } from '$lib/transcripts';
+  import { formatDate, formatDurationMs, type Item, type RailItem } from '$lib/types';
 
   interface PersonHit {
     id: string;
@@ -49,6 +51,8 @@
 
   let q = $state('');
   let results = $state<SearchData | null>(null);
+  /** What podcast transcripts say; its own request, `null` until it is in. */
+  let said = $state<TranscriptHit[] | null>(null);
   let searching = $state(false);
   let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -57,16 +61,26 @@
     const query = q.trim();
     if (query.length < 2) {
       results = null;
+      said = null;
       return;
     }
     timer = setTimeout(async () => {
       searching = true;
+      said = null;
+      void searchTranscripts(query);
       const { data } = await api<SearchData>(`/api/v1/search?q=${encodeURIComponent(query)}`);
       // A newer keystroke or sidebar search may have superseded this one.
       if (query !== q.trim()) return;
       searching = false;
       results = data;
     }, delay);
+  }
+
+  async function searchTranscripts(query: string) {
+    const { data } = await api<TranscriptHit[]>(
+      `/api/v1/podcasts/transcript-search?q=${encodeURIComponent(query)}`,
+    );
+    if (query === q.trim()) said = data ?? [];
   }
 
   function onInput() {
@@ -119,7 +133,7 @@
 </script>
 
 <form class="field search-box" role="search" onsubmit={onSubmit}>
-  <label for="q">Title, person, channel or station</label>
+  <label for="q">Title, person, channel, station or something said in a podcast</label>
   <input
     id="q"
     type="search"
@@ -159,8 +173,8 @@
   {#if searching}
     <p class="dim">Searching…</p>
   {:else if results}
-    {#if found(results) === 0}
-      <p class="dim">No matches for "{q}".</p>
+    {#if found(results) === 0 && !said?.length}
+      <p class="dim">{said ? `No matches for "${q}".` : 'Searching…'}</p>
     {/if}
     {#if results.items.length}
       <div class="grid">
@@ -223,6 +237,36 @@
                   {#if st.logo_url}<img src={st.logo_url} alt="" loading="lazy" />{:else}<span aria-hidden="true">{st.name.charAt(0)}</span>{/if}
                 </span>
                 <span class="name">{st.name}</span>
+              </a>
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
+    {#if said?.length}
+      <section aria-labelledby="said-heading">
+        <h2 id="said-heading">Said in podcasts</h2>
+        <ul class="said">
+          {#each said as hit (hit.episode_id)}
+            <li>
+              <a href={hitHref(hit)}>
+                <span class="art"><ShowArt url={hit.artwork_url} title={hit.show_title} /></span>
+                <span class="words">
+                  <span class="episode">{hit.title}</span>
+                  <span class="sub dim">
+                    {[
+                      hit.show_title,
+                      formatDate(hit.published_at),
+                      hit.start_ms !== null && `at ${formatDurationMs(hit.start_ms) || '0:00'}`,
+                      hit.mentions > 1 && `${hit.mentions} mentions`,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                  <span class="snippet">
+                    {#if hit.speaker}<span class="dim">{hit.speaker}:</span>{' '}{/if}{#each hit.snippet as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}
+                  </span>
+                </span>
               </a>
             </li>
           {/each}
@@ -293,6 +337,48 @@
     font-size: 0.85rem;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .said {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-width: 52rem;
+    display: grid;
+    gap: 0.5rem;
+  }
+  .said a {
+    display: grid;
+    grid-template-columns: 3.5rem minmax(0, 1fr);
+    gap: 0.8rem;
+    padding: 0.6rem;
+    border-radius: 8px;
+    background: var(--bg-card);
+    color: var(--text);
+    text-decoration: none;
+  }
+  .said a:hover,
+  .said a:focus-visible {
+    background: var(--bg-hover, var(--line));
+  }
+  .words > span {
+    display: block;
+    overflow-wrap: anywhere;
+  }
+  .episode {
+    font-weight: 600;
+  }
+  .said .sub {
+    font-size: 0.85rem;
+  }
+  .snippet {
+    margin-top: 0.25rem;
+    font-size: 0.95rem;
+    line-height: 1.45;
+  }
+  mark {
+    background: color-mix(in srgb, var(--accent) 30%, transparent);
+    color: inherit;
+    border-radius: 0.2rem;
   }
   .recent {
     max-width: 34rem;

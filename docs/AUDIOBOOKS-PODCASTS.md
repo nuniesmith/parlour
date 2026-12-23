@@ -1401,8 +1401,8 @@ kept below it.
   before POD3 runs in production.
 - **No ABS equivalent — deferred until Jordan asks:** a
   per-profile follow/hide list (so a show one profile ignores stops
-  counting as current for it), showing transcripts (POD2 still
-  stores the link), and server-side Smart Speed / Voice Boost.
+  counting as current for it), showing transcripts (*built in
+  P2.0-2*), and server-side Smart Speed / Voice Boost.
 
 **Original shape sketch (2026-11-23, to be confirmed by D31/D32):**
 *POD1 (2026-11-26) built the schema; it is "Schema (POD1)" at the
@@ -1985,7 +1985,8 @@ change is the job's name on the Jobs page ("Podcast feed check").
     - *Descriptions:* kept as the feed's HTML. Showing them safely is
       POD6's.
     - *Transcripts:* the first one the item lists is stored. Showing
-      transcripts is deferred (D35).
+      transcripts is deferred (D35). *P2.0-1 stores them all, and
+      P2.0-2 shows them.*
 13. **After the 24th failure, the count keeps counting.**
     - Checks by hand still count.
     - Turning auto-download back on without a success gives the feed
@@ -3269,7 +3270,7 @@ count the library's `media_items`, which for podcasts is always 0.
   Home's (POD8 reading 13).*
 - **Device settings:** speed, sleep timer and skip intervals (D35; the
   reference's C5/C6 defaults are used), and keyboard shortcuts.
-- **Deferred (D35):** transcripts.
+- **Deferred (D35):** transcripts. *P2.0-2 built them.*
 - **Later tasks:** the Up Next queue (POD8 / D35), directory search
   (POD7), and bookmarks (books only, D35). *POD7 built the search.
   POD8 built bookmarks, and playlists in place of a server-side queue,
@@ -4059,7 +4060,7 @@ against a private instance of this branch on oryx's loopback:
 `migrations/20261231000000_podcast_namespace.sql`, D51 and D132. A check
 stores everything a feed says in the Podcasting 2.0 namespace, and the
 listener API answers the parts meant for listeners. Fetching and showing
-transcripts is P2.0-2.
+transcripts is the next section.
 
 | Where | What |
 |---|---|
@@ -4092,6 +4093,46 @@ transcripts is P2.0-2.
 
 Episodes in a show's list and in playlists don't carry these. No answer
 carries a transcript's address (POD5).
+
+### Transcripts and search (P2.0-2, built 2026-12-23)
+
+`migrations/20270101000000_podcast_transcripts.sql`, D51 and D133. The
+server fetches the transcripts feeds list, and the web episode page and
+search page show them. Code: `parlour_catalog::podcast_transcripts`.
+
+- **The job.** The minute tick queues a `fetch_transcripts` job while a
+  transcript is due, at most 100 a job, newest episodes first, with 200 ms
+  between requests. It has its own worker, so a back catalog never holds up
+  a feed check. It uses the feed client and its private-address guard.
+  A file may be 10 MB and take 30 s.
+- **Which file.** Of the formats a feed lists for one language, one is
+  fetched: Podcast Index JSON, else WebVTT, SubRip, HTML, plain text. The
+  next is tried only when one fails.
+- **Failures.** Tried again after 1, 6, 36 and 216 hours, then given up. The
+  job lists the show, the episode and why, never the address.
+- **Once.** A fetched transcript isn't fetched again. A correction at the
+  same address isn't seen; a new address is a new transcript.
+- **Passages.** Captions, and JSON files with one word an entry, are joined
+  into passages. A new one starts with another speaker, after 4 s of
+  silence, at a sentence's end past 160 characters, or at 320. In caption
+  files, a name before a colon (`Ada: Hello`) is the speaker when it starts
+  more than one caption.
+- **Kept.** Retention deletes an episode's audio, not its transcript.
+- **Search.** Every word of the search must be in one passage. Words over 2
+  letters match as prefixes, because the index (`simple`) knows no
+  language's grammar. An episode is answered once, with its first passage
+  and how many there are. On 900,000 passages (3,000 hour-long episodes) a
+  rare word took 25 ms and a word in every passage 0.7 s in a development
+  build.
+- **Who.** The same library grants and explicit rule as every podcast
+  answer. Text is shown as text; no HTML from a publisher reaches a page.
+
+On the web, the episode page has a Transcript box: a language choice when
+there are several, times that play from there, the passage being spoken
+marked, and **Follow playback**, which a scroll by hand turns off. Search has
+"Said in podcasts"; a result opens the episode at that passage without
+moving the listener's place until they press Play. `docs/API-AUDIO.md` §4.4
+has the routes.
 
 ## Phase 12 — Audio clients: the sync contract (API design; CL1's device tokens, CL2's sync endpoint and CL3's listening sessions built 2026-11-29, CL4's offline downloads and replay, CL5's audio profiles and CL6's contract doc 2026-11-30)
 

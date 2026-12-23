@@ -89,6 +89,7 @@ Web,download episode,POST,/api/v1/admin/podcast-episodes/{id}/download,admin,non
 Web,download episode,POST,/api/v1/admin/podcast-episodes/{id}/download,admin,none,no,download episode,every_route_is_guarded: guard only; success gap,routes/podcast/[id]:144 → download_episode podcast_admin.rs:772
 Web,dry run upload,POST,/api/v1/admin/import/{id}/dry-run,admin,none,no,Check mapping; no restore,import_flow: 200 report,routes/admin/import-export:165 → dry_run_upload import/mod.rs:524
 Web,episode chapters,GET,/api/v1/podcast-episodes/{id}/chapters,profile,visible library + content policy,yes,Read,every_route_is_guarded: guard only; success gap,routes/episode/[id]:116 → episode_chapters podcast_api.rs:1094
+Web,episode transcript,GET,/api/v1/podcast-transcripts/{id},profile,visible library + content policy,yes,Read,"podcast_refresh_flow: passages, WebVTT, not fetched and out of reach 404; transcripts.test.mjs: current passage and language; page checked by hand",lib/Transcript.svelte → get_transcript podcast_api.rs
 Web,estimate,GET,/api/v1/admin/export/estimate,admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/import-export:65 → estimate export/mod.rs:1626
 Web,evaluate,POST,/api/v1/admin/recommendations,admin,none,no,Run evaluation,every_route_is_guarded: guard only; success gap,lib/RecommendationStats.svelte:5 → evaluate discover.rs:821
 Web,events dismiss,DELETE,/api/v1/requests/notifications,profile,none,yes,events dismiss,metadata_flow_end_to_end: season alert and dismissal,lib/RequestAlerts.svelte:5 → events::dismiss requests.rs:269
@@ -276,6 +277,7 @@ Web,search,GET,/api/v1/search,profile,"visible library + content policy; podcast
 Web,search directory,POST,/api/v1/admin/libraries/{id}/podcasts/search,admin,none,no,Query provider,every_route_is_guarded: guard only; success gap,routes/admin/podcasts:165 → search_directory podcast_admin.rs:761
 Web,search endpoint,GET,/api/v1/admin/metadata/search,admin,none,no,Query metadata provider,every_route_is_guarded: guard only; success gap,routes/admin/metadata:44 → search_endpoint metadata.rs:783
 Web,search stations,POST,/api/v1/admin/livetv/libraries/{id}/stations/search,admin,none,no,Query directory,every_route_is_guarded: guard only; success gap,routes/admin/livetv/radio:98 → search_stations radio.rs:790
+Web,search transcripts,GET,/api/v1/podcasts/transcript-search,profile,visible library + content policy,yes,Read,"podcast_refresh_flow: words, prefixes, first passage, grants and explicit rule; page checked by hand",routes/search → search_transcripts podcast_api.rs
 Web,seasons,GET,/api/v1/requests/seasons/{id},profile,uncapped matching library,yes,Query upstream,every_route_is_guarded: guard only; success gap,routes/discover:38 → seasons requests.rs:281
 Web,seasons,GET,/api/v1/requests/seasons/{id},profile,uncapped matching library,yes,Query upstream,every_route_is_guarded: guard only; success gap,routes/requests:12–148 → seasons requests.rs:281
 Web,seek,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—

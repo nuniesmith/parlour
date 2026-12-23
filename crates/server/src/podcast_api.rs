@@ -26,6 +26,10 @@
 //! - `GET /api/v1/podcast-episodes/{id}/chapters` — the episode's
 //!   chapters, read server-side from its download or the feed's
 //!   chapter list (POD6)
+//! - `GET /api/v1/podcast-transcripts/{id}?format=json|vtt` — a
+//!   transcript the server has fetched (P2.0-2)
+//! - `GET /api/v1/podcasts/transcript-search?q=&library_id=` — the
+//!   episodes whose transcripts say it (P2.0-2)
 //!
 //! **Who sees what.** A profile reaches a show only through its
 //! `library_access` grant on the show's podcasts library (D31: no
@@ -572,6 +576,11 @@ struct TranscriptDto {
     language: Option<String>,
     /// `captions` when it is timed for captions, else `transcript`.
     kind: String,
+    /// Parlour has fetched it, so it can be read. Of one transcript in
+    /// several formats, only one is ever fetched.
+    ready: bool,
+    /// Its passages say when they are spoken. False until it is ready.
+    timed: bool,
 }
 
 #[derive(Serialize)]
@@ -626,7 +635,10 @@ async fn get_episode(
     .ok_or_else(not_found_episode)?;
     let transcripts = sqlx::query_as(
         "SELECT t.id, COALESCE(t.language, p.language) AS language,
-                CASE WHEN lower(t.rel) = 'captions' THEN 'captions' ELSE 'transcript' END AS kind
+                CASE WHEN lower(t.rel) = 'captions' THEN 'captions' ELSE 'transcript' END AS kind,
+                t.fetched_at IS NOT NULL AS ready,
+                EXISTS (SELECT 1 FROM podcast_transcript_segments s
+                        WHERE s.transcript_id = t.id AND s.start_ms IS NOT NULL) AS timed
          FROM podcast_transcripts t
          JOIN podcast_episodes e ON e.id = t.episode_id
          JOIN podcasts p ON p.id = e.podcast_id
@@ -1070,6 +1082,282 @@ async fn episode_chapters(
     ))
 }
 
+// ------------------------------------------------------------ transcripts
+
+#[derive(Debug, Serialize, FromRow)]
+struct PassageDto {
+    /// `null` where the publisher's file gives no time.
+    start_ms: Option<i64>,
+    end_ms: Option<i64>,
+    speaker: Option<String>,
+    text: String,
+}
+
+#[derive(Serialize)]
+struct TranscriptTextDto {
+    id: Uuid,
+    episode_id: Uuid,
+    passages: Vec<PassageDto>,
+}
+
+#[derive(Deserialize)]
+struct TranscriptQuery {
+    format: Option<String>,
+}
+
+/// P2.0-2: a fetched transcript, as JSON or as WebVTT for a player's own
+/// captions. 404 while it isn't fetched, as for an episode out of reach.
+async fn get_transcript(
+    State(app): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+    Query(q): Query<TranscriptQuery>,
+) -> Result<Response, AppError> {
+    let profile_id = active_profile(&user)?;
+    let id = parse_id(&id, "transcript")?;
+    let missing = || AppError::NotFound("no such transcript".into());
+    let (episode_id,): (Uuid,) = sqlx::query_as(
+        "SELECT episode_id FROM podcast_transcripts WHERE id = $1 AND fetched_at IS NOT NULL",
+    )
+    .bind(id)
+    .fetch_optional(&app.pool)
+    .await
+    .map_err(AppError::from)?
+    .ok_or_else(missing)?;
+    require_episode_access(&app, profile_id, episode_id)
+        .await
+        .map_err(|e| match e {
+            AppError::NotFound(_) => missing(),
+            e => e,
+        })?;
+    let passages: Vec<PassageDto> = sqlx::query_as(
+        "SELECT start_ms, end_ms, speaker, body AS text
+         FROM podcast_transcript_segments WHERE transcript_id = $1 ORDER BY seq",
+    )
+    .bind(id)
+    .fetch_all(&app.pool)
+    .await
+    .map_err(AppError::from)?;
+    match q.format.as_deref().unwrap_or("json") {
+        "json" => Ok(Json(TranscriptTextDto {
+            id,
+            episode_id,
+            passages,
+        })
+        .into_response()),
+        "vtt" => match write_vtt(&passages) {
+            Some(vtt) => {
+                Ok(([(header::CONTENT_TYPE, "text/vtt; charset=utf-8")], vtt).into_response())
+            }
+            None => Err(AppError::NotFound(
+                "this transcript has no times, so it can't be captions".into(),
+            )),
+        },
+        _ => Err(AppError::BadRequest("format is json or vtt".into())),
+    }
+}
+
+/// How long a caption without an end stays, when nothing follows it.
+const LAST_CAPTION_MS: i64 = 5_000;
+
+/// The timed passages as WebVTT; `None` when there are none.
+fn write_vtt(passages: &[PassageDto]) -> Option<String> {
+    let clock = |ms: i64| {
+        let s = ms / 1000;
+        format!(
+            "{:02}:{:02}:{:02}.{:03}",
+            s / 3600,
+            s / 60 % 60,
+            s % 60,
+            ms % 1000
+        )
+    };
+    let escape = |s: &str| {
+        s.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    };
+    let timed: Vec<(i64, &PassageDto)> = passages
+        .iter()
+        .filter_map(|p| Some((p.start_ms?, p)))
+        .collect();
+    let mut out = String::from("WEBVTT\n");
+    for (i, (start, p)) in timed.iter().enumerate() {
+        let end = p
+            .end_ms
+            .or_else(|| timed.get(i + 1).map(|(next, _)| *next))
+            .filter(|end| end > start)
+            .unwrap_or(start + LAST_CAPTION_MS);
+        let voice = p.speaker.as_deref().map(escape);
+        out.push_str(&format!(
+            "\n{} --> {}\n{}{}\n",
+            clock(*start),
+            clock(end),
+            voice.map(|v| format!("<v {v}>")).unwrap_or_default(),
+            escape(&p.text)
+        ));
+    }
+    (!timed.is_empty()).then_some(out)
+}
+
+/// What marks a found word inside `ts_headline`'s answer: characters no
+/// text uses, so nothing in a transcript can pass for a mark.
+const HIT_START: char = '\u{E000}';
+const HIT_END: char = '\u{E001}';
+/// The most episodes one search answers.
+const MAX_FOUND: i64 = 50;
+
+#[derive(FromRow)]
+struct FoundRow {
+    episode_id: Uuid,
+    podcast_id: Uuid,
+    show_title: String,
+    image_path: Option<String>,
+    title: String,
+    published_at: Option<DateTime<Utc>>,
+    transcript_id: Uuid,
+    seq: i32,
+    start_ms: Option<i64>,
+    speaker: Option<String>,
+    mentions: i64,
+    headline: String,
+}
+
+/// A piece of the words around a hit.
+#[derive(Debug, PartialEq, Serialize)]
+struct SnippetPart {
+    text: String,
+    hit: bool,
+}
+
+#[derive(Serialize)]
+struct FoundDto {
+    episode_id: Uuid,
+    podcast_id: Uuid,
+    show_title: String,
+    artwork_url: Option<String>,
+    title: String,
+    published_at: Option<DateTime<Utc>>,
+    /// The first passage that says it: its place in that transcript's
+    /// `passages`, and where it starts when it is timed.
+    transcript_id: Uuid,
+    passage: i32,
+    start_ms: Option<i64>,
+    speaker: Option<String>,
+    /// How many passages of the episode say it.
+    mentions: i64,
+    snippet: Vec<SnippetPart>,
+}
+
+fn snippet(headline: &str) -> Vec<SnippetPart> {
+    let mut out = Vec::new();
+    let mut push = |text: &str, hit| {
+        if !text.is_empty() {
+            out.push(SnippetPart {
+                text: text.to_string(),
+                hit,
+            });
+        }
+    };
+    for piece in headline.split(HIT_START) {
+        match piece.split_once(HIT_END) {
+            Some((hit, after)) => {
+                push(hit, true);
+                push(after, false);
+            }
+            None => push(piece, false),
+        }
+    }
+    out
+}
+
+/// P2.0-2: the episodes whose transcripts say every word of `q` in one
+/// passage, newest first, each once with its first such passage. The
+/// words match as prefixes ("robot" finds "robots"), because the index
+/// keeps no language's grammar. The same grants as every podcast answer.
+async fn search_transcripts(
+    State(app): State<AppState>,
+    user: AuthUser,
+    Query(q): Query<ListQuery>,
+) -> Result<Json<Vec<FoundDto>>, AppError> {
+    let profile_id = active_profile(&user)?;
+    let library_id = library_param(q.library_id.as_deref())?;
+    let words = q.q.unwrap_or_default();
+    let words: String = words.trim().chars().take(200).collect();
+    if words.chars().count() < 2 {
+        return Ok(Json(Vec::new()));
+    }
+    let rows: Vec<FoundRow> = sqlx::query_as(
+        r"WITH q AS (
+             SELECT to_tsquery('simple', string_agg(
+                 '''' || replace(replace(lexeme, '\', '\\'), '''', '''''') || ''''
+                 || CASE WHEN length(lexeme) > 2 THEN ':*' ELSE '' END, ' & ')) AS query
+             FROM unnest(to_tsvector('simple', $2))
+         ), hits AS (
+             SELECT s.transcript_id, min(s.seq) AS seq, count(*) AS mentions
+             FROM q JOIN podcast_transcript_segments s ON s.body_tsv @@ q.query
+             GROUP BY s.transcript_id
+         ), episodes AS (
+             SELECT DISTINCT ON (t.episode_id) t.episode_id, h.transcript_id, h.seq,
+                    (sum(h.mentions) OVER (PARTITION BY t.episode_id))::bigint AS mentions
+             FROM hits h JOIN podcast_transcripts t ON t.id = h.transcript_id
+             ORDER BY t.episode_id, t.position
+         ), first AS (
+             SELECT f.*, p.id AS podcast_id, p.title AS show_title, p.image_path,
+                    e.title, e.published_at
+             FROM episodes f
+             JOIN podcast_episodes e ON e.id = f.episode_id
+             JOIN podcasts p ON p.id = e.podcast_id
+             JOIN library_access a ON a.library_id = p.library_id AND a.profile_id = $1
+             JOIN profiles pr ON pr.id = $1
+             WHERE (NOT p.explicit OR pr.allow_explicit)
+               AND ($3::uuid IS NULL OR p.library_id = $3)
+             ORDER BY e.published_at DESC NULLS LAST, e.id
+             LIMIT $4
+         )
+         SELECT f.episode_id, f.podcast_id, f.show_title, f.image_path, f.title,
+                f.published_at, f.transcript_id, f.seq, s.start_ms, s.speaker, f.mentions,
+                ts_headline('simple', s.body, q.query,
+                            'MaxWords=30, MinWords=15, StartSel=' || $5 || ', StopSel=' || $6)
+                    AS headline
+         FROM first f
+         JOIN podcast_transcript_segments s
+              ON s.transcript_id = f.transcript_id AND s.seq = f.seq
+         CROSS JOIN q
+         ORDER BY f.published_at DESC NULLS LAST, f.episode_id",
+    )
+    .bind(profile_id)
+    .bind(&words)
+    .bind(library_id)
+    .bind(MAX_FOUND)
+    .bind(HIT_START.to_string())
+    .bind(HIT_END.to_string())
+    .fetch_all(&app.pool)
+    .await
+    .map_err(AppError::from)?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|r| FoundDto {
+                artwork_url: parlour_catalog::podcast_artwork::artwork_route(
+                    r.podcast_id,
+                    r.image_path.as_deref(),
+                ),
+                snippet: snippet(&r.headline),
+                episode_id: r.episode_id,
+                podcast_id: r.podcast_id,
+                show_title: r.show_title,
+                title: r.title,
+                published_at: r.published_at,
+                transcript_id: r.transcript_id,
+                passage: r.seq,
+                start_ms: r.start_ms,
+                speaker: r.speaker,
+                mentions: r.mentions,
+            })
+            .collect(),
+    ))
+}
+
 // ------------------------------------------------------------------- OPML
 
 #[derive(Deserialize)]
@@ -1143,6 +1431,11 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/podcasts", get(list_shows))
         .route("/api/v1/podcasts/opml", get(export_opml))
+        .route(
+            "/api/v1/podcasts/transcript-search",
+            get(search_transcripts),
+        )
+        .route("/api/v1/podcast-transcripts/{id}", get(get_transcript))
         .route("/api/v1/podcasts/{id}", get(get_show))
         .route("/api/v1/podcasts/{id}/artwork", get(show_artwork))
         .route("/api/v1/podcast-episodes/{id}", get(get_episode))
@@ -1164,6 +1457,33 @@ pub fn routes() -> Router<AppState> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_transcript_as_captions() {
+        let p = |start_ms, end_ms, speaker: Option<&str>, text: &str| PassageDto {
+            start_ms,
+            end_ms,
+            speaker: speaker.map(Into::into),
+            text: text.into(),
+        };
+        let vtt = write_vtt(&[
+            p(
+                Some(3_723_004),
+                Some(3_724_000),
+                Some("A > B"),
+                "x < y & z --> w",
+            ),
+            p(None, None, None, "no time"),
+            // No end: until the next, or for a while.
+            p(Some(3_725_000), None, None, "two"),
+            p(Some(3_730_000), Some(3_730_000), None, "three"),
+        ]);
+        assert_eq!(
+            vtt.unwrap(),
+            "WEBVTT\n\n01:02:03.004 --> 01:02:04.000\n<v A &gt; B>x &lt; y &amp; z --&gt; w\n\n01:02:05.000 --> 01:02:10.000\ntwo\n\n01:02:10.000 --> 01:02:15.000\nthree\n"
+        );
+        assert!(write_vtt(&[p(None, None, None, "no time")]).is_none());
+    }
 
     #[test]
     fn only_absolute_web_addresses_are_redirect_targets() {

@@ -22,7 +22,9 @@
   //
   // Chapters are read by the server (`…/chapters`: the download's own
   // marks, else the feed's chapter list); the page never asks a
-  // publisher for anything but the audio itself.
+  // publisher for anything but the audio itself. So are transcripts
+  // (P2.0-2); a search result opens this page at `?t=` milliseconds,
+  // naming the transcript and passage it found.
   import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { api } from '$lib/api';
@@ -31,6 +33,7 @@
   import AddToPlaylist from '$lib/AddToPlaylist.svelte';
   import { session } from '$lib/session.svelte';
   import ShowArt from '$lib/ShowArt.svelte';
+  import Transcript from '$lib/Transcript.svelte';
   import {
     chapterIndexAt,
     deviceLabel,
@@ -63,6 +66,9 @@
   let started = $state(false);
   let saveError = $state<string | null>(null);
   let playError = $state<string | null>(null);
+
+  /** Where a transcript search result opens the episode. */
+  let openAt = $state<number | null>(null);
 
   let pendingMs: number | null = null;
   let lastSavedAt = 0;
@@ -104,12 +110,18 @@
       return;
     }
     ep = data;
-    position = data.progress.finished ? 0 : data.progress.position_ms;
+    openAt = numberParam('t');
+    position = openAt ?? (data.progress.finished ? 0 : data.progress.position_ms);
     pendingMs = position;
     void loadChapters(id);
     const autoplay = page.url.searchParams.get('play') === '1';
     await Promise.resolve();
     void setSource(autoplay);
+  }
+
+  function numberParam(name: string): number | null {
+    const value = page.url.searchParams.get(name);
+    return value !== null && /^\d+$/.test(value) ? Number(value) : null;
   }
 
   async function loadChapters(id: string) {
@@ -329,6 +341,7 @@
   function seek(ms: number, play = playing) {
     const to = Math.max(0, total > 0 ? Math.min(ms, total) : ms);
     position = to;
+    openAt = null;
     if (!audio || preparing || !audio.src || audio.readyState < 1) {
       pendingMs = to;
       wantPlay = wantPlay || play;
@@ -464,7 +477,9 @@
       </p>
       <p class="status" data-testid="episode-state" data-state={status}>
         <EpisodeMark {status} fraction={episodeFraction(ep)} />
-        {#if status === 'finished'}
+        {#if openAt !== null && !started}
+          Starts at {formatDurationMs(openAt) || '0:00'}, where your search found it
+        {:else if status === 'finished'}
           Played
         {:else if resumable && !started}
           Resumes at {formatDurationMs(ep.progress.position_ms)}
@@ -546,7 +561,7 @@
     <div class="controls">
       <button class="btn" onclick={() => skip(-BACK_MS)} aria-label="Back 15 seconds">−15 s</button>
       <button class="btn primary" onclick={toggle} aria-busy={preparing} data-testid="play"
-        >{preparing ? 'Preparing…' : playing ? 'Pause' : resumable && !started ? 'Resume' : 'Play'}</button
+        >{preparing ? 'Preparing…' : playing ? 'Pause' : resumable && !started && openAt === null ? 'Resume' : 'Play'}</button
       >
       <button class="btn" onclick={() => skip(FORWARD_MS)} aria-label="Forward 30 seconds">+30 s</button>
     </div>
@@ -562,6 +577,19 @@
     </div>
     {#if saveError}<p class="error" role="alert">{saveError}</p>{/if}
   </section>
+
+  {#if ep.transcripts?.length}
+    <Transcript
+      transcripts={ep.transcripts}
+      {position}
+      wanted={page.url.searchParams.get('transcript')}
+      passage={numberParam('passage')}
+      onseek={(ms) => {
+        seek(ms, true);
+        void save();
+      }}
+    />
+  {/if}
 
   {#if list.length > 0}
     <section aria-label="Chapters">

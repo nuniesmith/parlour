@@ -453,7 +453,7 @@ fn attr_value(a: &Attribute<'_>) -> String {
 
 /// An entity XML doesn't define. Feeds often carry HTML's; the common
 /// ones are read, and anything else is kept as written.
-fn resolve_entity(name: &str) -> String {
+pub(crate) fn resolve_entity(name: &str) -> String {
     if let Some(s) = quick_xml::escape::resolve_predefined_entity(name) {
         return s.to_string();
     }

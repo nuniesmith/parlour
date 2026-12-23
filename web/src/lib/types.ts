@@ -1,5 +1,6 @@
 // Shared API types (mirror the server DTOs).
 
+import type { ListedTranscript } from './transcripts';
 import type { Trickplay } from './trickplay';
 
 export interface User {
@@ -762,6 +763,7 @@ export const JOB_KIND_LABELS: Record<string, string> = {
   export_bundle: 'Server export',
   import_bundle: 'Server import',
   refresh_podcasts: 'Podcast check and download',
+  fetch_transcripts: 'Podcast transcripts',
   refresh_livetv: 'Live TV refresh',
   refresh_livetv_guide: 'Live TV guide refresh',
   pretranscode: 'Off-peak video conversion',
@@ -1503,6 +1505,8 @@ export interface ListenerEpisode {
   content_type: string | null;
   plan: EpisodePlan | null;
   progress: BookProgress;
+  /** On `GET /api/v1/podcast-episodes/{id}` only (P2.0-1). */
+  transcripts?: ListedTranscript[];
 }
 
 export interface ListenerShowDetail extends ListenerShow {

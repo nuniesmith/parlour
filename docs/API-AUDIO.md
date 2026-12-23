@@ -506,8 +506,20 @@ cut.
   links and `value` recipients are the two exceptions (D52): they are there
   to be shown.
 - **An episode's transcripts.** `GET /podcast-episodes/{id}` lists them as
-  `transcripts: [{id, language, kind}]`, with `kind` either `captions` or
-  `transcript`. Reading one is P2.0-2.
+  `transcripts: [{id, language, kind, ready, timed}]`, with `kind` either
+  `captions` or `transcript`. Offer the ones that are `ready`: the server
+  fetches one format per language, so the others usually stay `false`.
+  - `GET /podcast-transcripts/{id}` answers
+    `{id, episode_id, passages: [{start_ms, end_ms, speaker, text}]}`. Any
+    of the first three can be `null`; `text` is plain text, never HTML.
+    `?format=vtt` answers the timed passages as WebVTT, or 404 when `timed`
+    is `false`. An id that isn't `ready` is a 404.
+  - `GET /podcasts/transcript-search?q=&library_id=` answers the episodes
+    where one passage has every word of `q`, newest first, at most 50:
+    `[{episode_id, podcast_id, show_title, artwork_url, title, published_at,
+    transcript_id, passage, start_ms, speaker, mentions,
+    snippet: [{text, hit}]}]`. `passage` is the index into that transcript's
+    `passages`. Fewer than 2 characters answers `[]`.
 - **On-device state** (D35): the Up Next queue, playback speed, sleep
   timer and skip intervals (§8.4).
 - **Credentials**, anywhere.
