@@ -541,6 +541,8 @@ async fn device_tokens_flow() {
         .map(|l| l["name"].as_str().unwrap().to_string())
         .collect();
     assert_eq!(lib_names.len(), 2, "{lib_names:?}");
+    let filters = format!("/api/v1/libraries/{}/filters", Uuid::nil());
+    assert_eq!(app_phone.get(&filters).await["genres"], json!([]));
     let books = app_phone.get("/api/v1/audiobooks").await;
     assert_eq!(books.as_array().unwrap().len(), 1, "{books}");
 

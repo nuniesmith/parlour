@@ -175,6 +175,50 @@ async fn list_items(
     Ok(Json(rows))
 }
 
+/// What a library can be filtered by.
+#[derive(Debug, Serialize, FromRow)]
+struct FiltersDto {
+    kinds: Vec<String>,
+    genres: Vec<String>,
+    ratings: Vec<String>,
+    /// Newest first.
+    years: Vec<i32>,
+}
+
+/// The values [`list_items`]' filters can take, from the items it would
+/// list, for a client that loads the library a page at a time (D127).
+async fn list_filters(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<FiltersDto>, AppError> {
+    let Some(profile_id) = user.active_profile_id else {
+        return Err(AppError::BadRequest("select a profile first".into()));
+    };
+    let filters = sqlx::query_as::<_, FiltersDto>(
+        "WITH visible AS (
+             SELECT i.kind, i.genres, i.content_rating, i.year
+             FROM media_items i
+             JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $2
+               AND parlour_rating_allows(a.max_rating, i.id)
+             WHERE i.library_id = $1 AND i.parent_id IS NULL
+         )
+         SELECT ARRAY(SELECT DISTINCT kind FROM visible ORDER BY 1) AS kinds,
+                ARRAY(SELECT DISTINCT g FROM visible, unnest(genres) g
+                      WHERE g <> '' ORDER BY 1) AS genres,
+                ARRAY(SELECT DISTINCT content_rating FROM visible
+                      WHERE content_rating <> '' ORDER BY 1) AS ratings,
+                ARRAY(SELECT DISTINCT year FROM visible
+                      WHERE year IS NOT NULL ORDER BY 1 DESC) AS years",
+    )
+    .bind(parse_id(&id)?)
+    .bind(profile_id)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(AppError::from)?;
+    Ok(Json(filters))
+}
+
 #[derive(Debug, Serialize, FromRow)]
 struct StreamDto {
     stream_index: i32,
@@ -481,6 +525,7 @@ async fn get_job(
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/libraries/{id}/items", get(list_items))
+        .route("/api/v1/libraries/{id}/filters", get(list_filters))
         .route("/api/v1/items/{id}", get(get_item))
         .route("/api/v1/admin/libraries/{id}/scan", post(trigger_scan))
         .route("/api/v1/admin/jobs", get(list_jobs))

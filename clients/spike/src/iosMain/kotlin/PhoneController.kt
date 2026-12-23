@@ -349,7 +349,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                                         else if (library.kind == "podcasts") pages.add(Page(library.name, shows = ShowLibrary(library.id)))
                                         else if (library.kind == "livetv") pages.add(Page(library.name, live = LivePage(library.id)))
                                         else if (library.kind == "radio") pages.add(Page(library.name, radio = RadioPage(library.id)))
-                                        else pages.add(Page(library.name, library = LibraryTitles { sort, unwatched, after -> api.library(library.id, sort, unwatched, after) }))
+                                        else pages.add(Page(library.name, library = LibraryTitles({ api.filters(library.id) }) { filter, after -> api.library(library.id, filter, after) }))
                                     }, enabled = !busy) { Text(library.name) }
                                 }
                             } }

@@ -466,6 +466,13 @@ async fn max_rating_flow() {
         strs(&["Family Film", "Kids Film"])
     );
     assert_eq!(kid.titles(&shows).await, strs(&["Kid Show"]));
+    // The filters don't name a rating the child can't see (D127).
+    let filters = format!("/api/v1/libraries/{}/filters", libs["movies"]);
+    assert_eq!(kid.get(&filters).await["ratings"], json!(["G", "PG"]));
+    assert!(adult.get(&filters).await["ratings"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("R")));
     // The grown-up's profile is untouched.
     assert_eq!(adult.titles(&movies).await, all_films);
     assert_eq!(

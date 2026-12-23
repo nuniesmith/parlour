@@ -128,9 +128,11 @@ class Phone(private val request: suspend (method: String, path: String, body: St
     }
 
     /** One page of a library, starting after the title [after] (D111). */
-    suspend fun library(id: String, sort: String, unwatched: Boolean, after: String?) = phoneWire.decodeFromString<List<Video>>(
-        send("libraries/$id/items?sort=$sort&limit=$LIBRARY_PAGE" + (if (unwatched) "&unwatched=true" else "") +
-            (after?.let { "&after=$it" } ?: ""), null, checkNotNull(token)))
+    suspend fun library(id: String, filter: TitleFilter, after: String?) = phoneWire.decodeFromString<List<Video>>(
+        send("libraries/$id/items?${filter.query}&limit=$LIBRARY_PAGE" + (after?.let { "&after=$it" } ?: ""), null, checkNotNull(token)))
+
+    suspend fun filters(id: String) = phoneWire.decodeFromString<LibraryFilters>(
+        send("libraries/$id/filters", null, checkNotNull(token)))
 
     suspend fun search(query: String) = phoneWire.decodeFromString<Browse>(
         send("search?q=${queryValue(query)}", null, checkNotNull(token)))

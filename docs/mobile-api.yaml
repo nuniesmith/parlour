@@ -88,6 +88,10 @@ paths:
       parameters:
         - {name: sort, in: query, schema: {type: string, enum: [title, added, year, rating]}}
         - {name: unwatched, in: query, schema: {type: boolean}}
+        - {name: kind, in: query, schema: {type: string, enum: [movie, series]}}
+        - {name: genre, in: query, schema: {type: string}}
+        - {name: rating, in: query, description: 'A content rating, such as PG-13.', schema: {type: string}}
+        - {name: year, in: query, schema: {type: integer}}
         - {name: limit, in: query, description: 'At most this many titles; without it, all of them.', schema: {type: integer, minimum: 1, maximum: 500}}
         - {name: after, in: query, description: 'The last title of the previous page, with the same sort and filters. A page shorter than limit is the last.', schema: {type: string, format: uuid}}
       responses:
@@ -96,6 +100,13 @@ paths:
           content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Video'}}}}
         '400':
           description: limit is out of range, or after is not a title of this library
+  /api/v1/libraries/{id}/filters:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      responses:
+        '200':
+          description: The values the items filters can take, from the titles this profile can see (D127)
+          content: {application/json: {schema: {$ref: '#/components/schemas/LibraryFilters'}}}
   /api/v1/items/{id}:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
@@ -819,6 +830,14 @@ components:
         id: {type: string}
         name: {type: string}
         items: {type: array, items: {$ref: '#/components/schemas/Video'}}
+    LibraryFilters:
+      type: object
+      required: [kinds, genres, ratings, years]
+      properties:
+        kinds: {type: array, items: {type: string}}
+        genres: {type: array, items: {type: string}}
+        ratings: {type: array, items: {type: string}}
+        years: {type: array, description: Newest first, items: {type: integer}}
     Browse:
       type: object
       properties:

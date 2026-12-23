@@ -130,21 +130,51 @@ internal fun Retry(message: String, retry: () -> Unit) = Row(verticalAlignment =
     TextButton(retry) { Text("Retry") }
 }
 
+/** One filter's menu; nothing when it has no value to offer. A single one still
+ *  leaves out the titles that have none. */
+@Composable
+private fun <T : Any> Choice(name: String, all: List<T>, chosen: T?, label: (T) -> String = { it.toString() }, choose: (T?) -> Unit) {
+    if (all.isNotEmpty()) Picker(chosen?.let(label) ?: name, listOf("All" to { choose(null) }) + all.map { label(it) to { choose(it) } },
+        spoken = "$name: ${chosen?.let(label) ?: "all"}")
+}
+
 internal fun LazyListScope.library(api: Phone, titles: LibraryTitles, columns: Int, enabled: Boolean, open: (Video) -> Unit) {
-    item { Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("title" to "Title", "added" to "Recently added", "year" to "Newest", "rating" to "Top rated").forEach { (sort, label) ->
-            FilterChip(titles.sort == sort, { if (titles.sort != sort) titles.show(sort = sort) }, { Text(label) })
+    val filter = titles.filter
+    item(key = "filters") { Column {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("title" to "Title", "added" to "Recently added", "year" to "Newest", "rating" to "Top rated").forEach { (sort, label) ->
+                FilterChip(filter.sort == sort, { titles.show(filter.copy(sort = sort)) }, { Text(label) })
+            }
+            FilterChip(filter.unwatched, { titles.show(filter.copy(unwatched = !filter.unwatched)) }, { Text("Unwatched only") })
         }
-        FilterChip(titles.unwatched, { titles.show(unwatched = !titles.unwatched) }, { Text("Unwatched only") })
+        var tries by remember { mutableStateOf(0) }
+        var failed by remember { mutableStateOf(false) }
+        LaunchedEffect(titles, tries) {
+            failed = false
+            try { titles.loadFilters() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { failed = true }
+        }
+        if (failed) Retry("Could not load the filters.") { tries++ }
+        titles.filters?.let { all -> Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // First, so it stays in sight.
+            if (filter.narrowed) TextButton({ titles.show(filter.cleared) }) { Text("Clear") }
+            if (all.kinds.size > 1) Choice("Type", all.kinds, filter.kind, { if (it == "movie") "Movies" else "Series" }) { titles.show(filter.copy(kind = it)) }
+            Choice("Genre", all.genres, filter.genre) { titles.show(filter.copy(genre = it)) }
+            Choice("Rating", all.ratings, filter.rating) { titles.show(filter.copy(rating = it)) }
+            Choice("Year", all.years, filter.year) { titles.show(filter.copy(year = it)) }
+        } }
     } }
     grid(api, titles.videos, columns, enabled, open)
     if (titles.done) {
-        if (titles.videos.isEmpty()) item { Text(if (titles.unwatched) "Everything here is watched." else "No titles here yet.") }
+        if (titles.videos.isEmpty()) item {
+            Text(if (filter.narrowed) "Nothing matches. Try clearing a filter." else if (filter.unwatched) "Everything here is watched." else "No titles here yet.")
+        }
     } else item(key = "more") {
         // Composed only near the end of the list, so scrolling asks for the next page.
         var tries by remember { mutableStateOf(0) }
         var failed by remember { mutableStateOf(false) }
-        LaunchedEffect(titles.sort, titles.unwatched, titles.videos.size, tries) {
+        LaunchedEffect(filter, titles.videos.size, tries) {
             failed = false
             try { titles.more() }
             catch (e: CancellationException) { throw e }

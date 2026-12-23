@@ -2312,8 +2312,9 @@ the shared screens. The S tasks below stay as the iOS checklist.
   - [ ] Admin on Android: the same screen.
   - [x] Find on iOS: search for titles, episodes and people, library
     poster grids with sorting and an unwatched filter, fuller details.
-  - [ ] Find, the rest: genre, rating and year filters on iOS, and the
-    same screens on Android and Fire TV.
+  - [x] Filters on iOS: genre, rating, year, and movies or series where a
+    library has both (D127).
+  - [ ] Find on Android and Fire TV: the same screens. The routes are open.
   - [x] Player on iOS: skip intro and credits, next episode, "Still
     watching?", audio choice, captions during playback, picture-in-picture
     (D121).

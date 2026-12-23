@@ -274,6 +274,7 @@ That covers:
 
 Phase 3 also allows `GET /profiles`, `POST /profiles/{id}/select`,
 `GET /server/addresses`, `/home`, `/search`, `/libraries/{id}/items`,
+`/libraries/{id}/filters` (D127),
 `/items/{id}` and `POST /items/{id}/playback-info`. The media player
 uses the signed URLs in that response without sending the device token.
 
