@@ -148,6 +148,7 @@ class PhoneTest {
                     """{"libraries":[{"name":"Movies","id":"m","kind":"movies"}],"items":[],"recently_added":[$movie,{"id":"d","kind":"movie","title":"Drift"}]}"""
                 }
                 "libraries/m/items" -> "[$movie]"
+                "libraries/m/filters" -> """{"kinds":["movie"],"genres":["Drama"],"ratings":[],"years":[2025]}"""
                 "items/a" -> """{"id":"a","kind":"movie","title":"Breakwater","year":2025,"overview":"A lighthouse keeper returns to Lake Superior."}"""
                 "search" -> """{"items":[$movie]}"""
                 else -> error("Unexpected route")
@@ -207,12 +208,13 @@ class PhoneTest {
             ui.onNodeWithText("Done").performClick()
         }
         ui.onNodeWithText("Movies").performClick()
-        screen("movie · 2025", "library")
-        ui.onNodeWithText("Breakwater").performClick()
+        screen("2025", "library")
+        // A TV's cards take keys, not touches.
+        ui.onNodeWithText("Breakwater").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         screen("Play", "detail")
         repeat(2) { ui.onNodeWithText("Back").performClick() }
-        ui.onNode(hasSetTextAction()).performTextInput("Break")
         ui.onNodeWithText("Search").performClick()
-        screen("Results for “Break”", "results")
+        ui.onNode(hasSetTextAction()).performTextInput("Break")
+        screen("Breakwater", "results")
     }
 }

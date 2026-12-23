@@ -33,6 +33,12 @@ Use only the private HTTPS address for household tests. The phone
 skips HTTP entries, even on a private network. Sign in again after changing
 the address list. No Google Play Services dependency is required.
 
+**Search** finds titles, episodes and people as you type. A library is a grid
+of posters, loaded 60 at a time as you scroll, with four sort orders and the
+same filters as iOS (D127). Details show the artwork, rating, length, genres,
+cast and similar titles. Check that a large library scrolls smoothly and keeps
+its place after Back, and that a filter stays on when the order changes.
+
 Check Home, search and a series down to an episode. Try a direct MKV with
 embedded PGS and multiple audio tracks, then an HLS conversion. **Audio** in
 the player's bottom row changes the track in both; a converted stream can lose
@@ -74,6 +80,8 @@ adb disconnect TV_ADDRESS:5555
 Turn off debugging. Open Parlour from Apps, enter the HTTPS server and
 sign in with the remote. Check the gold outline moves between profiles,
 libraries and posters. Press Select on a poster, then Back to return to it.
+In a library, hold Down past the first 60 titles: more should load before the
+end. Choose and clear a filter, and search with the TV's own keyboard.
 Check playback, seeking, subtitles, audio and resume on direct and HLS
 titles. Watch a full episode and check for stalls or app restarts.
 When Skip or the next-episode card appears, it should have the gold outline, so

@@ -1,0 +1,310 @@
+package org.parlour.phone
+
+import Finder
+import LIBRARY_PAGE
+import LibraryTitles
+import TitleFilter
+import android.graphics.BitmapFactory
+import android.util.LruCache
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.*
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import episodeLabel
+import facts
+import foundNothing
+import hasBackdrop
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+import parlour.api.*
+import posterId
+import queryValue
+
+private val GAP = 14.dp
+
+/** As many covers across as fit at 104 dp: three on a phone held upright. */
+internal fun coverColumns(width: Dp) = ((width + GAP) / (104.dp + GAP)).toInt().coerceAtLeast(2)
+
+internal fun Connection.titles(library: String) = LibraryTitles({ read("libraries/$library/filters") }) { filter, after ->
+    read("libraries/$library/items?${filter.query}&limit=$LIBRARY_PAGE" + after?.let { "&after=$it" }.orEmpty())
+}
+
+internal fun Connection.finder() = Finder { read<Browse>("search?q=${queryValue(it)}") }
+
+/** One screen on the back stack. It keeps its own scroll position. */
+@Stable
+internal class Page(val title: String, browse: Browse? = null, val detail: Video? = null, val context: String? = null,
+                    val library: LibraryTitles? = null, val finder: Finder? = null) {
+    var browse by mutableStateOf(browse)
+    val scroll = LazyListState()
+    /** What was opened from here, so the remote comes back to it. */
+    var left: String? = null
+}
+
+/** Pictures shown lately, so scrolling back doesn't load them again: the
+ *  server sends artwork without cache headers. */
+private val shown = object : LruCache<String, ImageBitmap>((Runtime.getRuntime().maxMemory() / 8).toInt()) {
+    override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
+}
+
+@Composable
+private fun artwork(api: Connection, path: String?): ImageBitmap? = key(path) {
+    produceState(path?.let(shown::get)) {
+        if (path != null && value == null) try {
+            val bytes = api.bytes(path)
+            value = withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }
+                ?.also { shown.put(path, it) }
+        } catch (_: java.io.IOException) { /* Keep the title. */ }
+        catch (_: HttpFailure) { /* Artwork is optional. */ }
+    }.value
+}
+
+@Composable
+private fun Poster(api: Connection, video: Video, modifier: Modifier) {
+    val image = artwork(api, video.posterId?.let { "items/$it/artwork/poster?v=w300" })
+    Box(modifier.aspectRatio(2f / 3).clip(RoundedCornerShape(10.dp))) {
+        if (image != null) Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xff405465), Color(0xff171921)))), Alignment.Center) {
+            Text(video.title.take(1), style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
+@Composable
+private fun Cover(api: Connection, video: Video, modifier: Modifier, open: () -> Unit) {
+    // An episode reads as its show first, as on the web.
+    val show = video.seriesTitle
+    val line = if (video.available == false) "Unavailable"
+        else if (show != null) listOfNotNull(video.episodeLabel, video.title).joinToString(" · ")
+        else video.year?.toString() ?: video.kind.replaceFirstChar { it.uppercase() }
+    ShelfCard(modifier, open) {
+        Poster(api, video, Modifier.fillMaxWidth())
+        Text(show ?: video.title, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** A titled row of covers; nothing when it is empty. */
+internal fun LazyListScope.shelf(api: Connection, page: Page, title: String, videos: List<Video>?, open: (Video) -> Unit) {
+    if (videos.isNullOrEmpty()) return
+    item { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(title, style = MaterialTheme.typography.titleLarge)
+        val back = remember { videos.indexOfFirst { page.left == "$title/${it.id}" } }
+        LazyRow(state = rememberLazyListState(back.coerceAtLeast(0)), horizontalArrangement = Arrangement.spacedBy(GAP),
+            contentPadding = PaddingValues(vertical = 6.dp)) {
+            itemsIndexed(videos) { i, video ->
+                Cover(api, video, Modifier.width(if (isTv) 112.dp else 126.dp).remoteFocus(i == back)) { page.left = "$title/${video.id}"; open(video) }
+            }
+        }
+    } }
+}
+
+private fun LazyListScope.grid(api: Connection, page: Page, videos: List<Video>, columns: Int, open: (Video) -> Unit) =
+    items(videos.chunked(columns)) { row ->
+        Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
+            row.forEach { video -> key(video.id) {
+                Cover(api, video, Modifier.weight(1f).remoteFocus(page.left == video.id)) { page.left = video.id; open(video) }
+            } }
+            repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+        }
+    }
+
+@Composable
+private fun Retry(message: String, retry: () -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
+    Text(message, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
+    TextButton(retry, Modifier.remoteFocus()) { Text("Retry") }
+}
+
+/** A list to pick one thing from. It starts at the [chosen] one. */
+@Composable
+internal fun ChoiceDialog(title: String, names: List<String>, chosen: Int, close: () -> Unit, choose: (Int) -> Unit) {
+    AlertDialog(close, confirmButton = { TextButton(close, Modifier.remoteFocus()) { Text("Close") } }, title = { Text(title) }, text = {
+        LazyColumn(state = rememberLazyListState(chosen.coerceAtLeast(0))) {
+            itemsIndexed(names) { i, name ->
+                Row(Modifier.fillMaxWidth().remoteFocus(i == chosen.coerceAtLeast(0))
+                    .selectable(i == chosen, role = Role.RadioButton) { choose(i) }.padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(i == chosen, null)
+                    Text(name, Modifier.padding(start = 12.dp))
+                }
+            }
+        }
+    })
+}
+
+/** One filter; nothing when it has no value to offer. A single one still
+ *  leaves out the titles that have none. */
+@Composable
+private fun <T : Any> Choice(name: String, all: List<T>, chosen: T?, label: (T) -> String = { it.toString() }, choose: (T?) -> Unit) {
+    if (all.isEmpty()) return
+    var open by remember { mutableStateOf(false) }
+    val value = chosen?.let(label)
+    OutlinedButton({ open = true }, Modifier.remoteFocus().semantics { contentDescription = "$name: ${value ?: "all"}" }) { Text(value ?: name) }
+    if (open) ChoiceDialog(name, listOf("All") + all.map(label), all.indexOf(chosen) + 1, { open = false }) {
+        open = false
+        choose(if (it == 0) null else all[it - 1])
+    }
+}
+
+@Composable
+private fun Filters(titles: LibraryTitles, start: Boolean) = Column {
+    val filter = titles.filter
+    val first = remember { FocusRequester() }
+    fun show(next: TitleFilter) = titles.show(next)
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf("title" to "Title", "added" to "Recently added", "year" to "Newest", "rating" to "Top rated").forEachIndexed { i, (sort, label) ->
+            FilterChip(filter.sort == sort, { show(filter.copy(sort = sort)) }, { Text(label) },
+                (if (i == 0) Modifier.focusRequester(first) else Modifier).remoteFocus(start && i == 0))
+        }
+        FilterChip(filter.unwatched, { show(filter.copy(unwatched = !filter.unwatched)) }, { Text("Unwatched only") }, Modifier.remoteFocus())
+    }
+    var tries by remember { mutableIntStateOf(0) }
+    var failed by remember { mutableStateOf(false) }
+    LaunchedEffect(titles, tries) {
+        failed = false
+        try { titles.loadFilters() }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { failed = true }
+    }
+    if (failed) Retry("Could not load the filters.") { tries++ }
+    titles.filters?.let { all -> Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // First, so it stays in sight. It goes away when used, so the remote moves on.
+        if (filter.narrowed) TextButton({ if (isTv) first.requestFocus(); show(filter.cleared) }, Modifier.remoteFocus()) { Text("Clear") }
+        if (all.kinds.size > 1) Choice("Type", all.kinds, filter.kind, { if (it == "movie") "Movies" else "Series" }) { show(filter.copy(kind = it)) }
+        Choice("Genre", all.genres, filter.genre) { show(filter.copy(genre = it)) }
+        Choice("Rating", all.ratings, filter.rating) { show(filter.copy(rating = it)) }
+        Choice("Year", all.years, filter.year) { show(filter.copy(year = it)) }
+    } }
+}
+
+/** Loads [titles] as the list nears its end. It watches the list instead of
+ *  its last item: a remote stops on the last row, with nothing below in sight.
+ *  Answers whether loading failed, and how to try again. */
+@Composable
+internal fun loadAhead(titles: LibraryTitles, scroll: LazyListState): Pair<Boolean, () -> Unit> {
+    var tries by remember(titles) { mutableIntStateOf(0) }
+    var failed by remember(titles) { mutableStateOf(false) }
+    LaunchedEffect(titles, titles.filter, titles.videos.size, tries) {
+        failed = false
+        if (titles.done) return@LaunchedEffect
+        withFrameNanos { } // The titles that just came have their place now.
+        snapshotFlow { scroll.layoutInfo.run { (visibleItemsInfo.lastOrNull()?.index ?: 0) >= totalItemsCount - 3 } }.first { it }
+        try { titles.more() }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { failed = true }
+    }
+    return failed to { tries++ }
+}
+
+internal fun LazyListScope.library(api: Connection, page: Page, titles: LibraryTitles, columns: Int, loading: Pair<Boolean, () -> Unit>, open: (Video) -> Unit) {
+    item(key = "filters") { Filters(titles, page.left == null) }
+    grid(api, page, titles.videos, columns, open)
+    if (!titles.done) item(key = "more") {
+        Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
+            if (loading.first) Retry("Could not load more titles.", loading.second) else LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+    } else if (titles.videos.isEmpty()) item {
+        val filter = titles.filter
+        Text(if (filter.narrowed) "Nothing matches. Try clearing a filter." else if (filter.unwatched) "Everything here is watched." else "No titles here yet.")
+    }
+}
+
+internal fun LazyListScope.search(api: Connection, page: Page, finder: Finder, columns: Int, open: (Video) -> Unit) {
+    item(key = "field") {
+        val focus = remember { FocusRequester() }
+        val manager = LocalFocusManager.current
+        var tries by remember { mutableIntStateOf(0) }
+        var failed by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { if (page.left == null) focus.requestFocus() }
+        LaunchedEffect(finder.query, tries) {
+            failed = false
+            try { finder.settle() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { failed = true }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(finder.query, { finder.query = it; page.left = null }, Modifier.fillMaxWidth().focusRequester(focus).remoteField().remoteFocus(),
+                label = { Text("Title, episode or person") }, singleLine = true,
+                trailingIcon = if (isTv || finder.query.isEmpty()) null else ({ TextButton({ finder.query = "" }) { Text("Clear") } }),
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { if (isTv) manager.moveFocus(FocusDirection.Down) else manager.clearFocus() }))
+            if (failed) Retry("Could not search.") { tries++ }
+        }
+    }
+    // Podcasts, channels and stations have no screens here yet.
+    val results = finder.results?.copy(podcasts = null, channels = null, stations = null) ?: return
+    if (results.foundNothing) item { Text("No titles or people match “${finder.answered}”.") }
+    grid(api, page, results.items.orEmpty(), columns, open)
+    shelf(api, page, "Episodes", results.episodes, open)
+    results.people.orEmpty().forEach { shelf(api, page, it.name, it.items, open) }
+}
+
+/** Text the remote can stop on, so a long page scrolls. */
+@Composable
+private fun Modifier.remoteStop() = if (isTv) remoteFocus().focusable() else this
+
+internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, watch: () -> Unit, open: (Video) -> Unit) {
+    val plays = video.kind in listOf("movie", "episode", "video")
+    if (video.hasBackdrop) item {
+        val image = artwork(api, "items/${video.id}/artwork/backdrop")
+        // A full-width picture would fill a TV and push Play off it.
+        val shape = if (LocalConfiguration.current.screenWidthDp < 600) Modifier.aspectRatio(16f / 9) else Modifier.height(180.dp)
+        Box(Modifier.fillMaxWidth().then(shape).clip(RoundedCornerShape(10.dp)).background(Color(0xff171921))) {
+            image?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        }
+    }
+    item { Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
+        if (video.posterId != null) Poster(api, video, Modifier.width(110.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            page.context?.let { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall) }
+            Text(video.title, style = MaterialTheme.typography.headlineSmall)
+            if (video.facts.isNotEmpty()) Text(video.facts, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (!video.genres.isNullOrEmpty()) Text(video.genres.joinToString(", "), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (plays) Button({ page.left = null; watch() }, Modifier.remoteFocus(page.left == null), enabled = video.available != false) {
+                Text(if (video.available == false) "Unavailable" else "Play")
+            }
+        }
+    } }
+    video.overview?.let { overview -> item { Text(overview, Modifier.remoteStop()) } }
+    itemsIndexed(video.children.orEmpty()) { i, child ->
+        val back = if (page.left == null) !plays && i == 0 else page.left == child.id
+        OutlinedButton({ page.left = child.id; open(child) }, Modifier.fillMaxWidth().remoteFocus(back), shape = RoundedCornerShape(10.dp)) {
+            Text(listOfNotNull(child.episodeNumber?.toString(), child.title).joinToString(". "), Modifier.weight(1f))
+            if (child.available == false) Text("Unavailable", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    if (!video.cast.isNullOrEmpty()) item { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Cast", style = MaterialTheme.typography.titleLarge)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(GAP)) {
+            items(video.cast) { person -> Column(Modifier.widthIn(max = 150.dp).remoteStop().padding(4.dp)) {
+                Text(person.name, style = MaterialTheme.typography.titleSmall)
+                person.characterName?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            } }
+        }
+    } }
+    shelf(api, page, "More like this", video.similar, open)
+}
