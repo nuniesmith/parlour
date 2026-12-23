@@ -1,7 +1,12 @@
 package org.parlour.phone
 
 import android.os.Bundle
+import Personal
+import RAIL_LABELS
 import asBook
+import rails
+import related
+import title
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -86,6 +91,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
     var viewer by remember { mutableStateOf("") }
     val settings = LocalContext.current.let { remember { it.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE) } }
     var shelves by remember { mutableStateOf<Shelves?>(null) }
+    var personal by remember { mutableStateOf<Personal?>(null) }
     var managing by remember { mutableStateOf<String?>(null) }
 
     fun request(action: suspend () -> Unit) {
@@ -116,9 +122,24 @@ private fun Phone(accounts: Accounts, listening: Listening) {
         playing = null
         request {
             val active = accounts.connect(address)
+            // Another address may answer now.
+            if (active.base != api?.base) personal = personal?.let { Personal(active.phone, it.viewer) }
+            personal?.stale = true
             api = active
-            pages.first().browse = active.read("home")
+            val seen = pages.lastOrNull()
+            seen?.detail?.let { seen.detail = active.read("items/${it.id}") }
         }
+    }
+    // Home again after something that changes its rows, once it is back in view.
+    LaunchedEffect(personal, personal?.stale, pages.size == 1, playing == null) {
+        val own = personal ?: return@LaunchedEffect
+        if (own.stale && pages.size == 1 && playing == null) try { pages.first().browse = api!!.read("home"); own.load() }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* The rows from before still stand. */ }
+    }
+    LaunchedEffect(pages.lastOrNull(), playing == null) {
+        val seen = pages.lastOrNull() ?: return@LaunchedEffect
+        if (seen.related == null && playing == null) seen.detail?.let { seen.related = related(api!!.phone, it) }
     }
     // Home's book shelves, again each time it comes back into view.
     val home = pages.singleOrNull()?.browse
@@ -163,11 +184,14 @@ private fun Phone(accounts: Accounts, listening: Listening) {
             existing.bytes("profiles/${chosen.id}/select", buildJsonObject { if (chosen.hasPin) put("pin", pin) })
             existing
         }
+        val own = Personal(active.phone, active.phone.viewer())
+        val first = active.read<Browse>("home")
         pages.clear()
         pin = ""
         viewer = chosen.id
         shelves = null
-        pages.add(Page("Home", active.read("home")))
+        personal = own
+        pages.add(Page("Home", first))
         profiles = null
         selected = null
     }
@@ -256,12 +280,20 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                 val author = active.phone.author(id, library)
                 pages.add(Page(author.name, author = AuthorPage(author, library)).apply { left = author.series?.firstOrNull()?.id ?: author.books?.firstOrNull()?.id })
             }
-            fun open(video: Video) = if (video.kind == "audiobook") openBook(video.id) else request {
-                val detail = active.read<Video>("items/${video.id}")
-                // Seasons and episodes don't name their show; the page they came from does.
-                val parent = page.takeIf { from -> from.detail?.children.orEmpty().any { it.id == video.id } }
-                val context = video.seriesTitle ?: parent?.let { listOfNotNull(it.context, it.title).joinToString(" · ") }
-                pages.add(Page(detail.title, detail = detail, context = context))
+            fun open(video: Video) {
+                video.impression?.let { shown -> scope.launch {
+                    try { active.phone.opened(shown) }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { /* Only a count is lost. */ }
+                } }
+                if (video.kind == "audiobook") return openBook(video.id)
+                request {
+                    val detail = active.read<Video>("items/${video.id}")
+                    // Seasons and episodes don't name their show; the page they came from does.
+                    val parent = page.takeIf { from -> from.detail?.children.orEmpty().any { it.id == video.id } }
+                    val context = video.seriesTitle ?: parent?.let { listOfNotNull(it.context, it.title).joinToString(" · ") }
+                    pages.add(Page(detail.title, detail = detail, context = context))
+                }
             }
             val columns = coverColumns(LocalConfiguration.current.screenWidthDp.dp - if (isTv) 88.dp else 36.dp)
             val loading = page.library?.let { loadAhead(it, page.scroll) }
@@ -283,15 +315,22 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                             }
                         }
                     }
-                    val rows = listOf("Continue watching" to data.continueWatching, "Next up" to data.nextUp,
-                        "Recently added" to data.recentlyAdded)
-                    rows.forEach { (label, videos) -> shelf(active, page, label, videos, ::open) }
                     val heard = shelves?.takeIf { libraries.any { it.kind == "audiobooks" } }
-                    heard?.let { bookShelves(active, page, it, { book -> openBook(book.id) }, ::openSeries) { author -> openAuthor(author, null) } }
-                    if (libraries.isEmpty() && rows.all { it.second.isNullOrEmpty() }) item { Text("No titles found.") }
+                    personal.rails.forEach { rail -> when (rail) {
+                        "continue_watching" -> shelf(active, page, RAIL_LABELS.getValue(rail), data.continueWatching, ::open, rail)
+                        "next_up" -> shelf(active, page, RAIL_LABELS.getValue(rail), data.nextUp, ::open, rail)
+                        "recently_added" -> shelf(active, page, RAIL_LABELS.getValue(rail), data.recentlyAdded, ::open, rail)
+                        "latest" -> data.latest.orEmpty().forEach { shelf(active, page, "Latest in ${it.libraryName}", it.items, ::open, "latest-${it.libraryId}") }
+                        "recommendations" -> personal?.let { own ->
+                            genrePicks(own) { change -> request { change() } }
+                            own.rows.forEachIndexed { i, row -> shelf(active, page, row.title, row.items, ::open, "recommended-$i") }
+                        }
+                        else -> heard?.let { bookShelves(active, page, it, listOf(rail), { book -> openBook(book.id) }, ::openSeries) { author -> openAuthor(author, null) } }
+                    } }
+                    if (libraries.isEmpty() && listOf(data.continueWatching, data.nextUp, data.recentlyAdded, personal?.rows).all { it.isNullOrEmpty() }) item { Text("No titles found.") }
                 }
                 page.library?.let { library(active, page, it, columns, loading!!, ::open) }
-                page.books?.let { bookLibrary(active, page, it, columns, { book -> openBook(book.id) }, ::openSeries, { author -> openAuthor(author, it.id) }) {
+                page.books?.let { bookLibrary(active, page, it, personal.rails, columns, { book -> openBook(book.id) }, ::openSeries, { author -> openAuthor(author, it.id) }) {
                     lists(active, page, it.lists, ::openPlaylist, ::openCollection) { change -> request { change() } }
                 } }
                 page.book?.let { open -> book(active, page, open, listening, !busy, ::openSeries, { openAuthor(it, open.book.libraryId) }, { from -> listening.play(active, address, viewer, open.book, from) }) { change -> request { change() } } }
@@ -308,10 +347,17 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                 page.author?.let { author(active, page, it, columns, { book -> openBook(book.id) }, ::openSeries) }
                 page.listened?.let { heard(active, page, it, ::openBook, ::openEpisode, ::openShow) { change -> request { change() } } }
                 page.finder?.let { search(active, page, it, columns, { show -> openShow(show.id) }, ::open) }
-                page.detail?.let { detail(active, page, it, { if (job == null) { listening.rest(); playing = it } }, ::open) }
+                page.detail?.let { video -> detail(active, page, video, personal?.feedback?.get(video.id), { if (job == null) { listening.rest(); playing = video } }, ::open,
+                    { played, favorite -> request { page.detail = video.copy(userState = active.phone.mark(video.id, played, favorite)); personal?.stale = true } },
+                    { signal -> request { personal?.rate(video.id, signal) } }) }
+                if (page.preferences) personal?.let { preferences(page, it) { change -> request { change() } } }
                 if (page.browse?.libraries.orEmpty().any { it.kind == "audiobooks" || it.kind == "podcasts" }) item {
                     OutlinedButton({ page.left = "listened"; pages.add(Page("Your listening", listened = HeardPage())) },
                         Modifier.fillMaxWidth().remoteFocus(page.left == "listened")) { Text("Your listening") }
+                }
+                if (page.browse != null) item {
+                    OutlinedButton({ page.left = "preferences"; pages.add(Page("Preferences", preferences = true)) },
+                        Modifier.fillMaxWidth().remoteFocus(page.left == "preferences")) { Text("Preferences") }
                 }
                 // The web's admin pages need a touch screen.
                 if (pages.size == 1 && admin && !isTv) item {

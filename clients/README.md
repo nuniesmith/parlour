@@ -85,6 +85,11 @@ then remove the last one: the playlist goes with it.
 late in the evening counts for that day and shows the phone's own time, then
 load older sessions, open one and go back: they should still be there.
 
+Marks, ratings, recommendations, genre picks and **Preferences** work as on iOS
+(D124). Check that a film marked watched on the phone is marked on the web, that
+one rated **Not interested** leaves Home's recommendations, and that a row hidden
+or moved in Preferences changes Home here and on the web.
+
 Admin accounts see **Server admin** at the end of Home (D120): the server's
 web admin, with its own sign-in that lasts 30 days, until Sign out there or
 Forget. Back goes back a page, then closes it. Downloads ask where to save.
@@ -123,7 +128,10 @@ episode that has long notes: the remote stops at each paragraph. Move a playlist
 with its ⋯ button: the outline should stay on that entry, and go to the next one
 after Remove. Name a playlist with the TV's keyboard. From a
 book, go up to its author and series and back. In **Your listening**, Down
-should reach the 14 days, the lists and Load older. The time bar only shows the
+should reach the 14 days, the lists and Load older. Mark and rate a film: the
+outline should stay on the button you pressed. In **Preferences**, turn the
+countdown off and on, type a language with the TV's keyboard and save it, and
+move a Home row up to the top: the outline should move with the row. The time bar only shows the
 place; use −30 s, +30 s and the chapters. Press Home on the remote and check
 whether the book goes on, and whether Play/Pause on the remote still works it.
 

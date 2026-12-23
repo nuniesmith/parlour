@@ -142,7 +142,9 @@ class PhoneTest {
                     """{"user":{"id":"u","username":"alex","is_admin":true},"profiles":$profiles}"""
                 }
                 "server/identity" -> """{"server_id":"test"}"""
-                "server/addresses" -> "{}"
+                "server/addresses", "feedback" -> "{}"
+                "auth/me" -> """{"active_profile":{"id":"b","name":"Alex","has_pin":false}}"""
+                "recommendations" -> "[]"
                 "home" -> {
                     check(request.header("Authorization") == "Bearer fixture")
                     """{"libraries":[{"name":"Movies","id":"m","kind":"movies"}],"items":[],"recently_added":[$movie,{"id":"d","kind":"movie","title":"Drift"}]}"""
