@@ -53,7 +53,7 @@ class BrowsingTest {
                 val from = url.queryParameter("after")?.drop(1)?.toInt()?.plus(1) ?: 1
                 (from..minOf(from + 59, 130)).joinToString(",", "[", "]") { film(it) }
             }
-            path == "search" -> if (url.queryParameter("q") == "harbour & sons") """{"items":[],"podcasts":[{"id":"x","title":"Harbour"}]}"""
+            path == "search" -> if (url.queryParameter("q") == "harbour & sons") """{"items":[]}"""
                 else """{"items":[${film(7)}],"episodes":[$episode],"people":[{"id":"n","name":"Nora Quill","items":[${film(8)}]}]}"""
             path == "items/s1" -> """{"id":"s1","kind":"season","title":"Season 1","children":[$episode]}"""
             path == "items/h" -> """{"id":"h","kind":"series","title":"Harbour","has_poster":true,"children":[{"id":"s1","kind":"season","title":"Season 1"}]}"""
@@ -139,7 +139,7 @@ class BrowsingTest {
         start()
         click("Search")
         ui.onNode(hasSetTextAction()).performTextInput("harbour & sons")
-        shown("No titles or people match “harbour & sons”.")
+        shown("No titles, people or podcasts match “harbour & sons”.")
         assertTrue("$calls", "search?q=harbour%20%26%20sons" in calls)
         ui.onNode(hasSetTextAction()).performTextReplacement("tide")
         for (text in listOf("Film 7", "S1:E2 · Low Tide", "Nora Quill", "Film 8")) shown(text)

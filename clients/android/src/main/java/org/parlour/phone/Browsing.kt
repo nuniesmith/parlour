@@ -4,7 +4,6 @@ import Finder
 import LIBRARY_PAGE
 import LibraryTitles
 import TitleFilter
-import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -58,9 +57,12 @@ internal fun Connection.finder() = Finder { read<Browse>("search?q=${queryValue(
 @Stable
 internal class Page(val title: String, browse: Browse? = null, val detail: Video? = null, val context: String? = null,
                     val library: LibraryTitles? = null, val finder: Finder? = null,
-                    val books: BookLibrary? = null, val book: BookPage? = null) {
+                    val books: BookLibrary? = null, val book: BookPage? = null,
+                    val shows: ShowLibrary? = null, val show: ShowPage? = null, val episode: EpisodePage? = null) {
     var browse by mutableStateOf(browse)
     val scroll = LazyListState()
+    /** The book or episode this page is about. */
+    val heard get() = book?.book?.id ?: episode?.episode?.id
     /** What was opened from here, so the remote comes back to it. */
     var left: String? = null
 }
@@ -76,7 +78,7 @@ internal fun artwork(api: Connection, path: String?): ImageBitmap? = key(path) {
     produceState(path?.let(shown::get)) {
         if (path != null && value == null) try {
             val bytes = api.bytes(path)
-            value = withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }
+            value = withContext(Dispatchers.Default) { decoded(bytes)?.asImageBitmap() }
                 ?.also { shown.put(path, it) }
         } catch (_: java.io.IOException) { /* Keep the title. */ }
         catch (_: HttpFailure) { /* Artwork is optional. */ }
@@ -241,7 +243,7 @@ internal fun LazyListScope.library(api: Connection, page: Page, titles: LibraryT
     }
 }
 
-internal fun LazyListScope.search(api: Connection, page: Page, finder: Finder, columns: Int, open: (Video) -> Unit) {
+internal fun LazyListScope.search(api: Connection, page: Page, finder: Finder, columns: Int, openShow: (Show) -> Unit, open: (Video) -> Unit) {
     item(key = "field") {
         val focus = remember { FocusRequester() }
         val manager = LocalFocusManager.current
@@ -256,18 +258,19 @@ internal fun LazyListScope.search(api: Connection, page: Page, finder: Finder, c
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(finder.query, { finder.query = it; page.left = null }, Modifier.fillMaxWidth().focusRequester(focus).remoteField().remoteFocus(),
-                label = { Text("Title, episode or person") }, singleLine = true,
+                label = { Text("Title, episode, person or podcast") }, singleLine = true,
                 trailingIcon = if (isTv || finder.query.isEmpty()) null else ({ TextButton({ finder.query = "" }) { Text("Clear") } }),
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { if (isTv) manager.moveFocus(FocusDirection.Down) else manager.clearFocus() }))
             if (failed) Retry("Could not search.") { tries++ }
         }
     }
-    // Podcasts, channels and stations have no screens here yet.
-    val results = finder.results?.copy(podcasts = null, channels = null, stations = null) ?: return
-    if (results.foundNothing) item { Text("No titles or people match “${finder.answered}”.") }
+    // Channels and stations have no screens here yet.
+    val results = finder.results?.copy(channels = null, stations = null) ?: return
+    if (results.foundNothing) item { Text("No titles, people or podcasts match “${finder.answered}”.") }
     grid(api, page, results.items.orEmpty(), columns, open)
     shelf(api, page, "Episodes", results.episodes, open)
+    tileShelf(page, "Podcasts", results.podcasts, Show::id, openShow) { show, modifier, click -> ShowTile(api, show, modifier, click) }
     results.people.orEmpty().forEach { shelf(api, page, it.name, it.items, open) }
 }
 

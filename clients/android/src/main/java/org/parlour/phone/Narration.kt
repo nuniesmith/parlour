@@ -6,6 +6,7 @@ import SpeakerEvents
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Looper
 import android.os.PowerManager
 import android.util.Base64
@@ -13,7 +14,9 @@ import androidx.annotation.OptIn
 import androidx.compose.runtime.*
 import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
@@ -24,6 +27,7 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.*
 import parlour.api.Book
+import parlour.api.Episode
 
 /** What is being listened to. It belongs to the app, not to a screen: Android
  *  may take the screen away while a book plays. */
@@ -43,23 +47,23 @@ internal class Listening(context: Context, open: () -> Player = { narrator(conte
     private var viewer = ""
 
     /** [from] null: where it was left. */
-    fun play(api: Connection, server: String, viewer: String, book: Book, from: Long?) {
+    fun play(api: Connection, server: String, viewer: String, book: Book, from: Long?, episode: Episode? = null) {
         if (player?.book?.id != book.id) {
             close()
             this.api = api; this.server = server; this.viewer = viewer
             work = SupervisorJob()
             player = BookPlayer(api.phone, book, api.base, narration, CoroutineScope(Dispatchers.Main + work),
-                speeds.getFloat(book.id, 1f).toDouble())
+                speeds.getFloat(episode?.podcastId ?: book.id, 1f).toDouble(), episode)
         }
         from?.let { player?.seek(it) }
         player?.play()
     }
 
-    /** Speed is kept per book, on this device (D35). */
+    /** Speed is kept per book, and per show, on this device (D35). */
     fun playAt(speed: Double) {
         val player = player ?: return
         player.playAt(speed)
-        speeds.edit().putFloat(player.book.id, speed.toFloat()).apply()
+        speeds.edit().putFloat(player.episode?.podcastId ?: player.book.id, speed.toFloat()).apply()
     }
 
     /** A video takes over: pause, and give up the headset's buttons until Play. */
@@ -90,10 +94,23 @@ internal class Listening(context: Context, open: () -> Player = { narrator(conte
     }
 }
 
+/** Finds each episode's file once: seeking asks for more of the same one. */
+@OptIn(UnstableApi::class)
+internal class Whereabouts(private val find: (String) -> String = { episodeFile(it) }) : ResolvingDataSource.Resolver {
+    private var found: Pair<String, String>? = null
+
+    @Synchronized override fun resolveDataSpec(spec: DataSpec): DataSpec {
+        val asked = spec.uri.toString()
+        if (spec.uri.path?.let { "/podcast-episodes/" in it && it.endsWith("/stream") } != true) return spec
+        val file = found?.takeIf { it.first == asked }?.second ?: find(asked).also { found = asked to it }
+        return spec.withUri(Uri.parse(file))
+    }
+}
+
 @OptIn(UnstableApi::class)
 private fun narrator(context: Context): Player = ExoPlayer.Builder(context)
     // Some MP3s have no table to seek by; without this they only play from the start.
-    .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context), DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)))
+    .setMediaSourceFactory(DefaultMediaSourceFactory(ResolvingDataSource.Factory(DefaultDataSource.Factory(context), Whereabouts()), DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)))
     .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(), true)
     .setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_NETWORK).build()
 

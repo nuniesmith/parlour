@@ -5,6 +5,8 @@ import Phone
 import Server
 import StoppedByAdmin
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.util.Base64
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
@@ -18,6 +20,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import parlour.api.*
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.util.concurrent.TimeUnit
@@ -50,7 +53,7 @@ class Connection(val base: String, val token: String? = null, private val client
     internal val phone by lazy { Phone("android", token) { method, path, body, _ ->
         val answer = try { send(method, path, body) }
             catch (e: HttpFailure) { throw if (method == "HEAD" && e.status == 503) NotReady() else e }
-        if ("/artwork" in path) Base64.encodeToString(answer, Base64.NO_WRAP) else answer.decodeToString()
+        if ("/artwork" in path) withContext(Dispatchers.Default) { Base64.encodeToString(lighter(answer), Base64.NO_WRAP) } else answer.decodeToString()
     } }
 
     suspend fun bytes(path: String, body: JsonObject? = null) = send(if (body == null) "GET" else "POST", path, body?.toString())
@@ -69,6 +72,28 @@ class Connection(val base: String, val token: String? = null, private val client
     internal suspend inline fun <reified T> read(path: String, body: JsonObject? = null): T =
         wire.decodeFromString(bytes(path, body).decodeToString())
 }
+
+/** A picture at no less than [size] px across, where it has that: podcast artwork can be 3000. */
+internal fun decoded(bytes: ByteArray, size: Int = 600): Bitmap? =
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = Integer.highestOneBit((width(bytes) / size).coerceAtLeast(1)) })
+
+/** The shorter side, in px. */
+private fun width(bytes: ByteArray) = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    .also { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, it) }.run { minOf(outWidth, outHeight) }
+
+/** The lock screen's picture crosses to another process, which takes little at
+ *  a time, and is unpacked there: a small file can still be 3000 px. */
+internal fun lighter(bytes: ByteArray): ByteArray = if (bytes.size <= 200_000 && width(bytes) < 800) bytes
+    else decoded(bytes, 400)?.let { picture -> ByteArrayOutputStream().also { picture.compress(Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray() } ?: bytes
+
+/** Where an episode's file is. One the server doesn't have redirects to its
+ *  publisher, which is asked over HTTPS even when the feed says HTTP (D123).
+ *  Blocks; it runs on the player's loading thread. */
+internal fun episodeFile(stream: String, client: OkHttpClient = http): String =
+    client.newCall(Request.Builder().url(stream).head().build()).execute().use { answer ->
+        val away = if (answer.isRedirect) answer.header("Location")?.let(answer.request.url::resolve) else null
+        (away?.newBuilder()?.apply { if (away.scheme == "http") { scheme("https"); if (away.port == 80) port(443) } }?.build() ?: return stream).toString()
+    }
 
 /** Copies [url] with a web sign-in's [cookie]. [into] is opened only once the
  *  server has answered with the file. */

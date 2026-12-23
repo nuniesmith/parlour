@@ -64,11 +64,20 @@ private val Book.byline get() = authors.joinToString(", ")
 private val Book.timeLeft get() = spokenLength(durationMs - (progress?.positionMs ?: 0)) + " left"
 
 @Composable
-private fun BookCover(api: Connection, book: Book, modifier: Modifier) {
-    val image = artwork(api, "items/${book.id}/artwork/poster?v=w300".takeIf { book.hasCover == true })
+private fun BookCover(api: Connection, book: Book, modifier: Modifier) =
+    SquareCover(api, "items/${book.id}/artwork/poster?v=w300".takeIf { book.hasCover == true }, book.title, modifier)
+
+/** [url]: a show's artwork, as the server names it. */
+@Composable
+internal fun ShowCover(api: Connection, url: String?, title: String, modifier: Modifier) =
+    SquareCover(api, url?.takeIf { it.startsWith("/api/v1/") }?.removePrefix("/api/v1/"), title, modifier)
+
+@Composable
+private fun SquareCover(api: Connection, path: String?, title: String, modifier: Modifier) {
+    val image = artwork(api, path)
     Box(modifier.aspectRatio(1f).clip(RoundedCornerShape(10.dp)).background(Color(0xff354f49)), Alignment.Center) {
         if (image != null) Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else Text(book.title.take(1).uppercase(), style = MaterialTheme.typography.headlineLarge)
+        else Text(title.take(1).uppercase(), style = MaterialTheme.typography.headlineLarge)
     }
 }
 
@@ -130,11 +139,13 @@ internal fun LazyListScope.bookLibrary(api: Connection, page: Page, library: Boo
 internal fun MiniPlayer(api: Connection, player: BookPlayer, open: (() -> Unit)?, close: () -> Unit) =
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(12.dp)).background(PANEL)
         .then(if (open == null) Modifier else Modifier.remoteFocus().clickable(onClick = open)).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        BookCover(api, player.book, Modifier.width(44.dp))
+        val episode = player.episode
+        if (episode == null) BookCover(api, player.book, Modifier.width(44.dp))
+        else ShowCover(api, episode.artworkUrl, episode.showTitle, Modifier.width(44.dp))
         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
             val wrong = player.error
             Text(player.book.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(wrong ?: if (player.preparing) "Preparing…" else spokenLength(player.book.durationMs - player.position) + " left",
+            Text(wrong ?: if (player.preparing) "Preparing…" else if (player.book.durationMs > 0) spokenLength(player.book.durationMs - player.position) + " left" else clockTime(player.position),
                 style = MaterialTheme.typography.bodySmall, maxLines = if (wrong == null) 1 else 3, overflow = TextOverflow.Ellipsis,
                 color = if (wrong == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
         }
@@ -151,31 +162,32 @@ private fun Picker(label: String, title: String, names: List<String>, chosen: In
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Controls(listening: Listening, player: BookPlayer, first: Boolean) = Column(
+internal fun Controls(listening: Listening, player: BookPlayer, first: Boolean) = Column(
     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(PANEL).padding(16.dp), Arrangement.spacedBy(8.dp)) {
     val book = player.book
     val chapter = player.chapter
     val start = chapter?.startMs ?: 0
-    val length = ((chapter?.endMs ?: book.durationMs) - start).coerceAtLeast(1)
+    // 0: an episode whose length nobody knows yet.
+    val length = ((chapter?.endMs ?: book.durationMs) - start).coerceAtLeast(0)
     var dragged by remember { mutableStateOf<Float?>(null) }
-    val shown = dragged?.toLong() ?: (player.position - start).coerceIn(0, length)
+    val shown = dragged?.toLong() ?: (player.position - start).coerceIn(0, if (length > 0) length else Long.MAX_VALUE)
     Text(chapter?.title ?: book.title, style = MaterialTheme.typography.titleMedium)
     // The remote would have to stop on a slider; its buttons skip instead.
-    if (isTv) LinearProgressIndicator({ shown.toFloat() / length }, Modifier.fillMaxWidth())
+    if (isTv) LinearProgressIndicator({ if (length > 0) shown.toFloat() / length else 0f }, Modifier.fillMaxWidth())
     else Slider(shown.toFloat(), { dragged = it }, Modifier.semantics { contentDescription = if (chapter == null) "Position" else "Position in the chapter" },
-        valueRange = 0f..length.toFloat(), onValueChangeFinished = { dragged?.let { player.seek(start + it.toLong()) }; dragged = null })
+        enabled = length > 0, valueRange = 0f..length.coerceAtLeast(1).toFloat(), onValueChangeFinished = { dragged?.let { player.seek(start + it.toLong()) }; dragged = null })
     Row {
         val small = MaterialTheme.typography.bodySmall
         Text(clockTime(shown), Modifier.weight(1f), style = small)
-        if (chapter != null) Text(spokenLength(book.durationMs - player.position) + " left in the book", style = small, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("−" + clockTime(length - shown), Modifier.weight(1f), style = small, textAlign = TextAlign.End)
+        if (chapter != null && book.durationMs > 0) Text(spokenLength(book.durationMs - player.position) + if (player.episode == null) " left in the book" else " left in all", style = small, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(if (length > 0) "−" + clockTime(length - shown) else "", Modifier.weight(1f), style = small, textAlign = TextAlign.End)
     }
     Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
         OutlinedButton({ player.skip(-player.back) }, Modifier.remoteFocus().semantics { contentDescription = "Back ${player.back} seconds" }) { Text("−${player.back} s") }
         Button(player::toggle, Modifier.remoteFocus(first)) { Text(if (player.preparing) "Preparing…" else if (player.playing) "Pause" else "Play") }
         OutlinedButton({ player.skip(30) }, Modifier.remoteFocus().semantics { contentDescription = "Forward 30 seconds" }) { Text("+30 s") }
     }
-    if (player.preparing) Text("The server is converting this part of the book for this device. It is kept once made.",
+    if (player.preparing) Text("The server is converting this ${if (player.episode == null) "part of the book" else "episode"} for this device. It is kept once made.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Picker("Speed ${player.speed}×", "Speed", SPEEDS.map { "$it×" }, SPEEDS.indexOf(player.speed)) { listening.playAt(SPEEDS[it]) }
@@ -241,11 +253,15 @@ internal fun LazyListScope.book(api: Connection, page: Page, open: BookPage, lis
     }
     book.overview?.let { item { Text(it, Modifier.remoteStop()) } }
     item(key = "bookmarks") { Bookmarks(api, open, player, book, enabled, playable, play, change) }
+    chapters(book, enabled && playable, { player?.position ?: book.resumePosition }, play)
+}
+
+internal fun LazyListScope.chapters(book: Book, enabled: Boolean, place: () -> Long, play: (Long?) -> Unit) {
     val chapters = book.chapters.orEmpty()
     if (chapters.isNotEmpty()) item { Text("Chapters", style = MaterialTheme.typography.titleLarge) }
     items(chapters) { chapter ->
-        val here = player?.position ?: book.resumePosition
-        Row(Modifier.fillMaxWidth().remoteFocus().clickable(enabled = enabled && playable) { play(chapter.startMs) }.padding(8.dp)) {
+        val here = place()
+        Row(Modifier.fillMaxWidth().remoteFocus().clickable(enabled = enabled) { play(chapter.startMs) }.padding(8.dp)) {
             val current = here > 0 && chapter == book.chapterAt(here)
             Text(chapter.title, Modifier.weight(1f), color = if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
             Text(clockTime(chapter.startMs), color = MaterialTheme.colorScheme.onSurfaceVariant)
