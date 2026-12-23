@@ -916,6 +916,12 @@ pub fn decide_audio(
 pub const LIVE_WEB_VIDEO: &[&str] = &["h264"];
 pub const LIVE_WEB_AUDIO: &[&str] = &["aac", "mp3"];
 
+/// What Apple's player takes from HLS with MPEG-TS segments (D126), by
+/// Apple's HLS authoring rules: HEVC needs fMP4 segments, and MPEG-2
+/// video isn't supported at all.
+pub const LIVE_APPLE_VIDEO: &[&str] = &["h264"];
+pub const LIVE_APPLE_AUDIO: &[&str] = &["aac", "mp3", "ac3", "eac3"];
+
 /// A friendly name for a codec as ffmpeg reports it.
 pub fn codec_label(codec: &str) -> String {
     match codec.to_ascii_lowercase().as_str() {
@@ -935,8 +941,9 @@ pub fn codec_label(codec: &str) -> String {
 /// Why `client` can't watch a live channel whose first video and audio
 /// streams are `video` and `audio` (ffmpeg's codec names), or `None`
 /// when it can. A stream the input lacks (a radio channel's video)
-/// passes. The web player uses [`LIVE_WEB_VIDEO`] / [`LIVE_WEB_AUDIO`];
-/// a native client declares its kind, and gets [`NATIVE_CAPS`]' sets.
+/// passes. The web player uses [`LIVE_WEB_VIDEO`] / [`LIVE_WEB_AUDIO`],
+/// Apple's apps [`LIVE_APPLE_VIDEO`] / [`LIVE_APPLE_AUDIO`]; another
+/// native client declares its kind, and gets [`NATIVE_CAPS`]' sets.
 pub fn live_refusal(
     video: Option<&str>,
     audio: Option<&str>,
@@ -944,6 +951,7 @@ pub fn live_refusal(
 ) -> Option<String> {
     let (video_ok, audio_ok, player): (&[&str], &[&str], &str) = match client {
         ClientKind::Web => (LIVE_WEB_VIDEO, LIVE_WEB_AUDIO, "the web player"),
+        ClientKind::Ios | ClientKind::TvOs => (LIVE_APPLE_VIDEO, LIVE_APPLE_AUDIO, "this app"),
         _ => (
             NATIVE_CAPS.video_codecs,
             NATIVE_CAPS.audio_codecs,
@@ -1145,7 +1153,16 @@ mod tests {
             live_refusal(Some("mpeg2video"), Some("ac3"), ClientKind::AndroidTv),
             None
         );
-        assert!(live_refusal(Some("theora"), None, ClientKind::Ios).is_some());
+        assert!(live_refusal(Some("theora"), None, ClientKind::AndroidTv).is_some());
+        // Apple's player: Dolby sound, but no HEVC or MPEG-2 in TS (D126).
+        assert_eq!(
+            live_refusal(Some("h264"), Some("ac3"), ClientKind::Ios),
+            None
+        );
+        for (video, audio) in [("hevc", "aac"), ("mpeg2video", "ac3"), ("h264", "mp2")] {
+            let why = live_refusal(Some(video), Some(audio), ClientKind::Ios).unwrap();
+            assert!(why.contains("this app"), "{why}");
+        }
     }
 
     #[test]

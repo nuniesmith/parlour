@@ -221,6 +221,44 @@ class Phone(private val request: suspend (method: String, path: String, body: St
     suspend fun sessions(before: String? = null) = phoneWire.decodeFromString<SessionPage>(
         send("listening/sessions?limit=30" + (before?.let { "&before=${queryValue(it)}" } ?: ""), null, checkNotNull(token)))
 
+    /** The channels the profile may watch, in channel order. */
+    suspend fun channels(library: String) = phoneWire.decodeFromString<List<Channel>>(
+        send("livetv/channels?library=$library", null, checkNotNull(token)))
+
+    /** One channel, with channel up and down. */
+    suspend fun channel(id: String) = phoneWire.decodeFromString<Channel>(send("livetv/channels/$id", null, checkNotNull(token)))
+
+    suspend fun guide(library: String, span: LongRange) = phoneWire.decodeFromString<GuideGrid>(
+        send("livetv/guide?library=$library&from=${queryValue(isoTime(span.first))}&to=${queryValue(isoTime(span.last))}", null, checkNotNull(token)))
+
+    suspend fun programme(id: String) = phoneWire.decodeFromString<Programme>(send("livetv/programmes/$id", null, checkNotNull(token)))
+
+    /** Starts a channel or a station. This can take the server 45 s. */
+    suspend fun live(channel: String): LivePlan {
+        val plan = phoneWire.decodeFromString<LivePlan>(send("livetv/channels/$channel/playback-info?client=ios", null, checkNotNull(token)))
+        require(plan.channelId == channel && plan.streamUrl.startsWith("/api/v1/"))
+        return plan
+    }
+
+    /** One report of a live session: no place is saved. Answers its id. */
+    suspend fun watched(channel: String, session: String?, stopped: Boolean = false): String {
+        val event = if (session == null) "start" else if (stopped) "stopped" else "progress"
+        val answer = send("playback/$event", buildJsonObject {
+            put("channel_id", channel); put("position_ms", 0)
+            if (session == null) put("client_name", "Parlour iOS") else put("session_id", session)
+        }.toString(), checkNotNull(token))
+        return session ?: phoneWire.decodeFromString<Started>(answer).sessionId
+    }
+
+    suspend fun stations(library: String) = phoneWire.decodeFromString<List<Station>>(
+        send("radio/stations?library=$library", null, checkNotNull(token)))
+
+    suspend fun onAir(station: String) = phoneWire.decodeFromString<OnAir>(send("radio/stations/$station/now-playing", null, checkNotNull(token)))
+
+    suspend fun star(station: String, favourite: Boolean) {
+        request(if (favourite) "PUT" else "DELETE", "radio/stations/$station/favourite", null, checkNotNull(token))
+    }
+
     /** A picture by the address the server gave for it. */
     suspend fun picture(url: String): String {
         require(url.startsWith("/api/v1/"))
@@ -350,6 +388,9 @@ class PlaybackReports(private val phone: Phone, plan: Plan) {
 /** A progress report answered 409: an administrator stopped this
  *  playback session and revoked its stream (R21-04). */
 class StoppedByAdmin : Exception("Playback was stopped by an administrator.")
+
+/** A request that failed, in words to show. */
+class TransportError(message: String) : Exception(message)
 
 /** A 503 to [Phone.ready]: the server is still making the copy. */
 class NotReady : Exception("Not ready yet.")

@@ -18,6 +18,8 @@ class PodcastsTest {
         override fun length() = length
         override fun show(title: String, book: Book, elapsed: Long, length: Long, speed: Double, playing: Boolean) { shown = "$title $elapsed/$length" }
         override fun cover(data: String) { covers++ }
+        override fun live(url: String) = error("not a station")
+        override fun station(name: String, title: String?, playing: Boolean) = error("not a station")
         override fun close() {}
     }
 

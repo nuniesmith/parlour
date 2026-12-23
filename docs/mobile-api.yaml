@@ -475,6 +475,84 @@ paths:
         content: {application/json: {schema: {type: array, items: {type: string, format: uuid}}}}
       responses:
         '204': {description: Dismissed}
+  /api/v1/livetv/channels:
+    get:
+      parameters: [{name: library, in: query, schema: {type: string, format: uuid}}]
+      responses:
+        '200':
+          description: The channels this profile may watch, in channel order, with what is on now and next
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Channel'}}}}
+  /api/v1/livetv/channels/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      responses:
+        '200':
+          description: One channel, with channel up and down
+          content: {application/json: {schema: {$ref: '#/components/schemas/Channel'}}}
+  /api/v1/livetv/channels/{id}/logo:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      responses:
+        '200': {description: Parlour's copy of the channel's or station's logo}
+        '404': {description: No logo}
+  /api/v1/livetv/channels/{id}/playback-info:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      description: Starts the channel or station, or joins it. Waits up to 45 seconds, so allow for a longer answer than usual.
+      parameters: [{name: client, in: query, schema: {type: string, enum: [ios, android, androidtv]}}]
+      responses:
+        '200':
+          description: A live HLS stream
+          content: {application/json: {schema: {$ref: '#/components/schemas/LivePlan'}}}
+        '409': {description: The channel has no stream. The message says so.}
+        '422': {description: This client can't play the channel. The message says why.}
+        '502': {description: The provider could not be reached}
+        '503': {description: 'Every tuner is in use, or the channel is still starting. The message says which.'}
+  /api/v1/livetv/guide:
+    get:
+      parameters:
+        - {name: library, in: query, schema: {type: string, format: uuid}}
+        - {name: from, in: query, schema: {type: string, format: date-time}}
+        - {name: to, in: query, description: At most 36 hours after from, schema: {type: string, format: date-time}}
+      responses:
+        '200':
+          description: Every channel with its programmes in that time
+          content: {application/json: {schema: {$ref: '#/components/schemas/GuideGrid'}}}
+  /api/v1/livetv/programmes/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      responses:
+        '200':
+          description: A programme with its description
+          content: {application/json: {schema: {$ref: '#/components/schemas/Programme'}}}
+        '404': {description: The guide has moved on}
+  /api/v1/livetv/programmes/{id}/icon:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      responses:
+        '200': {description: Parlour's copy of the guide's picture}
+  /api/v1/radio/stations:
+    get:
+      parameters: [{name: library, in: query, schema: {type: string, format: uuid}}]
+      responses:
+        '200':
+          description: The stations this profile may hear, in channel order
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Station'}}}}
+  /api/v1/radio/stations/{id}/now-playing:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      responses:
+        '200':
+          description: What the station says it is playing, while someone listens
+          content: {application/json: {schema: {$ref: '#/components/schemas/OnAir'}}}
+  /api/v1/radio/stations/{id}/favourite:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    put:
+      responses:
+        '204': {description: Starred for this profile}
+    delete:
+      responses:
+        '204': {description: No longer starred}
   /api/v1/podcasts:
     get:
       parameters:
@@ -561,8 +639,9 @@ components:
             type: object
             required: [position_ms]
             properties:
-              item_id: {type: string, format: uuid, description: A video or a book. Exactly one of item_id and episode_id.}
+              item_id: {type: string, format: uuid, description: 'A video or a book. Exactly one of item_id, episode_id and channel_id.'}
               episode_id: {type: string, format: uuid, description: A podcast episode.}
+              channel_id: {type: string, format: uuid, description: A live channel or radio station. Its position is ignored.}
               file_id: {type: string, format: uuid}
               position_ms: {type: integer, format: int64}
               duration_ms: {type: integer, format: int64}
@@ -752,6 +831,65 @@ components:
         episodes: {type: array, description: Search only, items: {$ref: '#/components/schemas/Video'}}
         people: {type: array, description: Search only, items: {$ref: '#/components/schemas/Person'}}
         podcasts: {type: array, description: Search only, items: {$ref: '#/components/schemas/Show'}}
+        channels: {type: array, description: Search only, items: {$ref: '#/components/schemas/Channel'}}
+        stations: {type: array, description: Search only, items: {$ref: '#/components/schemas/Station'}}
+    Channel:
+      type: object
+      required: [id, name]
+      properties:
+        id: {type: string}
+        library_id: {type: string}
+        number: {type: string, nullable: true}
+        name: {type: string}
+        group: {type: string, nullable: true}
+        logo_url: {type: string, nullable: true, description: Parlour's copy. Send the device token.}
+        has_guide: {type: boolean}
+        now: {$ref: '#/components/schemas/Programme'}
+        next: {$ref: '#/components/schemas/Programme'}
+        up: {$ref: '#/components/schemas/Channel'}
+        down: {$ref: '#/components/schemas/Channel'}
+        programmes: {type: array, description: Guide only, items: {$ref: '#/components/schemas/Programme'}}
+    Programme:
+      type: object
+      required: [id, title, starts_at, ends_at]
+      properties:
+        id: {type: string}
+        title: {type: string}
+        subtitle: {type: string, nullable: true}
+        description: {type: string, nullable: true, description: Programme detail only}
+        episode: {type: string, nullable: true, description: As the guide writes it}
+        categories: {type: array, items: {type: string}}
+        starts_at: {type: string}
+        ends_at: {type: string}
+        icon_url: {type: string, nullable: true, description: Parlour's copy. Send the device token.}
+    GuideGrid:
+      type: object
+      required: [channels]
+      properties:
+        last_end: {type: string, nullable: true, description: How far ahead the guide reaches}
+        channels: {type: array, items: {$ref: '#/components/schemas/Channel'}}
+    LivePlan:
+      type: object
+      required: [channel_id, stream_url]
+      properties:
+        channel_id: {type: string}
+        stream_url: {type: string, description: Signed for 6 hours}
+    Station:
+      type: object
+      required: [id, name]
+      properties:
+        id: {type: string}
+        library_id: {type: string}
+        number: {type: string, nullable: true}
+        name: {type: string}
+        group: {type: string, nullable: true}
+        logo_url: {type: string, nullable: true, description: Parlour's copy. Send the device token.}
+        favourite: {type: boolean}
+        now_playing: {$ref: '#/components/schemas/OnAir'}
+    OnAir:
+      type: object
+      properties:
+        title: {type: string, nullable: true}
     Caption:
       type: object
       required: [id]

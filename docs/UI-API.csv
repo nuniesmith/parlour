@@ -46,7 +46,7 @@ Web,books search,GET,/api/v1/admin/requests/books/{id},admin,requester: uncapped
 Web,bulk,POST,/api/v1/admin/livetv/libraries/{id}/channels/bulk,admin,none,no,bulk,every_route_is_guarded: guard only; success gap,routes/admin/livetv/channels:131 → bulk livetv_admin.rs:2057
 Web,change password,POST,/api/v1/auth/change-password,account,none,no,change password,every_route_is_guarded: guard only; success gap,routes/settings/account:52 → change_password auth.rs:940
 Web,change username,POST,/api/v1/auth/change-username,account,none,no,change username,every_route_is_guarded: guard only; success gap,routes/settings/account:86 → change_username auth.rs:941
-Web,channel logo,GET,/api/v1/livetv/channels/{id}/logo,profile,source access; see media notes,no,Fetch media; may start processing or fill cache,every_route_is_guarded: guard only; success gap,Returned URL → channel_logo livetv_admin.rs:2081
+Web,channel logo,GET,/api/v1/livetv/channels/{id}/logo,profile,source access; see media notes,yes,Fetch media; may start processing or fill cache,every_route_is_guarded: guard only; success gap,Returned URL → channel_logo livetv_admin.rs:2081
 Web,check,GET,/api/v1/admin/integrations/{service},admin,none,no,Query upstream,every_route_is_guarded: guard only; success gap,routes/admin/integrations:35 → check integrations.rs:305
 Web,choose genres,PUT,/api/v1/recommendations/genres,profile,none,yes,choose genres,every_route_is_guarded: guard only; success gap,lib/GenrePicks.svelte:6 → choose_genres discover.rs:827
 Web,clear feedback,DELETE,/api/v1/items/{id}/feedback,profile,visible library + content policy,yes,clear feedback,every_route_is_guarded: guard only; success gap,lib/Feedback.svelte:19 → clear_feedback discover.rs:823
@@ -103,7 +103,7 @@ Web,get author,GET,/api/v1/authors/{id},profile,visible library + content policy
 Web,get book,GET,/api/v1/audiobooks/{id},profile,visible library + content policy,yes,Read,metadata_flow_end_to_end: delivered book opens 200,routes/book/[id]:110 → get_book audiobooks.rs:1009
 Web,get book,GET,/api/v1/audiobooks/{id},profile,visible library + content policy,yes,Read,metadata_flow_end_to_end: delivered book opens 200,routes/book/[id]:449 → get_book audiobooks.rs:1009
 Web,get cache,GET,/api/v1/admin/cache,admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/streaming:95 → get_cache cache.rs:1209
-Web,get channel,GET,/api/v1/livetv/channels/{id},profile,visible library + content policy,no,Read,every_route_is_guarded: guard only; success gap,routes/watch/live/[id]:257 → get_channel livetv_viewer.rs:841
+Web,get channel,GET,/api/v1/livetv/channels/{id},profile,visible library + content policy,yes,Read,every_route_is_guarded: guard only; success gap,routes/watch/live/[id]:257 → get_channel livetv_viewer.rs:841
 Web,get collection,GET,/api/v1/collections/{id},profile,visible library + content policy,yes,Read,every_route_is_guarded: guard only; success gap,routes/collection/[id]:28 → get_collection collections.rs:486
 Web,get episode,GET,/api/v1/podcast-episodes/{id},profile,visible library + content policy,yes,Read,every_route_is_guarded: guard only; success gap,routes/episode/[id]:96 → get_episode podcast_api.rs:1088
 Web,get item,GET,/api/v1/items/{id},profile,visible library + content policy,yes,Read,playback_flow: detail returns saved position,routes/item/[id]:41 → get_item catalog.rs:433
@@ -116,7 +116,7 @@ Web,get library admin,GET,/api/v1/admin/libraries/{id},admin,none,no,Read,every_
 Web,get playlist,GET,/api/v1/playlists/{id},profile,own playlist; visible entries,yes,Read,every_route_is_guarded: guard only; success gap,routes/playlist/[id]:36 → get_playlist playlists.rs:850
 Web,get podcast settings,GET,/api/v1/admin/libraries/{id}/podcast-settings,admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/podcasts:84 → get_podcast_settings book_settings.rs:282
 Web,get precedence,GET,/api/v1/admin/libraries/{id}/metadata-precedence,admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/library:51 → get_precedence book_match.rs:302
-Web,get programme,GET,/api/v1/livetv/programmes/{id},profile,visible library + content policy,no,Read,every_route_is_guarded: guard only; success gap,lib/ProgrammeDialog.svelte:51 → get_programme livetv_viewer.rs:843
+Web,get programme,GET,/api/v1/livetv/programmes/{id},profile,visible library + content policy,yes,Read,every_route_is_guarded: guard only; success gap,lib/ProgrammeDialog.svelte:51 → get_programme livetv_viewer.rs:843
 Web,get progress,GET,/api/v1/audiobooks/{id}/progress,profile,visible library + content policy,yes,Read,every_route_is_guarded: guard only; success gap,routes/book/[id]:477 → get_progress audiobooks.rs:1010
 Web,get progress,GET,/api/v1/podcast-episodes/{id}/progress,profile,visible library + content policy,yes,Read,every_route_is_guarded: guard only; success gap,routes/episode/[id]:292 → get_progress podcast_api.rs:1098
 Web,get segments,GET,/api/v1/admin/items/{id}/segments,admin,none,no,Read,every_route_is_guarded: guard only; success gap,lib/SegmentEditor.svelte:120 → get_segments segments.rs:492
@@ -129,7 +129,7 @@ Web,get source,GET,/api/v1/admin/livetv/sources/{id},admin,none,no,Read,every_ro
 Web,get transcoding,GET,/api/v1/admin/transcoding,admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/streaming:103 → get_transcoding transcoding.rs:336
 Web,get uplink,GET,/api/v1/admin/uplink,admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/streaming:50 → get_uplink uplink.rs:196
 Web,grant access,POST,/api/v1/admin/libraries/{id}/access,admin,none,no,Change library grant,metadata_flow_end_to_end: 204 grants access,routes/admin/users:184 → grant_access libraries.rs:647
-Web,guide,GET,/api/v1/livetv/guide,profile,visible library + content policy,no,Read,every_route_is_guarded: guard only; success gap,routes/livetv/guide:71 → guide livetv_viewer.rs:842
+Web,guide,GET,/api/v1/livetv/guide,profile,visible library + content policy,yes,Read,every_route_is_guarded: guard only; success gap,routes/livetv/guide:71 → guide livetv_viewer.rs:842
 Web,guide channels,GET,/api/v1/admin/livetv/libraries/{id}/guide-channels,admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/livetv/guide:257 → guide_channels livetv_guide.rs:1488
 Web,home,GET,/api/v1/audiobooks/home,profile,visible library + content policy,yes,Read,ShelvesTest.readsServerFieldsAndSkipsUnprojectedShelves (model only),lib/BookShelf.svelte:87 → home shelves.rs:367
 Web,home,GET,/api/v1/audiobooks/home,profile,visible library + content policy,yes,Read,ShelvesTest.readsServerFieldsAndSkipsUnprojectedShelves (model only),routes/+page.svelte:64 → home shelves.rs:367
@@ -154,7 +154,7 @@ Web,list all libraries,GET,/api/v1/admin/libraries,admin,none,no,Read,every_rout
 Web,list authors,GET,/api/v1/authors,profile,visible library + content policy,yes,Read,every_route_is_guarded: guard only; success gap,lib/BookShelf.svelte:107 → list_authors series.rs:283
 Web,list books,GET,/api/v1/audiobooks,profile,visible library + content policy,yes,Read,metadata_flow_end_to_end: empty before scan; Odyssey after scan,lib/BookShelf.svelte:112 → list_books audiobooks.rs:1007
 Web,list channels,GET,/api/v1/admin/livetv/libraries/{id}/channels,admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/livetv/channels:48 → list_channels livetv_admin.rs:2053
-Web,list channels,GET,/api/v1/livetv/channels,profile,visible library + content policy,no,Read,every_route_is_guarded: guard only; success gap,routes/livetv:37 → list_channels livetv_viewer.rs:840
+Web,list channels,GET,/api/v1/livetv/channels,profile,visible library + content policy,yes,Read,every_route_is_guarded: guard only; success gap,routes/livetv:37 → list_channels livetv_viewer.rs:840
 Web,list collections,GET,/api/v1/collections,profile,visible library + content policy,yes,Read,every_route_is_guarded: guard only; success gap,lib/AddToCollection.svelte:20 → list_collections collections.rs:485
 Web,list collections,GET,/api/v1/collections,profile,visible library + content policy,yes,Read,every_route_is_guarded: guard only; success gap,lib/BookShelf.svelte:122 → list_collections collections.rs:485
 Web,list invites,GET,/api/v1/admin/invites,admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/users:144 → list_invites invites.rs:361
@@ -195,19 +195,19 @@ Web,my sessions,GET,/api/v1/listening/sessions,profile,none,yes,Read,every_route
 Web,my sessions,GET,/api/v1/listening/sessions,profile,none,yes,Read,every_route_is_guarded: guard only; success gap,routes/settings/listening:69 → my_sessions listening.rs:1179
 Web,my stats,GET,/api/v1/listening/stats,profile,none,yes,Read,every_route_is_guarded: guard only; success gap,routes/settings/listening:54 → my_stats listening.rs:1183
 Web,navigation,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
-Web,now playing,GET,/api/v1/radio/stations/{id}/now-playing,profile,visible library + content policy,no,Read,every_route_is_guarded: guard only; success gap,routes/radio:186 → now_playing radio.rs:796
+Web,now playing,GET,/api/v1/radio/stations/{id}/now-playing,profile,visible library + content policy,yes,Read,every_route_is_guarded: guard only; success gap,routes/radio:186 → now_playing radio.rs:796
 Web,opened,POST,/api/v1/recommendations/{id}/open,profile,visible library + content policy,yes,Record recommendation open,every_route_is_guarded: guard only; success gap,lib/Poster.svelte:31 → opened discover.rs:817
 Web,overview,GET,/api/v1/admin/livetv/libraries/{id}/guide,admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/livetv/guide:80 → overview livetv_guide.rs:1487
 Web,patch channel,PATCH,/api/v1/admin/livetv/channels/{id},admin,none,no,patch channel,every_route_is_guarded: guard only; success gap,routes/admin/livetv/channels:79 → patch_channel livetv_admin.rs:2069
 Web,patch collection,PATCH,/api/v1/admin/collections/{id},admin,none,no,patch collection,every_route_is_guarded: guard only; success gap,routes/collection/[id]:59 → patch_collection collections.rs:488
 Web,patch playlist,PATCH,/api/v1/playlists/{id},profile,own playlist; visible entries,yes,patch playlist,every_route_is_guarded: guard only; success gap,routes/playlist/[id]:66 → patch_playlist playlists.rs:850
 Web,playback info,GET,/api/v1/items/{id}/playback-info,profile,visible library + content policy,no,Plan; signs URLs; may allocate transcode; no play report,playback_flow: web GET plan and stream,routes/watch/[id]:991 → playback_info playback.rs:4009
-Web,playback info,GET,/api/v1/livetv/channels/{id}/playback-info,profile,visible library + content policy,no,Tune live source; sign HLS URL,every_route_is_guarded: guard only; success gap,routes/radio:178 → playback_info livetv_play.rs:370
-Web,playback info,GET,/api/v1/livetv/channels/{id}/playback-info,profile,visible library + content policy,no,Tune live source; sign HLS URL,every_route_is_guarded: guard only; success gap,routes/watch/live/[id]:214 → playback_info livetv_play.rs:370
+Web,playback info,GET,/api/v1/livetv/channels/{id}/playback-info,profile,visible library + content policy,yes,Tune live source; sign HLS URL,every_route_is_guarded: guard only; success gap,routes/radio:178 → playback_info livetv_play.rs:370
+Web,playback info,GET,/api/v1/livetv/channels/{id}/playback-info,profile,visible library + content policy,yes,Tune live source; sign HLS URL,every_route_is_guarded: guard only; success gap,routes/watch/live/[id]:214 → playback_info livetv_play.rs:370
 Web,playback info reported,POST,/api/v1/items/{id}/playback-info,profile,visible library + content policy,yes,Plan; signs URLs; may allocate transcode; no play report,playback_flow: Android POST 200; gap: browser caps,routes/watch/[id]:991 → playback_info_reported playback.rs:4009
 Web,probe again,POST,/api/v1/admin/transcoding/probe,admin,none,no,probe again,every_route_is_guarded: guard only; success gap,routes/admin/streaming:122 → probe_again transcoding.rs:337
 Web,profiles,GET,/api/v1/admin/emby/profiles,admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/library/emby-import:33 → profiles emby_admin.rs:225
-Web,programme icon,GET,/api/v1/livetv/programmes/{id}/icon,profile,source access; see media notes,no,Fetch media; may start processing or fill cache,every_route_is_guarded: guard only; success gap,Returned URL → programme_icon livetv_viewer.rs:844
+Web,programme icon,GET,/api/v1/livetv/programmes/{id}/icon,profile,source access; see media notes,yes,Fetch media; may start processing or fill cache,every_route_is_guarded: guard only; success gap,Returned URL → programme_icon livetv_viewer.rs:844
 Web,put channel streams,PUT,/api/v1/admin/livetv/channels/{id}/streams,admin,none,no,put channel streams,every_route_is_guarded: guard only; success gap,routes/admin/livetv/channels:91 → put_channel_streams livetv_admin.rs:2073
 Web,put podcast settings,PUT,/api/v1/admin/libraries/{id}/podcast-settings,admin,none,no,put podcast settings,every_route_is_guarded: guard only; success gap,routes/admin/podcasts:106 → put_podcast_settings book_settings.rs:282
 Web,put precedence,PUT,/api/v1/admin/libraries/{id}/metadata-precedence,admin,none,no,put precedence,every_route_is_guarded: guard only; success gap,routes/admin/library:82 → put_precedence book_match.rs:302
@@ -293,7 +293,7 @@ Web,set times,PUT,/api/v1/admin/items/{id}/segments/{kind},admin,none,no,set tim
 Web,set write sidecars,PUT,/api/v1/admin/libraries/{id}/write-sidecars,admin,none,no,Change per-library file write permission,every_route_is_guarded: guard only; success gap,routes/admin/library:193 → set_write_sidecars libraries.rs:652
 Web,show artwork,GET,/api/v1/podcasts/{id}/artwork,profile,source access; see media notes,yes,Fetch media; may start processing or fill cache,every_route_is_guarded: guard only; success gap,Returned URL → show_artwork podcast_api.rs:1087
 Web,skip countdown,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
-Web,star,PUT,/api/v1/radio/stations/{id}/favourite,profile,visible library + content policy,no,star,every_route_is_guarded: guard only; success gap,routes/radio:90 → star radio.rs:797
+Web,star,PUT,/api/v1/radio/stations/{id}/favourite,profile,visible library + content policy,yes,star,every_route_is_guarded: guard only; success gap,routes/radio:90 → star radio.rs:797
 Web,start export,POST,/api/v1/admin/export,admin,none,no,start export,every_route_is_guarded: guard only; success gap,routes/admin/import-export:81 → start_export export/mod.rs:1625
 Web,start import,POST,/api/v1/admin/emby/import,admin,none,no,start import,every_route_is_guarded: guard only; success gap,routes/admin/library/emby-import:52 → start_import emby_admin.rs:226
 Web,status,GET,/api/v1/admin/emby/status,admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/library/emby-import:32 → status emby_admin.rs:224
@@ -309,7 +309,7 @@ Web,test,POST,/api/v1/admin/integrations/{service}/test,admin,none,no,Contact ex
 Web,track selection unless replanning,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 Web,trigger scan,POST,/api/v1/admin/libraries/{id}/scan,admin,none,no,Queue library scan,metadata_flow_end_to_end: 202 then succeeded,routes/admin/jobs:102 → trigger_scan catalog.rs:434
 Web,trigger scan,POST,/api/v1/admin/libraries/{id}/scan,admin,none,no,Queue library scan,metadata_flow_end_to_end: 202 then succeeded,routes/admin/library:236 → trigger_scan catalog.rs:434
-Web,unstar,DELETE,/api/v1/radio/stations/{id}/favourite,profile,visible library + content policy,no,unstar,every_route_is_guarded: guard only; success gap,routes/radio:90 → unstar radio.rs:797
+Web,unstar,DELETE,/api/v1/radio/stations/{id}/favourite,profile,visible library + content policy,yes,unstar,every_route_is_guarded: guard only; success gap,routes/radio:90 → unstar radio.rs:797
 Web,update library,PATCH,/api/v1/admin/libraries/{id},admin,none,no,update library,every_route_is_guarded: guard only; success gap,routes/admin/library:146 → update_library libraries.rs:640
 Web,update profile,PATCH,/api/v1/profiles/{id},account,none,yes,update profile,home_flow: 200 ordered hidden rails; gap: other settings,lib/preferences.ts:45 → update_profile profiles.rs:604
 Web,update profile,PATCH,/api/v1/profiles/{id},account,none,yes,update profile,home_flow: 200 ordered hidden rails; gap: other settings,routes/profiles:61 → update_profile profiles.rs:604
@@ -317,7 +317,7 @@ Web,update user,PATCH,/api/v1/admin/users/{id},admin,none,no,update user,every_r
 Web,upload,POST,/api/v1/admin/import,admin,none,no,Store pending bundle,import_flow: 201 upload,routes/admin/import-export:142 → upload import/mod.rs:517
 Web,upload guide,POST,/api/v1/admin/livetv/guide-sources/{id}/guide,admin,none,no,upload guide,every_route_is_guarded: guard only; success gap,routes/admin/livetv/guide:200 → upload_guide livetv_guide.rs:1504
 Web,upload playlist,POST,/api/v1/admin/livetv/sources/{id}/playlist,admin,none,no,upload playlist,every_route_is_guarded: guard only; success gap,routes/admin/livetv/sources/[id]:143 → upload_playlist livetv.rs:588
-Web,viewer stations,GET,/api/v1/radio/stations,profile,visible library + content policy,no,Read,every_route_is_guarded: guard only; success gap,routes/radio:73 → viewer_stations radio.rs:795
+Web,viewer stations,GET,/api/v1/radio/stations,profile,visible library + content policy,yes,Read,every_route_is_guarded: guard only; success gap,routes/radio:73 → viewer_stations radio.rs:795
 Web,volume,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 Web + Android + Fire TV,stream file,GET,/api/v1/stream/{file_id},media authorization,source access; see media notes,yes,Fetch media; may start processing or fill cache,playback_flow: signed GET 200 without bearer,Returned URL → stream_file playback.rs:4015
 Web + Android + Fire TV + iOS,serve,GET,/api/v1/transcode/{session}/{*path},media authorization,source access; see media notes,no,Fetch media; may start processing or fill cache,every_route_is_guarded: guard only; success gap,Returned URL → serve transcode.rs:1550
@@ -382,10 +382,22 @@ iOS,request a book,POST,/api/v1/requests/books,profile,uncapped matching library
 iOS,own requests,GET,/api/v1/requests,profile,none,yes,Read,AskingTest: labels; device_tokens_flow: own profile only,Phone.kt → requests.rs
 iOS,request alerts,GET,/api/v1/requests/notifications,profile,none,yes,Read,AskingTest: labels; device_tokens_flow: own profile only,Phone.kt → requests.rs
 iOS,dismiss alerts,DELETE,/api/v1/requests/notifications,profile,none,yes,events dismiss,AskingTest: kept if refused; device_tokens_flow: not another profile's,Phone.kt → requests.rs
+iOS,channels,GET,/api/v1/livetv/channels,profile,visible library + content policy,yes,Read,"device_tokens_flow: own grants, hidden stays hidden; LiveTest: labels and progress",Phone.kt → livetv_viewer.rs
+iOS,guide,GET,/api/v1/livetv/guide,profile,visible library + content policy,yes,Read,"device_tokens_flow: own grants, hidden stays hidden; LiveTest: days and hours shown",Phone.kt → livetv_viewer.rs
+iOS,programme,GET,/api/v1/livetv/programmes/{id},profile,visible library + content policy,yes,Read,device_tokens_flow: grant,Phone.kt → livetv_viewer.rs
+iOS,programme picture,GET,/api/v1/livetv/programmes/{id}/icon,profile,visible library + content policy,yes,Fetch media; may fill cache,device_tokens_flow: open to a token,Phone.kt → livetv_viewer.rs
+iOS,channel logo,GET,/api/v1/livetv/channels/{id}/logo,profile,visible library + content policy,yes,Fetch media; may fill cache,device_tokens_flow: open to a token,Phone.kt → livetv_admin.rs
+iOS,channel up or down,GET,/api/v1/livetv/channels/{id},profile,visible library + content policy,yes,Read,LiveTest: quick presses pass over channels,Phone.kt → livetv_viewer.rs
+iOS,watch channel,GET,/api/v1/livetv/channels/{id}/playback-info,profile,visible library + content policy,yes,Tune live source; sign HLS URL,"LiveTest: sessions, reconnect, admin stop; device_tokens_flow: grant",Phone.kt → livetv_play.rs
+iOS,stations,GET,/api/v1/radio/stations,profile,visible library + content policy,yes,Read,device_tokens_flow: own favourites,Phone.kt → radio.rs
+iOS,listen to station,GET,/api/v1/livetv/channels/{id}/playback-info,profile,visible library + content policy,yes,Tune live source; sign HLS URL,LiveTest: stop frees the stream; device_tokens_flow: grant,Phone.kt → livetv_play.rs
+iOS,what is playing,GET,/api/v1/radio/stations/{id}/now-playing,profile,visible library + content policy,yes,Read,device_tokens_flow: open to a token,Phone.kt → radio.rs
+iOS,add favourite station,PUT,/api/v1/radio/stations/{id}/favourite,profile,visible library + content policy,yes,star,device_tokens_flow: per profile,Phone.kt → radio.rs
+iOS,remove favourite station,DELETE,/api/v1/radio/stations/{id}/favourite,profile,visible library + content policy,yes,unstar,device_tokens_flow: per profile,Phone.kt → radio.rs
 iOS,back,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 iOS,disconnect,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 iOS,expensive-network cap,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 iOS,pause,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
-iOS,search,GET,/api/v1/search,profile,visible library + content policy,yes,Read,"FindingTest: encoding, typing pauses, episodes and people; the app leaves out channels and stations",Phone.kt → search discover.rs:953
+iOS,search,GET,/api/v1/search,profile,visible library + content policy,yes,Read,"FindingTest: encoding, typing pauses, episodes, people, channels and stations",Phone.kt → search discover.rs:953
 iOS,seek,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 iOS,subtitle choice,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—

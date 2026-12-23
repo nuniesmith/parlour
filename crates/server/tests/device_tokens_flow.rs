@@ -852,6 +852,111 @@ async fn device_tokens_flow() {
     }
     assert_eq!(app_tablet.get(alerts).await.as_array().unwrap().len(), 1);
 
+    // D126: Live TV, the guide and radio, by the profile's own grants. No
+    // channel here has a stream, so an open tuning request answers 409.
+    let mut live = Vec::new();
+    for kind in ["livetv", "radio"] {
+        let (s, v) = admin
+            .post(
+                "/api/v1/admin/libraries",
+                json!({"name": kind, "kind": kind, "paths": []}),
+            )
+            .await;
+        assert_eq!(s, 201, "{v}");
+        let library = v["id"].as_str().unwrap().to_string();
+        let ids: Vec<Uuid> = sqlx::query_scalar(
+            "INSERT INTO livetv_channels (library_id, name, hidden)
+             VALUES ($1::uuid, 'Harbour', false), ($1::uuid, 'Secret', true)
+             RETURNING id",
+        )
+        .bind(&library)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        live.push((library, ids[0], ids[1]));
+    }
+    let (tv, harbour, secret) = &live[0];
+    let (radio, station, _) = &live[1];
+    let programme: Uuid = sqlx::query_scalar(
+        "WITH s AS (INSERT INTO livetv_guide_sources (library_id, name, address)
+                    VALUES ($1::uuid, 'Guide', '') RETURNING id),
+              g AS (INSERT INTO livetv_guide_channels (guide_source_id, xmltv_id)
+                    SELECT id, 'harbour.example' FROM s RETURNING id),
+              c AS (UPDATE livetv_channels SET guide_channel_id = (SELECT id FROM g)
+                    WHERE id = $2)
+         INSERT INTO livetv_programmes (guide_channel_id, starts_at, ends_at, title)
+         SELECT id, now() - interval '1 hour', now() + interval '1 hour', 'Tides' FROM g
+         RETURNING id",
+    )
+    .bind(tv)
+    .bind(harbour)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let tune = format!("/api/v1/livetv/channels/{harbour}/playback-info?client=ios");
+    let star = format!("/api/v1/radio/stations/{station}/favourite");
+    let detail = format!("/api/v1/livetv/programmes/{programme}");
+    for path in [&tune, &detail] {
+        let s = app_phone.status(Method::GET, path).await;
+        assert_eq!(s, 404, "no grant: {path}");
+    }
+    assert_eq!(app_phone.status(Method::PUT, &star).await, 404);
+    for library in [tv, radio] {
+        for profile in [&main_profile, &kid_profile] {
+            admin
+                .post(
+                    &format!("/api/v1/admin/libraries/{library}/access"),
+                    json!({"profile_id": profile}),
+                )
+                .await;
+        }
+    }
+    let channels = app_phone
+        .get(&format!("/api/v1/livetv/channels?library={tv}"))
+        .await;
+    assert_eq!(
+        channels.as_array().unwrap().len(),
+        1,
+        "hidden stays hidden, though the account is an admin's"
+    );
+    assert_eq!(channels[0]["now"]["title"], "Tides");
+    let grid = app_phone
+        .get(&format!("/api/v1/livetv/guide?library={tv}"))
+        .await;
+    assert_eq!(grid["channels"][0]["programmes"][0]["title"], "Tides");
+    assert_eq!(app_phone.get(&detail).await["title"], "Tides");
+    let hidden = format!("/api/v1/livetv/channels/{secret}");
+    assert_eq!(app_phone.status(Method::GET, &hidden).await, 404);
+    assert_eq!(app_phone.status(Method::GET, &tune).await, 409);
+    for path in [
+        format!("/api/v1/livetv/channels/{harbour}/logo"),
+        format!("{detail}/icon"),
+    ] {
+        let s = app_phone.status(Method::GET, &path).await;
+        assert_eq!(s, 404, "open, with no picture: {path}");
+    }
+    assert_eq!(app_phone.status(Method::PUT, &star).await, 204);
+    let stations = format!("/api/v1/radio/stations?library={radio}");
+    let mine = app_phone.get(&stations).await;
+    assert_eq!(mine.as_array().unwrap().len(), 1);
+    assert_eq!(mine[0]["favourite"], true);
+    let theirs = app_tablet.get(&stations).await;
+    assert_eq!(theirs[0]["favourite"], false, "each profile's own");
+    assert_eq!(app_phone.status(Method::DELETE, &star).await, 204);
+    assert_eq!(app_phone.get(&stations).await[0]["favourite"], false);
+    app_phone
+        .get(&format!("/api/v1/radio/stations/{station}/now-playing"))
+        .await;
+    let (s, v) = app_phone
+        .post(
+            "/api/v1/playback/start",
+            json!({"channel_id": station, "position_ms": 0}),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let admin_channels = format!("/api/v1/admin/livetv/libraries/{tv}/channels");
+    assert_eq!(app_phone.status(Method::GET, &admin_channels).await, 401);
+
     let who = app_tablet.get("/api/v1/auth/me").await;
     assert_eq!(who["active_profile"]["id"], kid_profile.as_str());
     let loud_detail = app_tablet
