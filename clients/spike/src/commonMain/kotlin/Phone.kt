@@ -44,6 +44,8 @@ class Phone(private val send: suspend (String, String?, String?) -> String) {
 
     suspend fun poster(id: String) = send("items/$id/artwork/poster?v=w300", null, checkNotNull(token))
 
+    suspend fun backdrop(id: String) = send("items/$id/artwork/backdrop", null, checkNotNull(token))
+
     suspend fun save(): String = buildJsonObject {
         put("identity", Json.parseToJsonElement(send("server/identity", null, null)))
         put("addresses", Json.parseToJsonElement(send("server/addresses", null, checkNotNull(token))))
@@ -65,8 +67,13 @@ class Phone(private val send: suspend (String, String?, String?) -> String) {
         }.toString(), checkNotNull(token))
     }
 
-    suspend fun library(id: String) = phoneWire.decodeFromString<List<Video>>(
-        send("libraries/$id/items", null, checkNotNull(token)))
+    /** One page of a library, starting after the title [after] (D111). */
+    suspend fun library(id: String, sort: String, unwatched: Boolean, after: String?) = phoneWire.decodeFromString<List<Video>>(
+        send("libraries/$id/items?sort=$sort&limit=$LIBRARY_PAGE" + (if (unwatched) "&unwatched=true" else "") +
+            (after?.let { "&after=$it" } ?: ""), null, checkNotNull(token)))
+
+    suspend fun search(query: String) = phoneWire.decodeFromString<Browse>(
+        send("search?q=${queryValue(query)}", null, checkNotNull(token)))
 
     suspend fun detail(id: String) = phoneWire.decodeFromString<Video>(
         send("items/$id", null, checkNotNull(token)))

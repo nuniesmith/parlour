@@ -3133,8 +3133,8 @@ with a word.
   and the profile's explicit setting for podcasts (D41); the grant and
   not hidden, or an admin, for channels and stations (LTV6). Podcast
   episodes, audiobook chapters and guide programmes are not searched.
-  The phone and TV apps show `items` only; their search screens can add
-  the rest later.
+  The Android phone and TV apps show `items` only; the iOS app adds
+  `episodes` and `people`. The rest can follow with their screens.
 - **D115. The crates are documented as built, and the stubs go (review
   L8).** The first layout planned a crate per subsystem. In the code,
   each subsystem's request-time half grew in `server` beside the routes

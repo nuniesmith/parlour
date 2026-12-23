@@ -811,17 +811,7 @@ async fn audio_transcode_flow() {
         "{fewer}"
     );
     let url = fewer["stream_url"].as_str().unwrap();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    let master = loop {
-        let r = app.get(url).await;
-        if r.status() == 200 {
-            break r.text().await.unwrap();
-        }
-        assert!(r.status() == 503 && Instant::now() < deadline);
-        sleep(Duration::from_millis(100)).await;
-    };
-    let variants: Vec<_> = master.lines().filter(|l| !l.starts_with('#')).collect();
-    assert_eq!(variants, ["540p/playlist.m3u8"], "{master}");
+    assert_eq!(listed(&app, url).await, ["540p"]);
     // Nothing fits: told plainly, and nothing is started.
     probe_state
         .transcoding
@@ -1021,9 +1011,15 @@ async fn video_sessions(app: &App, info: &Value, cache: &Path, log: &Path, pool:
         );
         sleep(Duration::from_millis(100)).await;
     };
-    let variants: Vec<_> = text.lines().filter(|l| !l.starts_with('#')).collect();
+    // Every address carries the stream token, for a player with no cookie.
+    let token = master.split_once('?').unwrap().1;
+    let variants: Vec<_> = text
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .map(|l| l.strip_suffix(&format!("?{token}")).expect(l))
+        .collect();
     assert_eq!(variants, ["540p/playlist.m3u8", "1080p/playlist.m3u8"]);
-    assert!(text.contains("audio/playlist.m3u8"));
+    assert!(text.contains(&format!("\"audio/playlist.m3u8?{token}\"")));
     assert_eq!(
         app.http
             .get(format!("{}{base}/540p/playlist.m3u8", app.base))
@@ -1359,7 +1355,12 @@ async fn listed(app: &App, master: &str) -> Vec<String> {
             return text
                 .lines()
                 .filter(|l| !l.starts_with('#'))
-                .map(|l| l.trim_end_matches("/playlist.m3u8").to_string())
+                .map(|l| {
+                    l.split_once("/playlist.m3u8?token=")
+                        .expect(l)
+                        .0
+                        .to_string()
+                })
                 .collect();
         }
         assert!(r.status() == 503 && Instant::now() < deadline);

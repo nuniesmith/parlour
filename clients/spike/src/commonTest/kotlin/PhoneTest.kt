@@ -64,7 +64,7 @@ class PhoneTest {
             when (path) {
                 "profiles" -> """[{"id":"p","name":"Alex","has_pin":false}]"""
                 "profiles/p/select" -> ""
-                "libraries/l/items" -> """[{"id":"v","kind":"movie","title":"Bay"}]"""
+                "libraries/l/items?sort=title&limit=60" -> """[{"id":"v","kind":"movie","title":"Bay"}]"""
                 "items/v" -> """{"id":"v","kind":"movie","title":"Bay"}"""
                 "items/v/playback-info?client=ios" -> {
                     assertTrue(Json.parseToJsonElement(body!!).jsonObject.getValue("caps").jsonObject.getValue("direct").jsonArray.isEmpty())
@@ -80,7 +80,7 @@ class PhoneTest {
             }
         }
         phone.select(phone.restore(record).single(), "")
-        val plan = phone.plan(phone.detail(phone.library("l").single().id).id)
+        val plan = phone.plan(phone.detail(phone.library("l", "title", false, null).single().id).id)
         val session = phone.report(plan, plan.resumePositionMs)
         phone.report(plan, 15100, session)
         phone.report(plan, 16900, session, true)

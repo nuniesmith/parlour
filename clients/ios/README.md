@@ -16,7 +16,8 @@ Check that the archived app also names `PhoneScene` as its window delegate.
 
 On Home, swipe through Continue watching, Next up and Recently added. Empty
 shelves stay hidden. Check that both poster artwork and text-only covers open
-the title details and that Movies and Shows open their libraries.
+the title details and that Movies and Shows open their libraries. Scroll a
+library past 60 titles, open one, and check that Back returns to the same place.
 
 ## Automatic internal builds
 
