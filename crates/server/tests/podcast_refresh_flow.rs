@@ -47,6 +47,7 @@ use uuid::Uuid;
 
 const EPISODIC: &str = include_str!("../../catalog/tests/fixtures/podcasts/episodic.xml");
 const SERIAL: &str = include_str!("../../catalog/tests/fixtures/podcasts/serial.xml");
+const NAMESPACE: &str = include_str!("../../catalog/tests/fixtures/podcasts/namespace.xml");
 const NOT_A_FEED: &str = include_str!("../../catalog/tests/fixtures/podcasts/not-a-feed.html");
 
 // ------------------------------------------------------------ stub feeds
@@ -260,8 +261,6 @@ struct EpisodeRow {
     enclosure_url: String,
     enclosure_length: Option<i64>,
     chapters_url: Option<String>,
-    transcript_url: Option<String>,
-    transcript_type: Option<String>,
     file_path: Option<String>,
     downloaded_at: Option<DateTime<Utc>>,
 }
@@ -269,12 +268,26 @@ struct EpisodeRow {
 async fn episodes(pool: &PgPool, podcast: Uuid) -> Vec<EpisodeRow> {
     sqlx::query_as(
         "SELECT guid, title, published_at, duration_ms, season, episode_number, episode_type,
-                enclosure_url, enclosure_length, chapters_url, transcript_url,
-                transcript_type, file_path, downloaded_at
+                enclosure_url, enclosure_length, chapters_url, file_path, downloaded_at
          FROM podcast_episodes WHERE podcast_id = $1
          ORDER BY published_at DESC NULLS LAST, guid",
     )
     .bind(podcast)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// An episode's transcripts in order: (id, address, type, language, rel).
+type Transcript = (Uuid, String, Option<String>, Option<String>, Option<String>);
+
+async fn transcripts(pool: &PgPool, guid: &str) -> Vec<Transcript> {
+    sqlx::query_as(
+        "SELECT t.id, t.url, t.mime_type, t.language, t.rel
+         FROM podcast_transcripts t JOIN podcast_episodes e ON e.id = t.episode_id
+         WHERE e.guid = $1 ORDER BY t.position",
+    )
+    .bind(guid)
     .fetch_all(pool)
     .await
     .unwrap()
@@ -487,8 +500,12 @@ async fn podcast_refresh_flow() {
         .as_deref()
         .unwrap()
         .ends_with("ep3.chapters.json"));
-    assert!(ep3.transcript_url.as_deref().unwrap().ends_with("ep3.vtt"));
-    assert_eq!(ep3.transcript_type.as_deref(), Some("text/vtt"));
+    let listed = transcripts(&pool, "lantern-hour-0003").await;
+    assert_eq!(listed.len(), 2);
+    assert!(listed[0].1.ends_with("ep3.vtt"));
+    assert_eq!(listed[0].2.as_deref(), Some("text/vtt"));
+    assert!(listed[1].1.ends_with("ep3.srt"));
+    assert_eq!(listed[1].4.as_deref(), Some("captions"));
     assert_eq!(eps[2].episode_type.as_deref(), Some("trailer"));
     assert!(eps
         .iter()
@@ -671,6 +688,8 @@ async fn podcast_refresh_flow() {
     assert_eq!(eps[2].title, "Ep. 2: Fresnel, Lenses & Friends");
     let a = show(&pool, lantern).await;
     assert_eq!(a.etag.as_deref(), Some("\"lantern-v2\""));
+
+    podcasting_2(&app, &pool, &http, &stub, &feeds, library).await;
 
     // ----------------------------------------- 6. failures and the notice
     // Two failures: below the notice's threshold.
@@ -863,4 +882,146 @@ async fn podcast_refresh_flow() {
     .await
     .unwrap();
     assert_eq!(failed_jobs, 0);
+}
+
+/// P2.0-1: a feed's Podcasting 2.0 data is stored, kept in step with the
+/// feed, and answered without the publisher's transcript addresses.
+async fn podcasting_2(
+    app: &TestApp,
+    pool: &PgPool,
+    http: &reqwest::Client,
+    stub: &Stub,
+    feeds: &str,
+    library: Uuid,
+) {
+    let node = format!("02{}", "a1".repeat(32));
+    let value = |name: &str| {
+        format!(
+            "<PC:value type=\"lightning\" method=\"keysend\"><PC:valueRecipient name=\"{name}\" type=\"node\" address=\"{node}\" split=\"1\"/></PC:value>"
+        )
+    };
+    let start = NAMESPACE.find("<PC:value ").unwrap();
+    let end = NAMESPACE.find("</PC:value>").unwrap() + "</PC:value>".len();
+    let v1 = format!(
+        "{}{}{}",
+        &NAMESPACE[..start],
+        value("Host"),
+        &NAMESPACE[end..]
+    );
+    stub.serve("ns", ok(&v1, None, None));
+    let id = add_show(pool, library, &format!("{feeds}/ns"), "Pending C").await;
+    let updated = |new_episodes, changed_episodes| CheckOutcome::Updated {
+        new_episodes,
+        changed_episodes,
+    };
+    assert_eq!(check(pool, http, id).await, updated(2, 0));
+    // Read back as it was written: the same feed changes nothing.
+    let stamp = show(pool, id).await.updated_at;
+    assert_eq!(check(pool, http, id).await, updated(0, 0));
+    assert_eq!(show(pool, id).await.updated_at, stamp);
+    let first = transcripts(pool, "ns-1").await;
+    let urls: Vec<&str> = first.iter().map(|t| t.1.as_str()).collect();
+    let at = |name: &str| format!("https://media.example.com/{name}");
+    assert_eq!(urls, [at("ns-1.html"), at("ns-1.es.json"), at("ns-1.srt")]);
+    // Tags with no column of their own are kept too.
+    let (person,): (String,) = sqlx::query_as(
+        "SELECT tag->>'text' FROM podcast_episodes, jsonb_array_elements(ns_extra) tag
+         WHERE podcast_id = $1 AND tag->>'name' = 'podcast:person'",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(person, "Ada Fictional");
+
+    // What a listener is told.
+    let (_, me) = app.req(Method::GET, "/api/v1/profiles", None).await;
+    let profile = me[0]["id"].as_str().unwrap().to_string();
+    let (s, v) = app
+        .req(
+            Method::POST,
+            &format!("/api/v1/admin/libraries/{library}/access"),
+            Some(json!({"profile_id": profile})),
+        )
+        .await;
+    assert_eq!(s, 204, "{v}");
+    let (s, v) = app
+        .req(
+            Method::POST,
+            &format!("/api/v1/profiles/{profile}/select"),
+            Some(json!({})),
+        )
+        .await;
+    assert!(s < 300, "{v}");
+    let (s, detail) = app
+        .req(Method::GET, &format!("/api/v1/podcasts/{id}"), None)
+        .await;
+    assert_eq!(s, 200, "{detail}");
+    assert_eq!(
+        detail["podcast_guid"],
+        "917393e3-1b1e-5cef-ace4-edaa54e1f810"
+    );
+    assert_eq!(detail["medium"], Value::Null);
+    let funding =
+        json!([{"url": "https://example.com/support?a=1&b=2", "text": "Support & thanks"}]);
+    assert_eq!(detail["funding"], funding);
+    assert_eq!(detail["value"]["recipients"][0]["address"], node);
+    let episode = |title: &str| {
+        let list = detail["episodes"].as_array().unwrap();
+        let e = list.iter().find(|e| e["title"] == title).unwrap();
+        format!("/api/v1/podcast-episodes/{}", e["id"].as_str().unwrap())
+    };
+    let (one, two) = (episode("Three transcripts"), episode("No tags of its own"));
+    let (s, e1) = app.req(Method::GET, &one, None).await;
+    assert_eq!(s, 200, "{e1}");
+    let row = |i: usize, language: &str, kind: &str| json!({"id": first[i].0, "language": language, "kind": kind});
+    assert_eq!(
+        e1["transcripts"],
+        json!([
+            // Without a language of its own, the show's.
+            row(0, "en", "transcript"),
+            row(1, "es", "captions"),
+            row(2, "en", "transcript"),
+        ])
+    );
+    assert_eq!(e1["funding"], funding);
+    assert_eq!(e1["value"], detail["value"], "the show's block");
+    let (s, sync) = app.req(Method::GET, "/api/v1/sync", None).await;
+    assert_eq!(s, 200, "{sync}");
+    for answer in [&detail, &e1, &sync] {
+        let text = answer.to_string();
+        for hidden in ["media.example.com", "ns_extra", "podcast:person"] {
+            assert!(!text.contains(hidden), "{hidden} in {text}");
+        }
+    }
+
+    // The next version: one transcript gone, one retyped, and the order
+    // changed. The second episode names someone else to pay, and the
+    // first someone who can't be read.
+    let gone = r#"<PC:transcript url="https://media.example.com/ns-1.html" type="text/html"/>"#;
+    let srt = r#"<PC:transcript url="https://media.example.com/ns-1.srt"/>"#;
+    assert!(v1.contains(gone) && v1.contains(srt));
+    let v2 = v1
+        .replace(srt, r#"<PC:value type="lightning"><PC:valueRecipient type="node" address="?" split="1"/></PC:value>"#)
+        .replace(gone, r#"<PC:transcript url="https://media.example.com/ns-1.srt" type="application/x-subrip"/>"#)
+        .replace(r#"<PC:transcript url="https://media.example.com/ns-1.html" type="text/plain"/>"#, "")
+        .replace(
+            "<title>No tags of its own</title>",
+            &format!("<title>No tags of its own</title>{}", value("Guest")),
+        );
+    stub.serve("ns", ok(&v2, None, None));
+    assert_eq!(check(pool, http, id).await, updated(0, 2));
+    let second = transcripts(pool, "ns-1").await;
+    assert_eq!(second.len(), 2);
+    // Still listed: the same ids, in the new order.
+    assert_eq!((second[0].0, second[1].0), (first[2].0, first[1].0));
+    assert_eq!(second[0].2.as_deref(), Some("application/x-subrip"));
+    let (_, e2) = app.req(Method::GET, &two, None).await;
+    assert_eq!(e2["value"]["recipients"][0]["name"], "Guest");
+    let (_, e1) = app.req(Method::GET, &one, None).await;
+    assert_eq!(
+        e1["value"]["recipients"],
+        json!([]),
+        "an unreadable block of its own doesn't pay the show's people"
+    );
 }

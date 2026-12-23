@@ -1,8 +1,8 @@
 //! Podcast feeds (POD2): RSS 2.0 with the iTunes namespace and the
 //! Podcasting 2.0 namespace, read into the shapes POD1's `podcasts` /
-//! `podcast_episodes` tables hold. Podcasting 2.0 elements nothing
-//! reads yet are kept as [`FeedTag`]s (P2.0-0); no table holds those,
-//! or more than one transcript, before P2.0-1.
+//! `podcast_episodes` tables hold. Podcasting 2.0 elements without a
+//! field here are kept as [`FeedTag`]s (P2.0-0), and [`show_guid`],
+//! [`medium`], [`funding`] and [`value_block`] read those (P2.0-1).
 //!
 //! Pure: text in, values out. No network and no database. Fixture-
 //! tested against `tests/fixtures/podcasts/`. The rules are written in
@@ -14,12 +14,14 @@
 //! any other prefix a feed binds to its namespace.
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use quick_xml::events::{attributes::Attribute, BytesStart, Event};
 use quick_xml::name::{Namespace, NamespaceResolver, ResolveResult};
 use quick_xml::Reader;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 /// The Podcasting 2.0 namespace, and the address of its document,
 /// which some feeds bind instead.
@@ -30,6 +32,11 @@ const PODCAST_NAMESPACES: [&[u8]; 2] = [
 
 /// The most transcripts kept per episode.
 const MAX_TRANSCRIPTS: usize = 50;
+/// The longest transcript address kept, in bytes: a database index
+/// holds it, and refuses the whole feed over a longer one.
+const MAX_TRANSCRIPT_URL: usize = 2048;
+/// The most funding links kept per show.
+const MAX_FUNDING: usize = 10;
 /// The most [`FeedTag`]s kept per show and per episode, nested ones
 /// included, and how deep they nest: a feed may be 64 MB of them.
 const MAX_TAGS: usize = 1_000;
@@ -89,16 +96,63 @@ pub struct FeedTranscript {
     pub rel: Option<String>,
 }
 
-/// A Podcasting 2.0 element nothing reads yet, with everything in it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// A Podcasting 2.0 element, with everything in it. Stored as JSON
+/// (`ns_extra`), and never answered: it holds publisher addresses.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct FeedTag {
     /// Lower-cased, and always `podcast:` whatever the feed's prefix:
     /// `podcast:valuerecipient`.
     pub name: String,
     /// Names lower-cased, values as written.
-    pub attributes: Vec<(String, String)>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub attributes: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<FeedTag>,
+}
+
+impl FeedTag {
+    fn attr(&self, key: &str) -> Option<String> {
+        line(self.attributes.get(key).cloned())
+    }
+}
+
+/// One `podcast:funding`: where a listener can support the show.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Funding {
+    pub url: String,
+    pub text: Option<String>,
+}
+
+/// A `podcast:value`: who a listener can pay, and how. **Without
+/// recipients there is nobody to pay**: the block is of a type Parlour
+/// doesn't know, or names a recipient it can't read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ValueBlock {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub method: String,
+    /// The amount the show suggests, as the feed writes it.
+    pub suggested: Option<String>,
+    pub recipients: Vec<ValueRecipient>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ValueRecipient {
+    pub name: Option<String>,
+    /// `node` or `lnaddress`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// A node's public key, or a Lightning Address.
+    pub address: String,
+    pub custom_key: Option<String>,
+    pub custom_value: Option<String>,
+    /// This one's share, out of the sum of all shares.
+    pub split: u32,
+    /// Taken off the top, before the shares.
+    pub fee: bool,
 }
 
 /// A whole feed: the show and its episodes in feed order.
@@ -119,13 +173,18 @@ pub enum FeedError {
 }
 
 /// The feed's bytes as text: UTF-8 (a byte-order mark is dropped),
-/// and anything that isn't valid UTF-8 read as Latin-1.
+/// and anything that isn't valid UTF-8 read as Latin-1. NULs, which XML
+/// forbids and Postgres can't store, are left out.
 pub fn decode_feed_text(bytes: &[u8]) -> Cow<'_, str> {
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-    match std::str::from_utf8(bytes) {
+    let text = match std::str::from_utf8(bytes) {
         Ok(s) => Cow::Borrowed(s),
         Err(_) => Cow::Owned(bytes.iter().map(|&b| b as char).collect()),
+    };
+    if text.contains('\0') {
+        return Cow::Owned(text.replace('\0', ""));
     }
+    text
 }
 
 /// Parse a feed's bytes.
@@ -464,6 +523,7 @@ fn on_open(
                     return;
                 };
                 if it.transcripts.len() < MAX_TRANSCRIPTS
+                    && url.len() <= MAX_TRANSCRIPT_URL
                     && it.transcripts.iter().all(|t| t.url != url)
                 {
                     it.transcripts.push(FeedTranscript {
@@ -598,6 +658,100 @@ fn finish_show(d: ShowDraft) -> FeedShow {
         image_url: line(d.itunes_image).or_else(|| line(d.image_url)),
         tags: d.tags.done,
     }
+}
+
+/// The show's `podcast:guid`: the same wherever its feed moves.
+pub fn show_guid(tags: &[FeedTag]) -> Option<Uuid> {
+    named(tags, "podcast:guid").find_map(|t| Uuid::parse_str(t.text.as_deref()?).ok())
+}
+
+/// The show's `podcast:medium`, such as `podcast` or `music`.
+pub fn medium(tags: &[FeedTag]) -> Option<String> {
+    named(tags, "podcast:medium").find_map(|t| line(t.text.clone()).map(|m| m.to_lowercase()))
+}
+
+/// The show's `podcast:funding` links, https only (D52).
+pub fn funding(tags: &[FeedTag]) -> Vec<Funding> {
+    named(tags, "podcast:funding")
+        .filter_map(|t| {
+            let url = reqwest::Url::parse(&t.attr("url")?).ok()?;
+            (url.scheme() == "https").then(|| Funding {
+                url: url.into(),
+                text: line(t.text.clone()),
+            })
+        })
+        .take(MAX_FUNDING)
+        .collect()
+}
+
+/// The show's or the episode's `podcast:value`: the first with someone
+/// to pay, else the first. `None` without one.
+pub fn value_block(tags: &[FeedTag]) -> Option<ValueBlock> {
+    let mut blocks: Vec<ValueBlock> = named(tags, "podcast:value").map(read_value).collect();
+    let payable = blocks.iter().position(|b| !b.recipients.is_empty());
+    (!blocks.is_empty()).then(|| blocks.swap_remove(payable.unwrap_or(0)))
+}
+
+fn named<'a>(tags: &'a [FeedTag], name: &'a str) -> impl Iterator<Item = &'a FeedTag> {
+    tags.iter().filter(move |t| t.name == name)
+}
+
+fn read_value(tag: &FeedTag) -> ValueBlock {
+    let kind = tag.attr("type").unwrap_or_default().to_lowercase();
+    // All or none: leaving one out would hand its share to the others.
+    let recipients: Vec<ValueRecipient> = named(&tag.children, "podcast:valuerecipient")
+        .map(read_recipient)
+        .collect::<Option<_>>()
+        .filter(|r: &Vec<ValueRecipient>| kind == "lightning" && r.iter().any(|r| r.split > 0))
+        .unwrap_or_default();
+    ValueBlock {
+        kind,
+        method: tag.attr("method").unwrap_or_default().to_lowercase(),
+        suggested: tag.attr("suggested").filter(|s| {
+            s.bytes().all(|b| b.is_ascii_digit() || b == b'.') && s.parse::<f64>().is_ok()
+        }),
+        recipients,
+    }
+}
+
+fn read_recipient(tag: &FeedTag) -> Option<ValueRecipient> {
+    let kind = tag.attr("type")?.to_lowercase();
+    let address = tag.attr("address")?;
+    let known = match kind.as_str() {
+        // A compressed public key.
+        "node" => {
+            address.len() == 66
+                && (address.starts_with("02") || address.starts_with("03"))
+                && address.bytes().all(|b| b.is_ascii_hexdigit())
+        }
+        "lnaddress" => is_lightning_address(&address),
+        _ => false,
+    };
+    known.then_some(())?;
+    Some(ValueRecipient {
+        name: tag.attr("name"),
+        kind,
+        address,
+        custom_key: tag.attr("customkey"),
+        custom_value: tag.attr("customvalue"),
+        split: tag.attr("split")?.parse().ok()?,
+        fee: tag
+            .attr("fee")
+            .is_some_and(|f| f.eq_ignore_ascii_case("true")),
+    })
+}
+
+/// `name@example.com`, as LNURL's Lightning Address has it.
+fn is_lightning_address(s: &str) -> bool {
+    let Some((name, host)) = s.split_once('@') else {
+        return false;
+    };
+    let of = |s: &str, more: &[u8]| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || more.contains(&b))
+    };
+    of(name, b"-_.+") && host.contains('.') && host.split('.').all(|label| of(label, b"-"))
 }
 
 /// The item as an episode, or `None` when it has no enclosure URL
@@ -917,6 +1071,159 @@ mod tests {
             ]
         );
         assert_eq!((second.transcripts.len(), second.tags.len()), (0, 0));
+    }
+
+    #[test]
+    fn what_the_show_level_tags_say() {
+        let tags = parse_feed_bytes(NAMESPACE).unwrap().show.tags;
+        assert_eq!(
+            show_guid(&tags).unwrap().to_string(),
+            "917393e3-1b1e-5cef-ace4-edaa54e1f810"
+        );
+        assert_eq!(medium(&tags), None);
+        assert_eq!(
+            funding(&tags),
+            [Funding {
+                url: "https://example.com/support?a=1&b=2".into(),
+                text: Some("Support & thanks".into()),
+            }]
+        );
+        // Its recipients have no type and no address.
+        let value = value_block(&tags).unwrap();
+        assert_eq!(
+            (value.kind.as_str(), value.recipients.len()),
+            ("lightning", 0)
+        );
+
+        let channel = |inner: &str| {
+            parse_feed(&format!("<rss><channel>{inner}</channel></rss>"))
+                .unwrap()
+                .show
+                .tags
+        };
+        let tags = channel(
+            "<podcast:guid>my show</podcast:guid><podcast:medium> Music </podcast:medium>
+             <podcast:funding url='http://example.com/a'>Plain HTTP</podcast:funding>
+             <podcast:funding url='javascript:alert(1)'>Script</podcast:funding>
+             <podcast:funding url='/tip'>No host</podcast:funding>
+             <podcast:funding url='https://example.com/b'/>",
+        );
+        assert_eq!(show_guid(&tags), None);
+        assert_eq!(medium(&tags).as_deref(), Some("music"));
+        assert_eq!(
+            funding(&tags),
+            [Funding {
+                url: "https://example.com/b".into(),
+                text: None,
+            }]
+        );
+        assert_eq!(value_block(&tags), None);
+    }
+
+    #[test]
+    fn who_a_value_block_pays() {
+        let node = format!("03{}", "aB".repeat(32));
+        let value = |kind: &str, recipients: &str| {
+            let feed = parse_feed(&format!(
+                "<rss><channel><podcast:value type='{kind}' method='KeySend' suggested='0.00000005'>{recipients}</podcast:value></channel></rss>"
+            ))
+            .unwrap();
+            value_block(&feed.show.tags).unwrap()
+        };
+        let host = format!(
+            "<podcast:valueRecipient name='Host' type='node' address='{node}' customKey='696969' customValue='abc' split='95'/>"
+        );
+        let app = "<podcast:valueRecipient name='App' type='LNAddress' address='tips@pay.example.com' split='5' fee='true'/>";
+        let block = value("Lightning", &format!("{host}{app}"));
+        assert_eq!(
+            block,
+            ValueBlock {
+                kind: "lightning".into(),
+                method: "keysend".into(),
+                suggested: Some("0.00000005".into()),
+                recipients: vec![
+                    ValueRecipient {
+                        name: Some("Host".into()),
+                        kind: "node".into(),
+                        address: node.clone(),
+                        custom_key: Some("696969".into()),
+                        custom_value: Some("abc".into()),
+                        split: 95,
+                        fee: false,
+                    },
+                    ValueRecipient {
+                        name: Some("App".into()),
+                        kind: "lnaddress".into(),
+                        address: "tips@pay.example.com".into(),
+                        custom_key: None,
+                        custom_value: None,
+                        split: 5,
+                        fee: true,
+                    },
+                ],
+            }
+        );
+        // Another kind of money, and nobody's share.
+        assert!(value("hive", &host).recipients.is_empty());
+        assert!(value("lightning", &host.replace("'95'", "'0'"))
+            .recipients
+            .is_empty());
+        // One recipient that can't be read: nobody is paid its share.
+        for bad in [
+            app.replace("split='5'", ""),
+            app.replace("'5'", "'-5'"),
+            app.replace("'5'", "'2.5'"),
+            app.replace("LNAddress", "wallet"),
+            app.replace("tips@", "tips"),
+            app.replace("pay.example.com", "localhost"),
+            app.replace("pay.example.com", "pay.example.com/x?y"),
+            host.replace(&node, &node[..64]),
+            host.replace(&node, &format!("04{}", &node[2..])),
+            host.replace(&node, &format!("03{}", "zz".repeat(32))),
+        ] {
+            assert!(
+                value("lightning", &format!("{host}{bad}"))
+                    .recipients
+                    .is_empty(),
+                "{bad}"
+            );
+        }
+        // The block someone can be paid from wins over an earlier one.
+        let feed = parse_feed(&format!(
+            "<rss><channel><podcast:value type='hive'/><podcast:value type='lightning' method='keysend'>{host}</podcast:value></channel></rss>"
+        ))
+        .unwrap();
+        assert_eq!(value_block(&feed.show.tags).unwrap().recipients.len(), 1);
+    }
+
+    #[test]
+    fn tags_survive_storage() {
+        let tags = parse_feed_bytes(NAMESPACE).unwrap().show.tags;
+        let json = serde_json::to_string(&tags).unwrap();
+        assert_eq!(serde_json::from_str::<Vec<FeedTag>>(&json).unwrap(), tags);
+    }
+
+    #[test]
+    fn what_postgres_cannot_hold_is_left_out() {
+        let long = "x".repeat(MAX_TRANSCRIPT_URL);
+        let feed = parse_feed_bytes(
+            format!(
+                "<rss><channel><item><enclosure url='u'/><podcast:person role='a\0b'>A\0da</podcast:person><podcast:transcript url='{long}y'/><podcast:transcript url='{long}'/></item></channel></rss>"
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        let ep = &feed.episodes[0];
+        assert_eq!(
+            ep.tags,
+            [tag(
+                "podcast:person",
+                &[("role", "ab")],
+                Some("Ada"),
+                vec![]
+            )]
+        );
+        assert_eq!(ep.transcripts, [transcript(&long, None, None, None)]);
     }
 
     #[test]

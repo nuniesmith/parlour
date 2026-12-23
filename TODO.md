@@ -31,7 +31,8 @@ server, and since D131 it is open to testers and contributors.
   radio, and the iOS, Android and Fire TV apps.
 - **Built, but never run on the real thing:** GPU transcoding (T26, D109),
   and the Android and Fire TV apps (N5, S5).
-- **Next to build:** podcast transcripts, P2.0-1 then P2.0-2 (D51).
+- **Next to build:** podcast transcripts you can read and search, P2.0-2
+  (D51). Their storage is built (P2.0-1).
 - **Waiting for the owner:** the cutover week (E4), the device checks
   (R21-11, R21-12), and the questions in `docs/EDITIONS-AND-PARTS.md`.
 
@@ -3290,7 +3291,7 @@ this track among the streaming stages.
     client.*
 
   Fixture tests in `podcast_feed.rs`.
-- [ ] P2.0-1 (M) **Storage and API.**
+- [x] P2.0-1 (M) **Storage and API.**
   - Store `podcast:guid`, `medium`, funding, the value block
     (validated JSONB), the transcript list and `ns_extra` (the parser's
     `tags`), per REVIEW §6.3.
@@ -3301,6 +3302,10 @@ this track among the streaming stages.
   - `coverage.rs` classifies the new columns.
 
   Depends on: P2.0-0.
+  *Done 2026-12-23 (D132):* spec in `docs/AUDIOBOOKS-PODCASTS.md`,
+  "Podcasting 2.0 storage (P2.0-1)". `timed` waits for P2.0-2, which reads
+  the files. `docs/mobile-api.yaml` gains the fields when an app reads
+  them, because changing it uploads a TestFlight build.
 - [ ] P2.0-2 (L) **Transcripts and search.**
   - A `fetch_transcripts` job runs after each feed check, with the
     feed client's limits and the L3 guard.
@@ -3308,6 +3313,7 @@ this track among the streaming stages.
     or plain text.
   - Transcripts are kept when retention deletes the audio.
   - `GET /api/v1/podcast-transcripts/{id}?format=json|vtt`.
+  - Each listed transcript's `timed`, from what was fetched.
   - A transcript search route over a GIN index.
   - The web transcript view and search.
 

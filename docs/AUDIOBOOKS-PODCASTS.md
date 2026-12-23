@@ -1490,7 +1490,7 @@ That reading was for behaviour only, and nothing was copied.
 | `title`, `subtitle`, `description`, `published_at`, `season`, `episode_number`, `episode_type` | As the feed gives them. `episode_type` is `full`, `trailer` or `bonus`. |
 | `duration_ms` | The length the feed gives (`itunes:duration`). |
 | `enclosure_url`, `enclosure_type`, `enclosure_length` | The audio the feed points at. The URL is required: a feed item without an enclosure isn't an episode. |
-| `chapters_url`, `transcript_url`, `transcript_type` | The Podcasting 2.0 links, stored as URLs. Showing transcripts is deferred (D35). |
+| `chapters_url` | The Podcasting 2.0 chapter list's address. Transcripts have a table of their own since P2.0-1 ("Podcasting 2.0 storage"). |
 | `file_path`, `file_size_bytes`, `file_duration_ms`, `file_container`, `file_codec`, `downloaded_at` | The local copy once POD3 downloads it: its absolute path, size, probed length, container and audio codec. All NULL until then. `file_path` and `downloaded_at` are set together. No two episodes share a file. |
 
 **Where downloaded files live (D32).** An episode's `file_path` sits
@@ -1783,7 +1783,7 @@ under another prefix and an HTML page.
   | `episode_type` | `itunes:episodeType`: `full`, `trailer` or `bonus`, else none |
   | `enclosure_*` | the first `<enclosure>`'s `url`, `type` and `length`. A length of 0, or one that can't be read, is none |
   | `chapters_url` | `podcast:chapters`' `url` |
-  | `transcript_*` | the first `podcast:transcript` with an address |
+  | transcripts | every `podcast:transcript` with an address (P2.0-1) |
 
   If a feed repeats a guid, the first item with it is kept.
 - **Podcasting 2.0 (P2.0-0).** Any prefix counts when the feed binds it
@@ -1794,8 +1794,7 @@ under another prefix and an HTML page.
   type, `language` and `rel`, up to 50 per episode and each address once.
   It keeps every other `podcast:*` element of the show and of each
   episode with its attributes, text and children, up to 1,000 each and 8
-  deep. **Until P2.0-1 adds the columns, only the first transcript's
-  address and type are stored.**
+  deep. "Podcasting 2.0 storage (P2.0-1)" says where they go.
 - **Durations.** `H:MM:SS`, `M:SS` or plain seconds, the seconds
   possibly with a fraction. Minutes past 59 are read as written
   (`75:30` is 75½ minutes). Empty, 0, `abc`, `1:2:x` or four parts
@@ -4054,6 +4053,45 @@ against a private instance of this branch on oryx's loopback:
     until CL2 designs tombstones.
 
 ---
+
+### Podcasting 2.0 storage (P2.0-1, built 2026-12-23)
+
+`migrations/20261231000000_podcast_namespace.sql`, D51 and D132. A check
+stores everything a feed says in the Podcasting 2.0 namespace, and the
+listener API answers the parts meant for listeners. Fetching and showing
+transcripts is P2.0-2.
+
+| Where | What |
+|---|---|
+| `ns_extra` (shows and episodes) | Every `podcast:*` element except chapters and transcripts, with its attributes, text and children, as the parser's `FeedTag` (P2.0-0). The columns below are read from it. A later tag can be read from it too, though by then the feed may have dropped the episode. **Never answered**: it holds publisher addresses |
+| `podcasts.podcast_guid`, `medium` | The show's `podcast:guid`, when it is a UUID, and its `podcast:medium` |
+| `podcasts.funding` | `[{url, text}]`: the show's `podcast:funding` links, https only (D52), at most 10 |
+| `value_block` (shows and episodes) | The `podcast:value` block: `{type, method, suggested, recipients: [{name, type, address, custom_key, custom_value, split, fee}]}`. NULL is no block |
+| `podcast_transcripts` | Every transcript an episode lists, in feed order: address, type, language and `rel`. One keeps its id while the feed lists its address. It replaces `transcript_url` and `transcript_type`, and the migration moves theirs |
+
+- **Who can be paid (D132).** A recipient is a `node` (a 66-digit public
+  key) or an `lnaddress` (`name@example.com`), with a whole `split`. If one
+  can't be read, or the block isn't `lightning`, `recipients` is empty.
+  An episode with a block of its own never falls back to its show's.
+- **Shows that haven't changed.** A 304 skips the parser, so the migration
+  clears every show's validators and the next check reads the feed in full.
+  A show with automatic downloads off has no scheduled check: press
+  **Refresh now** on its page (Server → Podcasts).
+- **Sync.** An episode that gains any of this has a new `updated_at`, so
+  each app gets it once more. The migration alone changes no `updated_at`.
+- **Limits.** 50 transcripts an episode, each address at most 2048 bytes.
+  NULs in a feed are dropped, because Postgres can't store them.
+
+**In the API.**
+
+| Answer | Gains |
+|---|---|
+| `GET /podcasts`, `GET /podcasts/{id}` (the show), sync's `shows` | `podcast_guid`, `medium`, `funding`, `value` |
+| `GET /podcast-episodes/{id}` | `transcripts: [{id, language, kind}]`, where `kind` is `captions` or `transcript`; the show's `funding`; and `value`, the episode's own or else the show's |
+| sync's `episodes` | `value`, the episode's own only. `null`: use the show's |
+
+Episodes in a show's list and in playlists don't carry these. No answer
+carries a transcript's address (POD5).
 
 ## Phase 12 — Audio clients: the sync contract (API design; CL1's device tokens, CL2's sync endpoint and CL3's listening sessions built 2026-11-29, CL4's offline downloads and replay, CL5's audio profiles and CL6's contract doc 2026-11-30)
 
