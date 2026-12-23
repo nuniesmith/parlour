@@ -3234,3 +3234,12 @@ with a word.
   in testing, and switching off transport security for the whole app isn't
   worth it. Show notes are untrusted: the app keeps text and http(s) or
   mailto links and never loads anything they name.
+- **D124. An app changes only the profile it is using, and never a PIN.**
+  Mirroring the web (D120) opened marks, ratings, recommendations, genre
+  picks and `PATCH /profiles/{id}` to device tokens. On the web an account
+  edits all its profiles. An app gets a 404 for any but its active one, and
+  a 400 if it sends a PIN change, because otherwise a child's phone could
+  take the PIN off a parent's profile. Making and deleting profiles also
+  stay on the web. Settings are kept on the server, so a change on the
+  phone shows on the web too. The iOS app follows the profile's Home rows
+  but always shows libraries at the top, because the app has no other way to browse them.

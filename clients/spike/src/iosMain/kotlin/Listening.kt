@@ -121,20 +121,23 @@ private fun <T> LazyListScope.tileShelf(title: String, all: List<T>, tile: @Comp
 
 internal val Book.byline get() = authors.joinToString(", ")
 
-/** The shelves in the web's order; Home shows only the first two. */
-internal fun LazyListScope.bookShelves(api: Phone, shelves: Shelves, home: Boolean, enabled: Boolean, open: (Book) -> Unit,
-                                       openSeries: (String) -> Unit, openAuthor: (String) -> Unit) {
-    bookShelf(api, "Continue listening", shelves.continueListening.map { it to it.timeLeft }, enabled, open)
-    bookShelf(api, "Continue series", shelves.continueSeries.orEmpty().map { it.book to it.seriesName }, enabled, open)
-    if (home) return
-    bookShelf(api, "Recently added", shelves.recentlyAdded.map { it to it.byline }, enabled, open)
-    tileShelf("Recent series", shelves.recentSeries.orEmpty()) { series, modifier -> SeriesTile(api, series, enabled, modifier, openSeries) }
-    bookShelf(api, "Discover", shelves.discover.orEmpty().map { it to it.byline }, enabled, open)
-    bookShelf(api, "Listen again", shelves.listenAgain.orEmpty().map { it to it.byline }, enabled, open)
-    tileShelf("Newest authors", shelves.newestAuthors.orEmpty()) { author, modifier -> AuthorTile(author, enabled, modifier, openAuthor) }
+/** The shelves among [rails], in the order the profile chose. */
+internal fun LazyListScope.bookShelves(api: Phone, shelves: Shelves, rails: List<String>, enabled: Boolean, open: (Book) -> Unit,
+                                       openSeries: (String) -> Unit, openAuthor: (String) -> Unit) = rails.forEach { rail ->
+    fun shelf(books: List<Book>?, line: (Book) -> String = { it.byline }) =
+        bookShelf(api, RAIL_LABELS.getValue(rail), books.orEmpty().map { it to line(it) }, enabled, open)
+    when (rail) {
+        "continue_listening" -> shelf(shelves.continueListening) { it.timeLeft }
+        "continue_series" -> bookShelf(api, RAIL_LABELS.getValue(rail), shelves.continueSeries.orEmpty().map { it.book to it.seriesName }, enabled, open)
+        "recently_added_books" -> shelf(shelves.recentlyAdded)
+        "recent_series" -> tileShelf(RAIL_LABELS.getValue(rail), shelves.recentSeries.orEmpty()) { series, modifier -> SeriesTile(api, series, enabled, modifier, openSeries) }
+        "discover_books" -> shelf(shelves.discover)
+        "listen_again" -> shelf(shelves.listenAgain)
+        "newest_authors" -> tileShelf(RAIL_LABELS.getValue(rail), shelves.newestAuthors.orEmpty()) { author, modifier -> AuthorTile(author, enabled, modifier, openAuthor) }
+    }
 }
 
-internal fun LazyListScope.bookLibrary(api: Phone, library: BookLibrary, columns: Int, enabled: Boolean, open: (Book) -> Unit,
+internal fun LazyListScope.bookLibrary(api: Phone, library: BookLibrary, rails: List<String>, columns: Int, enabled: Boolean, open: (Book) -> Unit,
                                        openSeries: (String) -> Unit, openAuthor: (String) -> Unit, showLists: () -> Unit) {
     item(key = "books") {
         var tries by remember { mutableStateOf(0) }
@@ -162,7 +165,7 @@ internal fun LazyListScope.bookLibrary(api: Phone, library: BookLibrary, columns
         BookView.Lists -> showLists()
         BookView.Shelves -> {
             val shelves = library.shelves ?: return
-            bookShelves(api, shelves, false, enabled, open, openSeries, openAuthor)
+            bookShelves(api, shelves, rails, enabled, open, openSeries, openAuthor)
             if (shelves.continueListening.isEmpty() && shelves.recentlyAdded.isEmpty() && shelves.discover.isNullOrEmpty() && shelves.listenAgain.isNullOrEmpty())
                 item { Text("Nothing on the shelves yet. See All books.") }
         }

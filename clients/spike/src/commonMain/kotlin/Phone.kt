@@ -70,6 +70,36 @@ class Phone(private val request: suspend (method: String, path: String, body: St
         }.toString(), checkNotNull(token))
     }
 
+    /** The profile in use, with its preferences. */
+    suspend fun viewer() = requireNotNull(phoneWire.decodeFromString<Me>(send("auth/me", null, checkNotNull(token))).activeProfile)
+
+    suspend fun change(viewer: String, fields: JsonObject) = phoneWire.decodeFromString<Viewer>(
+        request("PATCH", "profiles/$viewer", fields.toString(), checkNotNull(token)))
+
+    suspend fun mark(id: String, played: Boolean? = null, favorite: Boolean? = null) = phoneWire.decodeFromString<UserState>(
+        send("items/$id/mark", buildJsonObject { played?.let { put("played", it) }; favorite?.let { put("favorite", it) } }.toString(), checkNotNull(token)))
+
+    /** Each title's signal: "up", "down" or "not_interested". */
+    suspend fun feedback() = phoneWire.decodeFromString<Map<String, String>>(send("feedback", null, checkNotNull(token)))
+
+    /** A null [signal] clears it. */
+    suspend fun feedback(id: String, signal: String?) {
+        if (signal == null) request("DELETE", "items/$id/feedback", null, checkNotNull(token))
+        else request("PUT", "items/$id/feedback", buildJsonObject { put("signal", signal) }.toString(), checkNotNull(token))
+    }
+
+    /** Rows for Home, or one row related to [seed]. The server counts what it answers as served. */
+    suspend fun recommendations(seed: String? = null) = phoneWire.decodeFromString<List<RecommendationRow>>(
+        send("recommendations" + (seed?.let { "?seed=$it" } ?: ""), null, checkNotNull(token)))
+
+    suspend fun opened(impression: String) { send("recommendations/$impression/open", "{}", checkNotNull(token)) }
+
+    suspend fun genres() = phoneWire.decodeFromString<List<GenrePick>>(send("recommendations/genres", null, checkNotNull(token)))
+
+    suspend fun genres(picks: List<String>) {
+        request("PUT", "recommendations/genres", buildJsonArray { picks.forEach { add(it) } }.toString(), checkNotNull(token))
+    }
+
     /** One page of a library, starting after the title [after] (D111). */
     suspend fun library(id: String, sort: String, unwatched: Boolean, after: String?) = phoneWire.decodeFromString<List<Video>>(
         send("libraries/$id/items?sort=$sort&limit=$LIBRARY_PAGE" + (if (unwatched) "&unwatched=true" else "") +

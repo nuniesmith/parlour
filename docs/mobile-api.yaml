@@ -333,6 +333,75 @@ paths:
         '200':
           description: This profile's sessions, newest first
           content: {application/json: {schema: {$ref: '#/components/schemas/SessionPage'}}}
+  /api/v1/auth/me:
+    get:
+      responses:
+        '200':
+          description: The signed-in account and the profile in use
+          content: {application/json: {schema: {$ref: '#/components/schemas/Me'}}}
+  /api/v1/profiles/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    patch:
+      description: Any field may be sent alone. A device token reaches only the profile it uses, and never its PIN (D124).
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ProfileChange'}}}
+      responses:
+        '200':
+          description: The changed profile
+          content: {application/json: {schema: {$ref: '#/components/schemas/Viewer'}}}
+  /api/v1/items/{id}/mark:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, properties: {played: {type: boolean}, favorite: {type: boolean}}}}}
+      responses:
+        '200':
+          description: The item's state for this profile
+          content: {application/json: {schema: {$ref: '#/components/schemas/UserState'}}}
+  /api/v1/items/{id}/feedback:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    put:
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [signal], properties: {signal: {type: string, enum: [up, down, not_interested]}}}}}
+      responses:
+        '204': {description: Saved}
+    delete:
+      responses:
+        '204': {description: Cleared}
+  /api/v1/feedback:
+    get:
+      responses:
+        '200':
+          description: This profile's signals by item id
+          content: {application/json: {schema: {type: object, additionalProperties: {type: string}}}}
+  /api/v1/recommendations:
+    get:
+      description: Counts every title it answers as served.
+      parameters: [{name: seed, in: query, description: A title to find related ones for, schema: {type: string, format: uuid}}]
+      responses:
+        '200':
+          description: Rows for Home, or one row related to the seed
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/RecommendationRow'}}}}
+  /api/v1/recommendations/{id}/open:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      responses:
+        '204': {description: The title served under that impression was opened}
+  /api/v1/recommendations/genres:
+    get:
+      responses:
+        '200':
+          description: The library's genres
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/GenrePick'}}}}
+    put:
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: array, maxItems: 5, items: {type: string}}}}
+      responses:
+        '204': {description: Saved}
   /api/v1/podcasts:
     get:
       parameters:
@@ -443,6 +512,63 @@ components:
         id: {type: string}
         name: {type: string}
         has_pin: {type: boolean}
+        avatar_color: {type: string}
+        audio_lang: {type: string, nullable: true}
+        subtitle_lang: {type: string, nullable: true}
+        subtitle_mode: {type: string, description: 'auto, always or never'}
+        segment_skip: {type: string, description: 'button, auto or off'}
+        autoplay_next: {type: boolean}
+        home_rails: {type: array, description: Every Home row in order, items: {$ref: '#/components/schemas/HomeRail'}}
+    HomeRail:
+      type: object
+      required: [id, visible]
+      properties:
+        id: {type: string}
+        visible: {type: boolean}
+    Me:
+      type: object
+      properties:
+        active_profile: {$ref: '#/components/schemas/Viewer'}
+    ProfileChange:
+      type: object
+      properties:
+        name: {type: string}
+        clear_audio_lang: {type: boolean}
+        clear_subtitle_lang: {type: boolean}
+        avatar_color: {type: string}
+        audio_lang: {type: string, nullable: true}
+        subtitle_lang: {type: string, nullable: true}
+        subtitle_mode: {type: string, description: 'auto, always or never'}
+        segment_skip: {type: string, description: 'button, auto or off'}
+        autoplay_next: {type: boolean}
+        home_rails: {type: array, description: Every Home row in order, items: {$ref: '#/components/schemas/HomeRail'}}
+    UserState:
+      type: object
+      required: [played, is_favorite]
+      properties:
+        played: {type: boolean}
+        is_favorite: {type: boolean}
+        position_ms: {type: integer, format: int64}
+    LatestRail:
+      type: object
+      required: [library_id, library_name, items]
+      properties:
+        library_id: {type: string}
+        library_name: {type: string}
+        items: {type: array, items: {$ref: '#/components/schemas/Video'}}
+    RecommendationRow:
+      type: object
+      required: [kind, items]
+      properties:
+        kind: {type: string}
+        seed: {type: string, nullable: true, description: The title or genres that explain the row}
+        items: {type: array, items: {$ref: '#/components/schemas/Video'}}
+    GenrePick:
+      type: object
+      required: [genre, selected]
+      properties:
+        genre: {type: string}
+        selected: {type: boolean}
     Login:
       type: object
       properties:
@@ -474,6 +600,8 @@ components:
         series_title: {type: string, nullable: true}
         poster_item_id: {type: string, nullable: true, description: 'Episode rows: the item whose poster to show.'}
         children: {type: array, items: {$ref: '#/components/schemas/Video'}}
+        user_state: {$ref: '#/components/schemas/UserState'}
+        impression: {type: string, description: 'Recommendation rows: what to report when it is opened.'}
         similar: {type: array, description: Item detail only, items: {$ref: '#/components/schemas/Video'}}
         cast: {type: array, description: Item detail only, items: {$ref: '#/components/schemas/CastMember'}}
         files: {type: array, description: Item detail only, items: {$ref: '#/components/schemas/MediaFile'}}
@@ -508,6 +636,7 @@ components:
         continue_watching: {type: array, items: {$ref: '#/components/schemas/Video'}}
         next_up: {type: array, items: {$ref: '#/components/schemas/Video'}}
         recently_added: {type: array, items: {$ref: '#/components/schemas/Video'}}
+        latest: {type: array, description: Home only, items: {$ref: '#/components/schemas/LatestRail'}}
         items: {type: array, items: {$ref: '#/components/schemas/Video'}}
         episodes: {type: array, description: Search only, items: {$ref: '#/components/schemas/Video'}}
         people: {type: array, description: Search only, items: {$ref: '#/components/schemas/Person'}}
