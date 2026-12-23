@@ -110,6 +110,40 @@ class Phone(private val request: suspend (method: String, path: String, body: St
     suspend fun chapters(episode: String) = phoneWire.decodeFromString<EpisodeChapters>(
         send("podcast-episodes/$episode/chapters", null, checkNotNull(token))).chapters
 
+    /** The profile's playlists, marking those that hold [book] or [episode]. */
+    suspend fun playlists(library: String, book: String? = null, episode: String? = null) = phoneWire.decodeFromString<List<Playlist>>(
+        send("playlists?library_id=$library" + (book?.let { "&item_id=$it" } ?: "") + (episode?.let { "&episode_id=$it" } ?: ""), null, checkNotNull(token)))
+
+    suspend fun playlist(id: String) = phoneWire.decodeFromString<Playlist>(send("playlists/$id?client=ios", null, checkNotNull(token)))
+
+    suspend fun createPlaylist(library: String, name: String) = phoneWire.decodeFromString<Playlist>(
+        send("playlists", buildJsonObject { put("library_id", library); put("name", name) }.toString(), checkNotNull(token)))
+
+    /** An empty [description] clears it. */
+    suspend fun renamePlaylist(id: String, name: String, description: String) {
+        request("PATCH", "playlists/$id", buildJsonObject { put("name", name); put("description", description) }.toString(), checkNotNull(token))
+    }
+
+    suspend fun deletePlaylist(id: String) { request("DELETE", "playlists/$id", null, checkNotNull(token)) }
+
+    suspend fun addToPlaylist(id: String, book: String?, episode: String?) {
+        send("playlists/$id/items", buildJsonObject { book?.let { put("item_id", it) }; episode?.let { put("episode_id", it) } }.toString(), checkNotNull(token))
+    }
+
+    /** [entries]: every entry's id, in the new order. */
+    suspend fun orderPlaylist(id: String, entries: List<String>) {
+        request("PUT", "playlists/$id/items", buildJsonObject { putJsonArray("items") { entries.forEach { add(it) } } }.toString(), checkNotNull(token))
+    }
+
+    /** Whether the playlist went too: it does with its last entry. */
+    suspend fun removeFromPlaylist(id: String, entry: String) = phoneWire.decodeFromString<EntryRemoved>(
+        request("DELETE", "playlists/$id/items/$entry", null, checkNotNull(token))).playlistDeleted
+
+    suspend fun collections(library: String) = phoneWire.decodeFromString<List<BookCollection>>(
+        send("collections?library_id=$library", null, checkNotNull(token)))
+
+    suspend fun collection(id: String) = phoneWire.decodeFromString<BookCollection>(send("collections/$id", null, checkNotNull(token)))
+
     /** A picture by the address the server gave for it. */
     suspend fun picture(url: String): String {
         require(url.startsWith("/api/v1/"))

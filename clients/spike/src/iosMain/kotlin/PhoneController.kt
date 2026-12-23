@@ -64,7 +64,8 @@ private suspend fun Transport.call(origin: String, path: String, method: String 
 private class Page(val title: String, val detail: Video? = null, val context: String? = null,
                    val library: LibraryTitles? = null, val finder: Finder? = null,
                    val books: BookLibrary? = null, val book: BookPage? = null,
-                   val shows: ShowLibrary? = null, val show: ShowPage? = null, val episode: EpisodePage? = null) {
+                   val shows: ShowLibrary? = null, val show: ShowPage? = null, val episode: EpisodePage? = null,
+                   val playlist: PlaylistPage? = null, val collection: CollectionPage? = null) {
     /** The book or episode this page is about. */
     val heard get() = book?.book?.id ?: episode?.episode?.id
 
@@ -149,6 +150,14 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
             pages.add(Page(episode.title, episode = EpisodePage(episode)))
         }
     }
+    fun openPlaylist(id: String) = run {
+        val playlist = phone!!.playlist(id)
+        pages.add(Page(playlist.name, playlist = PlaylistPage(playlist)))
+    }
+    fun openCollection(id: String) = run {
+        val collection = phone!!.collection(id)
+        pages.add(Page(collection.name, collection = CollectionPage(collection)))
+    }
     /** [from] null: where it was left. */
     fun listen(book: Book, from: Long?, episode: Episode? = null) {
         if (player?.book?.id != book.id) {
@@ -228,11 +237,13 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                         val page = pages.last()
                         val api = phone!!
                         page.detail?.let { detail(api, it, page.context, !busy, ::watch, ::open) }
-                            ?: page.book ?: page.show ?: page.episode ?: item { Text(page.title, style = MaterialTheme.typography.headlineMedium) }
+                            ?: page.book ?: page.show ?: page.episode ?: page.playlist ?: page.collection ?: item { Text(page.title, style = MaterialTheme.typography.headlineMedium) }
                         page.library?.let { library(api, it, columns, !busy, ::open) }
-                        page.books?.let { bookLibrary(api, it, columns, !busy) { book -> openBook(book.id) } }
+                        page.books?.let { bookLibrary(api, it, columns, !busy, { book -> openBook(book.id) }) { lists(api, it.lists, !busy, ::openPlaylist, ::openCollection) { change -> run(change) } } }
                         page.book?.let { open -> book(api, open, player?.takeIf { it.book.id == open.book.id }, !busy, { listen(open.book, it) }, { run(it) }) }
-                        page.shows?.let { showLibrary(api, it, columns, !busy, ::openShow) }
+                        page.shows?.let { showLibrary(api, it, columns, !busy, ::openShow) { lists(api, it.lists, !busy, ::openPlaylist, ::openCollection) { change -> run(change) } } }
+                        page.playlist?.let { playlist(api, it, !busy, ::openBook, ::openEpisode, { pages.remove(page) }) { change -> run(change) } }
+                        page.collection?.let { collection(api, it, columns, !busy) { book -> openBook(book.id) } }
                         page.show?.let { show(api, it, !busy, { episode -> openEpisode(episode.id) }, { run(it) }) }
                         page.episode?.let { open -> episode(api, open, player?.takeIf { it.book.id == open.episode.id }, !busy, ::openShow,
                             { from -> listen(open.episode.asBook(open.chapters.orEmpty()), from, open.episode) }, { run(it) }) }

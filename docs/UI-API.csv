@@ -348,6 +348,16 @@ iOS,episode chapters,GET,/api/v1/podcast-episodes/{id}/chapters,profile,visible 
 iOS,episode place / played,PUT,/api/v1/podcast-episodes/{id}/progress,profile,visible library + content policy,yes,put progress,PodcastsTest: own place and finish,Phone.kt → podcast_api.rs
 iOS,start episode over,DELETE,/api/v1/podcast-episodes/{id}/progress,profile,visible library + content policy,yes,delete progress,gap: checked by hand on a simulator,Phone.kt → podcast_api.rs
 iOS,find an episode's file,HEAD,/api/v1/podcast-episodes/{id}/stream,profile,visible library + content policy,yes,Read; answers the publisher address when not downloaded,gap: checked by hand on a simulator,App.swift Narration → podcast_api.rs
+iOS,list playlists,GET,/api/v1/playlists,profile,own playlist; visible entries,yes,Read,"PlaylistsTest: request, marks what holds a title",Phone.kt → playlists.rs
+iOS,playlist page,GET,/api/v1/playlists/{id},profile,own playlist; visible entries,yes,Read,"PlaylistsTest: books, episodes and counts",Phone.kt → playlists.rs
+iOS,create playlist,POST,/api/v1/playlists,profile,own playlist; visible entries,yes,create playlist,PlaylistsTest: request; screen checked by hand on a simulator,Phone.kt → playlists.rs
+iOS,rename playlist,PATCH,/api/v1/playlists/{id},profile,own playlist; visible entries,yes,patch playlist,PlaylistsTest: request; screen checked by hand on a simulator,Phone.kt → playlists.rs
+iOS,delete playlist,DELETE,/api/v1/playlists/{id},profile,own playlist; visible entries,yes,delete playlist,gap: checked by hand on a simulator,Phone.kt → playlists.rs
+iOS,add to playlist,POST,/api/v1/playlists/{id}/items,profile,own playlist; visible entries,yes,add item,PlaylistsTest: request; screen checked by hand on a simulator,Phone.kt → playlists.rs
+iOS,move playlist entry,PUT,/api/v1/playlists/{id}/items,profile,own playlist; visible entries,yes,reorder items,PlaylistsTest: order and request; 409 checked by hand on a simulator,Phone.kt → playlists.rs
+iOS,remove playlist entry,DELETE,/api/v1/playlists/{id}/items/{entry},profile,own playlist; visible entries,yes,remove item; the last one deletes the playlist,PlaylistsTest: request; screen checked by hand on a simulator,Phone.kt → playlists.rs
+iOS,list collections,GET,/api/v1/collections,profile,visible library + content policy,yes,Read,gap: checked by hand on a simulator,Phone.kt → collections.rs
+iOS,collection page,GET,/api/v1/collections/{id},profile,visible library + content policy,yes,Read,gap: checked by hand on a simulator,Phone.kt → collections.rs
 iOS,back,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 iOS,disconnect,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 iOS,expensive-network cap,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—

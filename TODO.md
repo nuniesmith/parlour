@@ -2324,9 +2324,12 @@ the shared screens. The S tasks below stay as the iOS checklist.
     lock-screen controls. Listening and video share one app (D122).
   - [x] Podcasts on iOS: shows, episodes with notes and chapters, played
     marks, and the audiobook player (D123).
-  - [ ] Listening, the rest: playlists, collections, series and author
-    pages, and stats on iOS; then all of it on Android. The routes
-    are open, except changing collections.
+  - [x] Playlists and collections on iOS: make, rename, delete, reorder and
+    fill playlists of books or episodes; read collections. Changing
+    collections stays in Server admin, because device tokens are never admin.
+  - [ ] Listening, the rest: series and author pages, and stats on iOS;
+    then all of it on Android. The routes are open, except changing
+    collections.
   - [ ] Personal: mark watched, recommendations, profile preferences.
     Needs routes opened to device tokens.
   - [ ] Requests and live: discover, requests, Live TV, guide, radio.
