@@ -193,7 +193,7 @@ class BrowsingTest {
         start()
         click("Search")
         ui.onNode(hasSetTextAction()).performTextInput("harbour & sons")
-        shown("No titles, people or podcasts match “harbour & sons”.")
+        shown("No matches for “harbour & sons”.")
         assertTrue("$calls", "search?q=harbour%20%26%20sons" in calls)
         ui.onNode(hasSetTextAction()).performTextReplacement("tide")
         for (text in listOf("Film 7", "S1:E2 · Low Tide", "Nora Quill", "Film 8")) shown(text)

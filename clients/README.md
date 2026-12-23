@@ -97,6 +97,18 @@ here and on the web. As an admin, open **Review everyone's requests**, sign in
 and decline them. Posters should load, and "Available" should show on Home when
 a request arrives, until you dismiss it.
 
+Live TV, the guide and radio work as on iOS (D126). `LiveWatch.kt` plays a
+channel and `LiveScreens.kt` draws the rest. The unit tests use a stand-in
+decoder, so check on a phone: watch a channel for some minutes, change channel
+a few times quickly, and turn the phone. Pause for ten seconds and for a
+minute: after the longer pause it goes on live. Try an MPEG-2, an HEVC and a
+Dolby channel: each should play or name what the phone can't decode (D130). Go
+to the phone's home screen: the picture shrinks, and closing its window frees
+the tuner. Scroll the guide sideways and to another day. Play a radio station,
+lock the phone, use the notification's button, and take a call: the station
+should come back by itself. Stop it and check in Now Playing that it has gone.
+Then start a book: the station stops.
+
 Admin accounts see **Server admin** at the end of Home (D120): the server's
 web admin, with its own sign-in that lasts 30 days, until Sign out there or
 Forget. Back goes back a page, then closes it. Downloads ask where to save.
@@ -140,7 +152,11 @@ outline should stay on the button you pressed. In **Preferences**, turn the
 countdown off and on, type a language with the TV's keyboard and save it, and
 move a Home row up to the top: the outline should move with the row. In **Discover**, open a show, choose a
 season and go down to Request; Back should return to the show. In **Requests**,
-search with the TV's keyboard and go down through the results. The time bar only shows the
+search with the TV's keyboard and go down through the results. In a Live TV
+library, open **Guide** and go right, then down: the outline should stay at the
+same hour. Watch a channel: Up and Down change it, Select pauses, and Back
+returns to where you were. Star a radio station and check that the outline stays
+near it. The time bar only shows the
 place; use −30 s, +30 s and the chapters. Press Home on the remote and check
 whether the book goes on, and whether Play/Pause on the remote still works it.
 

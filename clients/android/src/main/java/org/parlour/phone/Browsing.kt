@@ -63,7 +63,8 @@ internal class Page(val title: String, browse: Browse? = null, detail: Video? = 
                     val shows: ShowLibrary? = null, val show: ShowPage? = null, val episode: EpisodePage? = null,
                     val playlist: PlaylistPage? = null, val collection: CollectionPage? = null,
                     val series: SeriesPage? = null, val author: AuthorPage? = null, val listened: HeardPage? = null, val preferences: Boolean = false,
-                    val discover: Boolean = false, val requests: Boolean = false, val wish: Wish? = null) {
+                    val discover: Boolean = false, val requests: Boolean = false, val wish: Wish? = null,
+                    val live: LivePage? = null, val programme: ProgrammePage? = null, val radio: RadioPage? = null) {
     var browse by mutableStateOf(browse)
     var detail by mutableStateOf(detail)
     /** More like [detail], once it is known. */
@@ -255,7 +256,8 @@ internal fun LazyListScope.library(api: Connection, page: Page, titles: LibraryT
     }
 }
 
-internal fun LazyListScope.search(api: Connection, page: Page, finder: Finder, columns: Int, openShow: (Show) -> Unit, open: (Video) -> Unit) {
+internal fun LazyListScope.search(api: Connection, page: Page, finder: Finder, columns: Int, openShow: (Show) -> Unit,
+                                  watch: (Channel) -> Unit, listen: (Station) -> Unit, open: (Video) -> Unit) {
     item(key = "field") {
         val focus = remember { FocusRequester() }
         val manager = LocalFocusManager.current
@@ -270,19 +272,19 @@ internal fun LazyListScope.search(api: Connection, page: Page, finder: Finder, c
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(finder.query, { finder.query = it; page.left = null }, Modifier.fillMaxWidth().focusRequester(focus).remoteField().remoteFocus(),
-                label = { Text("Title, episode, person or podcast") }, singleLine = true,
+                label = { Text("Title, person, podcast or channel") }, singleLine = true,
                 trailingIcon = if (isTv || finder.query.isEmpty()) null else ({ TextButton({ finder.query = "" }) { Text("Clear") } }),
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { if (isTv) manager.moveFocus(FocusDirection.Down) else manager.clearFocus() }))
             if (failed) Retry("Could not search.") { tries++ }
         }
     }
-    // Channels and stations have no screens here yet.
-    val results = finder.results?.copy(channels = null, stations = null) ?: return
-    if (results.foundNothing) item { Text("No titles, people or podcasts match “${finder.answered}”.") }
+    val results = finder.results ?: return
+    if (results.foundNothing) item { Text("No matches for “${finder.answered}”.") }
     grid(api, page, results.items.orEmpty(), columns, open)
     shelf(api, page, "Episodes", results.episodes, open)
     tileShelf(page, "Podcasts", results.podcasts, Show::id, openShow) { show, modifier, click -> ShowTile(api, show, modifier, click) }
+    liveFound(api, page, results, watch, listen)
     results.people.orEmpty().forEach { shelf(api, page, it.name, it.items, open) }
 }
 

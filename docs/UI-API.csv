@@ -3,7 +3,7 @@ Android + Fire TV,back,local,—,current screen,none,—,device/UI only,gap: int
 Android + Fire TV,focus,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 Android + Fire TV,network bitrate cap,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 Android + Fire TV,pause,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
-Android + Fire TV,search,GET,/api/v1/search,profile,visible library + content policy,yes,Read,"BrowsingTest: encoding, titles, episodes, people; ListeningTest: podcasts; device_tokens_flow: bearer gets items array; gap: ranking",Browsing.kt → search discover.rs:953
+Android + Fire TV,search,GET,/api/v1/search,profile,visible library + content policy,yes,Read,"BrowsingTest: encoding, titles, episodes, people; ListeningTest: podcasts; TelevisionTest: channels and stations; device_tokens_flow: bearer gets items array; gap: ranking",Browsing.kt → search discover.rs:953
 Android + Fire TV,seek,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 Android + Fire TV,server storage and forget,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 Android + Fire TV,track choice,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
@@ -383,18 +383,18 @@ Android + Fire TV + iOS,request a book,POST,/api/v1/requests/books,profile,uncap
 Android + Fire TV + iOS,own requests,GET,/api/v1/requests,profile,none,yes,Read,AskingTest: labels; device_tokens_flow: own profile only; BrowsingTest: Android,Phone.kt → requests.rs
 Android + Fire TV + iOS,request alerts,GET,/api/v1/requests/notifications,profile,none,yes,Read,AskingTest: labels; device_tokens_flow: own profile only; BrowsingTest: Android,Phone.kt → requests.rs
 Android + Fire TV + iOS,dismiss alerts,DELETE,/api/v1/requests/notifications,profile,none,yes,events dismiss,AskingTest: kept if refused; device_tokens_flow: not another profile's; BrowsingTest: Android,Phone.kt → requests.rs
-iOS,channels,GET,/api/v1/livetv/channels,profile,visible library + content policy,yes,Read,"device_tokens_flow: own grants, hidden stays hidden; LiveTest: labels and progress",Phone.kt → livetv_viewer.rs
-iOS,guide,GET,/api/v1/livetv/guide,profile,visible library + content policy,yes,Read,"device_tokens_flow: own grants, hidden stays hidden; LiveTest: days and hours shown",Phone.kt → livetv_viewer.rs
-iOS,programme,GET,/api/v1/livetv/programmes/{id},profile,visible library + content policy,yes,Read,device_tokens_flow: grant,Phone.kt → livetv_viewer.rs
-iOS,programme picture,GET,/api/v1/livetv/programmes/{id}/icon,profile,visible library + content policy,yes,Fetch media; may fill cache,device_tokens_flow: open to a token,Phone.kt → livetv_viewer.rs
-iOS,channel logo,GET,/api/v1/livetv/channels/{id}/logo,profile,visible library + content policy,yes,Fetch media; may fill cache,device_tokens_flow: open to a token,Phone.kt → livetv_admin.rs
-iOS,channel up or down,GET,/api/v1/livetv/channels/{id},profile,visible library + content policy,yes,Read,LiveTest: quick presses pass over channels,Phone.kt → livetv_viewer.rs
-iOS,watch channel,GET,/api/v1/livetv/channels/{id}/playback-info,profile,visible library + content policy,yes,Tune live source; sign HLS URL,"LiveTest: sessions, reconnect, admin stop; device_tokens_flow: grant",Phone.kt → livetv_play.rs
-iOS,stations,GET,/api/v1/radio/stations,profile,visible library + content policy,yes,Read,device_tokens_flow: own favourites,Phone.kt → radio.rs
-iOS,listen to station,GET,/api/v1/livetv/channels/{id}/playback-info,profile,visible library + content policy,yes,Tune live source; sign HLS URL,LiveTest: stop frees the stream; device_tokens_flow: grant,Phone.kt → livetv_play.rs
-iOS,what is playing,GET,/api/v1/radio/stations/{id}/now-playing,profile,visible library + content policy,yes,Read,device_tokens_flow: open to a token,Phone.kt → radio.rs
-iOS,add favourite station,PUT,/api/v1/radio/stations/{id}/favourite,profile,visible library + content policy,yes,star,device_tokens_flow: per profile,Phone.kt → radio.rs
-iOS,remove favourite station,DELETE,/api/v1/radio/stations/{id}/favourite,profile,visible library + content policy,yes,unstar,device_tokens_flow: per profile,Phone.kt → radio.rs
+Android + Fire TV + iOS,channels,GET,/api/v1/livetv/channels,profile,visible library + content policy,yes,Read,"device_tokens_flow: own grants, hidden stays hidden; LiveTest: labels and progress; TelevisionTest: Android",Phone.kt → livetv_viewer.rs
+Android + Fire TV + iOS,guide,GET,/api/v1/livetv/guide,profile,visible library + content policy,yes,Read,"device_tokens_flow: own grants, hidden stays hidden; LiveTest: days and hours shown; TelevisionTest: Android",Phone.kt → livetv_viewer.rs
+Android + Fire TV + iOS,programme,GET,/api/v1/livetv/programmes/{id},profile,visible library + content policy,yes,Read,device_tokens_flow: grant; TelevisionTest: Android,Phone.kt → livetv_viewer.rs
+Android + Fire TV + iOS,programme picture,GET,/api/v1/livetv/programmes/{id}/icon,profile,visible library + content policy,yes,Fetch media; may fill cache,device_tokens_flow: open to a token; TelevisionTest: Android,Phone.kt → livetv_viewer.rs
+Android + Fire TV + iOS,channel logo,GET,/api/v1/livetv/channels/{id}/logo,profile,visible library + content policy,yes,Fetch media; may fill cache,device_tokens_flow: open to a token; TelevisionTest: Android,Phone.kt → livetv_admin.rs
+Android + Fire TV + iOS,channel up or down,GET,/api/v1/livetv/channels/{id},profile,visible library + content policy,yes,Read,LiveTest: quick presses pass over channels; TelevisionTest: Android,Phone.kt → livetv_viewer.rs
+Android + Fire TV + iOS,watch channel,GET,/api/v1/livetv/channels/{id}/playback-info,profile,visible library + content policy,yes,Tune live source; sign HLS URL,"LiveTest: sessions, reconnect, admin stop; device_tokens_flow: grant; TelevisionTest: Android",Phone.kt → livetv_play.rs
+Android + Fire TV + iOS,stations,GET,/api/v1/radio/stations,profile,visible library + content policy,yes,Read,device_tokens_flow: own favourites; TelevisionTest: Android,Phone.kt → radio.rs
+Android + Fire TV + iOS,listen to station,GET,/api/v1/livetv/channels/{id}/playback-info,profile,visible library + content policy,yes,Tune live source; sign HLS URL,LiveTest: stop frees the stream; device_tokens_flow: grant; TelevisionTest: Android,Phone.kt → livetv_play.rs
+Android + Fire TV + iOS,what is playing,GET,/api/v1/radio/stations/{id}/now-playing,profile,visible library + content policy,yes,Read,device_tokens_flow: open to a token; TelevisionTest: Android,Phone.kt → radio.rs
+Android + Fire TV + iOS,add favourite station,PUT,/api/v1/radio/stations/{id}/favourite,profile,visible library + content policy,yes,star,device_tokens_flow: per profile; TelevisionTest: Android,Phone.kt → radio.rs
+Android + Fire TV + iOS,remove favourite station,DELETE,/api/v1/radio/stations/{id}/favourite,profile,visible library + content policy,yes,unstar,device_tokens_flow: per profile; TelevisionTest: Android,Phone.kt → radio.rs
 iOS,back,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 iOS,disconnect,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 iOS,expensive-network cap,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—

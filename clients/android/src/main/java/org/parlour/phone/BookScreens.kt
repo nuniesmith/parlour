@@ -1,6 +1,7 @@
 package org.parlour.phone
 
 import BookPlayer
+import RadioPlayer
 import RAIL_LABELS
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -176,25 +177,37 @@ internal fun LazyListScope.bookLibrary(api: Connection, page: Page, library: Boo
 
 /** Always in reach while a book is loaded. */
 @Composable
-internal fun MiniPlayer(api: Connection, player: BookPlayer, open: (() -> Unit)?, close: () -> Unit) =
+internal fun MiniPlayer(api: Connection, player: BookPlayer, open: (() -> Unit)?, close: () -> Unit) {
+    val episode = player.episode
+    val wrong = player.error
+    MiniBar({ if (episode == null) BookCover(api, player.book, Modifier.width(44.dp)) else ShowCover(api, episode.artworkUrl, episode.showTitle, Modifier.width(44.dp)) }, player.book.title,
+        wrong ?: if (player.preparing) "Preparing…" else if (player.book.durationMs > 0) spokenLength(player.book.durationMs - player.position) + " left" else clockTime(player.position),
+        wrong != null, if (player.playing) "Pause" else "Play", player::toggle, open, close)
+}
+
+/** Always in reach while a station is loaded. */
+@Composable
+internal fun MiniRadio(api: Connection, player: RadioPlayer, close: () -> Unit) = MiniBar(
+    { Logo(api, player.station.logoUrl, player.station.name, Modifier.size(44.dp)) }, player.station.name,
+    if (player.tuning) "Tuning…" else player.problem ?: if (!player.playing) "Stopped" else player.title?.let { "♪ $it" } ?: "Live", player.problem != null,
+    if (player.playing || player.tuning) "Stop" else if (player.problem != null) "Try again" else "Play", player::toggle, null, close)
+
+@Composable
+private fun MiniBar(picture: @Composable () -> Unit, title: String, line: String, wrong: Boolean, action: String, act: () -> Unit, open: (() -> Unit)?, close: () -> Unit) =
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(12.dp)).background(PANEL)
         .then(if (open == null) Modifier else Modifier.remoteFocus().clickable(onClick = open)).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        val episode = player.episode
-        if (episode == null) BookCover(api, player.book, Modifier.width(44.dp))
-        else ShowCover(api, episode.artworkUrl, episode.showTitle, Modifier.width(44.dp))
+        picture()
         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-            val wrong = player.error
-            Text(player.book.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(wrong ?: if (player.preparing) "Preparing…" else if (player.book.durationMs > 0) spokenLength(player.book.durationMs - player.position) + " left" else clockTime(player.position),
-                style = MaterialTheme.typography.bodySmall, maxLines = if (wrong == null) 1 else 3, overflow = TextOverflow.Ellipsis,
-                color = if (wrong == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+            Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(line, style = MaterialTheme.typography.bodySmall, maxLines = if (wrong) 3 else 1, overflow = TextOverflow.Ellipsis,
+                color = if (wrong) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        TextButton(player::toggle, Modifier.remoteFocus()) { Text(if (player.playing) "Pause" else "Play") }
+        TextButton(act, Modifier.remoteFocus()) { Text(action) }
         TextButton(close, Modifier.remoteFocus().semantics { contentDescription = "Close the player" }) { Text("✕") }
     }
 
 @Composable
-private fun Picker(label: String, title: String, names: List<String>, chosen: Int, choose: (Int) -> Unit) {
+internal fun Picker(label: String, title: String, names: List<String>, chosen: Int, choose: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
     OutlinedButton({ open = true }, Modifier.remoteFocus()) { Text(label) }
     if (open) ChoiceDialog(title, names, chosen, { open = false }) { open = false; choose(it) }
