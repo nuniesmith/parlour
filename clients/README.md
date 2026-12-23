@@ -115,6 +115,12 @@ always over HTTPS: iOS refuses plain HTTP, so a publisher without HTTPS plays
 only once the episode is downloaded. Notes show text and links, never the
 publisher's pictures (D123).
 
+**Series** and **Authors** list and search an audiobooks library too, and the
+names on a book's page open them. An author's page keeps to the library it was
+opened from. **Your listening** on Home shows the profile's totals, last 14
+days, books, shows and sessions from every device, with days counted in the
+phone's time zone.
+
 Playlists sit above a podcasts library's shows, and under **Playlists and
 collections** in an audiobooks library. A playlist belongs to one profile and
 one library. **Add to playlist** is on every book and episode page; the ⋯

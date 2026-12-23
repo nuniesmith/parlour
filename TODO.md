@@ -2327,9 +2327,11 @@ the shared screens. The S tasks below stay as the iOS checklist.
   - [x] Playlists and collections on iOS: make, rename, delete, reorder and
     fill playlists of books or episodes; read collections. Changing
     collections stays in Server admin, because device tokens are never admin.
-  - [ ] Listening, the rest: series and author pages, and stats on iOS;
-    then all of it on Android. The routes are open, except changing
-    collections.
+  - [x] Series, authors and listening stats on iOS: both lists with search,
+    their pages, links from a book, and "Your listening" with totals, the
+    last 14 days and history.
+  - [ ] Listening on Android: all of the above. The routes are open, except
+    changing collections.
   - [ ] Personal: mark watched, recommendations, profile preferences.
     Needs routes opened to device tokens.
   - [ ] Requests and live: discover, requests, Live TV, guide, radio.

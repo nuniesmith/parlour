@@ -144,6 +144,26 @@ class Phone(private val request: suspend (method: String, path: String, body: St
 
     suspend fun collection(id: String) = phoneWire.decodeFromString<BookCollection>(send("collections/$id", null, checkNotNull(token)))
 
+    suspend fun series(library: String, query: String) = phoneWire.decodeFromString<List<Series>>(
+        send("series?library_id=$library" + (if (query.isEmpty()) "" else "&q=${queryValue(query)}"), null, checkNotNull(token)))
+
+    suspend fun series(id: String) = phoneWire.decodeFromString<Series>(send("series/$id", null, checkNotNull(token)))
+
+    suspend fun authors(library: String, query: String) = phoneWire.decodeFromString<List<Author>>(
+        send("authors?library_id=$library" + (if (query.isEmpty()) "" else "&q=${queryValue(query)}"), null, checkNotNull(token)))
+
+    /** With only their books in [library], when it is given. */
+    suspend fun author(id: String, library: String?) = phoneWire.decodeFromString<Author>(
+        send("authors/$id" + (library?.let { "?library_id=$it" } ?: ""), null, checkNotNull(token)))
+
+    /** Days are counted in [zone], such as "America/Toronto". */
+    suspend fun listening(zone: String) = phoneWire.decodeFromString<ListeningStats>(
+        send("listening/stats?tz=${queryValue(zone)}", null, checkNotNull(token)))
+
+    /** Newest first; [before] is the last page's `next_before`. */
+    suspend fun sessions(before: String? = null) = phoneWire.decodeFromString<SessionPage>(
+        send("listening/sessions?limit=30" + (before?.let { "&before=${queryValue(it)}" } ?: ""), null, checkNotNull(token)))
+
     /** A picture by the address the server gave for it. */
     suspend fun picture(url: String): String {
         require(url.startsWith("/api/v1/"))

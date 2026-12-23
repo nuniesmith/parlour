@@ -358,6 +358,12 @@ iOS,move playlist entry,PUT,/api/v1/playlists/{id}/items,profile,own playlist; v
 iOS,remove playlist entry,DELETE,/api/v1/playlists/{id}/items/{entry},profile,own playlist; visible entries,yes,remove item; the last one deletes the playlist,PlaylistsTest: request; screen checked by hand on a simulator,Phone.kt → playlists.rs
 iOS,list collections,GET,/api/v1/collections,profile,visible library + content policy,yes,Read,gap: checked by hand on a simulator,Phone.kt → collections.rs
 iOS,collection page,GET,/api/v1/collections/{id},profile,visible library + content policy,yes,Read,gap: checked by hand on a simulator,Phone.kt → collections.rs
+iOS,list and search series,GET,/api/v1/series,profile,visible library + content policy,yes,Read,ListenedTest: request,Phone.kt → series.rs
+iOS,series page,GET,/api/v1/series/{id},profile,visible library + content policy,yes,Read,"ListenedTest: authors, counts and places",Phone.kt → series.rs
+iOS,list and search authors,GET,/api/v1/authors,profile,visible library + content policy,yes,Read,ListenedTest: request,Phone.kt → series.rs
+iOS,author page,GET,/api/v1/authors/{id},profile,visible library + content policy,yes,Read,gap: checked by hand on a simulator,Phone.kt → series.rs
+iOS,listening stats,GET,/api/v1/listening/stats,profile,none,yes,Read,ListenedTest: time zone and days without listening,Phone.kt → listening.rs
+iOS,listening history,GET,/api/v1/listening/sessions,profile,none,yes,Read,ListenedTest: paging and labels,Phone.kt → listening.rs
 iOS,back,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 iOS,disconnect,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 iOS,expensive-network cap,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—

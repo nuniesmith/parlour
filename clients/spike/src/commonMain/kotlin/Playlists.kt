@@ -1,7 +1,7 @@
 import parlour.api.Playlist
 import parlour.api.PlaylistEntry
 
-private fun counted(count: Int, one: String) = if (count == 1) "1 $one" else "$count ${one}s"
+internal fun counted(count: Int, one: String) = if (count == 1) "1 $one" else "$count ${one}s"
 
 /** "3 episodes · 1 h 20 min" */
 internal val Playlist.counts get() = listOfNotNull(counted(itemCount, if (libraryKind == "podcasts") "episode" else "book"),
