@@ -1,0 +1,313 @@
+import androidx.compose.runtime.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import parlour.api.Book
+import parlour.api.Chapter
+import kotlin.time.TimeSource
+
+/** The phone's audio output: one file at a time. Positions are in that
+ *  file, in ms. The native side implements it. */
+interface Speaker {
+    fun listen(events: SpeakerEvents?)
+    fun load(url: String, position: Long, play: Boolean, speed: Double)
+    fun play(speed: Double)
+    fun pause()
+    fun seek(position: Long)
+    fun place(): Long
+    /** What the lock screen shows. [elapsed] and [length] are the chapter's. */
+    fun show(title: String, book: Book, elapsed: Long, length: Long, speed: Double, playing: Boolean)
+    /** The lock screen's picture, as base64. */
+    fun cover(data: String)
+    /** Stops, and gives back the lock screen. */
+    fun close()
+}
+
+/** What the audio output and the lock screen tell the player. */
+interface SpeakerEvents {
+    /** Playing started or paused, whoever asked. */
+    fun playing(now: Boolean)
+    fun ended()
+    fun failed()
+    fun remotePlay()
+    fun remotePause()
+    fun remoteSkip(seconds: Int)
+    /** The lock screen's scrubber, from the start of the chapter. */
+    fun remoteSeek(position: Long)
+}
+
+/** Plays one book, file after file, and keeps its place on the server.
+ *  Every position is from the start of the book, as the server stores it.
+ *  The rules are the web player's (`routes/book/[id]`): the place is saved
+ *  every 15 s and on pause, and listening is a session that counts only the
+ *  time actually played. Speed and the sleep timer stay on the phone (D35). */
+class BookPlayer(
+    private val api: Phone, book: Book, private val origin: String, private val speaker: Speaker,
+    private val scope: CoroutineScope, speed: Double = 1.0, private val clock: () -> Long = monotonic(),
+) : SpeakerEvents {
+    var book by mutableStateOf(book)
+        private set
+    var position by mutableStateOf(book.resumePosition)
+        private set
+    var playing by mutableStateOf(false)
+        private set
+    /** Waiting for the server to make this file's AAC copy. */
+    var preparing by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    var speed by mutableStateOf(speed)
+        private set
+    /** Playing time left before the sleep timer pauses. */
+    var sleepLeft by mutableStateOf<Long?>(null)
+        private set
+    var sleepAtChapterEnd by mutableStateOf(false)
+        private set
+
+    private var pictured = false
+    private var track = -1
+    private var wanted = false
+    private var opening: Job? = null
+    private var ticking: Job? = null
+    /** The stream addresses have run out, or were revoked. */
+    private var stale = false
+    private var retried = false
+    private var session: String? = null
+    private var stoppedByAdmin = false
+    private var listened = 0L
+    private var lastTick = 0L
+    private var lastSync = 0L
+    private val order = Mutex()
+
+    val chapter: Chapter? get() = book.chapterAt(position)
+    private val chapterStart get() = chapter?.startMs ?: 0
+    private val chapterEnd get() = chapter?.endMs ?: book.durationMs
+
+    init { speaker.listen(this) }
+
+    fun toggle() = if (playing || wanted) pause() else play()
+
+    fun play() {
+        error = null
+        stoppedByAdmin = false
+        open(if (position >= book.durationMs) 0 else position, true)
+    }
+
+    fun pause() {
+        wanted = false
+        speaker.pause()
+    }
+
+    fun seek(to: Long) {
+        open(to.coerceIn(0, book.durationMs), playing || wanted)
+        if (session != null) sync()
+    }
+
+    fun skip(seconds: Int) = seek(position + seconds * 1000L)
+
+    fun playAt(value: Double) {
+        speed = value
+        if (playing) speaker.play(value)
+        show()
+    }
+
+    fun sleepIn(minutes: Int?) {
+        sleepAtChapterEnd = false
+        sleepLeft = minutes?.let { it * 60_000L }
+    }
+
+    fun sleepAtEndOfChapter() {
+        sleepLeft = null
+        sleepAtChapterEnd = true
+    }
+
+    /** Stops for good: another book, or the listener closed the player. */
+    fun close() {
+        count()
+        opening?.cancel(); ticking?.cancel()
+        wanted = false; playing = false
+        speaker.listen(null)
+        speaker.close()
+        if (session != null) sync(stopped = true)
+    }
+
+    private fun open(at: Long, play: Boolean) {
+        val index = book.tracks.orEmpty().indexOfLast { it.startMs <= at }.coerceAtLeast(0)
+        position = at
+        wanted = play
+        // Still opening this file: it starts from the new place.
+        if (index == track && opening?.isActive == true) return
+        if (index == track && !stale) {
+            // It may have stopped by itself, at the end or for another app's sound.
+            if (!play) speaker.pause()
+            speaker.seek(at - book.tracks!![index].startMs)
+            if (play) speaker.play(speed)
+            show()
+            return
+        }
+        opening?.cancel()
+        speaker.pause()
+        track = index
+        opening = scope.launch {
+            try {
+                if (stale) { book = api.book(book.id); stale = false }
+                val file = book.tracks!![index]
+                if (file.isCopy) while (!api.ready(file.streamUrl)) { preparing = true; delay(2000) }
+                speaker.load(origin + file.streamUrl, position - file.startMs, wanted, speed)
+                show()
+                // Have the next file's copy made before it is needed.
+                book.tracks!!.getOrNull(index + 1)?.takeIf { it.isCopy }?.let { next -> scope.launch {
+                    try { api.ready(next.streamUrl) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+                } }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { lost() }
+            finally { preparing = false }
+        }
+    }
+
+    private fun lost() {
+        stale = true; wanted = false; track = -1
+        error = "Could not play this book. Check the connection and try again."
+    }
+
+    override fun playing(now: Boolean) {
+        if (now == playing) return
+        if (!now) count()
+        playing = now
+        // Moving on to the next file pauses too, but the listener didn't.
+        if (now) wanted = true else if (opening?.isActive != true) wanted = false
+        lastTick = clock()
+        show()
+        if (now && !pictured && book.hasCover == true) { pictured = true; scope.launch {
+            try { speaker.cover(api.poster(book.id)) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+        } }
+        ticking?.cancel()
+        if (now) {
+            lastSync = clock()
+            if (session == null) sync(save = false)
+            ticking = scope.launch { while (true) { delay(500); tick() } }
+        } else if (!stoppedByAdmin) sync()
+    }
+
+    private fun count() {
+        val now = clock()
+        if (playing) listened += now - lastTick
+        lastTick = now
+    }
+
+    private fun tick() {
+        val spent = clock() - lastTick
+        count()
+        // The output still holds the file before.
+        if (opening?.isActive == true) return
+        val file = book.tracks!!.getOrNull(track) ?: return
+        val before = chapterStart
+        val end = chapterEnd
+        val now = file.startMs + speaker.place()
+        if (now > position) retried = false
+        position = now.coerceIn(0, book.durationMs)
+        if (chapterStart != before) show()
+        val left = sleepLeft?.minus(spent)
+        if (left != null) sleepLeft = left.takeIf { it > 0 }
+        if (left != null && left <= 0 || sleepAtChapterEnd && position >= end) { sleepAtChapterEnd = false; pause() }
+        else if (clock() - lastSync >= SYNC_EVERY) sync()
+    }
+
+    override fun ended() {
+        val next = book.tracks!!.getOrNull(track + 1)
+        if (next != null) {
+            val sleep = sleepAtChapterEnd && next.startMs >= chapterEnd - 1000
+            if (sleep) sleepAtChapterEnd = false
+            count()
+            open(next.startMs, !sleep)
+            return
+        }
+        count()
+        ticking?.cancel()
+        playing = false; wanted = false; sleepLeft = null; sleepAtChapterEnd = false
+        position = book.durationMs
+        show()
+        sync(stopped = true, finished = true)
+    }
+
+    /** Addresses last 6 hours, so one failure asks for new ones and goes on. */
+    override fun failed() {
+        val again = playing || wanted
+        count()
+        ticking?.cancel()
+        playing = false; stale = true; track = -1
+        if (retried || !again) { lost(); show(); return }
+        retried = true
+        open(position, true)
+    }
+
+    override fun remotePlay() = play()
+    override fun remotePause() = pause()
+    override fun remoteSkip(seconds: Int) = skip(seconds)
+    override fun remoteSeek(position: Long) = seek(chapterStart + position)
+
+    private fun show() {
+        speaker.show(chapter?.title ?: book.title, book, position - chapterStart, chapterEnd - chapterStart, speed, playing)
+    }
+
+    /** Saves the place and reports the session, one at a time and in order. */
+    private fun sync(save: Boolean = true, stopped: Boolean = false, finished: Boolean = false) {
+        lastSync = clock()
+        val at = position
+        scope.launch { order.withLock {
+            val spent = listened
+            try {
+                if (save) {
+                    val saved = api.progress(book.id, at, true.takeIf { finished })
+                    book = book.copy(progress = saved)
+                }
+                if (stopped && session == null) return@withLock
+                val reported = session != null
+                session = api.listened(book, at, spent, session, stopped)
+                if (reported) listened -= spent
+                if (error == NOT_SAVED) error = null
+            } catch (e: CancellationException) { throw e }
+            catch (_: StoppedByAdmin) {
+                // Its addresses are revoked too.
+                session = null; listened = 0; stoppedByAdmin = true
+                pause()
+                stale = true; track = -1
+                error = "An administrator stopped this listening session."
+            } catch (_: Exception) { error = NOT_SAVED }
+        } }
+    }
+
+    /** After the listener changed the book's progress by hand. */
+    fun changed(book: Book, restart: Boolean) {
+        this.book = this.book.copy(progress = book.progress)
+        if (restart) open(0, playing || wanted)
+    }
+}
+
+private const val SYNC_EVERY = 15_000L
+private const val NOT_SAVED = "Could not save your place. It is tried again while you listen."
+
+private fun monotonic(): () -> Long {
+    val start = TimeSource.Monotonic.markNow()
+    return { start.elapsedNow().inWholeMilliseconds }
+}
+
+internal val parlour.api.Track.isCopy get() = plan != null && plan.action != "DirectPlay"
+
+internal val Book.resumePosition get() = progress?.takeUnless { it.finished }?.positionMs ?: 0
+
+internal fun Book.chapterAt(position: Long) = chapters.orEmpty().lastOrNull { it.startMs <= position }
+
+/** "1:02:05" or "4:09". */
+internal fun clockTime(ms: Long): String {
+    val seconds = ms.coerceAtLeast(0) / 1000
+    fun two(n: Long) = n.toString().padStart(2, '0')
+    return if (seconds >= 3600) "${seconds / 3600}:${two(seconds / 60 % 60)}:${two(seconds % 60)}"
+        else "${seconds / 60}:${two(seconds % 60)}"
+}
+
+/** "3 h 20 min" */
+internal fun spokenLength(ms: Long): String {
+    val minutes = if (ms <= 0) 0 else ((ms + 30_000) / 60_000).coerceAtLeast(1)
+    return if (minutes < 60) "$minutes min" else "${minutes / 60} h ${minutes % 60} min"
+}

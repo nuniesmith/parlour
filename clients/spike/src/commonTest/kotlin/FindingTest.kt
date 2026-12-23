@@ -57,7 +57,7 @@ class FindingTest {
 
     @Test fun searchSendsAnyTextAndReadsEpisodesAndPeople() = runTest {
         val paths = mutableListOf<String>()
-        val phone = Phone { path, _, _ ->
+        val phone = Phone { _, path, _, _ ->
             paths.add(path)
             if (path == "profiles") "[]" else """{"items":[],"episodes":[{"id":"e","kind":"episode","title":"Pilot","season_number":1,
                 "episode_number":2,"series_title":"Harbour","has_poster":false,"poster_item_id":"s"}],

@@ -2319,9 +2319,12 @@ the shared screens. The S tasks below stay as the iOS checklist.
     (D121).
   - [ ] Player on Android and Fire TV: the same, on the shared rules in
     `PlayerGuide.kt`.
-  - [ ] Listening: audiobooks and their collections, podcasts, bookmarks,
-    playlists, stats. The routes are open. Settles whether listening and video share one app
-    (D26, D34).
+  - [x] Audiobooks on iOS: shelves, search, the book page, and a player
+    with chapters, bookmarks, speed, sleep timer, background play and
+    lock-screen controls. Listening and video share one app (D122).
+  - [ ] Listening, the rest: podcasts, playlists, collections, series and
+    author pages, and stats on iOS; then all of it on Android. The routes
+    are open, except changing collections.
   - [ ] Personal: mark watched, recommendations, profile preferences.
     Needs routes opened to device tokens.
   - [ ] Requests and live: discover, requests, Live TV, guide, radio.

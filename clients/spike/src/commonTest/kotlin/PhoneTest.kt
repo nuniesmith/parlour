@@ -10,7 +10,7 @@ class PhoneTest {
     }
 
     @Test fun onlySkipChoiceForOneUnprotectedViewer() = runTest {
-        val phone = Phone { _, _, _ ->
+        val phone = Phone { _, _, _, _ ->
             """{"profiles":[{"id":"a","name":"admin","has_pin":false},{"id":"b","name":"Sam","has_pin":true}]}"""
         }
         val viewers = phone.signIn("admin", "sample")
@@ -20,7 +20,7 @@ class PhoneTest {
     }
 
     @Test fun profileSelectionPrecedesAuthenticatedHome() = runTest {
-        val phone = Phone { path, body, token ->
+        val phone = Phone { _, path, body, token ->
             if (path == "items/v/artwork/poster?v=w300") {
                 assertNull(body)
                 assertEquals("fixture", token)
@@ -59,7 +59,7 @@ class PhoneTest {
         })
         assertEquals(listOf("https://lan", "https://origin"), probes)
         val events = mutableListOf<Pair<String, Long>>()
-        val phone = Phone { path, body, token ->
+        val phone = Phone { _, path, body, token ->
             assertEquals("fixture", token)
             when (path) {
                 "profiles" -> """[{"id":"p","name":"Alex","has_pin":false}]"""
@@ -90,7 +90,7 @@ class PhoneTest {
     @Test fun adminStopWinsOverHeartbeatOrMediaFailure() = runTest {
         for (mediaFirst in listOf(false, true)) {
             val events = mutableListOf<String>()
-            val phone = Phone { path, body, _ ->
+            val phone = Phone { _, path, body, _ ->
                 when (path) {
                     "profiles" -> "[]"
                     "items/v/playback-info?client=ios" ->
@@ -117,7 +117,7 @@ class PhoneTest {
 
     @Test fun leavingBeforePlaybackReportsNothing() = runTest {
         val events = mutableListOf<Pair<String, Long>>()
-        val phone = Phone { path, body, _ ->
+        val phone = Phone { _, path, body, _ ->
             when (path) {
                 "auth/devices/sign-in" -> if ("profile_id" in body!!) """{"token":"fixture"}"""
                     else """{"profiles":[{"id":"p","name":"Alex","has_pin":false}]}"""
@@ -147,7 +147,7 @@ class PhoneTest {
         var refuse = false
         fun plan(id: String, transcode: String) = """{"item_id":"$id","file_id":"f$id","stream_kind":"hls","stream_url":"/api/v1/$transcode",
             "resume_position_ms":0,"transcode_id":"$transcode","subtitles":[],"next_episode":{"id":"w","title":"Next","kind":"episode"}}"""
-        val phone = Phone { path, body, _ ->
+        val phone = Phone { _, path, body, _ ->
             if (path == "profiles") return@Phone "[]"
             if (refuse) error("offline")
             when (path) {
@@ -179,7 +179,7 @@ class PhoneTest {
 
     @Test fun onlyAdminAccountsAreOfferedTheWebAdmin() = runTest {
         for (role in listOf(true, false)) {
-            val phone = Phone { path, body, _ ->
+            val phone = Phone { _, path, body, _ ->
                 when (path) {
                     "auth/devices/sign-in" -> if ("profile_id" in body!!)
                             """{"token":"fixture","user":{"id":"u","username":"alex","is_admin":false}}"""
@@ -191,12 +191,12 @@ class PhoneTest {
             }
             phone.signIn("alex", "pw", phone.signIn("alex", "pw").single())
             assertEquals(role, phone.admin)
-            val reopened = Phone { _, _, _ -> "[]" }
+            val reopened = Phone { _, _, _, _ -> "[]" }
             reopened.restore(phone.save())
             assertEquals(role, reopened.admin)
         }
         // Saved before the role was kept: offered, and the web admin decides.
-        val older = Phone { _, _, _ -> "[]" }
+        val older = Phone { _, _, _, _ -> "[]" }
         older.restore("""{"token":"fixture"}""")
         assertTrue(older.admin)
     }

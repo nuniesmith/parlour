@@ -3215,3 +3215,12 @@ with a word.
   in shared Kotlin. The player starts with the profile's default captions,
   as the web does, instead of asking before every video. Captions are
   drawn by the app, so they don't show in picture-in-picture.
+- **D122. Listening and video share one app on iOS.** D26 and D34 left
+  open whether listening gets its own app. One app means one sign-in, one
+  profile and one TestFlight build, and it matches the web UI, which the
+  apps mirror (D120). Audiobooks come first; podcasts and the rest follow.
+  Shared Kotlin (`BookPlayer.kt`) keeps the web player's rules: the place
+  is saved every 15 s and on pause, and a session counts only time played.
+  Swift only plays one file at a time. A video pauses the book and takes
+  the lock screen; the book stays loaded and doesn't resume by itself.
+  Speed is kept on the phone (D35).

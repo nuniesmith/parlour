@@ -4,7 +4,7 @@ The [action matrix](UI-API.csv) maps the web app, Android phone, Fire TV and iOS
 
 ## Read the evidence by action
 
-Filter the CSV by platform and source screen. It has 309 HTTP rows (236 distinct method/path pairs including expanded moderation actions) and 23 local control groups. Repeated calls from different screens are deliberate. Web locations start at `web/src`; route directories mean `+page.svelte`. Rust registrations start at `crates/server/src`. Line numbers refer to the baseline above. Queries are omitted from route templates.
+Filter the CSV by platform and source screen. It has 322 HTTP rows (237 distinct method/path pairs including expanded moderation actions) and 26 local control groups. Repeated calls from different screens are deliberate. Web locations start at `web/src`; route directories mean `+page.svelte`. Rust registrations start at `crates/server/src`. Line numbers refer to the baseline above. Queries are omitted from route templates.
 
 `every_route_is_guarded` in `crates/server/tests/router_walk_flow.rs` exercises methods, not just path strings. Anonymous callers normally get 401; unknown subtitle and transcode IDs can return 404 first. Admin routes hide behind 404 for ordinary accounts and admit an admin to the handler. **Guard only** means no successful business assertion was verified for that row in this audit. Other tests may exist. The walk uses a placeholder for dynamic segments, so it cannot prove an action like blocklist worked. A server assertion also does not prove every client sends the right body.
 
@@ -14,7 +14,7 @@ Named Rust assertions live in `crates/server/tests` (usually `<name>.rs`; `metad
 
 Web requests use the session cookie. Account actions act on the signed-in user's own resources. Profile actions need the selected viewer. Library access filters the result set, so an empty list can be a valid success. A specific item must pass the grant and applicable rating or explicit-content rules. An admin session does not bypass these checks in the viewer UI. Admin actions use the admin session, without a viewer library grant unless noted.
 
-`Bearer allowed` reports the exact method and Axum template in `devices.rs::BEARER_ROUTES`, not whether the UI sends a bearer. Public identity and sign-in need none. A device has no admin authority. GET and POST on the same path can differ. The Android and TV implementation is in `clients/android/src/main/java/org/parlour/phone` (`MainActivity.kt`, `Connection.kt`, `Watch.kt`). The iOS controller in `clients/spike/src/iosMain/kotlin` calls `commonMain/kotlin/Phone.kt` through `clients/ios/App.swift`. Both transports default to GET and use POST when given a body. The schema documents client requirements, which can be stricter than Rust's optional fields.
+`Bearer allowed` reports the exact method and Axum template in `devices.rs::BEARER_ROUTES`, not whether the UI sends a bearer. Public identity and sign-in need none. A device has no admin authority. GET and POST on the same path can differ. The Android and TV implementation is in `clients/android/src/main/java/org/parlour/phone` (`MainActivity.kt`, `Connection.kt`, `Watch.kt`). The iOS controller in `clients/spike/src/iosMain/kotlin` calls `commonMain/kotlin/Phone.kt` through `clients/ios/App.swift`. Android's transport defaults to GET and uses POST when given a body; iOS names the method. The schema documents client requirements, which can be stricter than Rust's optional fields.
 
 | Step under `/api/v1` | Contract and evidence |
 |---|---|

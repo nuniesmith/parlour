@@ -45,7 +45,7 @@ private const val SHOWN_PIXELS = 16_000_000
 
 @OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
 @Composable
-private fun artwork(kind: String, id: String?, load: suspend (String) -> String): State<ImageBitmap?> {
+internal fun artwork(kind: String, id: String?, load: suspend (String) -> String): State<ImageBitmap?> {
     val key = "$kind/$id"
     return key(key) { produceState(shown[key]) {
         if (id != null && value == null) try {
@@ -112,7 +112,7 @@ private fun LazyListScope.grid(api: Phone, videos: List<Video>, columns: Int, en
     }
 
 @Composable
-private fun Retry(message: String, retry: () -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
+internal fun Retry(message: String, retry: () -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
     Text(message, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
     TextButton(retry) { Text("Retry") }
 }

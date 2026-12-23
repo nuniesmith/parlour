@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.ComposeUIViewController
 import kotlinx.coroutines.*
 import parlour.api.Browse
+import parlour.api.Shelves
 import parlour.api.Viewer
 import parlour.api.Video
 import parlour.api.Plan
@@ -24,11 +25,13 @@ import platform.UIKit.UIDevice
 import platform.UIKit.UIUserInterfaceIdiomPad
 
 interface Transport {
-    fun send(origin: String, path: String, body: String?, token: String?, done: (String?, String?) -> Unit)
+    fun send(origin: String, path: String, method: String, body: String?, token: String?, done: (String?, String?) -> Unit)
     fun entries(): List<String>
     fun load(address: String): String?
     fun store(address: String, record: String?): Boolean
     fun play(origin: String, plan: Plan, viewing: Viewing)
+    /** Plays audiobooks, also while the phone is locked. */
+    fun speaker(): Speaker
     /** Opens the web admin over the app (D120). */
     fun admin(origin: String)
     /** Closes the open player, which then reports its stop. */
@@ -43,12 +46,13 @@ interface Viewing {
     fun next(position: Long, done: (Plan?) -> Unit)
 }
 
-private suspend fun Transport.call(origin: String, path: String, body: String? = null, token: String? = null) =
+private suspend fun Transport.call(origin: String, path: String, method: String = "GET", body: String? = null, token: String? = null) =
     suspendCancellableCoroutine<String> { continuation ->
-        send(origin, path, body, token) { data, message ->
+        send(origin, path, method, body, token) { data, message ->
             if (continuation.isActive) {
                 if (data != null) continuation.resume(data)
                 else if (message == STOPPED_BY_ADMIN) continuation.resumeWith(Result.failure(StoppedByAdmin()))
+                else if (message == NOT_READY) continuation.resumeWith(Result.failure(NotReady()))
                 else continuation.resumeWith(Result.failure(TransportError(message.orEmpty())))
             }
         }
@@ -56,7 +60,8 @@ private suspend fun Transport.call(origin: String, path: String, body: String? =
 
 /** One screen on the back stack. It keeps its own scroll position. */
 private class Page(val title: String, val detail: Video? = null, val context: String? = null,
-                   val library: LibraryTitles? = null, val finder: Finder? = null) {
+                   val library: LibraryTitles? = null, val finder: Finder? = null,
+                   val books: BookLibrary? = null, val book: BookPage? = null) {
     val scroll = LazyListState()
 }
 
@@ -77,7 +82,16 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     var phone by remember { mutableStateOf<Phone?>(null) }
     val pages = remember { mutableStateListOf<Page>() }
     val homeScroll = rememberLazyListState()
-    fun connect(address: String) = Phone { path, body, token -> transport.call(address, path, body, token) }
+    var shelves by remember { mutableStateOf<Shelves?>(null) }
+    var player by remember { mutableStateOf<BookPlayer?>(null) }
+    // Home's book shelves, again each time it comes back into view.
+    LaunchedEffect(home, pages.isEmpty()) {
+        if (pages.isEmpty() && home?.libraries.orEmpty().any { it.kind == "audiobooks" }) try { shelves = phone?.shelves() }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* The rest of Home still shows. */ }
+    }
+    fun closePlayer() { player?.close(); player = null }
+    fun connect(address: String) = Phone { method, path, body, token -> transport.call(address, path, method, body, token) }
     fun run(block: suspend () -> Unit) {
         if (busy) return
         busy = true
@@ -108,7 +122,23 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         val only = viewers.automaticViewer()
         if (only == null) profiles = viewers else enter(only)
     }
-    fun open(video: Video) = run {
+    fun openBook(id: String) {
+        if (pages.lastOrNull()?.book?.book?.id == id) return
+        run {
+            val book = phone!!.book(id)
+            pages.add(Page(book.title, book = BookPage(book)))
+        }
+    }
+    /** [from] null: where it was left. */
+    fun listen(page: BookPage, from: Long?) {
+        if (player?.book?.id != page.book.id) {
+            closePlayer()
+            player = BookPlayer(phone!!, page.book, origin, transport.speaker(), scope, savedSpeed(page.book.id))
+        }
+        from?.let { player?.seek(it) }
+        player?.play()
+    }
+    fun open(video: Video) = if (video.kind == "audiobook") openBook(video.id) else run {
         val detail = phone!!.detail(video.id)
         // Seasons and episodes don't name their show; the page they came from does.
         val parent = pages.lastOrNull()?.takeIf { page -> page.detail?.children.orEmpty().any { it.id == video.id } }
@@ -166,7 +196,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
             if (pages.isNotEmpty()) TextButton({ pages.removeAt(pages.lastIndex); error = "" }, enabled = !busy) { Text("Back") }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (error.isNotEmpty()) Text(error, Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.error)
-            LazyColumn(Modifier.fillMaxSize(), state = pages.lastOrNull()?.scroll ?: homeScroll,
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = pages.lastOrNull()?.scroll ?: homeScroll,
                 contentPadding = PaddingValues(vertical = if (pages.isEmpty()) 24.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (pages.isEmpty()) item { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Parlour", color = amber, style = MaterialTheme.typography.headlineMedium)
@@ -177,30 +207,36 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                         val page = pages.last()
                         val api = phone!!
                         page.detail?.let { detail(api, it, page.context, !busy, ::watch, ::open) }
-                            ?: item { Text(page.title, style = MaterialTheme.typography.headlineMedium) }
+                            ?: page.book ?: item { Text(page.title, style = MaterialTheme.typography.headlineMedium) }
                         page.library?.let { library(api, it, columns, !busy, ::open) }
+                        page.books?.let { bookLibrary(api, it, columns, !busy) { book -> openBook(book.id) } }
+                        page.book?.let { open -> book(api, open, player?.takeIf { it.book.id == open.book.id }, !busy, { listen(open, it) }, { run(it) }) }
                         page.finder?.let { search(api, it, columns, !busy, ::open) }
                     }
                     signed -> {
                         item { OutlinedButton({ pages.add(Page("Search", finder = Finder(phone!!::search))) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Search") } }
                         home?.let { data ->
-                            val libraries = data.libraries.orEmpty().filter { it.kind in listOf("movies", "shows") }
+                            val libraries = data.libraries.orEmpty().filter { it.kind in listOf("movies", "shows", "audiobooks") }
                             if (libraries.isNotEmpty()) item { LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 items(libraries) { library ->
                                     FilledTonalButton({
                                         val api = phone!!
-                                        pages.add(Page(library.name, library = LibraryTitles { sort, unwatched, after -> api.library(library.id, sort, unwatched, after) }))
+                                        if (library.kind == "audiobooks") pages.add(Page(library.name, books = BookLibrary(library.id)))
+                                        else pages.add(Page(library.name, library = LibraryTitles { sort, unwatched, after -> api.library(library.id, sort, unwatched, after) }))
                                     }, enabled = !busy) { Text(library.name) }
                                 }
                             } }
                             val rows = listOf("Continue watching" to data.continueWatching, "Next up" to data.nextUp, "Recently added" to data.recentlyAdded)
-                            if (rows.all { it.second.isNullOrEmpty() }) item { Text("No videos on Home yet.") }
+                            val heard = shelves?.takeIf { libraries.any { it.kind == "audiobooks" } }
+                            if (rows.all { it.second.isNullOrEmpty() } && heard?.continueListening.isNullOrEmpty()) item { Text("No videos on Home yet.") }
                             rows.forEach { (title, videos) ->
                                 shelf(phone!!, title, videos, !busy, ::open)
                             }
+                            heard?.let { bookShelves(phone!!, it, true, !busy) { book -> openBook(book.id) } }
                         }
                         if (phone?.admin == true) item { OutlinedButton({ transport.admin(origin) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Server admin") } }
                         item { TextButton(enabled = !busy, onClick = {
+                            closePlayer(); shelves = null
                             origin = ""; signed = false; home = null; profiles = null; selected = null; error = ""; phone = null; restored = false
                         }) { Text("Disconnect") } }
                     }
@@ -252,6 +288,8 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                     }
                 }
             }
+            // The book's own page has the full controls.
+            player?.takeIf { it.book.id != pages.lastOrNull()?.book?.book?.id }?.let { MiniPlayer(phone!!, it, { book -> openBook(book.id) }, ::closePlayer) }
             }
             }
         }
@@ -262,3 +300,6 @@ private class TransportError(message: String) : Exception(message)
 
 /** What `App.swift` answers for a 409 on a playback report (R21-04). */
 private const val STOPPED_BY_ADMIN = "stopped-by-admin"
+
+/** What it answers for a 503 to a HEAD: the audio is still being converted. */
+private const val NOT_READY = "not-ready"
