@@ -28,6 +28,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
+import parlour.api.TranscriptHit
 import parlour.api.Video
 import kotlin.io.encoding.Base64
 
@@ -187,7 +188,7 @@ internal fun LazyListScope.library(api: Phone, titles: LibraryTitles, columns: I
     }
 }
 
-internal fun LazyListScope.search(api: Phone, finder: Finder, columns: Int, enabled: Boolean, open: (Video) -> Unit, openShow: (String) -> Unit, showLive: () -> Unit) {
+internal fun LazyListScope.search(api: Phone, finder: Finder, columns: Int, enabled: Boolean, open: (Video) -> Unit, openShow: (String) -> Unit, openSaid: (TranscriptHit) -> Unit, showLive: () -> Unit) {
     item(key = "field") {
         val focus = remember { FocusRequester() }
         val keyboard = LocalFocusManager.current
@@ -202,7 +203,7 @@ internal fun LazyListScope.search(api: Phone, finder: Finder, columns: Int, enab
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(finder.query, { finder.query = it }, Modifier.fillMaxWidth().focusRequester(focus),
-                label = { Text("Title, person, podcast or channel") }, singleLine = true,
+                label = { Text("Title, person or something said") }, singleLine = true,
                 trailingIcon = { if (finder.query.isNotEmpty()) TextButton({ finder.query = "" }) { Text("Clear") } },
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { keyboard.clearFocus() }))
@@ -210,7 +211,7 @@ internal fun LazyListScope.search(api: Phone, finder: Finder, columns: Int, enab
         }
     }
     val results = finder.results ?: return
-    if (results.foundNothing) item { Text("No matches for “${finder.answered}”.") }
+    if (results.foundNothing && finder.said?.isEmpty() == true) item { Text("No matches for “${finder.answered}”.") }
     grid(api, results.items.orEmpty(), columns, enabled, open)
     shelf(api, "Episodes", results.episodes, enabled, open)
     val shows = results.podcasts.orEmpty()
@@ -218,6 +219,7 @@ internal fun LazyListScope.search(api: Phone, finder: Finder, columns: Int, enab
     showGrid(api, shows, columns, enabled, openShow)
     showLive()
     results.people.orEmpty().forEach { shelf(api, it.name, it.items, enabled, open) }
+    saidInPodcasts(api, finder.said.orEmpty(), enabled, openSaid)
 }
 
 internal fun LazyListScope.detail(api: Phone, video: Video, context: String?, related: List<Video>?, signal: String?, enabled: Boolean, watch: (Video) -> Unit, open: (Video) -> Unit,

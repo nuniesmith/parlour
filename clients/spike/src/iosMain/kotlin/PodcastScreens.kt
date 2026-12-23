@@ -49,6 +49,13 @@ internal class ShowPage(show: Show) {
 internal class EpisodePage(episode: Episode) {
     var episode by mutableStateOf(episode)
     var chapters by mutableStateOf<List<Chapter>?>(null)
+
+    /** The server may have to ask the publisher for these, so nothing waits for them. */
+    suspend fun loadChapters(api: Phone) {
+        if (chapters == null) try { chapters = api.chapters(episode.id).asChapters() }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* It plays without them. */ }
+    }
 }
 
 @Composable
@@ -139,6 +146,7 @@ internal fun LazyListScope.show(api: Phone, page: ShowPage, enabled: Boolean, op
         Notes(show.description, if (page.whole) Int.MAX_VALUE else 4)
         TextButton({ page.whole = !page.whole }) { Text(if (page.whole) "Less" else "More") }
     } }
+    if (!show.funding.isNullOrEmpty()) item(key = "support") { SupportLinks(show.funding) }
     val episodes = show.episodes.orEmpty()
     if (episodes.isEmpty()) item { Text("The feed lists no episodes yet.") }
     items(episodes, key = { it.id }) { episode ->
@@ -162,19 +170,14 @@ internal fun LazyListScope.show(api: Phone, page: ShowPage, enabled: Boolean, op
     }
 }
 
-internal fun LazyListScope.episode(api: Phone, page: EpisodePage, player: BookPlayer?, enabled: Boolean, openShow: (String) -> Unit,
+internal fun LazyListScope.episode(api: Phone, page: EpisodePage, player: BookPlayer?, enabled: Boolean, openShow: (String) -> Unit, openTranscript: () -> Unit,
                                    play: (Long?) -> Unit, change: (suspend () -> Unit) -> Unit) {
     val episode = page.episode
     val book = player?.book ?: episode.asBook(page.chapters.orEmpty())
     val here = player?.position ?: book.resumePosition
     val finished = book.progress?.finished == true
     item(key = "episode") {
-        // The server may have to ask the publisher for these, so they don't hold up the page.
-        LaunchedEffect(page) {
-            if (page.chapters == null) try { page.chapters = api.chapters(episode.id).asChapters() }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { /* It plays without them. */ }
-        }
+        LaunchedEffect(page) { page.loadChapters(api) }
         Heading(api, episode.artworkUrl, episode.showTitle) {
             Text(episode.showTitle, Modifier.clickable(enabled = enabled) { openShow(episode.podcastId) }, color = MaterialTheme.colorScheme.primary)
             Text(episode.title, style = MaterialTheme.typography.titleLarge)
@@ -201,6 +204,10 @@ internal fun LazyListScope.episode(api: Phone, page: EpisodePage, player: BookPl
             AddToPlaylist(api, episode.libraryId, episode = episode.id, enabled = enabled)
         }
     }
+    val transcripts = episode.transcripts.orEmpty()
+    if (transcripts.any { it.ready }) item(key = "transcript") { OutlinedButton(openTranscript, Modifier.fillMaxWidth(), enabled = enabled) { Text("Transcript") } }
+    else if (transcripts.isNotEmpty()) item(key = "transcript") { Quiet("The feed lists a transcript for this episode, but Parlour doesn't have it yet.") }
+    if (!episode.funding.isNullOrEmpty()) item(key = "support") { SupportLinks(episode.funding) }
     if (!episode.description.isNullOrBlank()) item(key = "notes") { Notes(episode.description) }
     chapters(book, here, enabled, play)
 }

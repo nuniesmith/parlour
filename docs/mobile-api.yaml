@@ -601,6 +601,22 @@ paths:
         '200':
           description: Its chapters, maybe none
           content: {application/json: {schema: {$ref: '#/components/schemas/EpisodeChapters'}}}
+  /api/v1/podcast-transcripts/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      responses:
+        '200':
+          description: What the episode says, in order
+          content: {application/json: {schema: {$ref: '#/components/schemas/TranscriptText'}}}
+        '404': {description: 'Not fetched yet, or out of reach'}
+  /api/v1/podcasts/transcript-search:
+    get:
+      parameters:
+        - {name: q, in: query, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: 'Episodes where one passage has every word, newest first, at most 50'
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/TranscriptHit'}}}}
   /api/v1/podcast-episodes/{id}/progress:
     parameters: [{$ref: '#/components/parameters/Id'}]
     put:
@@ -1139,6 +1155,7 @@ components:
         description: {type: string, nullable: true, description: As the feed has it. It may be HTML and is not safe to render.}
         genres: {type: array, items: {type: string}}
         explicit: {type: boolean}
+        funding: {type: array, items: {$ref: '#/components/schemas/FundingLink'}}
         episodes: {type: array, description: 'Show detail only, in the order to list them.', items: {$ref: '#/components/schemas/Episode'}}
     Episode:
       type: object
@@ -1160,6 +1177,54 @@ components:
         stream_url: {type: string, description: 'Signed for 6 hours. Redirects to the publisher when delivery is enclosure.'}
         delivery: {type: string, description: 'file, aac (503 until the copy is made) or enclosure.'}
         progress: {$ref: '#/components/schemas/BookProgress'}
+        transcripts: {type: array, description: Episode detail only., items: {$ref: '#/components/schemas/Transcript'}}
+        funding: {type: array, description: "Episode detail only; the show's.", items: {$ref: '#/components/schemas/FundingLink'}}
+    FundingLink:
+      type: object
+      required: [url]
+      properties:
+        url: {type: string, description: Always https.}
+        text: {type: string, nullable: true, description: "The publisher's words, as plain text."}
+    Transcript:
+      type: object
+      required: [id, ready, timed]
+      properties:
+        id: {type: string}
+        language: {type: string, nullable: true}
+        ready: {type: boolean, description: The server has fetched it. Offer only these.}
+        timed: {type: boolean}
+    TranscriptText:
+      type: object
+      required: [passages]
+      properties:
+        passages: {type: array, items: {$ref: '#/components/schemas/Passage'}}
+    Passage:
+      type: object
+      required: [text]
+      properties:
+        start_ms: {type: integer, format: int64, nullable: true}
+        speaker: {type: string, nullable: true}
+        text: {type: string, description: Plain text.}
+    TranscriptHit:
+      type: object
+      required: [episode_id, show_title, title, transcript_id, passage, mentions, snippet]
+      properties:
+        episode_id: {type: string}
+        show_title: {type: string}
+        artwork_url: {type: string, nullable: true}
+        title: {type: string}
+        transcript_id: {type: string}
+        passage: {type: integer, description: "Its place in that transcript's passages."}
+        start_ms: {type: integer, format: int64, nullable: true}
+        speaker: {type: string, nullable: true}
+        mentions: {type: integer}
+        snippet: {type: array, items: {$ref: '#/components/schemas/SnippetPart'}}
+    SnippetPart:
+      type: object
+      required: [text, hit]
+      properties:
+        text: {type: string}
+        hit: {type: boolean}
     EpisodeChapters:
       type: object
       required: [chapters]

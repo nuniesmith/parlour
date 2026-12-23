@@ -403,5 +403,7 @@ iOS,expensive-network cap,local,—,current screen,none,—,device/UI only,gap: 
 iOS,pause,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 Android + Fire TV + iOS,library filters,GET,/api/v1/libraries/{id}/filters,profile,visible library + content policy,yes,Read,web_api_flow: values; max_rating_flow: none above the cap; FindingTest and BrowsingTest: sent with every page,Browsing.kt / Phone.kt → list_filters catalog.rs
 iOS,search,GET,/api/v1/search,profile,visible library + content policy,yes,Read,"FindingTest: encoding, typing pauses, episodes, people, channels and stations",Phone.kt → search discover.rs:953
+iOS,search transcripts,GET,/api/v1/podcasts/transcript-search,profile,visible library + content policy,yes,Read,"TranscriptsTest: encoding, after the titles, retry; podcast_refresh_flow: server; screen checked by hand",Phone.kt → search_transcripts podcast_api.rs
+iOS,episode transcript,GET,/api/v1/podcast-transcripts/{id},profile,visible library + content policy,yes,Read,"TranscriptsTest: spoken passage and language; podcast_refresh_flow: server; screen checked by hand",Phone.kt → get_transcript podcast_api.rs
 iOS,seek,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 iOS,subtitle choice,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—

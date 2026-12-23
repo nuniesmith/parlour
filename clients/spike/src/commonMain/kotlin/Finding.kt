@@ -57,10 +57,13 @@ class LibraryTitles(private val choices: suspend () -> LibraryFilters, private v
     }
 }
 
-/** Search as you type. */
-class Finder(private val search: suspend (String) -> Browse) {
+/** Search as you type. [listen] looks in podcast transcripts, once the rest is in. */
+class Finder(private val listen: (suspend (String) -> List<TranscriptHit>)? = null, private val search: suspend (String) -> Browse) {
     var query by mutableStateOf("")
     var results by mutableStateOf<Browse?>(null)
+        private set
+    /** What podcasts said; null until it is known. */
+    var said by mutableStateOf<List<TranscriptHit>?>(null)
         private set
     /** What [results] answers; it trails [query] while someone types. */
     var answered by mutableStateOf("")
@@ -68,17 +71,24 @@ class Finder(private val search: suspend (String) -> Browse) {
 
     suspend fun settle() {
         val asked = query.trim()
-        if (asked == answered) return
         if (asked.length < 2) {
             results = null
+            said = null
             answered = ""
             return
         }
-        delay(300)
-        val found = search(asked)
-        if (asked != query.trim()) return
-        results = found
-        answered = asked
+        if (asked != answered) {
+            delay(300)
+            val found = search(asked)
+            if (asked != query.trim()) return
+            results = found
+            said = null
+            answered = asked
+        }
+        if (said == null && listen != null) {
+            val hits = listen(asked)
+            if (asked == query.trim()) said = hits
+        }
     }
 }
 
