@@ -2,6 +2,7 @@ import UIKit
 import AVKit
 import Security
 import WebKit
+import MediaPlayer
 import ParlourSpike
 
 private final class NoRedirect: NSObject, URLSessionTaskDelegate {
@@ -16,6 +17,7 @@ final class Connection: NSObject, Transport {
     private let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: .main)
     weak var root: UIViewController?
     private weak var watching: Watch?
+    private lazy var narration = Narration()
     private let keys: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                       kSecAttrService as String: "org.parlour.phone"]
 
@@ -60,11 +62,14 @@ final class Connection: NSObject, Transport {
         guard let root else {
             viewing.report(position: plan.resumePositionMs, stopped: true, failed: true); return
         }
+        narration.yield()
         let screen = Watch(origin: origin, session: session, plan: plan, viewing: viewing)
         watching = screen
         screen.modalPresentationStyle = .fullScreen
         root.present(screen, animated: true)
     }
+
+    func speaker() -> Speaker { narration }
 
     /// D120: the web UI's own admin pages, signed in separately.
     func admin(origin: String) {
@@ -78,7 +83,7 @@ final class Connection: NSObject, Transport {
     /// R21-04: an admin stopped the session; close the player as if Done.
     func close() { watching?.close() }
 
-    func send(origin: String, path: String, body: String?, token: String?,
+    func send(origin: String, path: String, method: String, body: String?, token: String?,
               done: @escaping (String?, String?) -> Void) {
         guard let url = URL(string: origin), url.scheme?.lowercased() == "https",
               let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
@@ -90,8 +95,8 @@ final class Connection: NSObject, Transport {
             done(nil, "Invalid API path."); return
         }
         var request = URLRequest(url: endpoint.absoluteURL, timeoutInterval: 20)
+        request.httpMethod = method
         if let body {
-            request.httpMethod = "POST"
             request.httpBody = Data(body.utf8)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
@@ -108,9 +113,190 @@ final class Connection: NSObject, Transport {
             case 429: done(nil, "Too many attempts. Wait before retrying.")
             // R21-04: keep in sync with STOPPED_BY_ADMIN in PhoneController.kt.
             case 409 where path == "playback/progress": done(nil, "stopped-by-admin")
+            case 503 where method == "HEAD": done(nil, "not-ready") // NOT_READY there.
             default: done(nil, "Could not reach Parlour. Check the address and connection.")
             }
         }.resume()
+    }
+}
+
+/// Plays audiobooks, one file at a time, with the lock screen's controls.
+/// `BookPlayer` (shared Kotlin) decides what plays and keeps the place.
+private final class Narration: NSObject, Speaker {
+    private let player = AVPlayer()
+    private var events: SpeakerEvents?
+    private var watches = [NSKeyValueObservation]()
+    private var status: NSKeyValueObservation?
+    /// Where a load or seek is heading; the player reports the old place until it lands.
+    private var target: Int64?
+    private var ready = false
+    private var wanted = false
+    private var speed: Float = 1
+    private var interrupted = false
+    private var artwork: MPMediaItemArtwork?
+    private var commands = [(MPRemoteCommand, Any)]()
+
+    override init() {
+        super.init()
+        player.automaticallyWaitsToMinimizeStalling = true
+        watches.append(player.observe(\.timeControlStatus) { [weak self] player, _ in
+            DispatchQueue.main.async { self?.changed() }
+        })
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(interruption), name: AVAudioSession.interruptionNotification, object: nil)
+        center.addObserver(self, selector: #selector(finished), name: AVPlayerItem.didPlayToEndTimeNotification, object: nil)
+        center.addObserver(self, selector: #selector(broke), name: AVPlayerItem.failedToPlayToEndTimeNotification, object: nil)
+    }
+
+    private func changed() {
+        let playing = player.timeControlStatus != .paused
+        if !playing {
+            // Time to save the place before iOS suspends a locked phone's app.
+            var task = UIBackgroundTaskIdentifier.invalid
+            let end = { UIApplication.shared.endBackgroundTask(task); task = .invalid }
+            task = UIApplication.shared.beginBackgroundTask(expirationHandler: end)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { if task != .invalid { end() } }
+        }
+        events?.playing(now: playing)
+    }
+
+    func listen(events: SpeakerEvents?) { self.events = events }
+
+    func load(url: String, position: Int64, play: Bool, speed: Double) {
+        guard let url = URL(string: url) else { events?.failed(); return }
+        self.speed = Float(speed)
+        ready = false
+        wanted = false
+        target = position
+        let item = AVPlayerItem(url: url)
+        item.audioTimePitchAlgorithm = .timeDomain
+        status = item.observe(\.status) { [weak self] item, _ in
+            DispatchQueue.main.async {
+                guard let self, self.player.currentItem === item, !self.ready else { return }
+                if item.status == .failed { self.events?.failed() }
+                if item.status == .readyToPlay { self.ready = true; self.seek(position: self.target ?? position) }
+            }
+        }
+        player.replaceCurrentItem(with: item)
+        if play { self.play(speed: speed) }
+    }
+
+    func play(speed: Double) {
+        self.speed = Float(speed)
+        wanted = true
+        takeCommands()
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio)
+            try AVAudioSession.sharedInstance().setActive(true)
+        } catch { events?.failed(); return }
+        if target == nil { go() }
+    }
+
+    private func go() {
+        player.defaultRate = speed
+        player.rate = speed
+    }
+
+    func pause() { wanted = false; player.pause() }
+
+    func seek(position: Int64) {
+        target = position
+        guard ready else { return }
+        player.seek(to: CMTime(value: position, timescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] done in
+            DispatchQueue.main.async {
+                guard let self, done, self.target == position else { return }
+                self.target = nil
+                if self.wanted && self.player.timeControlStatus == .paused { self.go() }
+            }
+        }
+    }
+
+    func place() -> Int64 {
+        let time = player.currentTime().seconds
+        return target ?? (time.isFinite ? max(0, Int64(time * 1000)) : 0)
+    }
+
+    func show(title: String, book: Book, elapsed: Int64, length: Int64, speed: Double, playing: Bool) {
+        guard !commands.isEmpty else { return }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: title,
+            MPMediaItemPropertyAlbumTitle: book.title,
+            MPMediaItemPropertyArtist: book.authors.joined(separator: ", "),
+            MPMediaItemPropertyPlaybackDuration: Double(length) / 1000,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: Double(elapsed) / 1000,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: speed,
+            MPNowPlayingInfoPropertyPlaybackRate: playing ? speed : 0]
+        info[MPMediaItemPropertyArtwork] = artwork
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    func cover(data: String) {
+        guard let bytes = Data(base64Encoded: data), let image = UIImage(data: bytes) else { return }
+        artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] = artwork
+    }
+
+    func close() {
+        yield()
+        status = nil
+        target = nil
+        artwork = nil
+        player.replaceCurrentItem(with: nil)
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    /// A video takes over: pause, and leave it the lock screen until Play.
+    func yield() {
+        pause()
+        for (command, target) in commands { command.removeTarget(target) }
+        commands = []
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+
+    private func takeCommands() {
+        guard commands.isEmpty else { return }
+        let center = MPRemoteCommandCenter.shared()
+        center.skipBackwardCommand.preferredIntervals = [30]
+        center.skipForwardCommand.preferredIntervals = [30]
+        func on(_ command: MPRemoteCommand, _ act: @escaping (SpeakerEvents, MPRemoteCommandEvent) -> Void) {
+            commands.append((command, command.addTarget { [weak self] event in
+                guard let events = self?.events else { return .commandFailed }
+                act(events, event)
+                return .success
+            }))
+        }
+        on(center.playCommand) { events, _ in events.remotePlay() }
+        on(center.pauseCommand) { events, _ in events.remotePause() }
+        on(center.togglePlayPauseCommand) { [weak self] events, _ in
+            if self?.player.timeControlStatus == .paused { events.remotePlay() } else { events.remotePause() }
+        }
+        on(center.skipBackwardCommand) { events, _ in events.remoteSkip(seconds: -30) }
+        on(center.skipForwardCommand) { events, _ in events.remoteSkip(seconds: 30) }
+        on(center.changePlaybackPositionCommand) { events, event in
+            guard let event = event as? MPChangePlaybackPositionCommandEvent else { return }
+            events.remoteSeek(position: Int64(event.positionTime * 1000))
+        }
+    }
+
+    @objc private func finished(_ note: Notification) {
+        DispatchQueue.main.async { if note.object as? AVPlayerItem === self.player.currentItem { self.events?.ended() } }
+    }
+
+    @objc private func broke(_ note: Notification) {
+        DispatchQueue.main.async { if note.object as? AVPlayerItem === self.player.currentItem { self.events?.failed() } }
+    }
+
+    /// A call or an alarm. iOS pauses the player itself; go on after it if iOS says so.
+    @objc private func interruption(_ note: Notification) {
+        let kind = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
+        let options = AVAudioSession.InterruptionOptions(rawValue: note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+        DispatchQueue.main.async {
+            if kind == .began { self.interrupted = self.wanted }
+            else if self.interrupted {
+                self.interrupted = false
+                if options.contains(.shouldResume) { self.events?.remotePlay() }
+            }
+        }
     }
 }
 

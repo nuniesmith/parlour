@@ -10,7 +10,10 @@ internal fun phoneOrigin(input: String): String {
 
 internal fun List<Viewer>.automaticViewer() = singleOrNull()?.takeUnless { it.hasPin }
 
-class Phone(private val send: suspend (String, String?, String?) -> String) {
+class Phone(private val request: suspend (method: String, path: String, body: String?, token: String?) -> String) {
+    private suspend fun send(path: String, body: String?, token: String?) =
+        request(if (body == null) "GET" else "POST", path, body, token)
+
     private var token: String? = null
 
     /** Whether to offer the web admin (D120). It only shows the button: the
@@ -84,6 +87,61 @@ class Phone(private val send: suspend (String, String?, String?) -> String) {
         val plan = phoneWire.decodeFromString<Plan>(send("items/$id/playback-info?client=ios" + (audio?.let { "&audio=$it" } ?: ""), caps, checkNotNull(token)))
         require(plan.itemId == id && plan.streamKind == "hls" && plan.streamUrl.startsWith("/api/v1/"))
         return plan
+    }
+
+    suspend fun shelves(library: String? = null) = phoneWire.decodeFromString<Shelves>(
+        send("audiobooks/home" + (library?.let { "?library_id=$it" } ?: ""), null, checkNotNull(token)))
+
+    suspend fun books(library: String, query: String, sort: String) = phoneWire.decodeFromString<List<Book>>(
+        send("audiobooks?library_id=$library&sort=$sort" + (if (query.isEmpty()) "" else "&q=${queryValue(query)}"),
+            null, checkNotNull(token)))
+
+    suspend fun book(id: String) = phoneWire.decodeFromString<Book>(
+        send("audiobooks/$id?client=ios", null, checkNotNull(token)))
+
+    /** Whether a track's AAC copy is made; asking has the server make it. */
+    suspend fun ready(streamUrl: String): Boolean = try {
+        request("HEAD", streamUrl.removePrefix("/api/v1/"), null, null)
+        true
+    } catch (_: NotReady) { false }
+
+    /** Writes only what is given. */
+    suspend fun progress(id: String, position: Long? = null, finished: Boolean? = null, hidden: Boolean? = null) =
+        phoneWire.decodeFromString<BookProgress>(request("PUT", "audiobooks/$id/progress", buildJsonObject {
+            position?.let { put("position_ms", it) }
+            finished?.let { put("finished", it) }
+            hidden?.let { put("hidden", it) }
+        }.toString(), checkNotNull(token)))
+
+    suspend fun startOver(id: String) { request("DELETE", "audiobooks/$id/progress", null, checkNotNull(token)) }
+
+    suspend fun bookmarks(id: String) = phoneWire.decodeFromString<List<Bookmark>>(
+        send("audiobooks/$id/bookmarks", null, checkNotNull(token)))
+
+    suspend fun addBookmark(id: String, position: Long, title: String) {
+        send("audiobooks/$id/bookmarks", buildJsonObject {
+            put("position_ms", position); put("title", title)
+        }.toString(), checkNotNull(token))
+    }
+
+    suspend fun renameBookmark(id: String, bookmark: String, title: String) {
+        request("PATCH", "audiobooks/$id/bookmarks/$bookmark", buildJsonObject { put("title", title) }.toString(), checkNotNull(token))
+    }
+
+    suspend fun deleteBookmark(id: String, bookmark: String) {
+        request("DELETE", "audiobooks/$id/bookmarks/$bookmark", null, checkNotNull(token))
+    }
+
+    /** One listening report (API-AUDIO §6.1). Answers the session to report
+     *  to from now on: the server may have opened a new one. */
+    suspend fun listened(book: Book, position: Long, listened: Long, session: String?, stopped: Boolean = false): String? {
+        val event = if (session == null) "start" else if (stopped) "stopped" else "progress"
+        val answer = send("playback/$event", buildJsonObject {
+            put("item_id", book.id); put("position_ms", position); put("duration_ms", book.durationMs)
+            if (session == null) put("client_name", "Parlour iOS")
+            else { put("session_id", session); put("listened_ms", listened) }
+        }.toString(), checkNotNull(token))
+        return if (stopped) null else phoneWire.decodeFromString<Started>(answer).sessionId
     }
 
     suspend fun report(plan: Plan, position: Long, session: String? = null, stopped: Boolean = false): String {
@@ -161,6 +219,9 @@ class PlaybackReports(private val phone: Phone, plan: Plan) {
 /** A progress report answered 409: an administrator stopped this
  *  playback session and revoked its stream (R21-04). */
 class StoppedByAdmin : Exception("Playback was stopped by an administrator.")
+
+/** A 503 to [Phone.ready]: the server is still making the copy. */
+class NotReady : Exception("Not ready yet.")
 
 suspend fun resolvePhone(initial: String, record: String, probe: suspend (String) -> String): String? {
     val data = Json.parseToJsonElement(record).jsonObject

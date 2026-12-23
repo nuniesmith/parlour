@@ -173,6 +173,61 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Shelves'}
+  /api/v1/audiobooks:
+    get:
+      parameters:
+        - {name: library_id, in: query, schema: {type: string, format: uuid}}
+        - {name: q, in: query, schema: {type: string}}
+        - {name: sort, in: query, schema: {type: string, enum: [title, added, recent]}}
+      responses:
+        '200':
+          description: Every matching book
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Book'}}}}
+  /api/v1/audiobooks/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      parameters: [{name: client, in: query, schema: {type: string, enum: [ios, android]}}]
+      responses:
+        '200':
+          description: The book with its tracks and chapters
+          content: {application/json: {schema: {$ref: '#/components/schemas/Book'}}}
+  /api/v1/audiobooks/{id}/progress:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    put:
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/BookProgress'}}}
+      responses:
+        '200':
+          description: Any of the fields may be sent alone
+          content: {application/json: {schema: {$ref: '#/components/schemas/BookProgress'}}}
+    delete:
+      responses:
+        '204': {description: Progress cleared}
+  /api/v1/audiobooks/{id}/bookmarks:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      responses:
+        '200':
+          description: The profile's bookmarks by time
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Bookmark'}}}}
+    post:
+      responses:
+        '201':
+          description: Added
+          content: {application/json: {schema: {$ref: '#/components/schemas/Bookmark'}}}
+  /api/v1/audiobooks/{id}/bookmarks/{bookmark}:
+    parameters:
+      - {$ref: '#/components/parameters/Id'}
+      - {name: bookmark, in: path, required: true, schema: {type: string, format: uuid}}
+    patch:
+      responses:
+        '200':
+          description: Renamed
+          content: {application/json: {schema: {$ref: '#/components/schemas/Bookmark'}}}
+    delete:
+      responses:
+        '204': {description: Deleted}
 components:
   parameters:
     Id: {name: id, in: path, required: true, schema: {type: string, format: uuid}}
@@ -338,6 +393,9 @@ components:
       required: [continue_listening, recently_added]
       properties:
         continue_listening: {type: array, items: {$ref: '#/components/schemas/Book'}}
+        continue_series: {type: array, items: {$ref: '#/components/schemas/SeriesNext'}}
+        discover: {type: array, items: {$ref: '#/components/schemas/Book'}}
+        listen_again: {type: array, items: {$ref: '#/components/schemas/Book'}}
         recently_added: {type: array, items: {$ref: '#/components/schemas/Book'}}
     Book:
       type: object
@@ -347,3 +405,58 @@ components:
         title: {type: string}
         authors: {type: array, items: {type: string}}
         duration_ms: {type: integer, format: int64}
+        subtitle: {type: string, nullable: true}
+        narrators: {type: array, items: {type: string}}
+        year: {type: integer, nullable: true}
+        overview: {type: string, nullable: true}
+        available: {type: boolean}
+        has_cover: {type: boolean}
+        series: {type: array, items: {$ref: '#/components/schemas/BookSeries'}}
+        progress: {$ref: '#/components/schemas/BookProgress'}
+        tracks: {type: array, description: Book detail only, items: {$ref: '#/components/schemas/Track'}}
+        chapters: {type: array, description: Book detail only, items: {$ref: '#/components/schemas/Chapter'}}
+    BookSeries:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+        sequence: {type: string, nullable: true}
+    SeriesNext:
+      type: object
+      required: [series_name, book]
+      properties:
+        series_name: {type: string}
+        book: {$ref: '#/components/schemas/Book'}
+    BookProgress:
+      type: object
+      required: [position_ms, finished]
+      properties:
+        position_ms: {type: integer, format: int64, description: From the start of the book.}
+        finished: {type: boolean}
+        hidden: {type: boolean, description: Kept off Continue listening.}
+    Track:
+      type: object
+      required: [start_ms, stream_url]
+      properties:
+        start_ms: {type: integer, format: int64}
+        stream_url: {type: string, description: 'Signed for 6 hours. An AAC copy answers 503 until it is made.'}
+        plan: {$ref: '#/components/schemas/TrackPlan'}
+    TrackPlan:
+      type: object
+      required: [action]
+      properties:
+        action: {type: string, description: 'DirectPlay, or the AAC copy is played.'}
+    Chapter:
+      type: object
+      required: [title, start_ms, end_ms]
+      properties:
+        title: {type: string}
+        start_ms: {type: integer, format: int64}
+        end_ms: {type: integer, format: int64}
+    Bookmark:
+      type: object
+      required: [id, position_ms, title]
+      properties:
+        id: {type: string}
+        position_ms: {type: integer, format: int64}
+        title: {type: string, description: May be empty.}
