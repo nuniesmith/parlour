@@ -831,6 +831,9 @@ struct PlaybackInfoQuery {
     /// T5 (D87): a picture subtitle track the viewer chose. One this
     /// client can't show itself is drawn into the video.
     subtitle: Option<Uuid>,
+    /// D121: the audio track the viewer chose, by its `stream_index`. One
+    /// the file doesn't have leaves the usual choice.
+    audio: Option<i32>,
     // No `network`: the server decides it from the client's address
     // (T19); a `network=` the client sends is ignored.
 }
@@ -1064,8 +1067,8 @@ struct PlaybackInfo {
     subtitles: Vec<SubtitleDto>,
     default_subtitle_id: Option<Uuid>,
     /// T2 (review M1): the audio stream the plan carries, by its
-    /// `stream_index`: the profile's language, else the file's default,
-    /// else the first. A remux carries only it; an app that plays the
+    /// `stream_index`: the one asked for (`?audio=`, D121), else the
+    /// profile's language, else the file's default, else the first. A remux carries only it; an app that plays the
     /// file itself selects it. Null for a file with no sound.
     audio_stream_index: Option<i32>,
     audio_streams: Vec<AudioDto>,
@@ -1322,19 +1325,24 @@ async fn plan_playback(
     .await
     .map_err(AppError::from)?;
 
-    // T2 (review M1): the sound in the profile's language, else the
-    // file's default, else the first. Its place among the audio streams
-    // is what the remux maps and stamps.
-    let audio_place = pick_audio(
-        &audio
-            .iter()
-            .map(|a| AudioStream {
-                language: a.language.clone(),
-                is_default: a.is_default,
-            })
-            .collect::<Vec<_>>(),
-        profile.audio_lang.as_deref(),
-    );
+    // D121: the track the viewer chose. T2 (review M1): else the sound in
+    // the profile's language, else the file's default, else the first. Its
+    // place among the audio streams is what the remux maps and stamps.
+    let chosen_audio = q
+        .audio
+        .and_then(|wanted| audio.iter().position(|a| a.stream_index == wanted));
+    let audio_place = chosen_audio.or_else(|| {
+        pick_audio(
+            &audio
+                .iter()
+                .map(|a| AudioStream {
+                    language: a.language.clone(),
+                    is_default: a.is_default,
+                })
+                .collect::<Vec<_>>(),
+            profile.audio_lang.as_deref(),
+        )
+    });
     let audio_codec = audio_place.and_then(|i| audio[i].codec.clone());
     let video_facts: Option<VideoFacts> = sqlx::query_as(
         "SELECT codec, width, height, hdr_format, bit_depth, dv_profile, dv_compat, frame_rate, rotation
@@ -1577,8 +1585,8 @@ async fn plan_playback(
         Some(sound) => {
             // T21: a viewer starting the video again tries a remux that
             // found no room again (its playlist's polls don't).
-            forget_no_room(&app, &remux_dir(&app, file.id, sound));
             let audio = audio_place.unwrap_or(0);
+            forget_no_room(&app, &remux_dir(&app, file.id, sound, audio));
             ensure_job(&app, remux_job(&app, &file, sound, audio));
             // T2: the playlist rebuilds the job from its address, so a
             // stream other than the first is named there.
@@ -1780,9 +1788,9 @@ async fn plan_playback(
 #[derive(Deserialize)]
 struct TokenQuery {
     token: Option<String>,
-    /// A remux's playlist (T2): the audio stream it carries, by its place
-    /// among the file's audio streams. Playback-info adds it when the
-    /// profile's language isn't the first stream's.
+    /// A remux (T2): the audio stream it carries, by its place among the
+    /// file's audio streams. Playback-info adds it when that isn't the
+    /// first, and the playlist passes it on to its segments (D121).
     audio: Option<usize>,
 }
 
@@ -2169,11 +2177,18 @@ impl RemuxSound {
     }
 }
 
-fn remux_dir(app: &AppState, file_id: Uuid, sound: RemuxSound) -> PathBuf {
+/// A remux's folder. Each audio track has its own (D121): `<file id>` for
+/// the first, `<file id>-a<place>` for another. Two viewers can then play
+/// one file in two languages, and changing track doesn't wait for the
+/// copy already running.
+fn remux_dir(app: &AppState, file_id: Uuid, sound: RemuxSound, audio: usize) -> PathBuf {
     app.playback
         .cache_dir
         .join(sound.folder())
-        .join(file_id.to_string())
+        .join(match audio {
+            0 => file_id.to_string(),
+            n => format!("{file_id}-a{n}"),
+        })
 }
 
 /// T20: how many video remuxes may run at once. Each is a stream copy
@@ -2297,13 +2312,10 @@ pub fn remux_args(
 const REMUX_PLAYLIST: &str = "playlist.m3u8";
 
 /// The remux of `file` with its sound as `sound` says, carrying the
-/// audio stream at place `audio` (T2). One folder holds a file's remux
-/// whichever stream it carries: a viewer who wants another waits for
-/// the running copy, then the folder is made again for them, as for a
-/// file changed in place.
+/// audio stream at place `audio` (T2), in that stream's own folder.
 fn remux_job(app: &AppState, file: &FileRow, sound: RemuxSound, audio: usize) -> CacheJob {
     CacheJob {
-        dir: remux_dir(app, file.id, sound),
+        dir: remux_dir(app, file.id, sound, audio),
         stamp: remux_stamp(sound, file.size_bytes, file.mtime, audio),
         args: remux_args(&file.path, file.video_codec.as_deref(), sound, audio),
         publish: None,
@@ -2344,9 +2356,14 @@ pub(crate) fn tokened_playlist(playlist: &str, token: Option<&str>) -> String {
     }) else {
         return playlist.to_string();
     };
+    with_query(playlist, &format!("token={token}"))
+}
+
+/// The playlist with `query` added to every address in it.
+fn with_query(playlist: &str, query: &str) -> String {
     let tag = |uri: &str| {
         let join = if uri.contains('?') { '&' } else { '?' };
-        format!("{uri}{join}token={token}")
+        format!("{uri}{join}{query}")
     };
     let mut out = String::with_capacity(playlist.len() + 256);
     for line in playlist.lines() {
@@ -2442,7 +2459,8 @@ async fn serve_remux(
     if asset.contains('/') || asset.contains('\\') || asset.starts_with('.') {
         return Err(AppError::NotFound("not found".into()));
     }
-    let dir = remux_dir(&app, file_id, sound);
+    let audio = q.audio.unwrap_or(0);
+    let dir = remux_dir(&app, file_id, sound, audio);
     if asset != REMUX_PLAYLIST {
         // T13 (R7): streamed from disk with `Range`, never read whole.
         let file = dir.join(&asset);
@@ -2459,8 +2477,8 @@ async fn serve_remux(
         } else {
             "video/mp4"
         };
-        // Not marked immutable, unlike a ladder's: a remux made again
-        // (another sound track, or a changed file) reuses the names.
+        // Not marked immutable, unlike a ladder's: a remux made again (a
+        // changed file) reuses the names.
         return serve_range(
             file.to_str()
                 .ok_or_else(|| AppError::NotFound("file".into()))?,
@@ -2474,7 +2492,6 @@ async fn serve_remux(
     let file = load_file(&app, file_id).await?;
     // T2: a place the file has, or a request made by hand would start a
     // copy that can only fail.
-    let audio = q.audio.unwrap_or(0);
     if audio > 0 {
         let (streams,): (i64,) = sqlx::query_as(
             "SELECT count(*) FROM media_streams WHERE file_id = $1 AND kind = 'audio'",
@@ -2530,7 +2547,14 @@ async fn serve_remux(
             // A growing playlist must be asked for again, not reused.
             (header::CACHE_CONTROL, "no-cache"),
         ],
-        tokened_playlist(&playlist_from_start(&text), q.token.as_deref()),
+        // The track goes on every address, with or without a token.
+        match audio {
+            0 => tokened_playlist(&playlist_from_start(&text), q.token.as_deref()),
+            n => tokened_playlist(
+                &with_query(&playlist_from_start(&text), &format!("audio={n}")),
+                q.token.as_deref(),
+            ),
+        },
     )
         .into_response())
 }

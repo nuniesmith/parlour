@@ -36,7 +36,9 @@
 //! - T2 (review M1): a film whose dub comes first plays the file's
 //!   default track until the profile names a language, then the track in
 //!   that language: the remux maps it, its address and stamp name it,
-//!   and a place the file doesn't have is a 404.
+//!   and a place the file doesn't have is a 404;
+//! - D121: a track the viewer asks for (`?audio=`) wins over that, and
+//!   each track's remux is kept apart, so making one leaves the other.
 //!
 //! The ffmpeg the server runs is a script (`PARLOUR_FFMPEG`) that writes
 //! down the arguments of every remux and runs the real ffmpeg.
@@ -984,8 +986,41 @@ async fn audio_transcode_flow() {
         .await;
     assert_eq!(stream(&streams, "audio")["channels"], 2, "{streams:?}");
     let dub_file = info["file_id"].as_str().unwrap();
-    let ready = std::fs::read_to_string(cache.join("remux").join(dub_file).join(".ready")).unwrap();
+    let folder = |name: String| cache.join("remux").join(name).join(".ready");
+    let ready = std::fs::read_to_string(folder(format!("{dub_file}-a1"))).unwrap();
     assert!(ready.ends_with(":a1"), "{ready}");
+    // D121: each track has its own copy, so the first is still served
+    // whole, and its own segments carry it.
+    assert!(folder(dub_file.to_string()).is_file());
+    app.until_ended(&first_url, 10).await;
+    let streams = app
+        .probe_served(&first_url, &fixtures.join("dub-first-again.mp4"))
+        .await;
+    assert_eq!(stream(&streams, "audio")["channels"], 1, "{streams:?}");
+    // The playlist passes the track on: a player adds nothing itself.
+    let text = app.until_ended(&eng_url, 10).await;
+    let addresses: Vec<_> = text.lines().filter(|l| l.contains(".m4s")).collect();
+    assert!(!addresses.is_empty(), "{text}");
+    for address in addresses {
+        assert!(address.contains("audio=1&token="), "{text}");
+    }
+    assert!(text.contains("URI=\"init.mp4?audio=1&token="), "{text}");
+    // The viewer's choice wins over the profile's language, and says so.
+    let asked =
+        |audio: &str| format!("/api/v1/items/{dub_item}/playback-info?client=web&audio={audio}");
+    let (status, info) = app.json(reqwest::Method::GET, &asked("1"), None).await;
+    assert_eq!(status, 200, "{info}");
+    assert_eq!(info["audio_stream_index"], 1, "{info}");
+    assert!(
+        !info["stream_url"].as_str().unwrap().contains("audio="),
+        "{info}"
+    );
+    // A track the file doesn't have (0 is the video) leaves the usual one.
+    for missing in ["0", "9"] {
+        let (status, info) = app.json(reqwest::Method::GET, &asked(missing), None).await;
+        assert_eq!(status, 200, "{info}");
+        assert_eq!(info["audio_stream_index"], 2, "{info}");
+    }
     // A place the file doesn't have starts nothing.
     let resp = app.get(&eng_url.replace("&audio=1", "&audio=2")).await;
     assert_eq!(resp.status(), 404);

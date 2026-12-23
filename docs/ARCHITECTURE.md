@@ -137,7 +137,8 @@ session's uplink share, D46).
 *The video remux, as T20 built it (2026-12-12):*
 - **What it makes.** A stream copy of the file's first video stream
   and first audio stream into single-rendition fMP4 HLS (6 s
-  segments), under `<cache>/remux/<file id>`
+  segments), under `<cache>/remux/<file id>` (`-a<place>` after the
+  id for another audio stream, D121)
   (`parlour_server::playback::remux_args`).
 - **When it plays.** FFmpeg writes an *event* playlist, so the
   player starts once the first segments exist, not after the whole
@@ -295,9 +296,10 @@ session's uplink share, D46).
     starting (`transcode_running`). Once ready it points to complete
     VOD playlists. hls.js starts at the chosen position and uses T24's
     recovery rules. T22's remux still grows as an event playlist.
-- **The sound** (T2, review M1). The plan reads the audio stream in
+- **The sound** (T2, review M1). The plan reads the audio stream the
+  viewer asked for (`?audio=<stream_index>`, D121), else the one in
   the profile's language, else the file's default, else the first
-  (`pick_audio`). A remux maps it; its address (`&audio=<place>`) and
+  (`pick_audio`). A remux maps it, in that stream's own folder; its address (`&audio=<place>`) and
   stamp (`:a<place>`) name it when it isn't the first. Playback-info
   reports it as `audio_stream_index`.
 - **Picture subtitles.** Playback-info's `warnings` says when PGS,
@@ -376,7 +378,7 @@ session's uplink share, D46).
 
 *The streaming cache, as T21 built it (2026-12-12; D58, D62):*
 - **What it holds.** Every copy playback writes, under
-  `PARLOUR_CACHE_DIR`: remuxes (`remux/<file id>`), AAC copies of
+  `PARLOUR_CACHE_DIR`: remuxes (`remux/<file id>[-a<place>]`), AAC copies of
   book tracks and podcast episodes (`audio-aac/<id>`), and extracted
   subtitles (`subtitles/<track id>.vtt`), and converted ladders
   (`hls/<file id>/<ladder key>/`, T13, D75). Every job writing a copy
