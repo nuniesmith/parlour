@@ -6,6 +6,7 @@ import android.content.Context
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -15,6 +16,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import parlour.api.*
 import java.io.IOException
+import java.io.OutputStream
 import java.util.concurrent.TimeUnit
 
 private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
@@ -56,6 +58,26 @@ class Connection(val base: String, val token: String? = null, private val client
         wire.decodeFromString(bytes(path, body).decodeToString())
 }
 
+/** Copies [url] with a web sign-in's [cookie]. [into] is opened only once the
+ *  server has answered with the file. */
+internal suspend fun download(url: String, cookie: String?, client: OkHttpClient = http, into: () -> OutputStream) = withContext(Dispatchers.IO) {
+    val request = Request.Builder().url(url)
+    cookie?.let { request.header("Cookie", it) }
+    client.newCall(request.build()).execute().use { answer ->
+        if (answer.code != 200) throw HttpFailure(answer.code)
+        val from = answer.body!!.byteStream()
+        into().use { to ->
+            val part = ByteArray(64 * 1024)
+            while (true) {
+                ensureActive()
+                val size = from.read(part)
+                if (size < 0) break
+                to.write(part, 0, size)
+            }
+        }
+    }
+}
+
 @Suppress("DEPRECATION")
 class Accounts(private val store: android.content.SharedPreferences, private val client: OkHttpClient = http) {
     constructor(context: Context) : this(EncryptedSharedPreferences.create(context, "servers",
@@ -68,13 +90,19 @@ class Accounts(private val store: android.content.SharedPreferences, private val
     fun names() = store.all.keys.sorted()
     fun forget(name: String) = store.edit().remove(name).apply()
 
-    suspend fun save(api: Connection) {
+    /** Whether to offer the web admin (D120). It only shows the button: the
+     *  token is never an admin. Older records don't say, so they offer it too. */
+    fun admin(name: String) = store.getString(name, null)
+        ?.let { wire.parseToJsonElement(it).jsonObject["admin"]?.jsonPrimitive?.booleanOrNull } ?: true
+
+    suspend fun save(api: Connection, admin: Boolean) {
         val identity = at(api.base).read<ServerIdentity>("server/identity")
         val addresses = api.read<ServerAddresses>("server/addresses")
         val record = buildJsonObject {
             put("identity", wire.encodeToJsonElement(identity))
             put("addresses", wire.encodeToJsonElement(addresses))
             put("token", api.token)
+            put("admin", admin)
         }
         store.edit().putString(api.base, record.toString()).apply()
     }

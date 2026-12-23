@@ -2309,7 +2309,10 @@ the shared screens. The S tasks below stay as the iOS checklist.
   part; each iOS merge uploads a TestFlight build.
   - [x] Admin on iOS: the web's admin pages inside the app, with
     confirmations and file downloads.
-  - [ ] Admin on Android: the same screen.
+  - [x] Admin on Android phones: the same screen (D120). Fire TV leaves it
+    out, because the web's admin pages need a touch screen.
+  - [ ] Check Server admin on an Android phone: the steps are in
+    `clients/README.md`.
   - [x] Find on iOS: search for titles, episodes and people, library
     poster grids with sorting and an unwatched filter, fuller details.
   - [x] Filters on iOS: genre, rating, year, and movies or series where a

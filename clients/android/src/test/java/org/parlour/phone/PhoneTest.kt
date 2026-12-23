@@ -2,12 +2,21 @@ package org.parlour.phone
 
 import StoppedByAdmin
 import android.graphics.Bitmap
+import android.net.Uri
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import androidx.core.view.children
 import androidx.core.view.drawToBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import okhttp3.*
 import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -41,6 +50,65 @@ class PhoneTest {
         ui.runOnIdle { org.junit.Assert.assertTrue(exited) }
     }
 
+    private fun web(): WebView = ui.runOnIdle {
+        fun find(view: View): WebView? = view as? WebView ?: (view as? ViewGroup)?.children?.firstNotNullOfOrNull(::find)
+        requireNotNull(find(ui.activity.window.decorView))
+    }
+
+    @Test fun theWebAdminReturnsAfterItsSignInAndStaysOnItsServer() {
+        org.junit.Assume.assumeFalse(isTv)
+        var closed = false
+        ui.setContent { Admin("https://media.example.com") { closed = true } }
+        val web = web()
+        fun at(path: String) = ui.runOnIdle { web.webViewClient.doUpdateVisitedHistory(web, "https://media.example.com$path", false) }
+        ui.runOnIdle { web.loadUrl("https://media.example.com/") }
+        at("/")
+        assertEquals("the web's Home is allowed", "https://media.example.com/", web.url)
+        at("/login"); at("/profiles"); at("/")
+        assertEquals("https://media.example.com/admin", web.url)
+
+        fun leaves(url: String) = ui.runOnIdle { web.webViewClient.shouldOverrideUrlLoading(web, object : WebResourceRequest {
+            override fun getUrl() = Uri.parse(url)
+            override fun isForMainFrame() = true
+            override fun isRedirect() = false
+            override fun hasGesture() = true
+            override fun getMethod() = "GET"
+            override fun getRequestHeaders() = emptyMap<String, String>()
+        }) }
+        assertFalse(leaves("https://media.example.com:443/admin/jobs"))
+        for (other in listOf("https://media.example.com.evil.test/", "https://media.example.com:8443/", "http://media.example.com/", "intent://x")) assertTrue(other, leaves(other))
+        // One page back, then out; from the sign-in, straight out.
+        fun back() = ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        ui.runOnIdle { repeat(3) { org.robolectric.Shadows.shadowOf(web).pushEntryToHistory("https://media.example.com/admin/$it") } }
+        back()
+        ui.runOnIdle { assertFalse(closed); assertTrue(web.canGoBack()) }
+        at("/login")
+        back()
+        ui.runOnIdle { assertTrue(closed) }
+    }
+
+    @Test fun onlyAdminAccountsAreOfferedTheWebAdmin() {
+        val store = RuntimeEnvironment.getApplication().getSharedPreferences("roles", 0)
+        store.edit().putString("old", """{"token":"t"}""").putString("user", """{"token":"t","admin":false}""").commit()
+        val accounts = Accounts(store)
+        assertTrue("saved before the role was kept", accounts.admin("old"))
+        assertFalse(accounts.admin("user"))
+    }
+
+    @Test fun aRefusedDownloadOpensNoFile() = kotlinx.coroutines.runBlocking<Unit> {
+        var status = 200
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            assertEquals("s=1", chain.request().header("Cookie"))
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(status).message("").body("zip".toResponseBody()).build()
+        }.build()
+        val file = java.io.ByteArrayOutputStream()
+        download("https://example.org/a.zip", "s=1", client) { file }
+        assertEquals("zip", file.toString())
+        status = 302
+        try { download("https://example.org/a.zip", "s=1", client) { error("opened") }; org.junit.Assert.fail() }
+        catch (e: HttpFailure) { assertEquals(302, e.status) }
+    }
+
     @Test fun onlyProgressConflictMeansAdminStop() {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
@@ -69,9 +137,9 @@ class PhoneTest {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val result = when (request.url.encodedPath.substringAfter("/api/v1/")) {
-                "auth/devices/sign-in" -> if (signed) """{"token":"fixture"}""" else {
+                "auth/devices/sign-in" -> if (signed) """{"token":"fixture","user":{"id":"u","username":"alex","is_admin":false}}""" else {
                     signed = true
-                    """{"profiles":$profiles}"""
+                    """{"user":{"id":"u","username":"alex","is_admin":true},"profiles":$profiles}"""
                 }
                 "server/identity" -> """{"server_id":"test"}"""
                 "server/addresses" -> "{}"
@@ -111,6 +179,7 @@ class PhoneTest {
             press(Key.DirectionCenter)
             screen("Movies", "tv-home")
             ui.onNodeWithText("No titles found.").assertDoesNotExist()
+            ui.onNodeWithText("Server admin").assertDoesNotExist()
             ui.onNodeWithText("Movies").assertIsFocused()
             press(Key.DirectionDown)
             screen("Breakwater", "tv-first")
@@ -130,6 +199,13 @@ class PhoneTest {
         ui.onNodeWithText("Alex").performClick()
         screen("Movies", "home")
         ui.onNodeWithText("No titles found.").assertDoesNotExist()
+        if (!isTv) {
+            ui.onNode(hasScrollToNodeAction() and hasAnyDescendant(hasText("Home"))).performScrollToNode(hasText("Server admin"))
+            ui.onNodeWithText("Server admin").performClick()
+            screen("Server admin", "admin")
+            org.junit.Assert.assertEquals("https://media.example.com/admin", web().url)
+            ui.onNodeWithText("Done").performClick()
+        }
         ui.onNodeWithText("Movies").performClick()
         screen("movie · 2025", "library")
         ui.onNodeWithText("Breakwater").performClick()

@@ -41,6 +41,14 @@ alternate audio. Leave after 30 seconds and reopen to check progress.
 Switch networks during playback to check that a new plan starts near the
 old position. The app retries other matching origins once each.
 
+Admin accounts see **Server admin** at the end of Home (D120): the server's
+web admin, with its own sign-in that lasts 30 days, until Sign out there or
+Forget. Back goes back a page, then closes it. Downloads ask where to save.
+The unit tests use a stand-in for the web view, so check on a phone: sign in and
+choose a profile, and the admin pages should open; delete an export and try both
+answers; download one and open it; import an OPML file; reopen the app and see
+that the admin sign-in is kept; then Forget and see that it is gone.
+
 ## Fire TV (N8)
 
 With the same SDK, run `gradle :phone:testTvDebugUnitTest :phone:assembleTvDebug`
