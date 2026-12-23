@@ -24,91 +24,19 @@ define when to check each item. Device checks stay open after code merges.
 - [ ] R21-11 Record private environment and hardware checks. Sullivan's run is [recorded](docs/HARDWARE-CHECKS.md); hardware rows and the two phone checks deferred (D109). Owed: off-peak cache reuse, which needs `PARLOUR_PRETRANSCODE_UTC` on Sullivan, or its deferral.
 - [ ] R21-12 Record household device results separately by platform.
 
-**Current position:** Phase 0 ✅ and Phase 1 **code** ✅ done
-2026-11-10 (M1.1–M1.7 merged, PRs #1–#7). The only Phase 1 item
-left is E4, the operational cutover week. Phase 2 was expanded
-2026-11-11 with the ABR / segment-cache plan (D8–D9, T10–T17),
-Phase 4 with recommendations (D10, REC1–REC5) and a detailed
-*arr request lifecycle (D11), and the client phases re-sequenced
-per D12 (web is the ABR test vehicle; Android phone next; TV
-deferred pending the OS check R7; iOS after that).
-**2026-11-11 (late):** a test instance runs on oryx behind
-https://parlour.7gram.xyz (temporary princess proxy; production
-still moves to sullivan per D4). Owner added three new tracks,
-now Phases 7–9 below: **Web UI parity with Emby's setup**
-(D13, spec: `docs/WEBUI-EMBY-NOTES.md`), **import/export of
-everything + sidecar metadata stored with the media files**
-(D14), and **segments — intro/credits detection, skip, and
-autoplay next episode** (D15). These are the owner's priority
-tracks after the Phase 1 operational finish; the phase numbers
-are labels, not a queue order — the owner picks. An in-app
-change-password PR (A8) is in flight separately.
-**2026-11-23:** owner added **Phases 10–12** — native audiobooks
-(first slice AB1–AB5 built 2026-11-23), podcasts (plan only),
-and the audio-client sync contract (API design only). Spec:
-`docs/AUDIOBOOKS-PODCASTS.md`; ten open questions are
-**D26–D35** in `docs/DECISIONS.md`, all the owner's to answer.
-**2026-11-24:** owner decided **D25** (export bundle scope —
-unblocks the XFER chain) and **D26–D35**: no ABS-compat bridge,
-Parlour's own web + mobile clients (D26); no ABS import (D27, AB9
-cancelled); otherwise mirror Audiobookshelf where it has an
-equivalent, and defer what it doesn't until the owner asks
-(D28–D35). Audio UI spec from his Audiobooth / Overcast
-screenshots: `docs/UI-AUDIO-REFERENCE.md`.
-**2026-11-29:** owner put **Live TV** in scope (**D42**, reversing
-D13's and ARCHITECTURE §11's non-goal): **Phase 13**, native M3U
-first, optional channel selection, an XMLTV guide, and HDHomeRun /
-Dispatcharr as optional inputs. It is watch-live only, since **DVR is
-decided out**. The plan (LTV0) was written 2026-11-30. The owner
-answered its two questions on 2026-12-01: refresh is per source,
-daily by default (**D43**), and playback is a server-side proxied
-remux (**D44**). LTV1 (the schema), LTV2 (M3U parsing), LTV3
-(source refresh), LTV4 (channel management), LTV5 (the XMLTV
-guide), LTV6 (live playback), LTV7 (the web channels, guide and
-live player) and LTV8 (HDHomeRun tuners and the Dispatcharr preset)
-are built. LTV9 wrote the admin guide and the API contract,
-`docs/LIVE-TV.md`.
-**2026-12-12:** a review against the owner's feature rundown
-(`docs/REVIEW-2026-12-11.md`, PR #81) found Phase 2's Netflix-style
-streaming designed but not built: there is no video transcoding of
-any kind yet. `docs/STREAMING.md` turns Phase 2 into stages, with
-the software, NVIDIA, Intel and AMD paths. `docs/RECOMMENDATIONS.md`
-designs Phase 4's per-profile rows. The owner answered all eighteen
-open questions (DECISIONS.md D36(b), D46–D60), among them:
-- no quality controls anywhere (D46);
-- the Debian 13 image (D47) and NVENC first (D48);
-- feedback and strictly separate profiles for recommendations (D50);
-- Podcasting 2.0's order and payment model (D51–D55);
-- Kotlin Multiplatform for the phones (D56).
+**Current position (2026-12-23):** Parlour runs daily on the owner's
+server, and since D131 it is open to testers and contributors.
+- **Built:** the server and web UI, software transcoding, recommendations,
+  requests, import and export, segments, audiobooks, podcasts, Live TV and
+  radio, and the iOS, Android and Fire TV apps.
+- **Built, but never run on the real thing:** GPU transcoding (T26, D109),
+  and the Android and Fire TV apps (N5, S5).
+- **Next to build:** podcast transcripts, P2.0-1 then P2.0-2 (D51).
+- **Waiting for the owner:** the cutover week (E4), the device checks
+  (R21-11, R21-12), and the questions in `docs/EDITIONS-AND-PARTS.md`.
 
-**2026-12-13:** a review of the streaming work so far, PRs #81–#91
-(`docs/REVIEW-2026-12-13.md`), found it sound. It:
-- fixed two small things: FFmpeg's stdin and its stop with the
-  server (R2), and a network blip ending playback while a remux
-  starts (R3);
-- proposed T30, a watchdog for a stalled FFmpeg (R1);
-- wrote out the tasks ahead: T29, T30, T2, T3, T13, T12 and Stages
-  C–E;
-- gathered the 2026-12-11 review's open findings under "Open review
-  findings", beside Cross-cutting.
-
-**Next, in order (D49):**
-1. Phase 2's Stages 0 and A (T18–T24, under "Build order" below).
-   Both are done (2026-12-12).
-2. Stage B (software transcoding). T25 (the new image), T1's
-   software part (the test of what can encode) and T10 (the ladder
-   table) are done (2026-12-13), and T29 (the probe's new facts),
-   T30 (the stall watchdog), T2 (the plan), T3's CPU path, T13
-   (the segment cache) and T12 (the ahead window) (2026-12-14). Next:
-   - verify T3's cold start, seek and concurrency limit on Sullivan.
-3. Stages C and D (NVENC, the other GPUs, the full ladder).
-4. Recommendations (REC1–REC7) and the mobile app (KMP0, then
-   Phase 3).
-
-Decided and unblocked, but not placed by D49: the D36(b) IP strip
-(Cross-cutting) and Podcasting 2.0 (Phase 11, P2.0-0 onward). Not
-placed either: the open findings of the 2026-12-11 review ("Open
-review findings"). The owner places them.
+Unchecked boxes below are the open work. The dated notes under each task
+are its history.
 
 ---
 
@@ -242,9 +170,10 @@ review findings"). The owner places them.
 | `crates/transcode` | FFmpeg plans, NVENC/QSV/VAAPI/software backends | 2 |
 | `crates/discord` | Optional in-binary Discord bot | 4 |
 | `crates/mcp` | `parlour-mcp`, test tools over HTTP (D107) | — |
-| `web/` | SvelteKit UI — the first client | 1 |
-| `clients/android` | Kotlin/Media3 phone first; TV flavour later (D12) | 3 |
-| `clients/ios` | Swift/AVPlayer | 6 |
+| `web/` | SvelteKit UI, embedded in the server | 1 |
+| `clients/spike` | Kotlin code and tests the apps share (D56) | 3, 6 |
+| `clients/android` | Phone and Fire TV apps, Compose and Media3 | 3 |
+| `clients/ios` | iOS app: shared Compose screens, AVPlayer in Swift | 6 |
 | — (parked) | Vega/Kepler TV app (React Native, `.vpkg`) — only if a Vega device is owned | — |
 | `migrations/` | Schema, timestamped + append-only | 1 (grows) |
 

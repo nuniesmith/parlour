@@ -1,9 +1,38 @@
 # Parlour — roadmap
 
-## Phase 0 — Skeleton (this setup)
+## Where things stand (2026-12-23)
+
+Parlour runs daily on its owner's server. The phases below are the original
+plan, kept with the dated notes that changed it. Their numbers are labels,
+not an order.
+
+| Phase | State |
+|---|---|
+| 0–1 Skeleton, direct play | Built. The owner's Emby-free week (E4) is still to be signed off |
+| 2 Transcoding | Built, and used on the CPU. No GPU has run it yet (D109) |
+| 3 and 6 Android, Fire TV, iOS | Built. Android and Fire TV haven't run on a real device |
+| 4 Recommendations, requests | Built |
+| 5 Jellyfin-compatible API | Not started, and only if still wanted |
+| 7–9 Web UI, import and export, segments | Built |
+| 10–12 Audiobooks, podcasts, sync | Built. Podcast transcripts are next (D51) |
+| 13 Live TV and radio | Built, watch-live only |
+
+**Next, in order:**
+
+1. Podcast transcripts: store them, then read and search them (P2.0-1,
+   P2.0-2). Funding links and payments follow (D51–D55).
+2. Prove GPU transcoding on real cards, one vendor at a time (T26). This
+   needs testers with the hardware.
+3. Check the Android and Fire TV apps on real devices (N5).
+4. Editions and films in several parts
+   ([design](EDITIONS-AND-PARTS.md)), once its questions are answered.
+
+[TODO.md](../TODO.md) has every task. To help, see
+[CONTRIBUTING](../CONTRIBUTING.md).
+
+## Phase 0 — Skeleton
 Repo organised: docs, Rust workspace with crate stubs, web app
-placeholder, client folders, Docker, CI. Everything compiles;
-nothing plays yet.
+placeholder, client folders, Docker, CI.
 
 ## Phase 1 — Direct-play MVP
 Server + config + Postgres schema; users/profiles/invite-only
@@ -58,9 +87,8 @@ Swift/AVPlayer app (HLS-only, which the Phase 2 ladder
 already serves). Deliberately last.
 (2026-12-12, D56: folded into Phase 3's Kotlin Multiplatform app;
 AVPlayer stays the iOS player behind the shared screens.)
-The [first iOS host](../clients/README.md#ios-s1) signs in and reads Home.
-Playback is still in the separate [KMP0 prototype](../clients/spike/README.md);
-the final screen choice awaits device accessibility and performance checks.
+(2026-12-23: the [iOS app](../clients/README.md#ios-s1) has the web UI's
+features, with admin pages opened from the web (D120).)
 
 ## Phase 7 — Web UI parity (Emby-style)
 Sidebar shell and grouped IA; server Dashboard with info
@@ -163,50 +191,6 @@ profile's own favourites, and "now playing" from the stream's ICY
 title (`docs/LIVE-TV.md` Part 3). What remains is the review/fix loop
 and private testing on Sullivan through Princess over Tailscale. Steps: TODO.md,
 Phase 13.
-
-## Next, in order (decided 2026-12-12, D49)
-
-1. Phase 2's streaming Stages 0 and A, which need no GPU (H3, the
-   trusted proxy, the remux fixes, audio-only transcode,
-   device-reported capabilities, hls.js recovery). Both are done
-   (2026-12-12).
-   - Stage 0 (H3 and the trusted proxy) was T18 and T19.
-   - Stage A was the remux fixes (T20), the cache budget (T21), the
-     audio-only transcode (T22), device-reported capabilities (T23),
-     and hls.js recovery and QoE (T24).
-2. Stage B: software transcoding on the segment model. Three of its
-   tasks are done (2026-12-13): the new image (T25: Debian 13, FFmpeg
-   7.1 and the GPU drivers, D66), T1's software part, the test of
-   what can encode here (D67), and the ladder table (T10, D68).
-   - A review of the work so far (`docs/REVIEW-2026-12-13.md`, the
-     same day) found it sound. It fixed two small things, and wrote
-     out the rest of Stage B in TODO.md.
-   - T29 is done (2026-12-14, D70). The scan records each video's
-     bit depth, Dolby Vision record, frame rate and rotation, and
-     probes the catalog's files once more for them. The plan asks
-     for 10-bit decoding by the depth, and Dolby Vision profile 5
-     needs a client that shows Dolby Vision. Probes have a time
-     limit (R8).
-   - T30 is done (2026-12-14, D71). A remux or audio copy whose
-     FFmpeg makes no progress for 2 minutes is stopped and fails,
-     saying why, and its slot goes to the next one waiting (R1).
-   - T2 is done (2026-12-14, D72). The plan names the video
-     transcode a file needs (the ladder cut to two rungs for the CPU)
-     or what stops it, and the profile's language picks the sound
-     (review M1). The server still refuses video transcodes until T3.
-   - Next, in order:
-     - T3: software transcoding at 1–2 rungs;
-     - T13: the segment cache;
-     - T12: the ahead window.
-3. Stages C and D: NVENC first, then the other GPUs, admission
-   control and the full ladder.
-4. Phase 4's recommendations (D50), and the mobile app (Phase 3 as
-   D56 reshapes it).
-
-Podcasting 2.0 has its own order (D51) and no place yet among the
-streaming stages. Neither have the 2026-12-11 review's open findings,
-which TODO.md gathers under "Open review findings". See
-`docs/STREAMING.md` §6 and TODO.md, Phase 2, "Build order".
 
 ## Growth after that
 New library types (ebooks, music) as catalog + metadata

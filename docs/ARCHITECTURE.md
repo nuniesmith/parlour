@@ -1,11 +1,11 @@
-# Parlour — Architecture (draft, 2026-11-10)
+# Parlour — Architecture
 
 Mission, in the owner's words: *what Emby and/or Jellyfin are doing, but
 better, with Rust, and something I can grow out of / grow with.*
 
-Every decision below was made with the owner on 2026-11-10. This draft
-collects them in one place so the repo starts from them, not from a
-generic media-server template.
+This is how the running server is put together. The shape was decided with
+the owner on 2026-11-10, before any code; sections written since then name
+the task and decision that changed them. `DECISIONS.md` says why.
 
 ## 1. Shape
 
@@ -52,8 +52,8 @@ their own. So accounts are core, not polish:
 - Device tokens (CL1, 2026-11-29): Parlour's native apps call the API
   with `Authorization: Bearer`. The token is random and only its hash
   is stored (D7), like a session. It has no expiry, is pinned to one
-  profile and is never an admin. It is accepted only on the audio
-  listener routes (`crate::devices::BEARER_ROUTES`), and can be
+  profile and is never an admin. It is accepted only on the routes the
+  apps use (`crate::devices::BEARER_ROUTES`), never on admin ones, and can be
   revoked on Settings → Devices. See `AUDIOBOOKS-PODCASTS.md`,
   "Device tokens (CL1)".
 - `profiles` — household members under a user (e.g. kids), with

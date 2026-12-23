@@ -1,0 +1,50 @@
+name: Something doesn't work
+description: A bug, a confusing step, or a file Parlour read wrongly
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Remove passwords, API keys, private addresses and links with a token
+        before you paste anything. For a security problem, say only that you
+        found one.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: >-
+        Include the steps. If a title matched wrongly, give the file's name and
+        its folder's.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      options:
+        - Setting up or updating
+        - Web UI
+        - Android phone
+        - Fire TV
+        - iPhone or iPad
+        - Server (scans, jobs, imports)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Image or commit
+      description: >-
+        The output of `docker image inspect ghcr.io/nuniesmith/parlour:main
+        --format '{{index .RepoDigests 0}}'`, or the commit you built.
+  - type: input
+    id: setup
+    attributes:
+      label: Your setup
+      placeholder: Ubuntu 24.04, Docker 28, Intel N100, Firefox
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: From `docker compose logs --tail 200 parlour`, if they help.
+      render: text

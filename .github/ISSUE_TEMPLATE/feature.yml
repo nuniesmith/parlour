@@ -1,0 +1,25 @@
+name: Request a feature
+description: Something you want Parlour to do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What are you trying to do?
+      description: What you want to do, and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could it work?
+      description: >-
+        Optional. If another program does it well, describe how it behaves.
+        Please don't paste its code, text or artwork.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Can you help?
+      options:
+        - label: I can test it
+        - label: I can write it
