@@ -105,7 +105,9 @@ internal class Downloads(context: Context, private val pause: Long = 500, privat
     @Synchronized private fun rest() = running.isEmpty().also { if (it) following = null }
 
     private fun look() {
-        val all = running.toMap()
+        // Not toMap(): it fails when the last one is cancelled meanwhile.
+        val all = HashMap(running)
+        if (all.isEmpty()) return
         val states = mutableMapOf<Long, Int>()
         manager.query(DownloadManager.Query().setFilterById(*all.values.map { it.id }.toLongArray())).use { rows ->
             while (rows.moveToNext()) {
