@@ -60,6 +60,7 @@ image, for 64-bit Intel and AMD machines (`linux/amd64`) only.
   that use them.
 
 Not here: music and ebook libraries, DVR, plugins, and clustering.
+[What works where](docs/PLATFORMS.md) compares the web, phone and TV apps.
 
 ## Try it
 

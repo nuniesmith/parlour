@@ -2338,6 +2338,14 @@ the shared screens. The S tasks below stay as the iOS checklist.
   - [ ] Check film downloads on an Android phone: the steps are in
     `clients/README.md`.
   - [x] "Download next 3 episodes" on a show's page (D145).
+- [ ] S7 (L) **Close the gaps between the web and the apps**
+  ([review](docs/PLATFORMS.md)).
+  - [x] G1: speed, sleep timer and media keys on the web's book and episode
+    pages.
+  - [ ] G2: thumbnails while scrubbing, in the apps.
+  - [ ] G3: recent searches in the apps.
+  - [ ] G4: music, on the server, the web and the apps.
+  - [ ] G5: suggestions on Fire TV's own home screen. Needs a real Fire TV.
 
 ---
 

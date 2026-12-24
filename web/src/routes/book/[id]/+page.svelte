@@ -29,12 +29,14 @@
   // profile's and sync through the server. "Add to playlist", and for
   // admins "Add to collection". `?play=1` (a playlist's Play) starts the
   // book once it has loaded.
+  // Speed, the sleep timer and the media keys are ListenControls (D35).
   import { onMount, tick } from 'svelte';
   import { page } from '$app/state';
   import { api } from '$lib/api';
   import AddToCollection from '$lib/AddToCollection.svelte';
   import AddToPlaylist from '$lib/AddToPlaylist.svelte';
   import BookMatch from '$lib/BookMatch.svelte';
+  import ListenControls from '$lib/ListenControls.svelte';
   import { session } from '$lib/session.svelte';
   import {
     chapterAt,
@@ -58,6 +60,7 @@
   let book = $state<BookDetail | null>(null);
   let error = $state<string | null>(null);
   let audio = $state<HTMLAudioElement | null>(null);
+  let controls = $state<ListenControls | null>(null);
   let track = $state(0);
   let position = $state(0);
   let playing = $state(false);
@@ -101,6 +104,8 @@
 
   const total = $derived(book?.duration_ms ?? 0);
   const chapterIndex = $derived(book ? chapterAt(book.chapters, position) : -1);
+  const chapter = $derived(chapterIndex >= 0 ? book?.chapters[chapterIndex] : undefined);
+  const chapterEnd = $derived(book?.chapters[chapterIndex + 1]?.start_ms ?? total);
   const resumable = $derived(
     !!book && !book.progress.finished && book.progress.position_ms > 0,
   );
@@ -266,15 +271,19 @@
   }
 
   function onTimeUpdate() {
-    if (!book || !audio || pendingOffsetMs !== null) return;
+    // The end of a file is onEnded's.
+    if (!book || !audio || audio.ended || pendingOffsetMs !== null) return;
+    const end = chapterEnd;
     position = book.tracks[track].start_ms + Math.round(audio.currentTime * 1000);
+    if (controls?.heard(position, end)) audio.pause();
     if (playing && Date.now() - lastSavedAt >= SAVE_EVERY_MS) void save();
   }
 
   function onEnded() {
     if (!book) return;
     if (track + 1 < book.tracks.length) {
-      loadAt(book.tracks[track + 1].start_ms, true);
+      const next = book.tracks[track + 1].start_ms;
+      loadAt(next, !controls?.sleepsBefore(next));
     } else {
       playing = false;
       position = total;
@@ -622,6 +631,25 @@
         >
         <button class="btn" onclick={() => skip(SKIP_MS)} aria-label="Forward 30 seconds">+30 s</button>
       </div>
+      <ListenControls
+        bind:this={controls}
+        {audio}
+        keptBy={book.id}
+        {playing}
+        {position}
+        start={chapter?.start_ms ?? 0}
+        end={chapterEnd}
+        chaptered={book.chapters.length > 0}
+        back={SKIP_MS / 1000}
+        title={chapter?.title ?? book.title}
+        subtitle={[book.title, book.authors.join(', ')].filter(Boolean).join(' · ')}
+        artwork={book.has_cover ? posterUrl(book.id, 'original') : null}
+        ontoggle={toggle}
+        onseek={(ms) => {
+          loadAt(ms, playing);
+          void save();
+        }}
+      />
       <div class="controls secondary">
         {#if book.progress.finished}
           <button class="btn" onclick={() => setFinished(false)}>Mark as not finished</button>
