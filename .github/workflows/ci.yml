@@ -82,17 +82,17 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # D118: sullivan runs what main publishes. This asks it to update
-      # Parlour alone, to exactly this commit (nuniesmith/sullivan
-      # update-parlour.yml), which backs up the database first.
+      # D118, D139: oryx runs what main publishes. This asks it to update
+      # Parlour alone, to exactly this commit (nuniesmith/oryx
+      # media-deploy.yml), which backs up the database first.
       #
-      # SULLIVAN_DEPLOY_TOKEN is a fine-grained PAT with Actions: write on
-      # nuniesmith/sullivan alone: GITHUB_TOKEN can't start a workflow in
+      # ORYX_DEPLOY_TOKEN is a fine-grained PAT with Actions: write on
+      # nuniesmith/oryx alone: GITHUB_TOKEN can't start a workflow in
       # another repository. A missing token fails the job, because a silent
       # skip would read as a deploy.
-      - name: Roll this commit out on sullivan
+      - name: Roll this commit out on oryx
         env:
-          GH_TOKEN: ${{ secrets.SULLIVAN_DEPLOY_TOKEN }}
+          GH_TOKEN: ${{ secrets.ORYX_DEPLOY_TOKEN }}
         run: |
           # Runs for two quick merges can finish out of order, and an older
           # image can't open a database a newer one migrated.
@@ -102,8 +102,8 @@ jobs:
             exit 0
           fi
           if [ -z "$GH_TOKEN" ]; then
-            echo "::error::SULLIVAN_DEPLOY_TOKEN is not set, so sullivan keeps running the previous image"
+            echo "::error::ORYX_DEPLOY_TOKEN is not set, so oryx keeps running the previous image"
             exit 1
           fi
-          gh workflow run update-parlour.yml --repo nuniesmith/sullivan -f revision="$GITHUB_SHA"
-          echo "Requested: $GITHUB_SERVER_URL/nuniesmith/sullivan/actions/workflows/update-parlour.yml"
+          gh workflow run media-deploy.yml --repo nuniesmith/oryx -f revision="$GITHUB_SHA"
+          echo "Requested: $GITHUB_SERVER_URL/nuniesmith/oryx/actions/workflows/media-deploy.yml"
