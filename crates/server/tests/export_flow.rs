@@ -581,8 +581,24 @@ async fn export_flow() {
     );
     assert_eq!(
         start.detail["ip"], "192.0.2.10",
-        "detail travels verbatim (D25)"
+        "detail travels as held (D25)"
     );
+    // D36(b): a sign-in travels without its IP, which stays here.
+    let logins: Vec<_> = bundle
+        .user_data
+        .activity
+        .iter()
+        .filter(|a| a.kind == "auth.login")
+        .collect();
+    assert!(!logins.is_empty());
+    assert!(logins.iter().all(|a| a.detail == json!({})), "{logins:?}");
+    let (held,): (i64,) = sqlx::query_as(
+        "SELECT count(*) FROM activity WHERE kind = 'auth.login' AND detail->>'ip' = '127.0.0.1'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(held >= logins.len() as i64);
 
     // The export is on the Activity feed, saying hashes stayed home.
     let (_, feed) = client

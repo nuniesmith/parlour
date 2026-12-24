@@ -666,9 +666,20 @@ pub struct ActivityEntry {
     /// The username at the time of the event, as written then.
     pub actor: Option<String>,
     pub summary: String,
-    /// Verbatim, including whatever it holds (a sign-in's client IP,
-    /// the old server's job / library / invite / session ids).
+    /// As the server holds it, with the old server's job / library /
+    /// invite / session ids, but without a sign-in's client IP
+    /// ([`without_sign_in_ip`]). Older bundles still carry that.
     pub detail: serde_json::Value,
+}
+
+/// An Activity entry's `detail` without the client IP of a sign-in,
+/// which stays on the server that recorded it (D36(b)).
+pub fn without_sign_in_ip(kind: &str, detail: &serde_json::Value) -> serde_json::Value {
+    let mut detail = detail.clone();
+    if let ("auth.login", Some(fields)) = (kind, detail.as_object_mut()) {
+        fields.remove("ip");
+    }
+    detail
 }
 
 // ------------------------------------------------------------ the bundle

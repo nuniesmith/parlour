@@ -393,7 +393,7 @@ pub const SCHEMA: &[Table] = &[
             ("summary", Value("user_data.json activity[].summary")),
             (
                 "detail",
-                Value("user_data.json activity[].detail — verbatim (D25)"),
+                Value("user_data.json activity[].detail — as held (D25), without a sign-in's IP (D36(b))"),
             ),
         ],
     },

@@ -1153,8 +1153,8 @@ fact, had none.
   kept is a separate question, not settled here. Import compares
   Activity rows without `detail.ip`, so a stripped bundle imported
   over a server that still holds the unstripped row adds no second
-  copy (`docs/REVIEW-2026-12-03.md`, D36 (b)). Until the strip is
-  built (REVIEW-2026-12-11 M8), exports still carry the IPs.
+  copy (`docs/REVIEW-2026-12-03.md`, D36 (b)). Built 2026-12-24
+  (REVIEW-2026-12-11 M8). Bundles written before then still hold IPs.
 
   *Recorded from:* the owner's feature rundown of 2026-12-11, which
   gives it as decided by the owner on 2026-12-07.
