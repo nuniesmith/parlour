@@ -437,6 +437,9 @@ async fn video_download_flow() {
     // The other sound is another file, and doesn't replace the first.
     let other = phone.manifest(&id("Boxed"), "&audio=2").await;
     assert_eq!(other["video"]["audio_stream_index"], 2);
+    let sounds = other["video"]["audio_streams"].as_array().unwrap();
+    assert_eq!(sounds.len(), 1, "a copy holds one: {sounds:?}");
+    assert_eq!(sounds[0]["stream_index"], 2);
     assert_ne!(other["version"], boxed["version"]);
     let bytes = phone.fetch(&other).await;
     assert_eq!(streams(&root, &bytes).len(), 2);

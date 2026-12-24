@@ -1184,6 +1184,7 @@ components:
       description: What the player of a kept film or episode needs beside its file, as playback-info has it. With a file only.
       properties:
         audio_stream_index: {type: integer, nullable: true, description: The sound to play. The original can hold others; a copy holds only this one.}
+        audio_streams: {type: array, description: 'The sounds in the file, in its order.', items: {$ref: '#/components/schemas/AudioTrack'}}
         subtitles: {type: array, description: Text tracks only. Addresses last 24 hours., items: {$ref: '#/components/schemas/Caption'}}
         default_subtitle_id: {type: string, nullable: true}
         picture_subtitles_left_out: {type: integer}

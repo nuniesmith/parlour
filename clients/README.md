@@ -88,6 +88,12 @@ reopen the app, open your downloads from the first screen, listen with the phone
 locked, and see the place on the web once you are back online. Downloading needs
 Tailscale to cover every app, which it does unless you left some out.
 
+Films and episodes of shows can be kept too, by the rules under iOS below. Files
+over 200 MB stay in the app's shared-storage folder (D144). On a phone, check a
+film over Wi-Fi with the phone locked; start one on mobile data and see it wait;
+switch its sound; then watch in flight mode and see the place on the web later.
+Remove it and see the space come back.
+
 **Transcript**, **Said in podcasts** and the support links work as on iOS
 (below). Search for something said, open it, and press **Play from**. Check that
 the marked passage keeps up with the voice, that a scroll stops the following,

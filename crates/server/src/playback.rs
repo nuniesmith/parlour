@@ -1015,7 +1015,7 @@ struct SubtitleDto {
     burnable: bool,
 }
 
-#[derive(Serialize, FromRow)]
+#[derive(Clone, Serialize, FromRow)]
 struct AudioDto {
     stream_index: i32,
     codec: Option<String>,
@@ -2503,12 +2503,17 @@ impl VideoSource {
         app: &AppState,
         profile_id: Uuid,
         token: &str,
+        copy: bool,
     ) -> Result<OfflineVideo, AppError> {
         let (_, all, default_subtitle_id) =
             load_subtitles(app, self.file.id, &self.profile, token).await?;
         let (subtitles, pictures): (Vec<_>, Vec<_>) = all.into_iter().partition(|t| t.text);
         Ok(OfflineVideo {
             audio_stream_index: self.audio_place.map(|i| self.audio[i].stream_index),
+            audio_streams: match self.audio_place {
+                Some(i) if copy => vec![self.audio[i].clone()],
+                _ => self.audio.clone(),
+            },
             default_subtitle_id: default_subtitle_id
                 .filter(|id| subtitles.iter().any(|t| t.id == *id)),
             subtitles,
@@ -2527,6 +2532,8 @@ impl VideoSource {
 pub(crate) struct OfflineVideo {
     /// The sound the original should play. A copy carries only this one.
     audio_stream_index: Option<i32>,
+    /// The sounds in the file, in its order.
+    audio_streams: Vec<AudioDto>,
     /// The text tracks. Picture tracks aren't kept, only counted.
     subtitles: Vec<SubtitleDto>,
     default_subtitle_id: Option<Uuid>,

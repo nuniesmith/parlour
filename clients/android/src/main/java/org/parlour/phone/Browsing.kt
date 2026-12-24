@@ -1,5 +1,6 @@
 package org.parlour.phone
 
+import DownloadLine
 import Finder
 import LIBRARY_PAGE
 import LibraryTitles
@@ -297,7 +298,7 @@ internal fun Modifier.remoteStop() = if (isTv) remoteFocus().focusable() else th
 /** [signal]: how the profile rated it. */
 @OptIn(ExperimentalLayoutApi::class)
 internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, signal: String?, watch: () -> Unit, open: (Video) -> Unit,
-                                  mark: (played: Boolean?, favorite: Boolean?) -> Unit, rate: (String?) -> Unit) {
+                                  mark: (played: Boolean?, favorite: Boolean?) -> Unit, remove: (String) -> Unit, rate: (String?) -> Unit) {
     val plays = video.kind in listOf("movie", "episode", "video")
     if (video.hasBackdrop) item {
         val image = artwork(api, "items/${video.id}/artwork/backdrop")
@@ -320,13 +321,17 @@ internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, sig
             }
         }
     } }
-    if (video.kind == "movie" || video.kind == "episode") item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val keep = api.keep
+    if (keep != null && (video.kind == "movie" || video.kind == "episode") && video.available != false) item {
+        DownloadLine(keep, video.id, false, listOfNotNull(video.episodeLabel, video.title).joinToString(" · "), page.context.orEmpty(), remove, video = true)
+    }
+    if (!api.offline && (video.kind == "movie" || video.kind == "episode")) item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         val played = video.userState?.played == true
         val favorite = video.userState?.isFavorite == true
         OutlinedButton({ mark(!played, null) }, Modifier.remoteFocus()) { Text(if (played) "Mark unwatched" else "Mark watched") }
         FilterChip(favorite, { mark(null, !favorite) }, { Text(if (favorite) "★ Favourite" else "☆ Favourite") }, Modifier.align(Alignment.CenterVertically).remoteFocus())
     } }
-    if (video.kind == "movie" || video.kind == "series") item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (!api.offline && (video.kind == "movie" || video.kind == "series")) item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         SIGNALS.forEach { (id, label) -> FilterChip(signal == id, { rate(id.takeIf { signal != id }) }, { Text(label) }, Modifier.remoteFocus()) }
     } }
     video.overview?.let { overview -> item { Text(overview, Modifier.remoteStop()) } }

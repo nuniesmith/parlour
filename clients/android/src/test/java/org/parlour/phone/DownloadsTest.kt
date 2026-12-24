@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.core.view.drawToBitmap
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 import okhttp3.*
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -48,6 +49,8 @@ class DownloadsTest {
     private val sent = CopyOnWriteArrayList<String>()
     private var reachable = true
     private var pin = false
+    private val film = "moving pictures".toByteArray()
+    private var filmReady = true
     private val sounds = listOf("first", "second").map { it.toByteArray() }
     private fun hash(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
@@ -60,11 +63,16 @@ class DownloadsTest {
             path == "auth/me" -> """{"active_profile":{"id":"p","name":"Alex","has_pin":$pin}}"""
             path == "feedback" -> "{}"
             path.startsWith("recommendations") || path.startsWith("requests") || path.endsWith("/bookmarks") || path.startsWith("playlists") -> "[]"
-            path == "home" -> """{"libraries":[{"name":"Books","id":"b","kind":"audiobooks"}]}"""
+            path == "home" -> """{"libraries":[{"name":"Books","id":"b","kind":"audiobooks"}],"recently_added":[{"id":"f","title":"Harbour","kind":"movie"}]}"""
             path == "audiobooks/home" -> """{"continue_listening":[$book],"recently_added":[]}"""
             path == "audiobooks/t" -> book
             path == "audiobooks/t/download" -> """{"downloadable":true,"version":"v1-0123456789abcdef","files":[${sounds.withIndex().joinToString(",") { (i, bytes) ->
                 """{"name":"$i.mp3","start_ms":${i * 60_000},"size_bytes":${bytes.size},"sha256":"${hash(bytes)}","url":"/api/v1/stream/$i?token=x"}""" }}]}"""
+            path == "items/f" -> """{"id":"f","title":"Harbour","kind":"movie","overview":"The boats stay in.","user_state":{"position_ms":20000,"played":false,"is_favorite":false}}"""
+            path == "items/f/download" -> if (!filmReady) """{"downloadable":false,"reason":"needs_conversion","files":[]}""" else """{"downloadable":true,"version":"f1-0123456789abcdef",
+                "files":[{"file_id":"ff","name":"Harbour.mkv","start_ms":0,"duration_ms":100000,"size_bytes":${film.size},"sha256":"${hash(film)}","url":"/api/v1/stream/ff?token=x"}],
+                "video":{"audio_stream_index":2,"audio_streams":[{"stream_index":1,"language":"de"},{"stream_index":2,"language":"en"}],"subtitles":[{"id":"c","language":"en","url":"/api/v1/subtitles/c?token=x"}]}}"""
+            path == "subtitles/c" -> "WEBVTT"
             path == "sync/progress" -> """{"results":[{"status":"applied"}]}"""
             path.endsWith("/progress") && request.method == "PUT" -> """{"position_ms":${Regex("position_ms\":(\\d+)").find(sent.last())!!.groupValues[1]},"finished":false}"""
             path.startsWith("playback/") -> """{"session_id":"s"}"""
@@ -155,6 +163,92 @@ class DownloadsTest {
         back(); back(); signIn()
         until("not sent") { sent.any { it.startsWith("POST sync/progress") && "\"position_ms\":90000" in it } }
         ui.runOnIdle { assertNull("the offline player is gone", listening.player) }
+    }
+
+    /** The film's own player, without its screen. */
+    private fun watched(player: Screenless, work: suspend (Viewing) -> Unit) {
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main)
+        lateinit var viewing: Viewing
+        val job = ui.runOnIdle {
+            viewing = Viewing(Accounts(store), "https://home.example.com", parlour.api.Video(id = "f", title = "Harbour", kind = "movie"), player, { android.os.SystemClock.elapsedRealtime() },
+                Connection("https://home.example.com", offline = true).apply { keep = listening.keep }, files::file) { error("not asked of the server") }
+            scope.launch { viewing.run() }
+        }
+        until("not opened") { ui.runOnIdle { player.opened.isNotEmpty() } }
+        kotlinx.coroutines.runBlocking { work(viewing) }
+        ui.runOnIdle { job.cancel() }
+        until("not closed") { job.isCompleted }
+    }
+
+    @Test fun aFilmIsDownloadedAndWatchedWithoutTheServer() {
+        assumeFalse(isTv)
+        show(); signIn()
+        click("Harbour"); click("Download to this device")
+        until("not asked for") { manager.requestCount == 1 }
+        assertTrue("the device says what it plays", sent.any { it.startsWith("POST items/f/download") && "\"caps\"" in it })
+        val request = (0 until 20L).mapNotNull { manager.getRequest(it) }.last()
+        assertFalse("waits for Wi-Fi", android.app.DownloadManager.Request::class.java.getDeclaredField("mMeteredAllowed").apply { isAccessible = true }.getBoolean(request))
+        arrive("stream/ff", film)
+        shown("On this device · 1 kB")
+        picture("film-kept")
+        back(); back()
+
+        reachable = false
+        click("Alex’s downloads"); click("Harbour")
+        shown("The boats stay in.")
+        assertTrue("nothing the server would have to hear", ui.onAllNodesWithText("Mark watched").fetchSemanticsNodes().isEmpty())
+        picture("film-offline")
+        val player = ui.runOnIdle { Screenless() }
+        fun sound(id: String) = androidx.media3.common.Tracks.Group(androidx.media3.common.TrackGroup(id, androidx.media3.common.Format.Builder().setSampleMimeType("audio/mp4a-latm").build()), false,
+            intArrayOf(androidx.media3.common.C.FORMAT_HANDLED), booleanArrayOf(id == "de"))
+        player.tracks = androidx.media3.common.Tracks(listOf(sound("de"), sound("en")))
+        watched(player) { viewing ->
+            val opened = player.opened.single().localConfiguration!!
+            assertEquals(film.toList(), File(opened.uri.path!!).readBytes().toList())
+            assertEquals("WEBVTT", File(opened.subtitleConfigurations.single().uri.path!!).readText())
+            assertEquals("its place when it was kept", 20_000, ui.runOnIdle { player.currentPosition })
+            until("the wrong sound") { ui.runOnIdle { player.currentTracks.groups.single { it.isSelected }.mediaTrackGroup.id == "en" } }
+            ui.runOnIdle { viewing.listen(1) }
+            until("not switched") { ui.runOnIdle { viewing.heard == 1 && player.currentTracks.groups.single { it.isSelected }.mediaTrackGroup.id == "de" } }
+            ui.runOnIdle { player.move(50_000) }
+            until("not followed") { ui.runOnIdle { viewing.plan != null && player.currentPosition == 50_000L } }
+        }
+        assertTrue("$sent", sent.none { it.startsWith("POST playback") })
+
+        reachable = true
+        back(); back(); signIn()
+        until("not sent") { sent.any { it.startsWith("POST sync/progress") && "\"item_id\":\"f\",\"position_ms\":50000" in it } }
+    }
+
+    @Test fun aFilmThatNeedsConvertingSaysSo() {
+        assumeFalse(isTv)
+        filmReady = false
+        show(); signIn()
+        click("Harbour"); click("Download to this device")
+        shown("Parlour can't make this small enough for a phone yet, or this device can't show its picture.")
+        assertEquals(0, manager.requestCount)
+    }
+
+    @Test fun aLargeFileStaysWhereAndroidSavedIt() {
+        val sha = hash(film)
+        val path = "srv-p/f/$sha.mkv"
+        val large = Downloads(app, pause = 20, large = 4)
+        large.write("srv-p/kept.json", "{}")
+        fun fetch(bytes: ByteArray) {
+            large.fetch(path, "https://home.example.com/stream/ff", sha, true)
+            arrive("stream/ff", bytes)
+            val until = System.currentTimeMillis() + 5000
+            while (large.arrived(path) >= 0) { check(System.currentTimeMillis() < until); Thread.sleep(10) }
+        }
+        fetch("a proxy's error page".toByteArray())
+        assertFalse(large.has(path))
+        fetch(film)
+        assertTrue(large.has(path))
+        assertFalse("no second copy", File(large.root, path).exists())
+        assertEquals(film.toList(), large.file(path).readBytes().toList())
+        val kept = large.file(path)
+        large.write("srv-p", null)
+        assertFalse(kept.exists()); assertFalse(large.has(path))
     }
 
     @Test fun losingTheServerWhilePlayingKeepsThePlaceAndSendsItLater() {

@@ -456,8 +456,8 @@ class PlaybackReports(private val phone: Phone, plan: Plan, private val keep: Ke
     }
 }
 
-/** Plays from a file on this device. */
-internal val Plan.kept get() = streamKind == "file"
+/** Plays from a file on this device. The server can also stream one whole, as an address. */
+val Plan.kept get() = !streamUrl.startsWith("/api/v1/")
 
 /** A progress report answered 409: an administrator stopped this
  *  playback session and revoked its stream (R21-04). */

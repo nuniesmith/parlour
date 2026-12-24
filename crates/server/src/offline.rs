@@ -930,7 +930,7 @@ async fn video_manifest(
         profile_id,
         user.device_id(),
     );
-    manifest.video = Some(source.offline(&app, profile_id, &token).await?);
+    manifest.video = Some(source.offline(&app, profile_id, &token, copy).await?);
     let name = file_name(source.path());
     let file = ManifestFile {
         file_id: source.file_id(),

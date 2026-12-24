@@ -82,7 +82,7 @@ internal fun String.serverOf() = serverId(Json.parseToJsonElement(this).jsonObje
  *  [client] is the server's name for this kind of device, which decides the formats; [plays] reports the
  *  video files it plays, as playback-info takes it. */
 class Keep internal constructor(private var api: Phone, private val files: KeptFiles, owner: Owner, private var origin: String,
-                                private val scope: CoroutineScope, private val client: String = "ios", private val plays: String = "{}", private val now: () -> Long = ::wallClock) {
+                                private val scope: CoroutineScope, private val client: String = "ios", private val plays: suspend () -> String = { "{}" }, private val now: () -> Long = ::wallClock) {
     internal var owner = owner
         private set
     private val folder = owner.folder
@@ -198,7 +198,7 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
         return Plan(itemId = id, fileId = file.id, streamUrl = path(item, file), streamKind = "file",
             resumePositionMs = place?.takeUnless { it.finished }?.position ?: 0, durationMs = file.length,
             subtitles = about.subtitles.orEmpty().mapNotNull { track -> answer(item, copy, caption(track)).takeIf(files::has)?.let { track.copy(url = it) } },
-            defaultSubtitleId = about.defaultSubtitleId, audioStreamIndex = about.audioStreamIndex, segments = about.segments,
+            defaultSubtitleId = about.defaultSubtitleId, audioStreamIndex = about.audioStreamIndex, audioStreams = about.audioStreams, segments = about.segments,
             segmentSkip = about.segmentSkip, nextEpisode = about.nextEpisode?.takeIf { find(it.id)?.copy != null }, autoplayNext = about.autoplayNext)
     }
 
@@ -323,7 +323,7 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
         while (true) {
             if (whole(id)) return
             val item = find(id) ?: return
-            val manifest = try { if (item.video) api.videoManifest(id, plays) else api.manifest(id, item.episode) }
+            val manifest = try { if (item.video) api.videoManifest(id, plays()) else api.manifest(id, item.episode) }
                 catch (_: Unreachable) { notes[id] = "Waiting for the server"; delay(15_000); continue }
             if (!manifest.downloadable) {
                 if (manifest.reason == "not_downloaded" && !asked) {
@@ -454,7 +454,7 @@ private const val PLAYER = "player"
 private fun caption(track: Caption) = "caption/${track.id}"
 
 /** Left free on the device. */
-private const val SPARE = 200_000_000L
+const val SPARE = 200_000_000L
 
 /** "840 kB", "312 MB" or "1.2 GB" */
 internal fun size(bytes: Long): String = when {

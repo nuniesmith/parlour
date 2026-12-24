@@ -1,7 +1,7 @@
 # Films and episodes offline: design (2026-12-24)
 
-**Accepted by the owner on 2026-12-24 (D141). Steps 1 to 3 of the build order
-are built, so iPhones can keep what needs no conversion.** Counts and code were read at `a26a0a2`.
+**Accepted by the owner on 2026-12-24 (D141). Steps 1 to 3 and 6 of the build
+order are built, so phones can keep what needs no conversion.** Counts and code were read at `a26a0a2`.
 It covers TODO's S4 (iOS) and N6 (Android). Fire TV has no downloads
 (D136).
 
@@ -105,8 +105,8 @@ the skip times and which episode comes next.
 - **The next episode** plays by itself only when it is downloaded too.
 - **Space:** the app checks the free space before it starts. Android copies
   each file after checking it, so a 4.5 GB film would need 9 GB for a moment.
-  For video it stays where Android saved it. Other apps with file access
-  could then see it.
+  A file over 200 MB stays where Android saved it. On Android 10 and older,
+  other apps with file access can see it there.
 - **Finished films stay** until someone removes them, as audiobooks do.
 
 ## Where you got to
@@ -133,7 +133,7 @@ things needed care:
    Parlour, on its card and on its CPU.
 5. **Server:** conversions, one at a time, giving way to viewers. If they
    take too long to wait for, the app says so and picks the file up later.
-6. **Android:** the same as step 3.
+6. *Built (D144).* **Android:** the same as step 3.
 7. "Download next 3 episodes".
 
 ## Not checked yet

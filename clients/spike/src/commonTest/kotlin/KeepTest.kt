@@ -47,7 +47,7 @@ class KeepTest {
         var api = phone(null)
         private fun phone(token: String?) = Phone(token = token) { method, path, body, _ -> keep.answer(method, path, if (offline) null else ({ server(method, path, body) })) }
         init { open() }
-        fun open() { keep = Keep(api, folder, owner, "https://h", test.backgroundScope, plays = """{"caps":"PLAYS"}""", now = { NOW + test.currentTime }) }
+        fun open() { keep = Keep(api, folder, owner, "https://h", test.backgroundScope, plays = { """{"caps":"PLAYS"}""" }, now = { NOW + test.currentTime }) }
         /** The app starts again without a server, so nobody signs in. */
         fun restartOffline() { offline = true; api = phone("offline"); open() }
         suspend fun signIn() = api.restore("""{"token":"fixture","identity":{"server_id":"srv"}}""")

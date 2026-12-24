@@ -3434,3 +3434,12 @@ with a word.
     why. There is nothing to try again until the server can convert.
   - A kept title plays from the device even when the server is there, and still
     reports to it.
+- **D144. On Android, a large download stays in shared storage.** Decided
+  2026-12-24; it narrows D136. The download manager can only write there, and
+  copying a 4.5 GB film into the app's own folder would need twice its size. A
+  file over 200 MB is checked and moved within the app's shared-storage folder.
+  That is also the space Parlour always leaves free, so the copy of a smaller
+  file fits. The rule goes by size, not by kind, so long audiobooks follow it
+  too. On Android 10 and older, other apps with file access can see those files.
+  The manifest lists the sounds in the file, so the player picks the right one
+  in an original and can switch to the others.

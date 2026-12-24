@@ -2333,7 +2333,9 @@ the shared screens. The S tasks below stay as the iOS checklist.
     `clients/README.md`.
   - [ ] Measure real conversions on the server that runs Parlour.
   - [ ] Server: conversions, one at a time, giving way to viewers.
-  - [ ] Android: Download on films and episodes.
+  - [x] Android phones: Download on films and episodes (D144).
+  - [ ] Check film downloads on an Android phone: the steps are in
+    `clients/README.md`.
   - [ ] "Download next 3 episodes".
 
 ---

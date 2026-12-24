@@ -883,7 +883,8 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
             return used[title] == 1 ? title : "\(title) (\(used[title]!))"
         }
         func language(_ code: String?) -> String? { code.map { Locale.current.localizedString(forLanguageCode: $0) ?? $0 } }
-        let sound = plan.audioStreams ?? []
+        // A kept file plays the sound chosen on its page.
+        let sound = plan.streamKind == "file" ? [] : plan.audioStreams ?? []
         let audio = sound.map { track in
             UIAction(title: name([language(track.language) ?? "Unknown language", track.codec?.uppercased()].compactMap { $0 }.joined(separator: " · ")),
                      state: track.streamIndex == plan.audioStreamIndex?.int32Value ? .on : .off) { [weak self] _ in self?.choose(audio: track.streamIndex) }

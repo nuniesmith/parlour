@@ -182,7 +182,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     }
     fun openKeep(api: Phone, viewer: Viewer) {
         val server = api.server ?: return
-        keep = Keep(api, transport.files(), Owner(server, viewer.id, viewer.name, viewer.hasPin, saved), origin, scope, plays = plays())
+        keep = Keep(api, transport.files(), Owner(server, viewer.id, viewer.name, viewer.hasPin, saved), origin, scope, plays = { plays() })
     }
     // Sends what was heard without the server once it is back, and looks for newer versions once.
     LaunchedEffect(keep) {
@@ -367,7 +367,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         val api = Phone(token = "offline") { method, path, _, _ -> keep?.answer(method, path, null) ?: throw Unreachable() }
         offline = true; origin = owner.address; locked = null; pin = ""; error = ""
         phone = api
-        keep = Keep(api, transport.files(), owner, origin, scope, plays = plays())
+        keep = Keep(api, transport.files(), owner, origin, scope, plays = { plays() })
         pages.add(Page("Downloads", downloads = true))
     }
     fun leaveOffline() {

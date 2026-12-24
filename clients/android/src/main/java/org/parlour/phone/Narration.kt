@@ -40,7 +40,7 @@ import parlour.api.Station
  *  may take the screen away while a book plays. One book or station at a time. */
 @Stable
 internal class Listening(context: Context, private val files: KeptFiles? = if (isTv) null else Downloads.of(context), open: () -> Player = { narrator(context) }) {
-    private val narration = Narration(context, (files as? Downloads)?.root, open)
+    private val narration = Narration(context, { (files as Downloads).file(it) }, open)
     private val speeds = context.getSharedPreferences("speeds", Context.MODE_PRIVATE)
     private var work = SupervisorJob()
 
@@ -119,7 +119,8 @@ internal class Listening(context: Context, private val files: KeptFiles? = if (i
         val files = files ?: return
         val same = keep?.takeIf { it.owner.folder == owner.folder }
         if (same == null) keep?.close() else same.reach(api.phone, owner, api.base)
-        keep = same ?: Keep(api.phone, files, owner, api.base, CoroutineScope(Dispatchers.Main + SupervisorJob()), "android")
+        keep = same ?: Keep(api.phone, files, owner, api.base, CoroutineScope(Dispatchers.Main + SupervisorJob()), "android",
+            { withContext(Dispatchers.Default) { capabilities().first.toString() } })
         api.keep = keep
     }
 
@@ -169,7 +170,7 @@ private fun narrator(context: Context): Player = ExoPlayer.Builder(context)
  *  [RadioPlayer], and shows the chapter or station to
  *  Android: its notification, the lock screen and headset buttons. */
 @OptIn(UnstableApi::class)
-private class Narration(private val context: Context, private val folder: java.io.File?, private val open: () -> Player) : Speaker, Player.Listener {
+private class Narration(private val context: Context, private val file: (String) -> java.io.File, private val open: () -> Player) : Speaker, Player.Listener {
     private var player: Player? = null
     private var session: MediaSession? = null
     private var events: SpeakerEvents? = null
@@ -192,7 +193,7 @@ private class Narration(private val context: Context, private val folder: java.i
         val player = opened()
         live = false
         player.setMediaItem(// Without a scheme, it is a file in the download folder.
-            if ("://" in url) MediaItem.fromUri(url) else MediaItem.fromUri(Uri.fromFile(java.io.File(folder, url))), position)
+            if ("://" in url) MediaItem.fromUri(url) else MediaItem.fromUri(Uri.fromFile(file(url))), position)
         player.prepare()
         if (play) play(speed) else player.setPlaybackSpeed(speed.toFloat())
     }

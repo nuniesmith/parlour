@@ -2,6 +2,7 @@ package org.parlour.phone
 
 import android.os.Bundle
 import Asking
+import Kept
 import Owner
 import Personal
 import downloads
@@ -33,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import parlour.api.*
+import java.io.IOException
 
 internal val isTv = BuildConfig.FLAVOR == "tv"
 
@@ -132,14 +134,17 @@ private fun Phone(accounts: Accounts, listening: Listening) {
     fun leavePlayer() {
         playing = null
         request {
-            val active = accounts.connect(address)
+            val seen = pages.lastOrNull()
+            val held = seen?.detail?.id?.takeIf { listening.keep?.find(it)?.copy != null }
+            val active = if (api?.offline == true) api!! else try { accounts.connect(address) }
+                catch (e: IOException) { if (held == null) throw e else api!! }
+            if (active === api) { held?.let { seen!!.detail = active.phone.detail(it) }; return@request }
             // Another address may answer now.
             if (active.base != api?.base) { personal = personal?.let { Personal(active.phone, it.viewer) }; asking = Asking(active.phone) }
             personal?.stale = true
             listening.keep?.let { listening.hold(active, it.owner) }
             api = active
-            val seen = pages.lastOrNull()
-            seen?.detail?.let { seen.detail = active.read("items/${it.id}") }
+            seen?.detail?.let { seen.detail = active.phone.detail(it.id) }
         }
     }
     // Home again after something that changes its rows, once it is back in view.
@@ -168,7 +173,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
     }
     LaunchedEffect(pages.lastOrNull(), playing == null) {
         val seen = pages.lastOrNull() ?: return@LaunchedEffect
-        if (seen.related == null && playing == null) seen.detail?.let { seen.related = related(api!!.phone, it) }
+        if (seen.related == null && playing == null && api?.offline != true) seen.detail?.let { seen.related = related(api!!.phone, it) }
     }
     // Home's book shelves, again each time it comes back into view.
     val home = pages.singleOrNull()?.browse
@@ -192,7 +197,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
         if (playing != null) leavePlayer() else back()
     }
     playing?.let { video ->
-        Watch(accounts, address, video, ::leavePlayer)
+        Watch(accounts, address, video, api, ::leavePlayer)
         return
     }
 
@@ -378,11 +383,17 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                 } }
                 if (video.kind == "audiobook") return openBook(video.id)
                 request {
-                    val detail = active.read<Video>("items/${video.id}")
+                    val detail = active.phone.detail(video.id)
                     // Seasons and episodes don't name their show; the page they came from does.
                     val parent = page.takeIf { from -> from.detail?.children.orEmpty().any { it.id == video.id } }
                     val context = video.seriesTitle ?: parent?.let { listOfNotNull(it.context, it.title).joinToString(" · ") }
                     pages.add(Page(detail.title, detail = detail, context = context))
+                }
+            }
+            fun openKept(item: Kept) {
+                if (item.episode) openEpisode(item.id) else if (!item.video) openBook(item.id) else request {
+                    val detail = active.phone.detail(item.id)
+                    pages.add(Page(detail.title, detail = detail, context = item.by.ifEmpty { null }))
                 }
             }
             fun watch(channel: Channel) { if (job == null) { listening.rest(); tuned = channel } }
@@ -457,7 +468,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                 page.programme?.let { programme(active, it, ::watch) }
                 page.radio?.let { radio(active, page, it, listening.radio, ::listen) { change -> request { change() } } }
                 page.detail?.let { video -> detail(active, page, video, personal?.feedback?.get(video.id), { if (job == null) { listening.rest(); playing = video } }, ::open,
-                    { played, favorite -> request { page.detail = video.copy(userState = active.phone.mark(video.id, played, favorite)); personal?.stale = true } },
+                    { played, favorite -> request { page.detail = video.copy(userState = active.phone.mark(video.id, played, favorite)); personal?.stale = true } }, listening::remove,
                     { signal -> request { personal?.rate(video.id, signal) } }) }
                 asking?.let { asking ->
                     if (page.discover) discover(active, page, asking, ::openWish)
@@ -465,7 +476,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                     if (page.requests) requests(page, asking, { managing = "/requests" }.takeIf { admin && !isTv }, ::openWish) { change -> request { change() } }
                     page.wish?.let { wish(active, it, asking, ::openRequests) { change -> request { change() } } }
                 }
-                if (page.downloads) listening.keep?.let { downloads(it, active.offline, !busy, { item -> if (item.episode) openEpisode(item.id) else openBook(item.id) }, listening::remove) }
+                if (page.downloads) listening.keep?.let { downloads(it, active.offline, !busy, ::openKept, listening::remove) }
                 if (page.browse != null && !listening.keep?.kept.isNullOrEmpty()) item {
                     OutlinedButton({ pages.add(Page("Downloads", downloads = true)) }, Modifier.fillMaxWidth()) { Text("Downloads") }
                 }
