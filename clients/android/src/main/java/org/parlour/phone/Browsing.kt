@@ -7,6 +7,8 @@ import Finder
 import LIBRARY_PAGE
 import LibraryTitles
 import MusicLibrary
+import RecentSearches
+import offered
 import SIGNALS
 import TitleFilter
 import Wish
@@ -31,6 +33,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -80,6 +83,8 @@ internal class Page(val title: String, browse: Browse? = null, detail: Video? = 
     val heard get() = book?.book?.id ?: episode?.episode?.id
     /** What was opened from here, so the remote comes back to it. */
     var left: String? = null
+    /** The search box. */
+    val field = FocusRequester()
 }
 
 /** Pictures shown lately, so scrolling back doesn't load them again: the
@@ -263,13 +268,13 @@ internal fun LazyListScope.library(api: Connection, page: Page, titles: LibraryT
 }
 
 internal fun LazyListScope.search(api: Connection, page: Page, finder: Finder, columns: Int, openShow: (Show) -> Unit,
-                                  openSaid: (TranscriptHit) -> Unit, watch: (Channel) -> Unit, listen: (Station) -> Unit, music: MusicActs?, open: (Video) -> Unit) {
+                                  openSaid: (TranscriptHit) -> Unit, watch: (Channel) -> Unit, listen: (Station) -> Unit, music: MusicActs?, recent: RecentSearches?, change: (suspend () -> Unit) -> Unit, open: (Video) -> Unit) {
     item(key = "field") {
-        val focus = remember { FocusRequester() }
         val manager = LocalFocusManager.current
         var tries by remember { mutableIntStateOf(0) }
         var failed by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) { if (page.left == null) focus.requestFocus() }
+        LaunchedEffect(Unit) { if (page.left == null) page.field.requestFocus() }
+        if (recent != null) Refresh(recent) { recent.load() }
         LaunchedEffect(finder.query, tries) {
             failed = false
             try { finder.settle() }
@@ -277,7 +282,7 @@ internal fun LazyListScope.search(api: Connection, page: Page, finder: Finder, c
             catch (_: Exception) { failed = true }
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(finder.query, { finder.query = it; page.left = null }, Modifier.fillMaxWidth().focusRequester(focus).remoteField().remoteFocus(),
+            OutlinedTextField(finder.query, { finder.query = it; page.left = null }, Modifier.fillMaxWidth().focusRequester(page.field).remoteField().remoteFocus(),
                 label = { Text("Title, person or something said") }, singleLine = true,
                 trailingIcon = if (isTv || finder.query.isEmpty()) null else ({ TextButton({ finder.query = "" }) { Text("Clear") } }),
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
@@ -285,6 +290,28 @@ internal fun LazyListScope.search(api: Connection, page: Page, finder: Finder, c
             if (failed) Retry("Could not search.") { tries++ }
         }
     }
+    val offered = recent?.offered(finder).orEmpty()
+    if (offered.isNotEmpty()) item(key = "recent") { Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Recent searches", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+        TextButton({
+            // The list goes away, so the remote moves on first.
+            if (isTv) page.field.requestFocus()
+            change { recent?.forget(null) }
+        }, Modifier.remoteFocus()) { Text("Clear all") }
+    } }
+    items(offered, key = { it.id }) { search -> Row(verticalAlignment = Alignment.CenterVertically) {
+        val focus = LocalFocusManager.current
+        val keyboard = LocalSoftwareKeyboardController.current
+        Text(search.query, Modifier.weight(1f).remoteFocus().clickable {
+            // What it finds takes the list's place, and shouldn't be behind the keyboard.
+            if (isTv) { page.field.requestFocus(); keyboard?.hide() } else focus.clearFocus()
+            finder.query = search.query; page.left = null
+        }.padding(horizontal = if (isTv) 6.dp else 0.dp, vertical = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        TextButton({
+            if (isTv && !focus.moveFocus(FocusDirection.Down)) focus.moveFocus(FocusDirection.Up)
+            change { recent?.forget(search.id) }
+        }, Modifier.remoteFocus().semantics { contentDescription = "Forget ${search.query}" }) { Text("✕") }
+    } }
     val results = finder.results ?: return
     if (results.foundNothing && finder.said?.isEmpty() == true) item { Text("No matches for “${finder.answered}”.") }
     grid(api, page, results.items.orEmpty(), columns, open)

@@ -34,7 +34,8 @@ Forget removes the local copy; revoke the sign-in in web Settings → Devices.
 The phone skips HTTP entries, even on a private network. Sign in again after
 changing the address list. No Google Play Services dependency is required.
 
-**Search** finds titles, episodes and people as you type. A library is a grid
+**Search** finds titles, episodes and people as you type, and offers recent
+searches before that, as on iOS. A library is a grid
 of posters, loaded 60 at a time as you scroll, with four sort orders and the
 same filters as iOS (D127). Details show the artwork, rating, length, genres,
 cast and similar titles. Check that a large library scrolls smoothly and keeps
@@ -212,7 +213,9 @@ to saved servers. Reopening checks the server ID over HTTPS in LAN, tailnet,
 public and original address order before sending the token. Forget removes the
 local entry. Revoke devices in web Settings → Devices.
 
-Search finds titles, episodes and people as you type. A library is a grid of
+Search finds titles, episodes and people as you type. Before you type, it
+offers the profile's recent searches, the same ones as on the web; a search is
+kept once you open something it found. A library is a grid of
 posters, loaded 60 at a time as you scroll, with four sort orders and filters
 for unwatched, genre, rating and year, and type where a library holds both
 movies and series (D127). Details show the artwork, rating, length, genres, cast and

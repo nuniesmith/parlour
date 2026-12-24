@@ -27,7 +27,7 @@ Web,accept invite,POST,/api/v1/invites/accept,public + invite token,none,no,Cons
 Web,add book,POST,/api/v1/admin/collections/{id}/items,admin,none,no,add book,every_route_is_guarded: guard only; success gap,lib/AddToCollection.svelte:35 → add_book collections.rs:492
 Web,add dispatcharr,POST,/api/v1/admin/livetv/libraries/{id}/dispatcharr,admin,none,no,add dispatcharr,every_route_is_guarded: guard only; success gap,routes/admin/livetv:108 → add_dispatcharr livetv_inputs.rs:271
 Web,add item,POST,/api/v1/playlists/{id}/items,profile,own playlist; visible entries,yes,add item,every_route_is_guarded: guard only; success gap,lib/AddToPlaylist.svelte:46 → add_item playlists.rs:856
-Web,add recent,POST,/api/v1/search/recent,profile,none,no,add recent,search_flow: separate histories; newest first; clear 204,lib/recentSearches.svelte.ts:22 → add_recent discover.rs:834
+Web,add recent,POST,/api/v1/search/recent,profile,none,yes,add recent,search_flow: separate histories; newest first; clear 204,lib/recentSearches.svelte.ts:22 → add_recent discover.rs:834
 Web,add show,POST,/api/v1/admin/libraries/{id}/podcasts,admin,none,no,add show,every_route_is_guarded: guard only; success gap,routes/admin/podcasts:144 → add_show podcast_admin.rs:757
 Web,add show,POST,/api/v1/admin/libraries/{id}/podcasts,admin,none,no,add show,every_route_is_guarded: guard only; success gap,routes/admin/podcasts:181 → add_show podcast_admin.rs:757
 Web,add source,POST,/api/v1/admin/livetv/libraries/{id}/guide-sources,admin,none,no,add source,every_route_is_guarded: guard only; success gap,routes/admin/livetv/guide:134 → add_source livetv_guide.rs:1479
@@ -53,7 +53,7 @@ Web,channel logo,GET,/api/v1/livetv/channels/{id}/logo,profile,source access; se
 Web,check,GET,/api/v1/admin/integrations/{service},admin,none,no,Query upstream,every_route_is_guarded: guard only; success gap,routes/admin/integrations:35 → check integrations.rs:305
 Web,choose genres,PUT,/api/v1/recommendations/genres,profile,none,yes,choose genres,every_route_is_guarded: guard only; success gap,lib/GenrePicks.svelte:6 → choose_genres discover.rs:827
 Web,clear feedback,DELETE,/api/v1/items/{id}/feedback,profile,visible library + content policy,yes,clear feedback,every_route_is_guarded: guard only; success gap,lib/Feedback.svelte:19 → clear_feedback discover.rs:823
-Web,clear recent,DELETE,/api/v1/search/recent,profile,none,no,clear recent,search_flow: separate histories; newest first; clear 204,lib/recentSearches.svelte.ts:22 → clear_recent discover.rs:834
+Web,clear recent,DELETE,/api/v1/search/recent,profile,none,yes,clear recent,search_flow: separate histories; newest first; clear 204,lib/recentSearches.svelte.ts:22 → clear_recent discover.rs:834
 Web,configure,PUT,/api/v1/admin/requests/limits,admin,none,no,Change account quota and auto-approval,metadata_flow_end_to_end: 204 then auto-approval,routes/requests:12–148 → configure requests.rs:282
 Web,create,POST,/api/v1/audiobooks/{id}/bookmarks,profile,visible library + content policy,yes,create,every_route_is_guarded: guard only; success gap,routes/book/[id]:133 → create bookmarks.rs:216
 Web,create,POST,/api/v1/requests,profile,uncapped matching library,yes,Submit request; may auto-approve,metadata_flow_end_to_end: created 201; duplicate 409; approved state,routes/discover:47 → create requests.rs:273
@@ -100,7 +100,7 @@ Web,export opml,GET,/api/v1/admin/libraries/{id}/podcasts/opml,admin,none,no,Rea
 Web,feedback,GET,/api/v1/feedback,profile,none,yes,Read,every_route_is_guarded: guard only; success gap,lib/session.svelte.ts:42 → feedback discover.rs:822
 Web,fetch logos,POST,/api/v1/admin/livetv/libraries/{id}/logos,admin,none,no,fetch logos,every_route_is_guarded: guard only; success gap,routes/admin/livetv:191 → fetch_logos livetv_admin.rs:2065
 Web,forget,DELETE,/api/v1/admin/audiobooks/{id}/match,admin,none,no,forget,every_route_is_guarded: guard only; success gap,lib/BookMatch.svelte:88 → forget book_match.rs:298
-Web,forget recent,DELETE,/api/v1/search/recent/{id},profile,none,no,forget recent,search_flow: delete 204; foreign id 404,lib/recentSearches.svelte.ts:22 → forget_recent discover.rs:838
+Web,forget recent,DELETE,/api/v1/search/recent/{id},profile,none,yes,forget recent,search_flow: delete 204; foreign id 404,lib/recentSearches.svelte.ts:22 → forget_recent discover.rs:838
 Web,fullscreen,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 Web,genres,GET,/api/v1/recommendations/genres,profile,none,yes,Read,every_route_is_guarded: guard only; success gap,lib/GenrePicks.svelte:6 → genres discover.rs:827
 Web,get author,GET,/api/v1/authors/{id},profile,visible library + content policy,yes,Read,every_route_is_guarded: guard only; success gap,routes/author/[id]:19 → get_author series.rs:284
@@ -174,7 +174,7 @@ Web,list notices,GET,/api/v1/admin/notices,admin,none,no,Read,every_route_is_gua
 Web,list playlists,GET,/api/v1/playlists,profile,own playlist; visible entries,yes,Read,every_route_is_guarded: guard only; success gap,lib/AddToPlaylist.svelte:31 → list_playlists playlists.rs:846
 Web,list playlists,GET,/api/v1/playlists,profile,own playlist; visible entries,yes,Read,every_route_is_guarded: guard only; success gap,lib/PlaylistsRow.svelte:26 → list_playlists playlists.rs:846
 Web,list profiles,GET,/api/v1/profiles,account,none,yes,Read,device_tokens_flow: bearer lists own viewers,lib/session.svelte.ts:40 → list_profiles profiles.rs:603
-Web,list recent,GET,/api/v1/search/recent,profile,none,no,Read,search_flow: separate histories; newest first; clear 204,lib/recentSearches.svelte.ts:22 → list_recent discover.rs:834
+Web,list recent,GET,/api/v1/search/recent,profile,none,yes,Read,search_flow: separate histories; newest first; clear 204,lib/recentSearches.svelte.ts:22 → list_recent discover.rs:834
 Web,list series,GET,/api/v1/series,profile,visible library + content policy,yes,Read,every_route_is_guarded: guard only; success gap,lib/BookShelf.svelte:103 → list_series series.rs:281
 Web,list sessions,GET,/api/v1/admin/sessions,admin,none,no,Read,playback_flow: one session after start; zero after stop,lib/NowPlaying.svelte:29 → list_sessions playback.rs:4027
 Web,list sessions,GET,/api/v1/auth/sessions,account,none,no,Read,every_route_is_guarded: guard only; success gap,routes/settings/account:29 → list_sessions auth.rs:942
@@ -381,6 +381,10 @@ Android + Fire TV + iOS,genre picks,GET,/api/v1/recommendations/genres,profile,n
 Android + Fire TV + iOS,choose genres,PUT,/api/v1/recommendations/genres,profile,none,yes,choose genres,PersonalTest: request; device_tokens_flow: server; BrowsingTest: Android and its limit of five; iOS limit checked by hand on a simulator,Phone.kt → discover.rs
 Android + Fire TV + iOS,discover,GET,/api/v1/discover/{kind},profile,uncapped matching library,yes,Query upstream,device_tokens_flow: open to a token; AskingTest: kept between visits; BrowsingTest: Android,Phone.kt → requests.rs
 Android + Fire TV + iOS,find a title to ask for,GET,/api/v1/requests/search,profile,uncapped matching library,yes,Query upstream,device_tokens_flow: open to a token; AskingTest: request; BrowsingTest: Android,Phone.kt → requests.rs
+Android + Fire TV + iOS,list recent,GET,/api/v1/search/recent,profile,none,yes,Read,"device_tokens_flow: the active profile's own; FindingTest: requests; BrowsingTest: Android and Fire TV",Phone.kt → list_recent discover.rs
+Android + Fire TV + iOS,add recent,POST,/api/v1/search/recent,profile,none,yes,add recent,"device_tokens_flow: the active profile's own; FindingTest: requests; BrowsingTest: Android and Fire TV",Phone.kt → add_recent discover.rs
+Android + Fire TV + iOS,clear recent,DELETE,/api/v1/search/recent,profile,none,yes,clear recent,"device_tokens_flow: the active profile's own; FindingTest: requests; BrowsingTest: Android and Fire TV",Phone.kt → clear_recent discover.rs
+Android + Fire TV + iOS,forget recent,DELETE,/api/v1/search/recent/{id},profile,none,yes,forget recent,"device_tokens_flow: the active profile's own; FindingTest: requests; BrowsingTest: Android and Fire TV",Phone.kt → forget_recent discover.rs
 Android + Fire TV + iOS,seasons to ask for,GET,/api/v1/requests/seasons/{id},profile,uncapped matching library,yes,Query upstream,device_tokens_flow: open to a token; AskingTest: choosing; BrowsingTest: Android,Phone.kt → requests.rs
 Android + Fire TV + iOS,request a film or seasons,POST,/api/v1/requests,profile,uncapped matching library,yes,Submit request; may auto-approve,AskingTest: request; metadata_flow_end_to_end: server; BrowsingTest: Android,Phone.kt → requests.rs
 Android + Fire TV + iOS,request a book,POST,/api/v1/requests/books,profile,uncapped matching library + path,yes,Insert pending request; consume allowance,AskingTest: request; device_tokens_flow: 201; BrowsingTest: Android,Phone.kt → requests.rs

@@ -82,6 +82,28 @@ paths:
         '200':
           description: Profile-filtered results
           content: {application/json: {schema: {$ref: '#/components/schemas/Browse'}}}
+  /api/v1/search/recent:
+    get:
+      responses:
+        '200':
+          description: The active profile's last 10 searches, newest first
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/RecentSearch'}}}}
+    post:
+      requestBody:
+        content: {application/json: {schema: {type: object, required: [query], properties: {query: {type: string, minLength: 2, maxLength: 200}}}}}
+      responses:
+        '200':
+          description: The list with this search on top
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/RecentSearch'}}}}
+    delete:
+      responses:
+        '204': {description: All forgotten}
+  /api/v1/search/recent/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    delete:
+      responses:
+        '204': {description: Forgotten}
+        '404': {description: 'Another profile''s, or already gone'}
   /api/v1/libraries/{id}/items:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
@@ -998,6 +1020,12 @@ components:
         channels: {type: array, description: Search only, items: {$ref: '#/components/schemas/Channel'}}
         stations: {type: array, description: Search only, items: {$ref: '#/components/schemas/Station'}}
         music: {$ref: '#/components/schemas/MusicHits'}
+    RecentSearch:
+      type: object
+      required: [id, query]
+      properties:
+        id: {type: string}
+        query: {type: string}
     MusicHits:
       type: object
       properties:

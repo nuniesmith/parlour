@@ -129,6 +129,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     var radio by remember { mutableStateOf<RadioPlayer?>(null) }
     var music by remember { mutableStateOf<MusicPlayer?>(null) }
     var likes by remember { mutableStateOf<Likes?>(null) }
+    var recent by remember { mutableStateOf<RecentSearches?>(null) }
     var personal by remember { mutableStateOf<Personal?>(null) }
     var asking by remember { mutableStateOf<Asking?>(null) }
     var keep by remember { mutableStateOf<Keep?>(null) }
@@ -233,12 +234,22 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         home = api.home()
         personal = Personal(api, viewer)
         likes = Likes(api)
+        recent = RecentSearches(api)
         asking = Asking(api)
     }
     suspend fun choose(viewers: List<Viewer>) {
         require(viewers.isNotEmpty())
         val only = viewers.automaticViewer()
         if (only == null) profiles = viewers else enter(only)
+    }
+    /** Something a search found is being opened: that search is worth keeping. */
+    fun chosen() {
+        val query = pages.lastOrNull()?.finder?.answered ?: return
+        scope.launch {
+            try { recent?.add(query) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* Only a shortcut is lost. */ }
+        }
     }
     fun openBook(id: String) {
         if (pages.lastOrNull()?.heard == id) return
@@ -248,6 +259,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         }
     }
     fun openShow(id: String) {
+        chosen()
         if (pages.lastOrNull()?.show?.show?.id == id) return
         run {
             val show = phone!!.show(id)
@@ -264,6 +276,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         }
     }
     fun openSaid(hit: TranscriptHit) = run {
+        chosen()
         val episode = phone!!.episode(hit.episodeId)
         val under = EpisodePage(episode)
         pages.add(Page(episode.title, episode = under))
@@ -298,6 +311,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         player?.play()
     }
     fun open(video: Video) {
+        chosen()
         video.impression?.let { shown -> scope.launch {
             try { phone?.opened(shown) }
             catch (e: CancellationException) { throw e }
@@ -357,17 +371,20 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         personal?.stale = true
         pages.lastOrNull()?.takeIf { it.detail?.id == video.id }?.detail = api.detail(video.id)
     }
-    fun watch(channel: Channel) = transport.watch(LiveTv(phone!!, origin, channel, scope))
+    fun watch(channel: Channel) { chosen(); transport.watch(LiveTv(phone!!, origin, channel, scope)) }
     fun listen(station: Station) {
+        chosen()
         if (radio?.station?.id != station.id) { closePlayer(); radio = RadioPlayer(phone!!, station, origin, transport.speaker(), scope) }
         if (radio?.playing == false && radio?.tuning == false) radio?.play()
     }
     /** The player that is open, or a new one in place of whatever else plays. */
     fun songs(): MusicPlayer {
+        chosen()
         if (music == null) { closePlayer(); music = MusicPlayer(phone!!, origin, transport.speaker(), scope) }
         return music!!
     }
     fun openAlbum(id: String) {
+        chosen()
         if (pages.lastOrNull()?.album?.album?.id == id) return
         run {
             val album = phone!!.album(id)
@@ -375,6 +392,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         }
     }
     fun openArtist(id: String) {
+        chosen()
         if (pages.lastOrNull()?.artist?.artist?.id == id) return
         run {
             val artist = phone!!.artist(id)
@@ -470,7 +488,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                                 listen(open.episode.asBook(open.chapters.orEmpty()), from, open.episode)
                             }
                         }
-                        page.finder?.let { search(api, it, columns, !busy, ::open, ::openShow, ::openSaid) { it.results?.let { found ->
+                        page.finder?.let { search(api, it, columns, !busy, ::open, ::openShow, ::openSaid, recent!!, { change -> run(change) }) { it.results?.let { found ->
                             if (acts != null) found.music?.let { hits -> musicFound(hits, acts, columns, !busy) }
                             liveFound(api, found, !busy, ::watch, ::listen)
                         } } }
@@ -531,7 +549,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                         item { OutlinedButton({ pages.add(Page("Preferences", preferences = true)) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Preferences") } }
                         if (phone?.admin == true) item { OutlinedButton({ transport.admin(origin, "admin") }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Server admin") } }
                         item { TextButton(enabled = !busy, onClick = {
-                            closePlayer(); shelves = null; personal = null; likes = null; asking = null
+                            closePlayer(); shelves = null; personal = null; likes = null; recent = null; asking = null
                             origin = ""; signed = false; home = null; profiles = null; selected = null; error = ""; phone = null; restored = false
                             keep?.close(); keep = null; owners = transport.files().owners()
                         }) { Text("Disconnect") } }

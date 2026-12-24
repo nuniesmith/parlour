@@ -150,6 +150,15 @@ class Phone(private val client: String = "ios", private var token: String? = nul
     suspend fun search(query: String) = phoneWire.decodeFromString<Browse>(
         send("search?q=${queryValue(query)}", null, checkNotNull(token)))
 
+    suspend fun recentSearches() = phoneWire.decodeFromString<List<RecentSearch>>(send("search/recent", null, checkNotNull(token)))
+
+    /** Puts [query] on top, and answers the list. */
+    suspend fun searched(query: String) = phoneWire.decodeFromString<List<RecentSearch>>(
+        send("search/recent", buildJsonObject { put("query", query) }.toString(), checkNotNull(token)))
+
+    /** A null [id] forgets them all. */
+    suspend fun forgetSearch(id: String?) { request("DELETE", "search/recent" + id?.let { "/$it" }.orEmpty(), null, checkNotNull(token)) }
+
     suspend fun detail(id: String) = phoneWire.decodeFromString<Video>(
         send("items/$id", null, checkNotNull(token)))
 

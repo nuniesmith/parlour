@@ -54,6 +54,27 @@ class FindingTest {
         assertFalse(filter.cleared.narrowed)
     }
 
+    @Test fun recentSearchesAreOfferedUntilSomethingIsTyped() = runTest {
+        val sent = mutableListOf<String>()
+        var stored = listOf("tides", "dune")
+        val recent = RecentSearches(Phone(token = "fixture") { method, path, body, _ ->
+            if (method != "GET") sent += listOfNotNull(method, path, body).joinToString(" ")
+            if (method == "DELETE") { stored = stored - "dune"; throw Gone() }
+            stored.joinToString(",", "[", "]") { """{"id":"$it-id","query":"$it"}""" }
+        })
+        val finder = Finder { Browse() }
+        recent.load()
+        assertEquals(listOf("tides", "dune"), recent.offered(finder).map { it.query })
+        finder.query = "du"
+        assertTrue(recent.offered(finder).isEmpty())
+        recent.add("a"); recent.add("x".repeat(201))
+        assertTrue(sent.isEmpty(), "the server refuses these")
+        recent.add("""say "hi"""")
+        assertFailsWith<Gone> { recent.forget("dune-id") }
+        assertEquals(listOf("""POST search/recent {"query":"say \"hi\""}""", "DELETE search/recent/dune-id"), sent)
+        assertEquals(listOf("tides"), recent.all.map { it.query }, "another device was first")
+    }
+
     @Test fun searchWaitsForTypingToPauseAndForTwoCharacters() = runTest {
         val asked = mutableListOf<String>()
         val finder = Finder { asked.add(it); Browse(items = listOf(video(it))) }

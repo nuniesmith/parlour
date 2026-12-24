@@ -84,6 +84,8 @@ pub const BEARER_ROUTES: &[(&str, &[&str])] = &[
     ("/api/v1/recommendations/{id}/open", &["POST"]),
     ("/api/v1/recommendations/genres", &["GET", "PUT"]),
     ("/api/v1/profiles/{id}", &["PATCH"]),
+    ("/api/v1/search/recent", &["GET", "POST", "DELETE"]),
+    ("/api/v1/search/recent/{id}", &["DELETE"]),
     // Asking for titles (D125). Approving them stays with the web admin.
     ("/api/v1/discover/{kind}", &["GET"]),
     ("/api/v1/requests", &["GET", "POST"]),

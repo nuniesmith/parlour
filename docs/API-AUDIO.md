@@ -296,6 +296,9 @@ with its `/logo` and `/playback-info`, `GET /livetv/guide`,
 `GET /radio/stations/{id}/now-playing` and
 `PUT`/`DELETE /radio/stations/{id}/favourite`. Hidden channels stay hidden.
 
+A token also reads, adds to and clears its own profile's recent searches:
+`GET`, `POST` and `DELETE /search/recent`, and `DELETE /search/recent/{id}`.
+
 ### 3.3 What a token is
 
 - **One profile.** It acts as the profile chosen at sign-in, and

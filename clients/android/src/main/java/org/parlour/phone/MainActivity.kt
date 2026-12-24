@@ -8,6 +8,7 @@ import MusicFilter
 import MusicLibrary
 import Owner
 import Personal
+import RecentSearches
 import downloads
 import RAIL_LABELS
 import asBook
@@ -102,6 +103,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
     var shelves by remember { mutableStateOf<Shelves?>(null) }
     var personal by remember { mutableStateOf<Personal?>(null) }
     var likes by remember { mutableStateOf<Likes?>(null) }
+    var recent by remember { mutableStateOf<RecentSearches?>(null) }
     var asking by remember { mutableStateOf<Asking?>(null) }
     var owners by remember { mutableStateOf(listening.owners()) }
     /** Whose downloads ask for a PIN. */
@@ -144,7 +146,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                 catch (e: IOException) { if (held == null) throw e else api!! }
             if (active === api) { held?.let { seen!!.detail = active.phone.detail(it) }; return@request }
             // Another address may answer now.
-            if (active.base != api?.base) { personal = personal?.let { Personal(active.phone, it.viewer) }; asking = Asking(active.phone); likes = Likes(active.phone) }
+            if (active.base != api?.base) { personal = personal?.let { Personal(active.phone, it.viewer) }; asking = Asking(active.phone); likes = Likes(active.phone); recent = RecentSearches(active.phone) }
             personal?.stale = true
             listening.keep?.let { listening.hold(active, it.owner) }
             api = active
@@ -251,6 +253,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
         shelves = null
         personal = own
         likes = Likes(active.phone)
+        recent = RecentSearches(active.phone)
         asking = Asking(active.phone)
         pages.add(Page("Home", first))
         profiles = null
@@ -348,7 +351,17 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                 val book = active.phone.book(id)
                 pages.add(Page(book.title, book = BookPage(book)))
             }
+            /** Something a search found is being opened: that search is worth keeping. */
+            fun chosen() {
+                val query = page.finder?.answered ?: return
+                scope.launch {
+                    try { recent?.add(query) }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { /* Only a shortcut is lost. */ }
+                }
+            }
             fun openShow(id: String) = request {
+                chosen()
                 val show = active.phone.show(id)
                 pages.add(Page(show.title, show = ShowPage(show)))
             }
@@ -357,6 +370,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                 pages.add(Page(episode.title, episode = EpisodePage(episode)))
             }
             fun openSaid(hit: TranscriptHit) = request {
+                chosen()
                 val episode = active.phone.episode(hit.episodeId)
                 val under = EpisodePage(episode)
                 pages.add(Page(episode.title, episode = under))
@@ -383,6 +397,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                 pages.add(Page(author.name, author = AuthorPage(author, library)).apply { left = author.series?.firstOrNull()?.id ?: author.books?.firstOrNull()?.id })
             }
             fun open(video: Video) {
+                chosen()
                 video.impression?.let { shown -> scope.launch {
                     try { active.phone.opened(shown) }
                     catch (e: CancellationException) { throw e }
@@ -403,11 +418,11 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                     pages.add(Page(detail.title, detail = detail, context = item.by.ifEmpty { null }))
                 }
             }
-            fun watch(channel: Channel) { if (job == null) { listening.rest(); tuned = channel } }
-            fun listen(station: Station) = listening.tune(active, address, viewer, station)
-            fun songs() = listening.songs(active, address, viewer)
-            fun openAlbum(id: String) = request { active.phone.album(id).let { pages.add(Page(it.title, album = it)) } }
-            fun openArtist(id: String) = request { active.phone.artist(id).let { pages.add(Page(it.name, artist = it)) } }
+            fun watch(channel: Channel) { chosen(); if (job == null) { listening.rest(); tuned = channel } }
+            fun listen(station: Station) = chosen().also { listening.tune(active, address, viewer, station) }
+            fun songs() = listening.songs(active, address, viewer).also { chosen() }
+            fun openAlbum(id: String) = request { chosen(); active.phone.album(id).let { pages.add(Page(it.title, album = it)) } }
+            fun openArtist(id: String) = request { chosen(); active.phone.artist(id).let { pages.add(Page(it.name, artist = it)) } }
             val acts = likes?.let { MusicActs(active, page, it, listening.music, { songs, index, shuffle -> if (songs.isNotEmpty()) songs().play(songs, index, shuffle) },
                 { songs, next -> songs().add(songs, next) }, ::openAlbum, ::openArtist,
                 { library, genre -> pages.add(Page(genre, music = MusicLibrary(active.phone, library, MusicFilter(genre = genre)))) }) { change -> request { change() } } }
@@ -478,7 +493,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                 page.series?.let { series(active, page, it, columns, { book -> openBook(book.id) }) { author -> openAuthor(author, it.series.libraryId) } }
                 page.author?.let { author(active, page, it, columns, { book -> openBook(book.id) }, ::openSeries) }
                 page.listened?.let { heard(active, page, it, ::openBook, ::openEpisode, ::openShow) { change -> request { change() } } }
-                page.finder?.let { search(active, page, it, columns, { show -> openShow(show.id) }, ::openSaid, ::watch, ::listen, acts, ::open) }
+                page.finder?.let { search(active, page, it, columns, { show -> openShow(show.id) }, ::openSaid, ::watch, ::listen, acts, recent, { change -> request { change() } }, ::open) }
                 if (acts != null) {
                     page.music?.let { musicLibrary(it, acts, columns, loading!!, !busy) }
                     page.album?.let { album(it, acts, !busy) }

@@ -20,7 +20,7 @@ unit tests.** Android and Fire TV have not run on a real device yet
 | Internet radio, favourites, now playing | Yes | Yes | Yes | Yes |
 | Music | Yes | Yes | Yes | Yes |
 | Marks, ratings, recommendations, preferences | Yes | Yes | Yes | Yes |
-| Recent searches | Yes | No (G3) | No (G3) | No (G3) |
+| Recent searches | Yes | Yes | Yes | Yes |
 | Discover and requests | Yes | Yes | Yes | Yes |
 | Downloads | No, by design | Yes | Yes | No, by design (D136) |
 | Server admin | Yes | Yes, the web pages | Yes, the web pages | No, by design (D120) |
@@ -37,7 +37,7 @@ menu anywhere (D46). [UI-API.md](UI-API.md) maps each action to its route.
   Songs still can't go into playlists, on any platform.
 - **G2. The apps don't show thumbnails while scrubbing.** The server already
   makes them and names them in playback-info, so only the apps change.
-- **G3. The apps don't offer recent searches.** The server keeps them per
-  profile, but its routes don't accept a device token yet.
+- **G3. The apps didn't offer recent searches.** Fixed on 2026-12-24. A
+  profile's list is the same on the web and in every app.
 - **G5. Fire TV shows nothing on its home screen**, such as the next episode.
   This needs a real Fire TV to check.
