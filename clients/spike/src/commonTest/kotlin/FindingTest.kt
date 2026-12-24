@@ -88,6 +88,7 @@ class FindingTest {
         val episode = found.episodes!!.single()
         assertEquals("s", episode.posterId)
         assertEquals("S1:E2", episode.episodeLabel)
+        assertEquals("S1:E2–3", episode.copy(episodeNumberEnd = 3).episodeLabel)
         assertFalse(found.foundNothing)
         assertTrue(found.copy(episodes = emptyList()).foundNothing)
     }

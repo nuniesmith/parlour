@@ -98,8 +98,10 @@ class BrowsingTest {
             }
             path == "podcasts/transcript-search" -> "[]"
             path == "search" -> if (url.queryParameter("q") == "harbour & sons") """{"items":[]}"""
+                else if (url.queryParameter("q") == "harbour") """{"items":[{"id":"h","kind":"series","title":"Harbour"}]}"""
                 else """{"items":[${film(7)}],"episodes":[$episode],"people":[{"id":"n","name":"Nora Quill","items":[${film(8)}]}]}"""
-            path == "items/s1" -> """{"id":"s1","kind":"season","title":"Season 1","children":[$episode]}"""
+            path == "items/s1" -> """{"id":"s1","kind":"season","title":"Season 1","children":[$episode,
+                {"id":"e3","kind":"episode","title":"Storm","season_number":1,"episode_number":3,"episode_number_end":4}]}"""
             path == "items/h" -> """{"id":"h","kind":"series","title":"Harbour","has_poster":true,"children":[{"id":"s1","kind":"season","title":"Season 1"}]}"""
             path == "items/e2" -> """{"id":"e2","kind":"episode","title":"Low Tide","season_number":1,"episode_number":2}"""
             path.startsWith("items/") -> film(path.substringAfter("items/f").toInt()).dropLast(1) + ""","overview":"A lighthouse keeper’s daughter finds letters that were never sent.",
@@ -209,6 +211,19 @@ class BrowsingTest {
         shown("1907 · PG-13 · ★ 8.0 · 1h 42m")
         picture("find-detail")
         for (text in listOf("Drama, Mystery", "Amélie", "More like this")) ui.onNodeWithText(text).assertExists()
+    }
+
+    /** D134: a file that holds several episodes names them all. */
+    @Test fun aSeasonListsTheEpisodesInOneFile() {
+        assumeFalse(isTv)
+        start()
+        click("Search")
+        ui.onNode(hasSetTextAction()).performTextInput("harbour")
+        click("Harbour")
+        click("Season 1")
+        shown("2. Low Tide")
+        shown("3–4. Storm")
+        picture("find-season")
     }
 
     private fun called(call: String) = until("no “$call”") { call in calls }

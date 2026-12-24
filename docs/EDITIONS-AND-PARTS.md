@@ -201,8 +201,7 @@ duplicates.
 Each step is one PR with tests on a fresh database.
 
 1. **Read names again, and fix the plain errors.** Built (D116, D117,
-   D134). The apps show such a file as its first episode's number until
-   step 5; its title names them all.
+   D134). The web and the apps show "1–2".
 2. **Dates and running numbers**, and the list of files left out. *Done
    when* three dated files are three episodes, each plays, and Next Up
    follows the dates.
