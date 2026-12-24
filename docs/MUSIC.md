@@ -52,13 +52,17 @@ radio station starts. The queue lasts until the page is reloaded.
 
 Media keys and the lock screen belong to whichever player started last.
 
-## On iPhone and iPad
+## In the apps
 
-The app has the same lists, queue, shuffle, repeat and likes, and follows the
+The apps have the same lists, queue, shuffle, repeat and likes, and follow the
 web player's rules (`MusicPlayer.kt`, `Music.kt`). Music goes on in other apps
 and with the phone locked, where the lock screen has next and previous buttons.
 A song whose address is ready starts without asking the server first, because
 iOS suspends an app that is silent for long.
+
+On Android the app looks for a FLAC decoder and tells the server when it has one
+(`plays=flac`). Android has had to include one since 8.1. Older devices, such as
+the first Fire TV sticks, get an AAC copy.
 
 One thing plays at a time: starting a book, an episode or a station closes the
 queue, and the other way round. A film or a TV channel only pauses it. The queue

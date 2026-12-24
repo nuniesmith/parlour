@@ -119,7 +119,7 @@ private fun Sure(title: String, text: String, action: String, close: () -> Unit,
 
 /** Things to do with one entry. */
 @Composable
-private fun Menu(title: String, acts: List<Pair<String, () -> Unit>>, close: () -> Unit) = AlertDialog(close,
+internal fun Menu(title: String, acts: List<Pair<String, () -> Unit>>, close: () -> Unit) = AlertDialog(close,
     { TextButton(close, Modifier.remoteFocus()) { Text("Close") } }, title = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) }, text = { Column {
         acts.forEachIndexed { i, (name, act) ->
             TextButton({ close(); act() }, Modifier.fillMaxWidth().remoteFocus(i == 0)) { Text(name, Modifier.fillMaxWidth()) }

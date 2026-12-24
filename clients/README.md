@@ -119,6 +119,12 @@ here and on the web. As an admin, open **Review everyone's requests**, sign in
 and decline them. Posters should load, and "Available" should show on Home when
 a request arrives, until you dismiss it.
 
+Music works as on iOS (D147), below. The notification and the lock screen have
+previous and next. On a phone, check an album with the screen off for several
+songs, a FLAC one among them, and those buttons; on a Fire TV, play an album with
+the remote, open the player from the bar at the bottom, take a song out of the
+queue, and come Back to the song you pressed.
+
 Live TV, the guide and radio work as on iOS (D126). `LiveWatch.kt` plays a
 channel and `LiveScreens.kt` draws the rest. The unit tests use a stand-in
 decoder, so check on a phone: watch a channel for some minutes, change channel

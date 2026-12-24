@@ -15,8 +15,10 @@ internal fun phoneOrigin(input: String): String {
 internal fun List<Viewer>.automaticViewer() = singleOrNull()?.takeUnless { it.hasPin }
 
 /** [client]: the server's name for the kind of device, which decides the formats it sends. */
-class Phone(private val client: String = "ios", private var token: String? = null,
+/** [plays]: formats this device was found to play, beyond what every one of its [client]s does. Only music asks. */
+class Phone(private val client: String = "ios", private var token: String? = null, private val plays: () -> String = { "" },
             private val request: suspend (method: String, path: String, body: String?, token: String?) -> String) {
+    private val musician get() = "client=$client" + plays().let { if (it.isEmpty()) "" else "&plays=$it" }
     private val app = if (client == "ios") "Parlour iOS" else "Parlour Android"
 
     private suspend fun send(path: String, body: String?, token: String?) =
@@ -240,7 +242,7 @@ class Phone(private val client: String = "ios", private var token: String? = nul
     suspend fun albums(library: String, query: String = "", sort: String = "title", genre: String? = null, offset: Int = 0) = phoneWire.decodeFromString<List<Album>>(
         send("music/albums?library_id=$library&sort=$sort&limit=$MUSIC_PAGE&offset=$offset" + about(query) + (genre?.let { "&genre=${queryValue(it)}" } ?: ""), null, checkNotNull(token)))
 
-    suspend fun album(id: String) = phoneWire.decodeFromString<Album>(send("music/albums/$id?client=$client", null, checkNotNull(token)))
+    suspend fun album(id: String) = phoneWire.decodeFromString<Album>(send("music/albums/$id?$musician", null, checkNotNull(token)))
 
     suspend fun artists(library: String, query: String = "") = phoneWire.decodeFromString<List<MusicArtist>>(
         send("music/artists?library_id=$library" + about(query), null, checkNotNull(token)))
@@ -259,7 +261,7 @@ class Phone(private val client: String = "ios", private var token: String? = nul
     /** The same song again, with a new address. */
     suspend fun song(id: String) = songs("ids=$id").firstOrNull() ?: throw Gone()
 
-    private suspend fun songs(which: String) = phoneWire.decodeFromString<List<Song>>(send("music/tracks?$which&client=$client", null, checkNotNull(token)))
+    private suspend fun songs(which: String) = phoneWire.decodeFromString<List<Song>>(send("music/tracks?$which&$musician", null, checkNotNull(token)))
 
     private fun about(query: String) = if (query.isBlank()) "" else "&q=${queryValue(query.trim())}"
 

@@ -3,6 +3,7 @@ package org.parlour.phone
 import BookPlayer
 import Keep
 import KeptFiles
+import MusicPlayer
 import Owner
 import forget
 import owners
@@ -37,7 +38,7 @@ import parlour.api.Episode
 import parlour.api.Station
 
 /** What is being listened to. It belongs to the app, not to a screen: Android
- *  may take the screen away while a book plays. One book or station at a time. */
+ *  may take the screen away while a book plays. One book, station or queue of songs at a time. */
 @Stable
 internal class Listening(context: Context, private val files: KeptFiles? = if (isTv) null else Downloads.of(context), open: () -> Player = { narrator(context) }) {
     private val narration = Narration(context, { (files as Downloads).file(it) }, open)
@@ -48,7 +49,9 @@ internal class Listening(context: Context, private val files: KeptFiles? = if (i
         private set
     var radio by mutableStateOf<RadioPlayer?>(null)
         private set
-    /** Where the book or station came from, with its own sign-in. */
+    var music by mutableStateOf<MusicPlayer?>(null)
+        private set
+    /** Where the book, station or music came from, with its own sign-in. */
     var api: Connection? = null
         private set
     /** The downloads of the profile that signed in last. They go on without a screen, as a book does. */
@@ -77,6 +80,12 @@ internal class Listening(context: Context, private val files: KeptFiles? = if (i
         radio?.let { if (!it.playing && !it.tuning) it.play() }
     }
 
+    /** The queue that is open, or a new one in place of whatever else plays. */
+    fun songs(api: Connection, server: String, viewer: String): MusicPlayer = music ?: run {
+        begin(api, server, viewer)
+        MusicPlayer(api.phone, api.base, narration, CoroutineScope(Dispatchers.Main + work)).also { music = it }
+    }
+
     private fun begin(api: Connection, server: String, viewer: String) {
         close()
         this.api = api; this.server = server; this.viewer = viewer
@@ -94,6 +103,7 @@ internal class Listening(context: Context, private val files: KeptFiles? = if (i
     fun rest() {
         player?.pause()
         radio?.remotePause()
+        music?.pause()
         narration.rest()
     }
 
@@ -102,6 +112,8 @@ internal class Listening(context: Context, private val files: KeptFiles? = if (i
         player = null
         radio?.close()
         radio = null
+        music?.close()
+        music = null
         work.complete()
     }
 
@@ -166,8 +178,8 @@ private fun narrator(context: Context): Player = ExoPlayer.Builder(context)
     .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(), true)
     .setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_NETWORK).build()
 
-/** Plays one file at a time for [BookPlayer], or a station for
- *  [RadioPlayer], and shows the chapter or station to
+/** Plays one file at a time for [BookPlayer] and [MusicPlayer], or a station
+ *  for [RadioPlayer], and shows the chapter, song or station to
  *  Android: its notification, the lock screen and headset buttons. */
 @OptIn(UnstableApi::class)
 private class Narration(private val context: Context, private val file: (String) -> java.io.File, private val open: () -> Player) : Speaker, Player.Listener {
@@ -192,11 +204,14 @@ private class Narration(private val context: Context, private val file: (String)
     override fun load(url: String, position: Long, play: Boolean, speed: Double) {
         val player = opened()
         live = false
+        if (back == 0) player.sings()
         player.setMediaItem(// Without a scheme, it is a file in the download folder.
             if ("://" in url) MediaItem.fromUri(url) else MediaItem.fromUri(Uri.fromFile(file(url))), position)
         player.prepare()
         if (play) play(speed) else player.setPlaybackSpeed(speed.toFloat())
     }
+
+    private fun Player.sings() = setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
 
     private fun opened() = player ?: open().also { it.addListener(this); player = it }
 
@@ -206,7 +221,7 @@ private class Narration(private val context: Context, private val file: (String)
         if (session == null) session = MediaSession.Builder(context, controls).setId("listening")
             .setSessionActivity(PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE))
-            .setMediaButtonPreferences(if (live) emptyList() else listOf(
+            .setMediaButtonPreferences(if (live || back == 0) emptyList() else listOf(
                 CommandButton.Builder(if (back == 15) CommandButton.ICON_SKIP_BACK_15 else CommandButton.ICON_SKIP_BACK_30)
                     .setPlayerCommand(Player.COMMAND_SEEK_BACK).setDisplayName("Back $back seconds").setSlots(CommandButton.SLOT_BACK).build(),
                 CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD_30)
@@ -226,18 +241,20 @@ private class Narration(private val context: Context, private val file: (String)
     override fun length() = player?.duration?.takeIf { it != C.TIME_UNSET } ?: 0
 
     override fun show(title: String, book: Book, elapsed: Long, length: Long, speed: Double, playing: Boolean) =
-        controls.show(title, book, elapsed, length, speed, playing)
+        controls.show(book.id, MediaMetadata.Builder().setTitle(title).setAlbumTitle(book.title).setArtist(book.authors.joinToString(", "))
+            .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK_CHAPTER), elapsed, length, speed, playing)
 
     override fun cover(data: String?) { artwork = data?.let { Base64.decode(it, Base64.DEFAULT) }; controls.invalidate() }
 
-    /** Music isn't in this app yet, so nothing asks for it. */
-    override fun song(title: String, artist: String, album: String, elapsed: Long, length: Long, playing: Boolean) {}
+    override fun song(title: String, artist: String, album: String, elapsed: Long, length: Long, playing: Boolean) =
+        controls.show("song", MediaMetadata.Builder().setTitle(title).setAlbumTitle(album).setArtist(artist)
+            .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC), elapsed, length, 1.0, playing)
 
     override fun live(url: String) {
         val player = opened()
         live = true
         held = false
-        player.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
+        player.sings()
         player.setMediaItem(liveItem(url))
         player.prepare()
         play(1.0)
@@ -287,11 +304,11 @@ private class Narration(private val context: Context, private val file: (String)
         events?.playing(playing)
     }
 
-    /** The chapter as Android sees it. What it asks for goes through
-     *  [BookPlayer], which knows the other files and saves the place. */
+    /** The chapter or song as Android sees it. What it asks for goes through
+     *  [BookPlayer], which knows the other files and saves the place, or [MusicPlayer]. */
     private inner class Controls : SimpleBasePlayer(Looper.getMainLooper()) {
-        private var title = ""
-        private var book: Book? = null
+        private var id = ""
+        private var about: MediaMetadata.Builder? = null
         private var length = 0L
         private var speed = 1f
         private var playing = false
@@ -304,9 +321,9 @@ private class Narration(private val context: Context, private val file: (String)
             invalidateState()
         }
 
-        fun show(title: String, book: Book, elapsed: Long, length: Long, speed: Double, playing: Boolean) {
+        fun show(id: String, about: MediaMetadata.Builder, elapsed: Long, length: Long, speed: Double, playing: Boolean) {
             station = null
-            this.title = title; this.book = book; this.length = length; this.speed = speed.toFloat(); this.playing = playing
+            this.id = id; this.about = about; this.length = length; this.speed = speed.toFloat(); this.playing = playing
             place = if (playing) PositionSupplier.getExtrapolating(elapsed, this.speed) else PositionSupplier.getConstant(elapsed)
             invalidateState()
         }
@@ -321,18 +338,16 @@ private class Narration(private val context: Context, private val file: (String)
                 .setPlaylist(listOf(MediaItemData.Builder("station").setMediaItem(MediaItem.Builder().setMediaId("station").setMediaMetadata(about.pictured()).build()).setIsDynamic(true).build()))
                 .setPlaybackState(STATE_READY).setPlayWhenReady(playing, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST).build() }
             val state = State.Builder().setAvailableCommands(Player.Commands.Builder()
-                .addAll(COMMAND_PLAY_PAUSE, COMMAND_SEEK_BACK, COMMAND_SEEK_FORWARD, COMMAND_GET_CURRENT_MEDIA_ITEM, COMMAND_GET_METADATA, COMMAND_GET_TIMELINE)
+                .addAll(COMMAND_PLAY_PAUSE, COMMAND_GET_CURRENT_MEDIA_ITEM, COMMAND_GET_METADATA, COMMAND_GET_TIMELINE)
+                .run { if (back == 0) addAll(COMMAND_SEEK_TO_PREVIOUS, COMMAND_SEEK_TO_NEXT) else addAll(COMMAND_SEEK_BACK, COMMAND_SEEK_FORWARD) }
                 .addIf(COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, length > 0).build())
-            val book = book ?: return state.build()
-            val about = MediaMetadata.Builder().setTitle(title).setAlbumTitle(book.title).setArtist(book.authors.joinToString(", "))
-                .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK_CHAPTER)
-                .pictured()
-            return state.setPlaylist(listOf(MediaItemData.Builder(book.id)
-                    .setMediaItem(MediaItem.Builder().setMediaId(book.id).setMediaMetadata(about).build())
+            val about = about?.pictured() ?: return state.build()
+            return state.setPlaylist(listOf(MediaItemData.Builder(id)
+                    .setMediaItem(MediaItem.Builder().setMediaId(id).setMediaMetadata(about).build())
                     .setIsSeekable(length > 0).setDurationUs(if (length > 0) length * 1000 else C.TIME_UNSET).build()))
                 .setPlaybackState(STATE_READY).setPlayWhenReady(playing, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
                 .setPlaybackParameters(PlaybackParameters(speed)).setContentPositionMs(place)
-                .setSeekBackIncrementMs(back * 1000L).setSeekForwardIncrementMs(30_000).build()
+                .apply { if (back > 0) setSeekBackIncrementMs(back * 1000L).setSeekForwardIncrementMs(30_000) }.build()
         }
 
         override fun handleSetPlayWhenReady(play: Boolean): ListenableFuture<*> {
@@ -345,6 +360,8 @@ private class Narration(private val context: Context, private val file: (String)
             when (command) {
                 COMMAND_SEEK_BACK -> events?.remoteSkip(-back)
                 COMMAND_SEEK_FORWARD -> events?.remoteSkip(30)
+                COMMAND_SEEK_TO_PREVIOUS -> events?.remotePrevious()
+                COMMAND_SEEK_TO_NEXT -> events?.remoteNext()
                 else -> events?.remoteSeek(position)
             }
             return Futures.immediateVoidFuture()
@@ -354,7 +371,7 @@ private class Narration(private val context: Context, private val file: (String)
     }
 }
 
-/** Keeps the app running, with its notification, while a book or station plays. */
+/** Keeps the app running, with its notification, while a book, station or song plays. */
 @OptIn(UnstableApi::class)
 class ListeningService : MediaSessionService() {
     override fun onCreate() {

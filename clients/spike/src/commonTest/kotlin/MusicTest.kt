@@ -36,6 +36,13 @@ class MusicTest {
         assertEquals(1, library.pages)
     }
 
+    @Test fun aDeviceSaysWhichFormatsItFoundItPlays() = runTest {
+        val asked = mutableListOf<String>()
+        val phone = Phone("android", "fixture", { "flac" }) { _, path, _, _ -> asked += path; "[]" }
+        phone.songs("m")
+        assertTrue(asked.single().endsWith("&client=android&plays=flac"), asked.single())
+    }
+
     @Test fun discsAreNamedOnlyWhenThereAreSeveral() {
         fun song(id: String, disc: Int?): Song = Json.decodeFromString(
             """{"id":"$id","album_id":"a","album":"A","title":"T","artists":[],"disc":$disc,"has_cover":false,"is_favorite":false,"file_id":"f","stream_url":"/s"}""")

@@ -238,6 +238,7 @@ class DownloadsTest {
         click("Lantern Bay"); click("Download next 3 episodes")
         shown("S1:E4 · Harbour"); shown("S1:E5 · Night")
         shown("This server can't convert this video for a phone.")
+        until("not asked for") { manager.requestCount == 1 }
         arrive("stream/ff", film)
         shown("On this device · 1 kB")
         picture("next-episodes")

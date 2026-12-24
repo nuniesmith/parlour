@@ -53,6 +53,8 @@ class ListeningTest {
     private class Kept(val id: String, val library: String, var name: String, var description: String = "", val entries: MutableList<Pair<String, String>> = mutableListOf())
     private val kept = CopyOnWriteArrayList<Kept>()
     private var collections = "[]"
+    /** Whether the server has a music library too. */
+    private var musical = false
     /** One request to refuse, as "METHOD path", and the status it gets. */
     private var refusal: Pair<String, Int>? = null
 
@@ -76,6 +78,11 @@ class ListeningTest {
         "transcripts":[{"id":"es","language":"es","ready":true,"timed":false},{"id":"en","language":"en-GB","ready":true,"timed":true},{"id":"fr","language":"fr","ready":false,"timed":false}]""")
     private val unknown = episode("e2", "No length given", """"delivery":"enclosure","progress":{"position_ms":0,"finished":false}""")
     private val calm = """{"id":"c","title":"Calm Show","author":"Ann Field","artwork_url":"/api/v1/podcasts/c/artwork","episode_count":2,"finished_count":0,"in_progress_count":1,"description":"Long talks."}"""
+
+    private fun song(id: String, title: String, disc: Int, number: Int, artists: String = """{"id":"a","name":"Mara Finch"}""") = """{"id":"$id","album_id":"al","album":"Tidewater Songs","title":"$title","artists":[$artists],
+        "disc":$disc,"number":$number,"has_cover":true,"is_favorite":false,"file_id":"f$id","duration_ms":60000,"stream_url":"/api/v1/stream/$id","plan":{"action":"DirectPlay"}}"""
+    private val songs = listOf(song("w", "Low Water", 1, 1), song("k", "Kelp", 1, 2, """{"id":"a","name":"Mara Finch"},{"id":"i","name":"Ivo Kerr"}"""), song("u", "Undertow", 2, 1))
+    private fun album(more: String = "") = """{"id":"al","library_id":"m","title":"Tidewater Songs","artists":[{"id":"a","name":"Mara Finch"}],"year":2021,"genres":["Folk"],"has_cover":true,"track_count":3,"duration_ms":180000,"is_favorite":false$more}"""
 
     /** Thirteen passages, five seconds each but the last. */
     private val spoken = """{"passages":[${(0..12).joinToString(",") { """{"start_ms":${it * 5000},"speaker":"${if (it < 7) "Ann" else "Bo"}","text":"Passage $it is about the lamp, and about who lit it."}""" }}]}"""
@@ -132,7 +139,13 @@ class ListeningTest {
             path == "auth/me" -> """{"active_profile":{"id":"p","name":"Alex","has_pin":false}}"""
             path == "feedback" -> "{}"
             path.startsWith("recommendations") || path.startsWith("requests") -> "[]"
-            path == "home" -> """{"libraries":[{"name":"Books","id":"b","kind":"audiobooks"},{"name":"Podcasts","id":"o","kind":"podcasts"}]}"""
+            path == "home" -> """{"libraries":[${if (musical) """{"name":"Music","id":"m","kind":"music"},""" else ""}{"name":"Books","id":"b","kind":"audiobooks"},{"name":"Podcasts","id":"o","kind":"podcasts"}]}"""
+            path == "music/albums" -> "[${album()}]"
+            path == "music/albums/al" -> album(""","tracks":${songs}""")
+            path == "music/artists/i" -> """{"id":"i","name":"Ivo Kerr","albums":[],"appears_on":[${album()}]}"""
+            path == "music/genres" -> """[{"name":"Folk","album_count":1}]"""
+            path == "music/tracks" -> songs.toString()
+            path.endsWith("/mark") -> """{"is_favorite":${sent!!["favorite"]},"played":false,"position_ms":0,"play_count":0}"""
             path == "audiobooks/home" -> """{"continue_listening":[$tidewater],"recently_added":[$harbour],"continue_series":[{"book":$harbour,"series_name":"The Coast","series_id":"s"}],
                 "recent_series":[${coast(""""book_count":2""")}],"newest_authors":[$mara}]}"""
             path == "audiobooks" -> if (request.url.queryParameter("q") == "zzz") "[]" else "[$harbour,$tidewater]"
@@ -966,5 +979,132 @@ class ListeningTest {
         back()
         focused("Tidewater")
         picture("listen-home")
+    }
+
+    private fun more(title: String, act: String) {
+        until("no menu for $title") { ui.onAllNodes(hasContentDescription("More for $title")).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNode(hasContentDescription("More for $title")).performSemanticsAction(SemanticsActions.OnClick)
+        click(act)
+    }
+
+    @Test fun songsFollowEachOtherAndTheLockScreenSkipsThem() {
+        assumeFalse(isTv)
+        musical = true
+        start()
+        click("Music")
+        shown("Tidewater Songs")
+        picture("music-albums")
+        click("Tidewater Songs")
+        shown("Disc 2")
+        picture("music-album")
+        click("Low Water")
+        loaded("/api/v1/stream/w", 0)
+        wrote("""POST playback/start 0 "Parlour Android" "w"""")
+        more("Undertow", "Play next")
+        // The song ends by itself, and what was put next follows.
+        ui.runOnIdle { decoder.move(60_000, ended = true) }
+        loaded("/api/v1/stream/u", 0)
+        wrote("""POST playback/stopped 100000 "w"""")
+        val service = Robolectric.buildService(ListeningService::class.java).create()
+        val remote = service.get().sessions.single().player
+        until("not shown") { ui.runOnIdle { remote.isPlaying && remote.mediaMetadata.title.toString() == "Undertow" } }
+        ui.runOnIdle {
+            assertEquals("Tidewater Songs", remote.mediaMetadata.albumTitle.toString())
+            assertFalse(remote.isCommandAvailable(Player.COMMAND_SEEK_FORWARD))
+            remote.seekToNext()
+        }
+        loaded("/api/v1/stream/k", 0)
+        until("no names") { ui.runOnIdle { remote.mediaMetadata.artist.toString() == "Mara Finch, Ivo Kerr" } }
+        ui.runOnIdle { remote.seekTo(40_000) }
+        loaded("/api/v1/stream/k", 40_000)
+        until("not at 40 s") { ui.runOnIdle { listening.music!!.position >= 40_000 } }
+        ui.runOnIdle { remote.seekToPrevious() }
+        loaded("/api/v1/stream/k", 0)
+        ui.runOnIdle { listening.music!!.seek(0); remote.seekToPrevious() }
+        loaded("/api/v1/stream/u", 0)
+        ui.onAllNodesWithText("Undertow").onLast().performSemanticsAction(SemanticsActions.OnClick)
+        shown("Queue")
+        click("♡ Like")
+        shown("♥ Liked")
+        wrote("POST items/u/mark")
+        picture("music-playing")
+        // The queue's end stops it. Play starts the last song again.
+        ui.runOnIdle { listening.music!!.run { jump(queue.songs.last().key) } }
+        ui.runOnIdle { decoder.move(60_000, ended = true) }
+        until("still on") { ui.runOnIdle { !listening.music!!.on && !remote.isPlaying } }
+        click("Play")
+        loaded("/api/v1/stream/u", 0)
+    }
+
+    @Test fun aBookTakesThePlaceOfMusicAndAProfileLeavesIt() {
+        assumeFalse(isTv)
+        musical = true
+        start()
+        click("Music")
+        click("Songs")
+        more("Kelp", "Go to Ivo Kerr")
+        shown("Appears on")
+        picture("music-artist")
+        back()
+        click("Shuffle")
+        until("no music") { ui.runOnIdle { listening.music?.playing == true } }
+        assertTrue("$reads", "music/tracks?library_id=m&sort=random&limit=100&offset=0&client=android" in reads)
+        ui.onAllNodesWithText("Pause").onFirst().assertExists()
+        back()
+        click("Tidewater")
+        click("Resume at 1:10")
+        loaded("/api/v1/t/two", 10_000)
+        ui.runOnIdle { assertNull(listening.music) }
+        back()
+        click("Music"); click("Songs"); click("Low Water")
+        loaded("/api/v1/stream/w", 0)
+        ui.runOnIdle { assertNull(listening.player); listening.rest(); assertFalse(decoder.playWhenReady) }
+        click("Profiles")
+        click("Sam")
+        wrote("POST profiles/q/select")
+        ui.runOnIdle { assertNull(listening.music) }
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun theRemotePlaysAnAlbumAndItsQueue() {
+        assumeTrue(isTv)
+        musical = true
+        start()
+        focused("Music")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Albums")
+        shown("Tidewater Songs")
+        picture("music-albums")
+        click("Tidewater Songs")
+        focused("Play")
+        picture("music-album")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        loaded("/api/v1/stream/w", 0)
+        focused("Pause")
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("Low Water")
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("Kelp")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        loaded("/api/v1/stream/k", 0)
+        focused("Kelp")
+        // The bar at the bottom opens the player.
+        ui.onAllNodesWithText("Kelp").onLast().performSemanticsAction(SemanticsActions.OnClick)
+        focused("Pause")
+        picture("music-playing")
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        focused("Next")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        loaded("/api/v1/stream/u", 0)
+        focused("Next")
+        ui.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(3)
+        until("no way to remove it") { ui.onAllNodes(hasContentDescription("Remove Kelp from the queue")).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNode(hasContentDescription("Remove Kelp from the queue")).performSemanticsAction(SemanticsActions.RequestFocus)
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        until("Kelp is still there") { ui.onAllNodes(hasContentDescription("Remove Kelp from the queue")).fetchSemanticsNodes().isEmpty() }
+        until("the remote is nowhere") { ui.onAllNodes(isFocused()).fetchSemanticsNodes().isNotEmpty() }
+        picture("music-queue")
+        back()
+        focused("Kelp")
     }
 }

@@ -2,6 +2,7 @@ package org.parlour.phone
 
 import DownloadLine
 import BookPlayer
+import MusicPlayer
 import RadioPlayer
 import RAIL_LABELS
 import androidx.compose.foundation.*
@@ -24,6 +25,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import chapterAt
 import clockTime
+import names
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import parlour.api.*
@@ -192,6 +194,15 @@ internal fun MiniRadio(api: Connection, player: RadioPlayer, close: () -> Unit) 
     { Logo(api, player.station.logoUrl, player.station.name, Modifier.size(44.dp)) }, player.station.name,
     if (player.tuning) "Tuning…" else player.problem ?: if (!player.playing) "Stopped" else player.title?.let { "♪ $it" } ?: "Live", player.problem != null,
     if (player.playing || player.tuning) "Stop" else if (player.problem != null) "Try again" else "Play", player::toggle, null, close)
+
+/** Always in reach while music is loaded. */
+@Composable
+internal fun MiniMusic(api: Connection, player: MusicPlayer, open: (() -> Unit)?, close: () -> Unit) {
+    val song = player.song ?: return
+    MiniBar({ PosterCover(api, song.albumId.takeIf { song.hasCover }, song.title, Modifier.width(44.dp)) }, song.title,
+        player.error ?: if (player.preparing) "Preparing…" else song.artists.names, player.error != null,
+        if (player.on) "Pause" else "Play", player::toggle, open, close)
+}
 
 @Composable
 private fun MiniBar(picture: @Composable () -> Unit, title: String, line: String, wrong: Boolean, action: String, act: () -> Unit, open: (() -> Unit)?, close: () -> Unit) =

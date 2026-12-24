@@ -3,6 +3,9 @@ package org.parlour.phone
 import android.os.Bundle
 import Asking
 import Kept
+import Likes
+import MusicFilter
+import MusicLibrary
 import Owner
 import Personal
 import downloads
@@ -98,6 +101,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
     val settings = LocalContext.current.let { remember { it.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE) } }
     var shelves by remember { mutableStateOf<Shelves?>(null) }
     var personal by remember { mutableStateOf<Personal?>(null) }
+    var likes by remember { mutableStateOf<Likes?>(null) }
     var asking by remember { mutableStateOf<Asking?>(null) }
     var owners by remember { mutableStateOf(listening.owners()) }
     /** Whose downloads ask for a PIN. */
@@ -140,7 +144,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                 catch (e: IOException) { if (held == null) throw e else api!! }
             if (active === api) { held?.let { seen!!.detail = active.phone.detail(it) }; return@request }
             // Another address may answer now.
-            if (active.base != api?.base) { personal = personal?.let { Personal(active.phone, it.viewer) }; asking = Asking(active.phone) }
+            if (active.base != api?.base) { personal = personal?.let { Personal(active.phone, it.viewer) }; asking = Asking(active.phone); likes = Likes(active.phone) }
             personal?.stale = true
             listening.keep?.let { listening.hold(active, it.owner) }
             api = active
@@ -182,6 +186,8 @@ private fun Phone(accounts: Accounts, listening: Listening) {
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { /* The rest of Home still shows. */ }
     }
+    // Its page goes with the queue, whatever closed it.
+    LaunchedEffect(listening.music == null) { if (listening.music == null) pages.removeAll { it.nowPlaying } }
     // Chapters can arrive after playing started.
     val heard = pages.lastOrNull { it.episode != null && it.heard == listening.player?.book?.id }?.episode
     LaunchedEffect(listening.player, heard?.chapters) { listening.player?.learned(heard?.chapters.orEmpty()) }
@@ -244,6 +250,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
         viewer = chosen.id
         shelves = null
         personal = own
+        likes = Likes(active.phone)
         asking = Asking(active.phone)
         pages.add(Page("Home", first))
         profiles = null
@@ -398,16 +405,23 @@ private fun Phone(accounts: Accounts, listening: Listening) {
             }
             fun watch(channel: Channel) { if (job == null) { listening.rest(); tuned = channel } }
             fun listen(station: Station) = listening.tune(active, address, viewer, station)
+            fun songs() = listening.songs(active, address, viewer)
+            fun openAlbum(id: String) = request { active.phone.album(id).let { pages.add(Page(it.title, album = it)) } }
+            fun openArtist(id: String) = request { active.phone.artist(id).let { pages.add(Page(it.name, artist = it)) } }
+            val acts = likes?.let { MusicActs(active, page, it, listening.music, { songs, index, shuffle -> if (songs.isNotEmpty()) songs().play(songs, index, shuffle) },
+                { songs, next -> songs().add(songs, next) }, ::openAlbum, ::openArtist,
+                { library, genre -> pages.add(Page(genre, music = MusicLibrary(active.phone, library, MusicFilter(genre = genre)))) }) { change -> request { change() } } }
             fun openWish(wish: Wish) { pages.add(Page(wish.title.title, wish = wish)) }
             fun openRequests() { if (page.browse != null) page.left = "requests"; pages.add(Page("Requests", requests = true)) }
             val columns = coverColumns(LocalConfiguration.current.screenWidthDp.dp - if (isTv) 88.dp else 36.dp)
-            val loading = page.library?.let { loadAhead(it, page.scroll) }
+            val loading = page.library?.let { loadAhead(it, it.filter to it.videos.size, it::done, page.scroll, it::more) }
+                ?: page.music?.let { loadAhead(it, it.filter to it.pages, it::done, page.scroll, it::more) }
             val reading = page.transcript?.let { open -> listening.player?.takeIf { it.book.id == open.open.episode.id } }
             page.transcript?.let { open -> key(page) { TranscriptHead(active, open, page.scroll, reading, !busy) { from -> listen(open.open, from) } } }
             key(page) { LazyColumn(state = page.scroll, verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
-                if (page.detail == null && page.heard == null && page.show == null && page.playlist == null && page.collection == null && page.series == null && page.author == null && page.wish == null && page.programme == null && page.transcript == null) item { Heading(page.title) }
+                if (page.detail == null && page.heard == null && page.show == null && page.playlist == null && page.collection == null && page.series == null && page.author == null && page.wish == null && page.programme == null && page.transcript == null && page.album == null && page.artist == null && !page.nowPlaying) item { Heading(page.title) }
                 page.browse?.let { data ->
-                    val libraries = data.libraries.orEmpty().filter { it.kind in listOf("movies", "shows", "audiobooks", "podcasts", "livetv", "radio") }
+                    val libraries = data.libraries.orEmpty().filter { it.kind in listOf("movies", "shows", "audiobooks", "podcasts", "music", "livetv", "radio") }
                     item(key = "search") { OutlinedButton({ page.left = "search"; pages.add(Page("Search", finder = active.finder())) },
                         Modifier.fillMaxWidth().remoteFocus(page.left == "search" || page.left == null && libraries.isEmpty())) { Text("Search") } }
                     // Next to wide buttons: from the small library ones, the remote would pass it by.
@@ -423,6 +437,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                                 OutlinedButton({ page.left = lib.id; pages.add(when (lib.kind) {
                                     "audiobooks" -> Page(lib.name, books = BookLibrary(lib.id))
                                     "podcasts" -> Page(lib.name, shows = ShowLibrary(lib.id, settings))
+                                    "music" -> Page(lib.name, music = MusicLibrary(active.phone, lib.id))
                                     "livetv" -> Page(lib.name, live = LivePage(lib.id))
                                     "radio" -> Page(lib.name, radio = RadioPage(lib.id))
                                     else -> Page(lib.name, library = active.titles(lib.id))
@@ -463,7 +478,13 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                 page.series?.let { series(active, page, it, columns, { book -> openBook(book.id) }) { author -> openAuthor(author, it.series.libraryId) } }
                 page.author?.let { author(active, page, it, columns, { book -> openBook(book.id) }, ::openSeries) }
                 page.listened?.let { heard(active, page, it, ::openBook, ::openEpisode, ::openShow) { change -> request { change() } } }
-                page.finder?.let { search(active, page, it, columns, { show -> openShow(show.id) }, ::openSaid, ::watch, ::listen, ::open) }
+                page.finder?.let { search(active, page, it, columns, { show -> openShow(show.id) }, ::openSaid, ::watch, ::listen, acts, ::open) }
+                if (acts != null) {
+                    page.music?.let { musicLibrary(it, acts, columns, loading!!, !busy) }
+                    page.album?.let { album(it, acts, !busy) }
+                    page.artist?.let { artist(it, acts, columns, !busy) }
+                    if (page.nowPlaying) listening.music?.let { nowPlaying(it, acts) }
+                }
                 page.live?.let { live(active, page, it, scope, ::watch) { channel, programme -> pages.add(Page(programme.title, programme = ProgrammePage(channel, programme))) } }
                 page.programme?.let { programme(active, it, ::watch) }
                 page.radio?.let { radio(active, page, it, listening.radio, ::listen) { change -> request { change() } } }
@@ -496,6 +517,14 @@ private fun Phone(accounts: Accounts, listening: Listening) {
             } }
         } }
         listening.radio?.let { MiniRadio(listening.api!!, it, listening::close) }
+        listening.music?.takeIf { page?.nowPlaying != true || profiles != null }?.let { music ->
+            fun open() {
+                // Back starts the remote on the page's first button again.
+                if (page?.left == STARTED) page.left = null
+                pages.add(Page("Now playing", nowPlaying = true))
+            }
+            MiniMusic(listening.api!!, music, ::open.takeIf { page != null && profiles == null }, listening::close)
+        }
         // Its own page has the full controls.
         listening.player?.takeIf { it.book.id != page?.heard || profiles != null }?.let { playing ->
             fun open() {

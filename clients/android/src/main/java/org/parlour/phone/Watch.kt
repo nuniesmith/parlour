@@ -71,6 +71,9 @@ internal fun capabilities(): Pair<JsonObject, Pair<Int, Int>?> {
     } to size
 }
 
+/** Android 8.1 and later must play FLAC. Older ones, such as Fire OS 5 and 6, may not. */
+internal val playsFlac by lazy { MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { !it.isEncoder && "audio/flac" in it.supportedTypes } }
+
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun phoneBuffer() = DefaultLoadControl.Builder()
     .setBufferDurationsMs(50_000, 120_000, 2_500, 5_000)

@@ -6,6 +6,7 @@ import keptTitle
 import Finder
 import LIBRARY_PAGE
 import LibraryTitles
+import MusicLibrary
 import SIGNALS
 import TitleFilter
 import Wish
@@ -68,7 +69,8 @@ internal class Page(val title: String, browse: Browse? = null, detail: Video? = 
                     val playlist: PlaylistPage? = null, val collection: CollectionPage? = null,
                     val series: SeriesPage? = null, val author: AuthorPage? = null, val listened: HeardPage? = null, val preferences: Boolean = false,
                     val discover: Boolean = false, val requests: Boolean = false, val wish: Wish? = null,
-                    val live: LivePage? = null, val programme: ProgrammePage? = null, val radio: RadioPage? = null, val downloads: Boolean = false) {
+                    val live: LivePage? = null, val programme: ProgrammePage? = null, val radio: RadioPage? = null, val downloads: Boolean = false,
+                    val music: MusicLibrary? = null, val album: Album? = null, val artist: MusicArtist? = null, val nowPlaying: Boolean = false) {
     var browse by mutableStateOf(browse)
     var detail by mutableStateOf(detail)
     /** More like [detail], once it is known. */
@@ -228,19 +230,19 @@ private fun Filters(titles: LibraryTitles, start: Boolean) = Column {
     } }
 }
 
-/** Loads [titles] as the list nears its end. It watches the list instead of
+/** Loads more of [list] as its end nears. [at] is how far it is. It watches the list instead of
  *  its last item: a remote stops on the last row, with nothing below in sight.
  *  Answers whether loading failed, and how to try again. */
 @Composable
-internal fun loadAhead(titles: LibraryTitles, scroll: LazyListState): Pair<Boolean, () -> Unit> {
-    var tries by remember(titles) { mutableIntStateOf(0) }
-    var failed by remember(titles) { mutableStateOf(false) }
-    LaunchedEffect(titles, titles.filter, titles.videos.size, tries) {
+internal fun loadAhead(list: Any, at: Any, done: () -> Boolean, scroll: LazyListState, more: suspend () -> Unit): Pair<Boolean, () -> Unit> {
+    var tries by remember(list) { mutableIntStateOf(0) }
+    var failed by remember(list) { mutableStateOf(false) }
+    LaunchedEffect(list, at, tries) {
         failed = false
-        if (titles.done) return@LaunchedEffect
-        withFrameNanos { } // The titles that just came have their place now.
+        if (done()) return@LaunchedEffect
+        withFrameNanos { } // The ones that just came have their place now.
         snapshotFlow { scroll.layoutInfo.run { (visibleItemsInfo.lastOrNull()?.index ?: 0) >= totalItemsCount - 3 } }.first { it }
-        try { titles.more() }
+        try { more() }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { failed = true }
     }
@@ -261,7 +263,7 @@ internal fun LazyListScope.library(api: Connection, page: Page, titles: LibraryT
 }
 
 internal fun LazyListScope.search(api: Connection, page: Page, finder: Finder, columns: Int, openShow: (Show) -> Unit,
-                                  openSaid: (TranscriptHit) -> Unit, watch: (Channel) -> Unit, listen: (Station) -> Unit, open: (Video) -> Unit) {
+                                  openSaid: (TranscriptHit) -> Unit, watch: (Channel) -> Unit, listen: (Station) -> Unit, music: MusicActs?, open: (Video) -> Unit) {
     item(key = "field") {
         val focus = remember { FocusRequester() }
         val manager = LocalFocusManager.current
@@ -288,6 +290,7 @@ internal fun LazyListScope.search(api: Connection, page: Page, finder: Finder, c
     grid(api, page, results.items.orEmpty(), columns, open)
     shelf(api, page, "Episodes", results.episodes, open)
     tileShelf(page, "Podcasts", results.podcasts, Show::id, openShow) { show, modifier, click -> ShowTile(api, show, modifier, click) }
+    if (music != null) results.music?.let { musicFound(it, music) }
     liveFound(api, page, results, watch, listen)
     results.people.orEmpty().forEach { shelf(api, page, it.name, it.items, open) }
     saidInPodcasts(api, page, finder.said.orEmpty(), openSaid)
