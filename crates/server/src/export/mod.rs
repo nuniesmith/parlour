@@ -42,11 +42,12 @@ use uuid::Uuid;
 
 use crate::auth::AdminUser;
 use crate::bundle::{
-    artwork_file_name, AccessGrant, ActivityEntry, BookMatch, BookProgress, Bundle, BundleWriter,
-    CatalogFile, Credit, EpisodeProgress, Image, ImageKind, Item, ItemKind, ItemRef, ItemUserData,
-    LibrariesFile, Library, LibraryKind, Manifest, MatchMode, MetadataStatus, Preferences, Profile,
-    ProfileRef, ProfileUserData, ProfilesFile, RecentSearch, Segment, SegmentKind, SegmentSkip,
-    SegmentSource, ShowRef, SubtitleMode, User, UserDataFile, UsersFile,
+    artwork_file_name, without_sign_in_ip, AccessGrant, ActivityEntry, BookMatch, BookProgress,
+    Bundle, BundleWriter, CatalogFile, Credit, EpisodeProgress, Image, ImageKind, Item, ItemKind,
+    ItemRef, ItemUserData, LibrariesFile, Library, LibraryKind, Manifest, MatchMode,
+    MetadataStatus, Preferences, Profile, ProfileRef, ProfileUserData, ProfilesFile, RecentSearch,
+    Segment, SegmentKind, SegmentSkip, SegmentSource, ShowRef, SubtitleMode, User, UserDataFile,
+    UsersFile,
 };
 use crate::error::AppError;
 use crate::http::AppState;
@@ -897,7 +898,7 @@ fn build(
             item: row.item_id.map(item_ref).transpose()?,
             actor: row.actor.clone(),
             summary: row.summary.clone(),
-            detail: row.detail.clone(),
+            detail: without_sign_in_ip(&row.kind, &row.detail),
         });
     }
 

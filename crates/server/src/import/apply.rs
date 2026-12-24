@@ -1659,7 +1659,7 @@ async fn recent_searches(
 
 /// Step 9: the Activity feed (D25). An entry has no key, so one is
 /// already here when its own fields — time, kind, actor, summary and
-/// detail — all match; its user, profile and item are where it
+/// detail (less a sign-in's IP, D36(b)) — all match; its user, profile and item are where it
 /// attaches on this server, resolved by name (null when that wasn't
 /// imported, as for a deleted account).
 async fn activity(
@@ -1674,14 +1674,19 @@ async fn activity(
             "SELECT EXISTS (
                  SELECT 1 FROM activity
                  WHERE created_at = $1 AND kind = $2 AND actor IS NOT DISTINCT FROM $3
-                   AND summary = $4 AND detail = $5
+                   AND summary = $4
+                   AND CASE WHEN kind = 'auth.login' AND jsonb_typeof(detail) = 'object'
+                            THEN detail - 'ip' ELSE detail END = $5
              )",
         )
         .bind(entry.created_at)
         .bind(&entry.kind)
         .bind(&entry.actor)
         .bind(&entry.summary)
-        .bind(&entry.detail)
+        .bind(crate::bundle::without_sign_in_ip(
+            &entry.kind,
+            &entry.detail,
+        ))
         .fetch_one(&mut *conn)
         .await
         .map_err(|e| format!("reading activity: {e}"))?;

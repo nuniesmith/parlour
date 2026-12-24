@@ -751,6 +751,19 @@ async fn import_flow() {
     assert!(ours.contains(&"import.bundle_applied"));
 
     // Re-import: nothing new, nothing duplicated — Activity included.
+    // D36(b): nor are the sign-ins, on a server that holds their IPs as
+    // the one that recorded them does.
+    assert!(source_bundle
+        .user_data
+        .activity
+        .iter()
+        .any(|e| e.kind == "auth.login"));
+    sqlx::query(
+        "UPDATE activity SET detail = '{\"ip\": \"192.0.2.10\"}' WHERE kind = 'auth.login'",
+    )
+    .execute(&one)
+    .await
+    .unwrap();
     let rows = counts(&one).await;
     let (activity_before,): (i64,) = sqlx::query_as(
         "SELECT count(*) FROM activity WHERE kind NOT LIKE 'import.%' AND kind NOT LIKE 'export.%'",

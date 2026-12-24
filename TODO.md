@@ -5735,7 +5735,7 @@ route for running the flow tests, and the LTV9/LTV10 discrepancies.
   DECISIONS D36(a). `listening_sessions` stays *Proposed* (§9.2);
   D36(b) (sign-in IPs in Activity) is still open.
   *(D36(b) is recorded as decided since: see the next item.)*
-- [ ] D36(b) (decided 2026-12-07, recorded 2026-12-12): **strip
+- [x] D36(b) (decided 2026-12-07, recorded 2026-12-12): **strip
   sign-in IPs from bundles.** Review M8.
   - Export bundles and nightly backups drop `detail.ip` from
     `auth.login` Activity rows (written at `auth.rs:650`; export
@@ -5746,6 +5746,8 @@ route for running the flow tests, and the LTV9/LTV10 discrepancies.
 
   The spec goes in IMPORT-EXPORT.md. A flow checks that a bundle
   carries no IP and that a re-import adds no row.
+  *Done 2026-12-24:* `export_flow` and `import_flow` check both. Bundles
+  written before this still hold the IPs.
 - [x] Review M6 (S, added 2026-12-12; REVIEW-2026-12-11 M6): **one
   transaction per file in the scanner.** For a new or changed file,
   the scanner upserts the `media_files` row with the new size and
@@ -5771,9 +5773,11 @@ route for running the flow tests, and the LTV9/LTV10 discrepancies.
 - [x] CI: add `cargo audit` + a Docker image build job once the
   Dockerfile matters (Phase 1.1 F8). *Done: the image is built on main;
   `cargo audit` runs nightly (review L9, D110).*
-- [ ] Backups: Postgres dump joins sullivan's existing backup run
+- [x] Backups: Postgres dump joins sullivan's existing backup run
   the day Parlour holds real watch state (Phase 1.2) — and the
-  host backup script gets updated in the same change
+  host backup script gets updated in the same change. *Done 2026-11-27:*
+  `src/backup/backup-sullivan-tier1.sh` in `nuniesmith/scripts` dumps
+  `parlour-db` nightly. Its restore rehearsal doesn't check that dump yet.
 - [ ] Observability: `/healthz` in Uptime Kuma on freddy from the
   first sullivan deploy
 - [ ] Security pass before ANY public listener: A1/A6/T9 are the

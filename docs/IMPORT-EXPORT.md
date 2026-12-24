@@ -48,8 +48,11 @@ them beside the sidecars, is XFER6 (§13.13–§13.14).
   AB11's `hidden` and `client_updated_at` included) travels in
   `user_data.json` (§3, §5.6, §9). The server writes version 4 and
   reads 1 to 4. Listening sessions, chapters and the Live TV / radio
-  tables (§17) are still not carried. D36(b), sign-in IPs in the
-  Activity feed, is still open.
+  tables (§17) are still not carried.
+- **D36(b) (decided 2026-12-07, owner; built 2026-12-24):** a sign-in's
+  client IP stays on the server that recorded it. Exports and nightly
+  backups leave it out of the Activity feed (§5.6). The format version
+  stays at 4. Bundles written before this still hold the IPs.
 - **Readings this spec made inside D14/D25:** listed in §10 for the
   owner to veto.
 
@@ -117,7 +120,7 @@ Rules for the zip itself:
   those sources.
 - **No database ids.** Every reference is by name. The one exception
   is ids that sit *inside* an Activity entry's `detail`, carried
-  verbatim (§5.6).
+  as they are (§5.6).
 
 **How each thing is identified.** These are also the keys the import
 matches on, and no key repeats within a bundle:
@@ -409,7 +412,7 @@ entry:
 | `profile` | `{username, profile}`, or null. It names its own user, because a row's profile need not belong to the row's user: an admin's Stop puts the admin in `username` and the viewer in `profile`, and an Emby import row has a profile and no user |
 | `item` | `{library, stable_key}`, or null |
 | `actor` | the username **at the time**, as written then (it stays as it was after a rename) |
-| `detail` | **verbatim** (D25 "as the server holds them"). It includes what the server put there, such as a sign-in's client IP and the old server's job, library, invite, session and user ids (§10, reading 2) |
+| `detail` | as the server holds it (D25), **except `ip` on `auth.login`**, which is left out (D36(b)). It includes the old server's job, library, invite, session and user ids (§10, reading 2) |
 
 ### 5.7 `artwork/`
 
@@ -671,13 +674,12 @@ owner can overturn any of them.
    notices, metadata candidates, fingerprints and file rows (§8). D14
    names what the bundle carries; D25 added two things and nothing
    else.
-2. **Activity `detail` is carried verbatim.** That includes the client
-   IP of every sign-in, and ids from the old server (job, library,
+2. **Activity `detail` is carried as held, without sign-in IPs**
+   (D36(b)). It includes ids from the old server (job, library,
    invite, session, user) that mean nothing on the new one. D25 says
    rows travel "as the server holds them"; its "keyed by username /
    stable_key" is read as the row's own user / profile / item
-   references. Nothing in the web UI reads ids from `detail`. Say if
-   the IPs should be stripped.
+   references. Nothing in the web UI reads ids from `detail`.
 3. **Hashes are all or nothing** under one confirm (§6). PIN hashes
    sit in `users.json`, where the TODO puts them, and `has_pin`
    travels without the confirm.
@@ -881,7 +883,7 @@ therefore changes nothing and duplicates nothing.
 | book progress (v3) | (profile, the item placed for its library + `stable_key`) | newer `client_updated_at`, else `updated_at`, wins (§9.1). A book that wasn't imported: skipped, with a note |
 | episode progress (v3) | (profile, the episode with that `guid` under the show with that feed URL in the podcasts library of that name) | the same rule. An episode this server doesn't have (shows don't travel): skipped, with a note saying to add the show and import again |
 | recent search | (profile, query ignoring case) | newer `searched_at` wins |
-| Activity entry | its own fields: `created_at`, `kind`, `actor`, `summary` and `detail` | present: not added again |
+| Activity entry | its own fields: `created_at`, `kind`, `actor`, `summary` and `detail`, ignoring a sign-in's `ip` (D36(b)) | present: not added again |
 
 **New items arrive unavailable.** `available` is file state (§5.5),
 so an imported item stays unavailable until a scan of its library
