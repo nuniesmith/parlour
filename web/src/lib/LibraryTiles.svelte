@@ -24,6 +24,7 @@
     // POD6: a podcasts library counts the shows this profile can reach.
     if (lib.kind === 'shows' || lib.kind === 'podcasts') return n === 1 ? '1 show' : `${n} shows`;
     if (lib.kind === 'movies') return n === 1 ? '1 film' : `${n} films`;
+    if (lib.kind === 'music') return n === 1 ? '1 album' : `${n} albums`;
     return n === 1 ? '1 item' : `${n} items`;
   }
 </script>

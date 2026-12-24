@@ -65,7 +65,8 @@
   function episodeLine(s: PlaybackSession): string | null {
     // POD5: a podcast episode sits under its show, as an episode under
     // its series.
-    if (s.item_kind === 'podcast_episode') return s.item_title;
+    // A song sits under its artists.
+    if (s.item_kind === 'podcast_episode' || s.item_kind === 'track') return s.item_title;
     if (s.item_kind !== 'episode') return null;
     return episodeLabel(s.season_number, s.episode_number, s.item_title, s.episode_number_end);
   }
@@ -251,11 +252,14 @@
             class="thumb"
             class:square={s.item_kind === 'audiobook' ||
               s.item_kind === 'podcast_episode' ||
+              s.item_kind === 'track' ||
               isLive(s)}
             href={s.item_kind === 'audiobook'
               ? `/book/${s.item_id}`
               : s.item_kind === 'podcast_episode'
                 ? `/episode/${s.item_id}`
+                : s.item_kind === 'track'
+                  ? `/album/${s.album_id}`
                 : isLive(s)
                   ? liveSessionHref(s.library_kind)
                   : `/item/${s.item_id}`}
@@ -285,6 +289,7 @@
             {#if ep}<p class="ep">{ep}</p>{/if}
             {#if s.item_kind === 'audiobook'}<p class="ep">Listening · audiobook</p>{/if}
             {#if s.item_kind === 'podcast_episode'}<p class="ep">Listening · podcast</p>{/if}
+            {#if s.item_kind === 'track'}<p class="ep">Listening · music</p>{/if}
             {#if isLive(s)}
               <!-- LTV6: a live session has no position to show; a radio
                    station is listened to, a TV channel watched. -->

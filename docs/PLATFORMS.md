@@ -18,7 +18,7 @@ unit tests.** Android and Fire TV have not run on a real device yet
 | Collections | Yes | Read only | Read only | Read only |
 | Live TV with the XMLTV guide | Yes | Yes | Yes | Yes |
 | Internet radio, favourites, now playing | Yes | Yes | Yes | Yes |
-| Music | No (G4) | No (G4) | No (G4) | No (G4) |
+| Music | Yes | No (G4) | No (G4) | No (G4) |
 | Marks, ratings, recommendations, preferences | Yes | Yes | Yes | Yes |
 | Recent searches | Yes | No (G3) | No (G3) | No (G3) |
 | Discover and requests | Yes | Yes | Yes | Yes |
@@ -33,7 +33,7 @@ menu anywhere (D46). [UI-API.md](UI-API.md) maps each action to its route.
 
 - **G1. The web had no speed, sleep timer or media keys**, though the README
   promised the first two. Fixed with this review.
-- **G4. Music has no screens yet.** The server scans and serves it
+- **G4. The apps don't play music.** The server and the web do
   ([how](MUSIC.md)). This is the largest gap.
 - **G2. The apps don't show thumbnails while scrubbing.** The server already
   makes them and names them in playback-info, so only the apps change.

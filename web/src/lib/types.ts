@@ -369,6 +369,8 @@ export interface PlaybackSession {
   episode_number: number | null;
   /** The last episode, when the file holds several (D134). */
   episode_number_end: number | null;
+  /** A song's album (D147). */
+  album_id: string | null;
   poster_item_id: string | null;
   /** POD6: a podcast episode's show, and its cached artwork (LTV6: a
    *  live channel's cached logo). */

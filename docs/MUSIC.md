@@ -44,6 +44,14 @@ A song counts as played once, when it stops after half its length or after
 doesn't write a line in Activity for each song. An admin sees what is playing in
 Now Playing.
 
+## On the web
+
+One player serves the whole site, so music plays on from page to page. It stops
+when someone signs out or switches profile, and pauses when a film, a book or a
+radio station starts. The queue lasts until the page is reloaded.
+
+Media keys and the lock screen belong to whichever player started last.
+
 ## What music leaves out
 
 - **No online lookups.** Titles, artists and covers come from your files only.

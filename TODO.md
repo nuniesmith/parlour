@@ -2346,7 +2346,7 @@ the shared screens. The S tasks below stay as the iOS checklist.
   - [ ] G3: recent searches in the apps.
   - [ ] G4: music ([how it works](docs/MUSIC.md), D147).
     - [x] Server: scan, albums, artists, genres, tracks, plays, likes, search.
-    - [ ] Web.
+    - [x] Web: albums, artists, songs, search, and a player with a queue.
     - [ ] iPhone and iPad.
     - [ ] Android phones and Fire TV.
     - [ ] Songs in playlists.

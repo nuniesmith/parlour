@@ -11,6 +11,8 @@
     sleepAfter,
     type Sleep,
   } from '$lib/listenControls';
+  import { dropMediaKeys, hasMediaKeys, takeMediaKeys } from '$lib/mediaKeys.svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { formatDurationMs } from '$lib/types';
 
   let {
@@ -96,8 +98,15 @@
     return true;
   }
 
+  // Opening a book's page must not take the keys from music that plays on.
+  const me = Symbol('listen');
   $effect(() => {
-    if (!('mediaSession' in navigator)) return;
+    if (playing) untrack(() => takeMediaKeys(me));
+  });
+  onDestroy(() => dropMediaKeys(me));
+
+  $effect(() => {
+    if (!('mediaSession' in navigator) || !hasMediaKeys(me)) return;
     navigator.mediaSession.metadata = new MediaMetadata({
       title,
       artist: subtitle,
@@ -106,12 +115,12 @@
   });
 
   $effect(() => {
-    if (!('mediaSession' in navigator)) return;
+    if (!('mediaSession' in navigator) || !hasMediaKeys(me)) return;
     navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
   });
 
   $effect(() => {
-    if (!('mediaSession' in navigator)) return;
+    if (!('mediaSession' in navigator) || !hasMediaKeys(me)) return;
     const duration = (end - start) / 1000;
     if (!(duration > 0) || !Number.isFinite(duration)) return;
     navigator.mediaSession.setPositionState({
@@ -122,7 +131,7 @@
   });
 
   $effect(() => {
-    if (!('mediaSession' in navigator)) return;
+    if (!('mediaSession' in navigator) || !hasMediaKeys(me)) return;
     const media = navigator.mediaSession;
     const handlers: [MediaSessionAction, MediaSessionActionHandler][] = [
       ['play', () => !playing && ontoggle()],
@@ -132,11 +141,6 @@
       ['seekto', (d) => d.seekTime !== undefined && onseek(start + d.seekTime * 1000)],
     ];
     for (const [action, handler] of handlers) media.setActionHandler(action, handler);
-    return () => {
-      for (const [action] of handlers) media.setActionHandler(action, null);
-      media.metadata = null;
-      media.playbackState = 'none';
-    };
   });
 </script>
 
