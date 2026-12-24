@@ -427,6 +427,13 @@ paths:
         '200':
           description: Songs, ready to play
           content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Song'}}}}
+  /api/v1/music/tracks/{id}/lyrics:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      responses:
+        '200':
+          description: The song's lyrics, a passage for each line, or none. A timed one without text is a part without words.
+          content: {application/json: {schema: {$ref: '#/components/schemas/TranscriptText'}}}
   /api/v1/listening/stats:
     get:
       parameters: [{name: tz, in: query, description: IANA name; an unknown one is a 400, schema: {type: string}}]

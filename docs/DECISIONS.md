@@ -3547,3 +3547,12 @@ with a word.
     changes, so the volume never moves in the middle of a song.
   - It is on by default, with a switch on each device, as speed is (D35).
   - Music only. Books, podcasts, radio and video keep their own level.
+- **D153. Lyrics come from the household's own files.** Decided 2026-12-24.
+  - An `.lrc` file beside the song comes first, then the song's tags. The file
+    is easier to correct, and the only one a read-only library can be given.
+  - The server reads them when asked and stores nothing. A scan does no more
+    work, and an edited file shows at once. Lyrics can't be searched for.
+  - No online lookup, as for titles and covers in music (D147). It would send
+    what the household plays to another service.
+  - They are shaped as a podcast's transcript, one passage for each line, so
+    that the players mark and follow them by the same rule.

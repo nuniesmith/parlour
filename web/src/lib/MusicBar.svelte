@@ -1,14 +1,16 @@
 <script lang="ts">
   // What music plays, at the bottom of every page (D147). The player
   // itself is `musicPlayer.svelte.ts`.
+  import Lyrics from './Lyrics.svelte';
   import { artistNames } from './music';
   import { music } from './musicPlayer.svelte';
   import { formatDurationMs, posterUrl } from './types';
 
-  let queueOpen = $state(false);
+  let panel = $state<'queue' | 'lyrics' | null>(null);
   let height = $state(0);
 
   const track = $derived(music.current?.track ?? null);
+  const toggle = (which: 'queue' | 'lyrics') => (panel = panel === which ? null : which);
   const clock = (ms: number) => formatDurationMs(ms) || '0:00';
   const REPEAT = { off: 'Repeat is off', all: 'Repeating the queue', one: 'Repeating this song' };
 
@@ -24,7 +26,11 @@
 
 {#if track}
   <section class="music" aria-label="Music player" bind:offsetHeight={height}>
-    {#if queueOpen}
+    {#if panel === 'lyrics'}
+      <div class="lyrics" id="music-lyrics">
+        <Lyrics song={track.id} position={music.position} onseek={(ms) => music.seek(ms)} />
+      </div>
+    {:else if panel === 'queue'}
       <div class="queue" id="music-queue">
         <div class="head">
           <h2>Queue</h2>
@@ -154,12 +160,26 @@
         <button
           type="button"
           class="icon"
+          aria-label="Lyrics"
+          title="Lyrics"
+          aria-expanded={panel === 'lyrics'}
+          aria-controls="music-lyrics"
+          aria-pressed={panel === 'lyrics'}
+          onclick={() => toggle('lyrics')}
+        >
+          <svg class="line" viewBox="0 0 24 24" aria-hidden="true"
+            ><path d="M4 5h16v11h-8l-4 4v-4H4zM8 9h8M8 12h5" /></svg
+          >
+        </button>
+        <button
+          type="button"
+          class="icon"
           aria-label="Queue"
           title="Queue"
-          aria-expanded={queueOpen}
+          aria-expanded={panel === 'queue'}
           aria-controls="music-queue"
-          aria-pressed={queueOpen}
-          onclick={() => (queueOpen = !queueOpen)}
+          aria-pressed={panel === 'queue'}
+          onclick={() => toggle('queue')}
         >
           <svg class="line" viewBox="0 0 24 24" aria-hidden="true"
             ><path d="M4 6h16M4 12h16M4 18h10" /></svg
@@ -181,7 +201,7 @@
           aria-label="Stop the music"
           title="Stop"
           onclick={() => {
-            queueOpen = false;
+            panel = null;
             music.close();
           }}>×</button
         >
@@ -315,6 +335,9 @@
   .queue {
     max-height: min(24rem, 50vh);
     overflow-y: auto;
+    margin-bottom: 0.5rem;
+  }
+  .lyrics {
     margin-bottom: 0.5rem;
   }
   h2 {

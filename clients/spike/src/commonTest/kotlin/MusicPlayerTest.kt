@@ -104,6 +104,28 @@ class MusicPlayerTest {
         player.play(listOf(a, b), 0, shuffle = true); rig.after(100); heard(0.1)
     }
 
+    @Test fun lyricsGoAlongWithTheQueue() = runTest {
+        val api = Phone { _, path, _, _ -> when (path) {
+            "profiles" -> "[]"
+            "music/tracks/a/lyrics" -> """{"passages":[{"start_ms":0,"text":""},{"start_ms":2000,"text":"Low"},{"start_ms":4000,"text":"water"}]}"""
+            "music/tracks/b/lyrics" -> """{"passages":[{"start_ms":null,"text":"Bell"}]}"""
+            else -> error(path)
+        } }
+        api.restore("""{"token":"fixture"}""")
+        val rig = Rig(this); val player = rig.open(); val page = LyricsPage()
+        player.play(listOf(rig.song("a"), rig.song("b"))); page.load(api, "a")
+        rig.after(3100)
+        assertTrue(page.timed)
+        assertEquals("Low", page.lines!![page.now(player)].text)
+        page.follow = false
+        player.next(); rig.after(3100)
+        assertEquals(-1, page.now(player), "the words are still the last song's")
+        page.load(api, "b")
+        assertFalse(page.timed)
+        assertEquals(-1, page.now(player))
+        assertTrue(page.follow, "a new song is followed again")
+    }
+
     @Test fun whatFollowsChangesWithTheQueue() = runTest {
         val rig = Rig(this); val player = rig.open(); val out = rig.output; out.gapless = true
         fun next() = rig.after(100).let { out.next?.substringAfter("v1/")?.substringBefore("?") }

@@ -21,6 +21,7 @@ unit tests.** Android and Fire TV have not run on a real device yet
 | Internet radio, favourites, now playing | Yes | Yes | Yes | Yes |
 | Music | Yes | Yes | Yes | Yes |
 | Songs equally loud (D152) | Yes | Yes | Yes | Yes |
+| Lyrics from your own files (D153) | Yes | Yes | Yes | Yes |
 | No gap between songs | No (D150) | Yes | Yes | Yes |
 | Marks, ratings, recommendations, preferences | Yes | Yes | Yes | Yes |
 | Recent searches | Yes | Yes | Yes | Yes |

@@ -148,6 +148,8 @@ class ListeningTest {
             path == "music/artists/i" -> """{"id":"i","name":"Ivo Kerr","albums":[],"appears_on":[${album()}]}"""
             path == "music/genres" -> """[{"name":"Folk","album_count":1}]"""
             path == "music/tracks" -> songs.toString()
+            path == "music/tracks/k/lyrics" -> """{"passages":[]}"""
+            path.endsWith("/lyrics") -> """{"passages":[{"start_ms":0,"text":""},{"start_ms":20000,"text":"The tide went out"},{"start_ms":40000,"text":"And left the boats"}]}"""
             path.endsWith("/mark") -> """{"is_favorite":${sent!!["favorite"]},"played":false,"position_ms":0,"play_count":0}"""
             path == "audiobooks/home" -> """{"continue_listening":[$tidewater],"recently_added":[$harbour],"continue_series":[{"book":$harbour,"series_name":"The Coast","series_id":"s"}],
                 "recent_series":[${coast(""""book_count":2""")}],"newest_authors":[$mara}]}"""
@@ -1062,6 +1064,15 @@ class ListeningTest {
         shown("♥ Liked")
         wrote("POST items/u/mark")
         picture("music-playing")
+        click("Lyrics")
+        shown("The tide went out")
+        heardTo(20_000)
+        until("no line is marked") { ui.onAllNodes(isSelected() and hasText("The tide went out")).fetchSemanticsNodes().isNotEmpty() }
+        picture("music-lyrics")
+        click("And left the boats")
+        ui.runOnIdle { assertEquals(40_000, decoder.currentPosition) }
+        back()
+        shown("Queue")
         // The queue's end stops it. Play starts the last song again.
         ui.runOnIdle { listening.music!!.run { jump(queue.songs.last().key) } }
         ui.runOnIdle { decoder.move(60_000, ended = true) }
@@ -1204,6 +1215,15 @@ class ListeningTest {
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         loaded("/api/v1/stream/u", 0)
         focused("Next")
+        click("Lyrics")
+        focused("Follow the song")
+        press(KeyEvent.KEYCODE_DPAD_DOWN); press(KeyEvent.KEYCODE_DPAD_DOWN); press(KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("And left the boats")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.runOnIdle { assertEquals(40_000, decoder.currentPosition) }
+        picture("music-lyrics")
+        back()
+        focused("Lyrics")
         ui.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(3)
         until("no way to remove it") { ui.onAllNodes(hasContentDescription("Remove Kelp from the queue")).fetchSemanticsNodes().isNotEmpty() }
         ui.onNode(hasContentDescription("Remove Kelp from the queue")).performSemanticsAction(SemanticsActions.RequestFocus)

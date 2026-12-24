@@ -451,6 +451,35 @@ async fn music_flow() {
     let missing = format!("/music/albums/{song_id}/download");
     assert_eq!(app.req(Method::GET, &missing, Value::Null).await.0, 404);
 
+    // -------------------------------------------------------------- lyrics
+    let lyrics = |id: &Value| format!("/music/tracks/{}/lyrics", id.as_str().unwrap());
+    let sexy_id = &album["tracks"][1]["id"];
+    assert_eq!(app.get(&lyrics(sexy_id)).await, json!({"passages": []}));
+    // From the tags of one of its files, and from a file beside it first.
+    let mut tags = sexy_tags(&common, "Sexy Boy");
+    tags.push(("lyrics", "Where are you?\n\nWho are you?"));
+    song(&root.join("Lossless/b.flac"), 4, &tags);
+    app.scan().await;
+    let said = app.get(&lyrics(sexy_id)).await;
+    assert_eq!(
+        said["passages"],
+        json!([
+            {"start_ms": null, "text": "Where are you?"},
+            {"start_ms": null, "text": ""},
+            {"start_ms": null, "text": "Who are you?"},
+        ])
+    );
+    let lrc = root.join("Lossless/b.lrc");
+    std::fs::write(&lrc, "[ti:Sexy Boy]\n[00:01.50]Where are you?\n").unwrap();
+    assert_eq!(
+        app.get(&lyrics(sexy_id)).await["passages"],
+        json!([{"start_ms": 1500, "text": "Where are you?"}])
+    );
+    std::fs::remove_file(&lrc).unwrap();
+    // An album isn't a song.
+    let none = format!("/music/tracks/{moon_id}/lyrics");
+    assert_eq!(app.req(Method::GET, &none, Value::Null).await.0, 404);
+
     // ------------------------------------------------------------ loudness
     // FFmpeg's test tone is at about -18.8 LUFS, below the level all songs
     // are played at. Two songs are louder, by 12 dB and by 4 dB.

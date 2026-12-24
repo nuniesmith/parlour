@@ -14,6 +14,8 @@
 //!   songs they appear on, `genre` the songs of albums of that genre. `ids`
 //!   keeps the order asked. `sort` is `title` (default; an artist's songs
 //!   come album by album instead), `random`, `played` or `most_played`
+//! - `GET /api/v1/music/tracks/{id}/lyrics` — what it says, line by line,
+//!   shaped as a transcript
 //!
 //! **Playing.** A track's `stream_url` carries a token that lasts 6 hours.
 //! A queue that outlives it asks for its tracks again by `ids`. `client`
@@ -917,6 +919,40 @@ pub(crate) async fn search(
     })
 }
 
+// -------------------------------------------------------------- lyrics
+
+#[derive(Serialize)]
+struct LyricsDto {
+    /// None when the song has no lyrics.
+    passages: Vec<parlour_catalog::lyrics::Line>,
+}
+
+async fn get_lyrics(
+    State(app): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<Uuid>,
+) -> Result<Json<LyricsDto>, AppError> {
+    let profile_id = active_profile(&user)?;
+    let wish = TrackWish {
+        ids: Some(vec![id]),
+        ..TrackWish::default()
+    };
+    let song = track_rows(&app, profile_id, wish)
+        .await?
+        .pop()
+        .ok_or_else(|| AppError::NotFound("no such song".into()))?;
+    // The same song may have lyrics in one of its files only.
+    for file in song.files {
+        let path = std::path::Path::new(&file.path);
+        let passages =
+            parlour_catalog::lyrics::lyrics_of(path, parlour_catalog::probe::PROBE_LIMIT).await;
+        if !passages.is_empty() {
+            return Ok(Json(LyricsDto { passages }));
+        }
+    }
+    Ok(Json(LyricsDto { passages: vec![] }))
+}
+
 // ------------------------------------------------------------ loudness
 
 /// How many songs one job measures. The next minute queues another job
@@ -990,4 +1026,5 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/music/artists/{id}", get(get_artist))
         .route("/api/v1/music/genres", get(list_genres))
         .route("/api/v1/music/tracks", get(list_tracks))
+        .route("/api/v1/music/tracks/{id}/lyrics", get(get_lyrics))
 }

@@ -43,7 +43,7 @@ export interface TranscriptHit {
 
 /** The passage being spoken at `ms`: the last timed one that has started.
  *  -1 before the first, and when none is timed. */
-export function passageAt(passages: Passage[], ms: number): number {
+export function passageAt(passages: Pick<Passage, 'start_ms'>[], ms: number): number {
   let found = -1;
   for (let i = 0; i < passages.length; i++) {
     const start = passages[i].start_ms;

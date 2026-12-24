@@ -2367,7 +2367,9 @@ the shared screens. The S tasks below stay as the iOS checklist.
     - [x] Songs play equally loud, everywhere (D152).
     - [ ] Listen for it on Oryx once the **Song loudness** job is done: shuffle
       old and new albums together.
-    - [ ] Lyrics.
+    - [x] Lyrics from `.lrc` files and tags, everywhere (D153).
+    - [ ] Read some of the household's own on a phone and a Fire TV: the steps
+      are in `clients/README.md`.
   - [ ] G5: suggestions on Fire TV's own home screen. Needs a real Fire TV.
   - [x] G6: live channels a player can't decode are converted (D151).
     - [ ] Watch an MPEG-2, an HEVC and a Dolby channel on Oryx, where the

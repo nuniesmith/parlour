@@ -65,6 +65,26 @@ Server → Jobs. A file that can't be read is tried again a day later. An album
 that was downloaded before it was measured plays at full volume while the phone
 is away from the server, until it is downloaded again.
 
+## Lyrics
+
+**Lyrics** in the music bar, or on the player's page in the apps, shows what the
+song says (D153). With timed lyrics the line being sung is marked and kept in
+sight, and pressing a line plays from there. Scrolling by hand stops the
+following, and **Follow the song** starts it again. The page goes along with the
+queue.
+
+Parlour reads them from your files, in this order:
+
+1. An `.lrc` file with the song's name beside it: `02 Kelp.lrc` for
+   `02 Kelp.flac`.
+2. The song's own tags: `SYNCEDLYRICS`, `LYRICS` or `UNSYNCEDLYRICS`, or an
+   MP3's lyrics.
+
+Either may be timed (LRC) or plain text. They are read when someone opens them,
+so a new or changed file shows without a scan. A downloaded album keeps the
+lyrics it had when it was downloaded, for reading without the server. Parlour
+doesn't look lyrics up online.
+
 ## On the web
 
 One player serves the whole site, so music plays on from page to page. It stops

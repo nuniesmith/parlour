@@ -1,5 +1,6 @@
 package org.parlour.phone
 
+import LyricsPage
 import android.os.Bundle
 import Asking
 import Kept
@@ -189,7 +190,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
         catch (_: Exception) { /* The rest of Home still shows. */ }
     }
     // Its page goes with the queue, whatever closed it.
-    LaunchedEffect(listening.music == null) { if (listening.music == null) pages.removeAll { it.nowPlaying } }
+    LaunchedEffect(listening.music == null) { if (listening.music == null) pages.removeAll { it.nowPlaying || it.lyrics != null } }
     // Chapters can arrive after playing started.
     val heard = pages.lastOrNull { it.episode != null && it.heard == listening.player?.book?.id }?.episode
     LaunchedEffect(listening.player, heard?.chapters) { listening.player?.learned(heard?.chapters.orEmpty()) }
@@ -426,7 +427,8 @@ private fun Phone(accounts: Accounts, listening: Listening) {
             fun openArtist(id: String) = request { chosen(); active.phone.artist(id).let { pages.add(Page(it.name, artist = it)) } }
             val acts = likes?.let { MusicActs(active, page, it, listening.music, { songs, index, shuffle -> if (songs.isNotEmpty()) songs().play(songs, index, shuffle) },
                 { songs, next -> songs().add(songs, next) }, ::openAlbum, ::openArtist,
-                { library, genre -> pages.add(Page(genre, music = MusicLibrary(active.phone, library, MusicFilter(genre = genre)))) }, active.keep, listening::remove, listening::evenOut) { change -> request { change() } } }
+                { library, genre -> pages.add(Page(genre, music = MusicLibrary(active.phone, library, MusicFilter(genre = genre)))) },
+                { page.left = "lyrics"; pages.add(Page("Lyrics", lyrics = LyricsPage())) }, active.keep, listening::remove, listening::evenOut) { change -> request { change() } } }
             fun openWish(wish: Wish) { pages.add(Page(wish.title.title, wish = wish)) }
             fun openRequests() { if (page.browse != null) page.left = "requests"; pages.add(Page("Requests", requests = true)) }
             val columns = coverColumns(LocalConfiguration.current.screenWidthDp.dp - if (isTv) 88.dp else 36.dp)
@@ -434,8 +436,9 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                 ?: page.music?.let { loadAhead(it, it.filter to it.pages, it::done, page.scroll, it::more) }
             val reading = page.transcript?.let { open -> listening.player?.takeIf { it.book.id == open.open.episode.id } }
             page.transcript?.let { open -> key(page) { TranscriptHead(active, open, page.scroll, reading, !busy) { from -> listen(open.open, from) } } }
+            page.lyrics?.let { open -> listening.music?.let { LyricsHead(active, open, page.scroll, it) } }
             key(page) { LazyColumn(state = page.scroll, verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
-                if (page.detail == null && page.heard == null && page.show == null && page.playlist == null && page.collection == null && page.series == null && page.author == null && page.wish == null && page.programme == null && page.transcript == null && page.album == null && page.artist == null && !page.nowPlaying) item { Heading(page.title) }
+                if (page.detail == null && page.heard == null && page.show == null && page.playlist == null && page.collection == null && page.series == null && page.author == null && page.wish == null && page.programme == null && page.transcript == null && page.album == null && page.artist == null && !page.nowPlaying && page.lyrics == null) item { Heading(page.title) }
                 page.browse?.let { data ->
                     val libraries = data.libraries.orEmpty().filter { it.kind in listOf("movies", "shows", "audiobooks", "podcasts", "music", "livetv", "radio") }
                     item(key = "search") { OutlinedButton({ page.left = "search"; pages.add(Page("Search", finder = active.finder())) },
@@ -502,6 +505,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                     page.album?.let { album(it, acts, !busy) }
                     page.artist?.let { artist(it, acts, columns, !busy) }
                     if (page.nowPlaying) listening.music?.let { nowPlaying(it, acts) }
+                    page.lyrics?.let { open -> listening.music?.let { lyrics(open, it) } }
                 }
                 page.live?.let { live(active, page, it, scope, ::watch) { channel, programme -> pages.add(Page(programme.title, programme = ProgrammePage(channel, programme))) } }
                 page.programme?.let { programme(active, it, ::watch) }
@@ -537,6 +541,8 @@ private fun Phone(accounts: Accounts, listening: Listening) {
         listening.radio?.let { MiniRadio(listening.api!!, it, listening::close) }
         listening.music?.takeIf { page?.nowPlaying != true || profiles != null }?.let { music ->
             fun open() {
+                // From its lyrics, go back to it.
+                if (page?.lyrics != null) { pages.removeAt(pages.lastIndex); return }
                 // Back starts the remote on the page's first button again.
                 if (page?.left == STARTED) page.left = null
                 pages.add(Page("Now playing", nowPlaying = true))

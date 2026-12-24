@@ -448,7 +448,8 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
             val paths = if (item.video) wire.decodeFromString<Video>(text).let { listOfNotNull(it.posterId?.let { id -> "items/$id/artwork/poster?v=w300" },
                     "items/${item.id}/artwork/backdrop".takeIf { _ -> it.hasBackdrop }) }
                 else if (item.episode) listOfNotNull(about["artwork_url"]?.jsonPrimitive?.contentOrNull?.removePrefix("/api/v1/"), "podcast-episodes/${item.id}/chapters")
-                else listOfNotNull("items/${item.id}/artwork/poster?v=w300".takeIf { about["has_cover"]?.jsonPrimitive?.booleanOrNull == true }, "audiobooks/${item.id}/bookmarks".takeIf { !item.album })
+                else listOfNotNull("items/${item.id}/artwork/poster?v=w300".takeIf { about["has_cover"]?.jsonPrimitive?.booleanOrNull == true }, "audiobooks/${item.id}/bookmarks".takeIf { !item.album }) +
+                    if (item.album) copy.files.map { lyricsPath(it.id) } else emptyList()
             val all = copy.copy(answers = listOf(first) + paths + if (video == null) emptyList() else listOf(PLAYER) + captions.map(::caption))
             // The captions' addresses run out, and hold a key.
             val player = video?.let { of -> wire.encodeToString(of.copy(subtitles = captions.map { it.copy(url = null) })) }

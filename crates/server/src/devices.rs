@@ -129,6 +129,7 @@ pub const BEARER_ROUTES: &[(&str, &[&str])] = &[
     ("/api/v1/music/artists/{id}", &["GET"]),
     ("/api/v1/music/genres", &["GET"]),
     ("/api/v1/music/tracks", &["GET"]),
+    ("/api/v1/music/tracks/{id}/lyrics", &["GET"]),
     ("/api/v1/items/{id}/artwork/{kind}", &["GET"]),
     ("/api/v1/stream/{file_id}", &["GET"]),
     ("/api/v1/stream/{file_id}/aac.m4a", &["GET"]),

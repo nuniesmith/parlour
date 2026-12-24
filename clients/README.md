@@ -132,6 +132,8 @@ the remote, open the player from the bar at the bottom, take a song out of the
 queue, and come Back to the song you pressed. Then play a live album or a mix
 whose songs run together: there should be no gap (D150). Shuffle old and new
 albums: they should sound equally loud, until you turn **Even volume** off (D152).
+Open **Lyrics** for a song that has them: the marked line should keep up, and the
+remote should be able to pick a line and play from it (D153).
 
 Live TV, the guide and radio work as on iOS (D126). `LiveWatch.kt` plays a
 channel and `LiveScreens.kt` draws the rest. The unit tests use a stand-in
@@ -347,7 +349,8 @@ scrubber, a phone call in the middle of a song, and unplugged headphones; then
 switch between music, a book and a radio station. Play a live album or a mix
 whose songs run together, also with the phone locked: there should be no gap (D150).
 Shuffle old and new albums: they should sound equally loud, until you turn
-**Even volume** off (D152)
+**Even volume** off (D152). Open **Lyrics** for a song that has them: the marked
+line should keep up with the song, also after you tap another line (D153)
 ([how it works](../docs/MUSIC.md)).
 
 Admin accounts see **Server admin** on Home (D120). It opens the server's web

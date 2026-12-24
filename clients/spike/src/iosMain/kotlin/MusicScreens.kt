@@ -1,7 +1,11 @@
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
@@ -10,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -26,7 +31,7 @@ internal class MusicActs(
     val api: Phone, val likes: Likes, val player: MusicPlayer?,
     val play: (songs: List<Song>, index: Int?, shuffle: Boolean) -> Unit, val add: (songs: List<Song>, next: Boolean) -> Unit,
     val openAlbum: (String) -> Unit, val openArtist: (String) -> Unit, val openGenre: (library: String, genre: String) -> Unit,
-    val keep: Keep?, val remove: (String) -> Unit, val change: (suspend () -> Unit) -> Unit,
+    val openLyrics: () -> Unit, val keep: Keep?, val remove: (String) -> Unit, val change: (suspend () -> Unit) -> Unit,
 ) {
     fun like(id: String, liked: Boolean) = change { likes.set(id, liked) }
 }
@@ -213,6 +218,7 @@ internal fun LazyListScope.nowPlaying(player: MusicPlayer, acts: MusicActs, enab
             FilterChip(player.shuffled, player::shuffle, { Text("Shuffle") })
             FilterChip(player.repeat != Repeat.Off, player::repeatNext, { Text(when (player.repeat) { Repeat.Off -> "Repeat"; Repeat.All -> "Repeat all"; Repeat.One -> "Repeat song" }) })
             FilterChip(player.even, { player.evenOut(!player.even); saveEven(player.even) }, { Text("Even volume") })
+            FilterChip(false, acts.openLyrics, { Text("Lyrics") })
         }
     } }
     item { Text("Queue", style = MaterialTheme.typography.titleLarge) }
@@ -225,6 +231,42 @@ internal fun LazyListScope.nowPlaying(player: MusicPlayer, acts: MusicActs, enab
             }
             if (!here) TextButton({ player.remove(entry.key) }, Modifier.semantics { contentDescription = "Remove ${entry.song.title} from the queue" }) { Text("✕") }
         }
+    }
+}
+
+/** What the song playing says, with [player] under it in the bar. */
+@OptIn(ExperimentalFoundationApi::class)
+internal fun LazyListScope.lyrics(api: Phone, page: LyricsPage, list: LazyListState, player: MusicPlayer) {
+    val song = player.song ?: return
+    val now = page.now(player)
+    stickyHeader(key = "lyrics") {
+        var tries by remember { mutableStateOf(0) }
+        var failed by remember { mutableStateOf(false) }
+        LaunchedEffect(page, song.id, tries) {
+            failed = false
+            try { page.load(api, song.id) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { failed = true }
+        }
+        LaunchedEffect(page) { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) page.follow = false } }
+        LaunchedEffect(page, page.lines) { if (page.lines != null) list.scrollToItem(0) }
+        // Below this header, which is the list's first item.
+        LaunchedEffect(page, now, page.follow) { if (now >= 0 && page.follow) list.animateScrollToItem(now + 1, -list.layoutInfo.viewportSize.height / 3) }
+        Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(song.title, style = MaterialTheme.typography.headlineSmall)
+            Quiet(song.artists.names)
+            if (page.timed) FilterChip(page.follow, { page.follow = !page.follow }, { Text("Follow the song") })
+            if (failed) Retry("Could not load the lyrics.") { tries++ }
+            else if (page.lines == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            else if (page.lines!!.isEmpty()) Quiet("This song has no lyrics.")
+        }
+    }
+    itemsIndexed(page.lines.orEmpty()) { i, line ->
+        val at = line.startMs
+        val text = line.text.ifEmpty { if (at == null) "" else "♪" }
+        val color = when { at == null || i > now -> MaterialTheme.colorScheme.onSurface; i == now -> MaterialTheme.colorScheme.primary; else -> MaterialTheme.colorScheme.onSurfaceVariant }
+        Text(text, Modifier.fillMaxWidth().then(if (at == null) Modifier else Modifier.clickable { page.follow = true; player.seek(at) }.semantics { selected = i == now })
+            .padding(vertical = if (at == null) 2.dp else 8.dp), color, style = MaterialTheme.typography.titleMedium)
     }
 }
 

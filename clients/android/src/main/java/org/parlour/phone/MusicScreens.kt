@@ -4,6 +4,7 @@ import ALBUM_SORTS
 import DownloadLine
 import Keep
 import Likes
+import LyricsPage
 import MusicFilter
 import MusicLibrary
 import MusicPlayer
@@ -12,8 +13,11 @@ import Repeat
 import SONG_SORTS
 import albumCount
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -21,8 +25,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,7 +44,7 @@ internal class MusicActs(
     val api: Connection, val page: Page, val likes: Likes, val player: MusicPlayer?,
     val play: (songs: List<Song>, index: Int?, shuffle: Boolean) -> Unit, val add: (songs: List<Song>, next: Boolean) -> Unit,
     val openAlbum: (String) -> Unit, val openArtist: (String) -> Unit, val openGenre: (library: String, genre: String) -> Unit,
-    val keep: Keep?, val remove: (String) -> Unit, val evenOut: () -> Unit, val change: (suspend () -> Unit) -> Unit,
+    val openLyrics: () -> Unit, val keep: Keep?, val remove: (String) -> Unit, val evenOut: () -> Unit, val change: (suspend () -> Unit) -> Unit,
 ) {
     fun like(id: String, liked: Boolean) = change { likes.set(id, liked) }
 }
@@ -234,6 +240,7 @@ internal fun LazyListScope.nowPlaying(player: MusicPlayer, acts: MusicActs) {
             FilterChip(player.shuffled, player::shuffle, { Text("Shuffle") }, Modifier.remoteFocus())
             FilterChip(player.repeat != Repeat.Off, player::repeatNext, { Text(when (player.repeat) { Repeat.Off -> "Repeat"; Repeat.All -> "Repeat all"; Repeat.One -> "Repeat song" }) }, Modifier.remoteFocus())
             FilterChip(player.even, acts.evenOut, { Text("Even volume") }, Modifier.remoteFocus())
+            FilterChip(false, acts.openLyrics, { Text("Lyrics") }, Modifier.remoteFocus(acts.page.left == "lyrics"))
         }
     } }
     item { Text("Queue", style = MaterialTheme.typography.titleLarge) }
@@ -251,6 +258,54 @@ internal fun LazyListScope.nowPlaying(player: MusicPlayer, acts: MusicActs) {
                 player.remove(entry.key)
             }, Modifier.remoteFocus().semantics { contentDescription = "Remove ${entry.song.title} from the queue" }) { Text("✕") }
         }
+    }
+}
+
+/** Above the lines of what [player] sings, as a transcript's head is. */
+@Composable
+internal fun LyricsHead(api: Connection, page: LyricsPage, list: LazyListState, player: MusicPlayer) {
+    val song = player.song ?: return
+    val now = page.now(player)
+    var tries by remember { mutableIntStateOf(0) }
+    var failed by remember { mutableStateOf(false) }
+    LaunchedEffect(page, song.id, tries) {
+        failed = false
+        try { page.load(api.phone, song.id) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { failed = true }
+    }
+    LaunchedEffect(page) { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) page.follow = false } }
+    LaunchedEffect(page, page.lines) { if (page.lines != null) list.scrollToItem(0) }
+    LaunchedEffect(page, now, page.follow) {
+        if (now < 0 || !page.follow) return@LaunchedEffect
+        list.animateScrollToItem(now, -list.layoutInfo.viewportSize.height / 3)
+        // The remote goes along, unless it is on something else.
+        if (isTv && page.at != null && page.at != now) page.aim = now
+    }
+    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(song.title, style = MaterialTheme.typography.headlineSmall)
+        Quiet(song.artists.names, 1)
+        if (page.timed) FilterChip(page.follow, { page.follow = !page.follow }, { Text("Follow the song") }, Modifier.remoteFocus(true))
+        if (failed) Retry("Could not load the lyrics.") { tries++ }
+        else if (page.lines == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+        else if (page.lines!!.isEmpty()) Quiet("This song has no lyrics.")
+    }
+}
+
+internal fun LazyListScope.lyrics(page: LyricsPage, player: MusicPlayer) {
+    val now = page.now(player)
+    itemsIndexed(page.lines.orEmpty()) { i, line ->
+        val at = line.startMs
+        val remote = if (!isTv) Modifier else Modifier.onFocusChanged {
+            if (it.hasFocus) {
+                page.at = i
+                if (page.aim == i) page.aim = null else if (i != page.now(player)) page.follow = false
+            } else if (page.at == i) page.at = null
+        }.remoteFocus(page.aim == i || i == 0 && at == null)
+        val color = when { at == null || i > now -> MaterialTheme.colorScheme.onSurface; i == now -> MaterialTheme.colorScheme.primary; else -> MaterialTheme.colorScheme.onSurfaceVariant }
+        Text(line.text.ifEmpty { if (at == null) "" else "♪" },
+            Modifier.fillMaxWidth().then(remote).then(if (at != null) Modifier.clickable { page.follow = true; player.seek(at) }.semantics { selected = i == now } else if (isTv) Modifier.focusable() else Modifier)
+                .padding(horizontal = if (isTv) 8.dp else 0.dp, vertical = if (at == null) 2.dp else 8.dp), color, style = MaterialTheme.typography.titleMedium)
     }
 }
 

@@ -70,6 +70,7 @@ class KeepTest {
                     "stream_url":"/api/v1/one","delivery":"file","progress":{"position_ms":0,"finished":false}}"""
                 path == "music/albums/al?client=ios" -> """{"id":"al","library_id":"m","title":"Tidewater Songs","artists":[],"has_cover":true,"track_count":2,"duration_ms":120000,"is_favorite":false,
                     "tracks":[${song("w")},${song("k")}]}"""
+                path.startsWith("music/tracks/") -> """{"passages":[{"text":"Words of ${path.split('/')[2]}"}]}"""
                 path.endsWith("/chapters") -> """{"chapters":[]}"""
                 path == "audiobooks/b?client=ios" -> """{"id":"b","title":"Tides","authors":["Ann"],"duration_ms":120000,"has_cover":true,
                     "progress":{"position_ms":$place,"finished":false},"tracks":[{"start_ms":0,"stream_url":"/api/v1/one"}],
@@ -119,6 +120,7 @@ class KeepTest {
         rig.restartOffline()
         val kept = rig.api.album("al").tracks!!
         assertEquals("picture", rig.api.poster("al"))
+        assertEquals(listOf("Words of k"), rig.api.lyrics("k").map { it.text })
         val output = BookPlayerTest.Output { testScheduler.currentTime }
         val player = MusicPlayer(rig.api, "https://h", output, backgroundScope, clock = { testScheduler.currentTime }, local = { rig.keep.song(it) })
         player.play(kept, 1)

@@ -97,3 +97,28 @@ internal fun List<Song>.discs(): Map<String, String> {
     if (map { it.disc ?: 1 }.distinct().size < 2) return emptyMap()
     return filterIndexed { i, song -> i == 0 || (song.disc ?: 1) != (this[i - 1].disc ?: 1) }.associate { it.id to "Disc ${it.disc ?: 1}" }
 }
+
+/** What the song playing says (D153). It goes along with the queue. */
+@Stable
+class LyricsPage {
+    var song by mutableStateOf<String?>(null)
+        private set
+    /** Null until loaded, and empty when the song has none. */
+    var lines by mutableStateOf<List<Passage>?>(null)
+        private set
+    /** Keep the line being sung in sight, until someone looks elsewhere. */
+    var follow by mutableStateOf(true)
+    /** The line the remote is on, and the one it should go to. */
+    var at: Int? = null
+    var aim by mutableStateOf<Int?>(null)
+
+    val timed get() = lines.orEmpty().any { it.startMs != null }
+
+    /** The line being sung, or -1. */
+    fun now(player: MusicPlayer) = if (player.song?.id == song) lines?.spokenAt(player.position) ?: -1 else -1
+
+    suspend fun load(api: Phone, id: String) {
+        if (id != song) { song = id; lines = null; follow = true; at = null; aim = null }
+        if (lines == null) lines = api.lyrics(id)
+    }
+}

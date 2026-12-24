@@ -273,6 +273,8 @@ class Phone(private val client: String = "ios", private var token: String? = nul
     /** The same song again, with a new address. */
     suspend fun song(id: String) = songs("ids=$id").firstOrNull() ?: throw Gone()
 
+    suspend fun lyrics(song: String) = phoneWire.decodeFromString<TranscriptText>(send(lyricsPath(song), null, checkNotNull(token))).passages
+
     private suspend fun songs(which: String) = phoneWire.decodeFromString<List<Song>>(send("music/tracks?$which&$musician", null, checkNotNull(token)))
 
     private fun about(query: String) = if (query.isBlank()) "" else "&q=${queryValue(query.trim())}"
@@ -545,3 +547,5 @@ suspend fun resolvePhone(initial: String, record: String, probe: suspend (String
         catch (_: Exception) { null }
     }
 }
+
+internal fun lyricsPath(song: String) = "music/tracks/$song/lyrics"
