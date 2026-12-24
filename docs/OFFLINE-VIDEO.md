@@ -10,6 +10,22 @@ it and it isn't too big. Otherwise it makes a copy first. The Downloads page,
 the PIN, the checksum and resuming after a restart already exist and stay as
 they are.
 
+## What the real library needs (counted 2026-12-24)
+
+| An iPhone would get | Films | Episodes |
+|---|---|---|
+| The original | 7 | 212 |
+| A quick copy | 24 | 2,648 |
+| A conversion, because the file is over 5 Mb/s | 136 | 4,092 |
+| A conversion, because of the picture | 10 | 264 |
+| Unknown | 0 | 1 |
+
+**82% of films and 60% of episodes need a full conversion**, nearly all for
+their size. At their average rate, those large films would take 15 GB for
+two hours and those episodes 3.5 GB for 44 minutes. So the build starts
+with the 2,860 episodes and 31 films that need none, and conversion speed is
+measured before the rest is promised.
+
 ## Questions for the owner
 
 1. **How big may a download be?** Recommended: about 4.5 GB for a two-hour
@@ -107,16 +123,17 @@ need care:
 
 ## Build order
 
-1. **Server:** the manifest, the two kinds of copy and the longer addresses,
-   with a flow test for each row of the table above.
+1. **Server:** the manifest, originals and quick copies, and the longer
+   addresses. A title that needs a conversion says it can't be downloaded
+   yet. A flow test covers each row of the table above.
 2. **Server:** offline positions for films and episodes.
 3. **iPhone:** Download on films and episodes, and playing from Downloads.
-4. **Android:** the same.
-5. "Download next 3 episodes".
-
-Before step 1, count how many of the real library's files fall in each row.
-If most need a full conversion, the encoder matters more than the apps, and
-Oryx's card decides how long people wait.
+4. **Measure** a few real films' conversion on the server that will run
+   Parlour, on its card and on its CPU.
+5. **Server:** conversions, one at a time, giving way to viewers. If they
+   take too long to wait for, the app says so and picks the file up later.
+6. **Android:** the same as step 3.
+7. "Download next 3 episodes".
 
 ## Not checked yet
 
