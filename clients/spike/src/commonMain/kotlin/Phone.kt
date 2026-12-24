@@ -308,9 +308,10 @@ class Phone(private val client: String = "ios", private var token: String? = nul
 
     suspend fun programme(id: String) = phoneWire.decodeFromString<Programme>(send("livetv/programmes/$id", null, checkNotNull(token)))
 
-    /** Starts a channel or a station. This can take the server 45 s. */
-    suspend fun live(channel: String): LivePlan {
-        val plan = phoneWire.decodeFromString<LivePlan>(send("livetv/channels/$channel/playback-info?client=$client", null, checkNotNull(token)))
+    /** Starts a channel or a station. This can take the server 45 s. [convert]: this device
+     *  can't decode it as it is (D151). */
+    suspend fun live(channel: String, convert: Boolean = false): LivePlan {
+        val plan = phoneWire.decodeFromString<LivePlan>(send("livetv/channels/$channel/playback-info?client=$client" + if (convert) "&convert=true" else "", null, checkNotNull(token)))
         require(plan.channelId == channel && plan.streamUrl.startsWith("/api/v1/"))
         return plan
     }

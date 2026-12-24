@@ -16,8 +16,10 @@
 //!   Activity, writes no `user_data`, and the admin stop cuts its token
 //!   and answers its next progress report 409;
 //! - codecs: an MPEG-2/AC-3 channel is refused for the web player with
-//!   the reason (and its upstream closed at once), and plays for a
-//!   native client;
+//!   the reason (and its upstream closed at once) while the server can't
+//!   convert video, and plays for a native client; once it can, the web
+//!   player gets H.264 and AAC from the same single upstream, and a film's
+//!   download waits for it (D151);
 //! - limits: a source at its `max_streams`, and an HDHomeRun-style 503
 //!   with error 805, both read "all tuners / connections in use";
 //! - idle: with nobody asking, every run stops, its upstream is closed
@@ -476,6 +478,7 @@ async fn livetv_playback_flow() {
         playback.configure(cache.clone(), None);
         playback.live.set_idle(IDLE);
     }
+    let app = state.clone();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move {
@@ -864,7 +867,7 @@ async fn livetv_playback_flow() {
     let why = v["error"]["message"].as_str().unwrap();
     assert!(why.contains("MPEG-2") && why.contains("AC-3"), "{why}");
     assert!(
-        why.contains("web player") && why.contains("transcoding"),
+        why.contains("web player") && why.contains("can't convert video"),
         "{why}"
     );
     seen.push(v.to_string());
@@ -878,9 +881,85 @@ async fn livetv_playback_flow() {
         .await;
     assert_eq!(ota_info["video"]["codec"], "mpeg2video");
     assert_eq!(ota_info["audio"]["codec"], "ac3");
+    assert_eq!(ota_info["converted"], false);
+
+    // D151: with an encoder, the web player gets it converted.
+    parlour_server::transcoding::probe_now(&app, "start").await;
+    let hits = stub.hits("live/ota.ts");
+    let (web, ios) = (info_path(&ota, "web"), info_path(&ota, "ios"));
+    let (one, two) = tokio::join!(
+        admin.ok(Method::GET, &web, None),
+        sam.ok(Method::GET, &ios, None)
+    );
+    seen.push(one.to_string());
+    for info in [&one, &two] {
+        assert_eq!(info["converted"], true);
+        assert_eq!(info["video"]["codec"], "h264");
+        assert_eq!(info["video"]["height"], 90, "never larger");
+        assert_eq!(info["audio"]["codec"], "aac");
+    }
+    assert_eq!(stub.hits("live/ota.ts"), hits, "no second tuner");
+    assert_eq!(stub.open("ota.ts"), 1);
+    assert!(!app.transcodes.is_empty(), "downloads give way to it");
+    let url = one["stream_url"].as_str().unwrap();
+    assert!(url.contains("/converted/playlist.m3u8?token="), "{url}");
+    let (s, _, body) = anon.raw(url).await;
+    assert_eq!(s, 200);
+    let list = String::from_utf8(body).unwrap();
+    let segment = list.lines().find(|l| l.starts_with("seg-")).unwrap();
+    let path = format!("/api/v1/livetv/channels/{ota}/converted/{segment}");
+    let (s, _, bytes) = anon.raw(&path).await;
+    assert_eq!(s, 200);
+    let made = lab.join("made.ts");
+    std::fs::write(&made, bytes).unwrap();
+    let probe = std::process::Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_name",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(&made)
+        .output()
+        .unwrap();
+    let probe = String::from_utf8_lossy(&probe.stdout).to_string();
+    assert!(probe.contains("h264") && probe.contains("aac"), "{probe}");
+    let (s, _, _) = anon.raw(path.split('?').next().unwrap()).await;
+    assert_eq!(s, 401, "not without the token");
+    // An app whose device can't decode H.264 with AAC gets the reason.
+    let (s, v) = admin
+        .get(&format!("{}&convert=true", info_path(&news, "android")))
+        .await;
+    assert_eq!(s, 422, "{v}");
+    // The converted stream stops by itself while the channel plays on.
+    let native = ota_info["stream_url"].as_str().unwrap();
+    for _ in 0..60 {
+        assert_eq!(anon.raw(native).await.0, 200);
+        if app.transcodes.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    assert!(app.transcodes.is_empty(), "nobody asked for it");
+    assert_eq!(anon.raw(url).await.0, 404);
+    assert_eq!(anon.raw(native).await.0, 200);
+    // With no room to convert, the viewer is told, and others play on.
+    app.transcoding
+        .fake_rate(parlour_transcode::BackendKind::Software, Some(1));
+    let (s, v) = admin.get(&info_path(&ota, "web")).await;
+    assert_eq!(s, 503, "{v}");
+    assert!(v["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("as many videos as it can"));
+    assert_eq!(anon.raw(native).await.0, 200);
 
     // ------------------------------------------------------------ 6. limits
-    // Harbour now holds two connections (News, Meadow OTA).
+    // Harbour now holds two connections (News, Meadow OTA). News went idle
+    // while nobody asked for it above.
+    admin.ok(Method::GET, &info_path(&news, "web"), None).await;
     admin
         .ok(
             Method::PUT,

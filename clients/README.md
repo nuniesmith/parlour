@@ -136,7 +136,8 @@ channel and `LiveScreens.kt` draws the rest. The unit tests use a stand-in
 decoder, so check on a phone: watch a channel for some minutes, change channel
 a few times quickly, and turn the phone. Pause for ten seconds and for a
 minute: after the longer pause it goes on live. Try an MPEG-2, an HEVC and a
-Dolby channel: each should play or name what the phone can't decode (D130). Go
+Dolby channel: each should play. One the phone can't decode takes some seconds
+more, because the server converts it (D151). Go
 to the phone's home screen: the picture shrinks, and closing its window frees
 the tuner. Scroll the guide sideways and to another day. Play a radio station,
 lock the phone, use the notification's button, and take a call: the station
@@ -329,7 +330,8 @@ a programme to read about it. CH − and CH + change channel in the player. A
 radio library lists its stations, with this profile's favourites first. Radio
 keeps playing while you browse, in other apps and with the phone locked; Stop
 frees its tuner. Search finds channels and stations too. A channel the phone
-can't decode, such as MPEG-2 or HEVC, says so. The rules are in `Live.kt`;
+can't decode, such as MPEG-2 or HEVC, takes some seconds more to start, because
+the server converts it (D151). The rules are in `Live.kt`;
 `App.swift` plays the streams (D126).
 
 A music library lists its albums, artists and songs (D147). Tap a song to play

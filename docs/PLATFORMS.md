@@ -17,6 +17,7 @@ unit tests.** Android and Fire TV have not run on a real device yet
 | Playlists | Yes | Yes | Yes | Yes |
 | Collections | Yes | Read only | Read only | Read only |
 | Live TV with the XMLTV guide | Yes | Yes | Yes | Yes |
+| Channels the player can't decode, such as MPEG-2 from an antenna | Converted (D151) | Converted | Converted when the phone can't | Converted when the TV can't |
 | Internet radio, favourites, now playing | Yes | Yes | Yes | Yes |
 | Music | Yes | Yes | Yes | Yes |
 | No gap between songs | No (D150) | Yes | Yes | Yes |
@@ -40,5 +41,9 @@ menu anywhere (D46). [UI-API.md](UI-API.md) maps each action to its route.
   Fire TV on 2026-12-24. An iPhone already moves the video itself (D148).
 - **G3. The apps didn't offer recent searches.** Fixed on 2026-12-24. A
   profile's list is the same on the web and in every app.
+- **G6. MPEG-2, HEVC and Dolby channels were refused** on the web and mostly
+  on an iPhone. Fixed on 2026-12-24: the server converts them (D151).
+- **G7. Radio stations that send Vorbis or FLAC didn't play** anywhere, nor
+  Opus ones on the web. Fixed on 2026-12-24 in the same way.
 - **G5. Fire TV shows nothing on its home screen**, such as the next episode.
   This needs a real Fire TV to check.

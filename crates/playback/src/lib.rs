@@ -906,13 +906,13 @@ pub fn decide_audio(
 // Live TV (LTV6, D44): which channels a client can watch
 
 /// What the browser's live player decodes from Parlour's live stream:
-/// HLS with MPEG-TS segments, its streams copied, never converted (D44;
-/// there is no transcode until Phase 2's T3). Narrower than
+/// HLS with MPEG-TS segments, its streams copied (D44). A channel outside
+/// this is converted (D151). Narrower than
 /// [`WEB_CAPS`] on purpose: those name what *some* browser plays in a
 /// file, while a live channel copied into TS segments has to play in
 /// hls.js on every browser the web player supports. So H.264 video, and
 /// AAC or MP3 audio; MPEG-2 video (US over-the-air TV), HEVC and AC-3
-/// are refused with the reason (TODO.md Phase 13, reading 9).
+/// are converted (TODO.md Phase 13, reading 9).
 pub const LIVE_WEB_VIDEO: &[&str] = &["h264"];
 pub const LIVE_WEB_AUDIO: &[&str] = &["aac", "mp3"];
 
@@ -938,7 +938,7 @@ pub fn codec_label(codec: &str) -> String {
     }
 }
 
-/// Why `client` can't watch a live channel whose first video and audio
+/// Why `client` can't watch as it is a live channel whose first video and audio
 /// streams are `video` and `audio` (ffmpeg's codec names), or `None`
 /// when it can. A stream the input lacks (a radio channel's video)
 /// passes. The web player uses [`LIVE_WEB_VIDEO`] / [`LIVE_WEB_AUDIO`],
@@ -971,8 +971,7 @@ pub fn live_refusal(
         ),
     };
     Some(format!(
-        "This channel's {what}, which {player} can't decode. Parlour copies live channels as \
-         they are and can't convert them until transcoding arrives (Phase 2)."
+        "This channel's {what}, which {player} can't decode."
     ))
 }
 
@@ -1140,10 +1139,7 @@ mod tests {
         // US over-the-air (reading 9): MPEG-2 and AC-3, both named.
         let why = live_refusal(Some("mpeg2video"), Some("ac3"), ClientKind::Web).unwrap();
         assert!(why.contains("MPEG-2") && why.contains("AC-3"), "{why}");
-        assert!(
-            why.contains("web player") && why.contains("transcoding"),
-            "{why}"
-        );
+        assert!(why.contains("web player"), "{why}");
         let why = live_refusal(Some("hevc"), Some("aac"), ClientKind::Web).unwrap();
         assert!(why.starts_with("This channel's video is HEVC"), "{why}");
         let why = live_refusal(Some("h264"), Some("eac3"), ClientKind::Web).unwrap();

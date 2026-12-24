@@ -2365,6 +2365,10 @@ the shared screens. The S tasks below stay as the iOS checklist.
       `clients/README.md`.
     - [ ] Scan the household's own music on Oryx and look through the albums.
   - [ ] G5: suggestions on Fire TV's own home screen. Needs a real Fire TV.
+  - [x] G6: live channels a player can't decode are converted (D151).
+    - [ ] Watch an MPEG-2, an HEVC and a Dolby channel on Oryx, where the
+      graphics card converts them, on the web and on a phone.
+  - [x] G7: radio stations that send Opus, Vorbis or FLAC (D151).
 
 ---
 

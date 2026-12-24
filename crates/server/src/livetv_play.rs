@@ -5,7 +5,7 @@
 //! Routes (a signed-in profile with a grant to the channel's library; a
 //! hidden channel to admins only, as LTV4's logo route has it; anyone
 //! else gets a 404):
-//! - `GET /api/v1/livetv/channels/{id}/playback-info?client=`
+//! - `GET /api/v1/livetv/channels/{id}/playback-info?client=&convert=`
 //!   — start the channel (or join its run, when someone is watching
 //!   it), wait until its first playlist is written, and answer with a
 //!   channel-scoped stream URL. The client gets HLS, always. The
@@ -14,14 +14,18 @@
 //!     source at its `max_streams`, or answered 503 / HDHomeRun error
 //!     805: "All tuners / connections for this channel are in use."
 //!   - **422 `unplayable`** — the channel's codecs are outside what the
-//!     client decodes (`parlour_playback::live_refusal`), with the
-//!     reason. A run started only for this answer is stopped at once.
+//!     client decodes (`parlour_playback::live_refusal`) and this server
+//!     can't convert them, with the reason. Otherwise the client gets the
+//!     channel converted (D151, `crate::live_convert`). `convert=true`
+//!     asks for that: an app found that its device can't decode what the
+//!     server took for playable. A run started only for a refusal is
+//!     stopped at once.
 //!     Also (LTV8) a channel whose only available streams a tuner tags
 //!     `drm`, before any run starts.
 //!   - **502** — none of its streams started; **409** — it has no
 //!     stream; **503 `unavailable`** — still starting after
 //!     [`START_WAIT`], try again.
-//! - `GET /api/v1/livetv/channels/{id}/hls/{asset}?token=` — the live
+//! - `GET /api/v1/livetv/channels/{id}/{hls|converted}/{asset}?token=` — the live
 //!   playlist (`playlist.m3u8`, every segment line carrying the token)
 //!   and its segments (`seg-N.ts`). Each request resets the run's idle
 //!   clock. 503 with `Retry-After` while the run starts, 404 once it has
@@ -145,6 +149,8 @@ async fn attempts(
 #[derive(Deserialize)]
 struct InfoQuery {
     client: Option<String>,
+    #[serde(default)]
+    convert: bool,
 }
 
 #[derive(Serialize)]
@@ -170,6 +176,8 @@ struct LivePlaybackInfo {
     stream_kind: &'static str,
     stream_url: String,
     live: bool,
+    /// Made for this player (D151); else the channel's streams as they are.
+    converted: bool,
     /// How much of the channel the player can pause or rewind into.
     window_secs: u32,
     video: Option<LiveVideo>,
@@ -192,6 +200,7 @@ async fn playback_info(
         crate::playback::parse_client(q.client.as_deref()).unwrap_or(parlour_core::ClientKind::Web);
     let network = crate::client_addr::network_of(ip);
     let live = &app.playback.live;
+    let asked = std::time::Instant::now();
     let run = live.ensure(channel_id, attempts(&app, channel_id).await?);
     let facts = match live.settle(channel_id, run, START_WAIT).await {
         RunState::Live(facts) => facts,
@@ -216,12 +225,21 @@ async fn playback_info(
         }
     };
     let input = &facts.input;
-    if let Some(why) =
-        parlour_playback::live_refusal(input.video.as_deref(), input.audio.as_deref(), client)
-    {
-        live.stop_if_unwatched(channel_id, run);
-        return Err(AppError::Unplayable(why));
-    }
+    let refusal =
+        parlour_playback::live_refusal(input.video.as_deref(), input.audio.as_deref(), client);
+    let converted = if refusal.is_some() || q.convert {
+        let why = refusal.unwrap_or_else(|| "This device can't decode this channel.".into());
+        let left = START_WAIT.saturating_sub(asked.elapsed());
+        match crate::live_convert::ensure(&app, channel_id, run, input, &why, left).await {
+            Ok(plan) => Some(plan),
+            Err(e) => {
+                live.stop_if_unwatched(channel_id, run);
+                return Err(e);
+            }
+        }
+    } else {
+        None
+    };
     live.admit(channel_id, run, profile_id);
     // LTV10: radio-browser asks for a click each time a user starts a
     // station it lists (its docs); sent from the server, unawaited.
@@ -230,7 +248,7 @@ async fn playback_info(
         &app.playback,
         profile_id,
         channel_id,
-        crate::playback::StreamPlan::for_live(client, network, input),
+        crate::playback::StreamPlan::for_live(client, network, input, converted.as_ref()),
     );
     let token = crate::playback::make_channel_token(
         &app.playback,
@@ -238,6 +256,13 @@ async fn playback_info(
         profile_id,
         user.device_id(),
     );
+    let picture = converted.and_then(|c| c.picture);
+    let sound = converted.is_some_and(|c| c.sound);
+    let folder = if converted.is_some() {
+        crate::live_convert::FOLDER
+    } else {
+        "hls"
+    };
     Ok(Json(LivePlaybackInfo {
         channel_id,
         logo_url: parlour_catalog::livetv_channels::logo_route(
@@ -247,17 +272,20 @@ async fn playback_info(
         name: channel.name,
         number: channel.number,
         stream_kind: "hls",
-        stream_url: format!("/api/v1/livetv/channels/{channel_id}/hls/{PLAYLIST}?token={token}"),
+        stream_url: format!(
+            "/api/v1/livetv/channels/{channel_id}/{folder}/{PLAYLIST}?token={token}"
+        ),
         live: true,
+        converted: converted.is_some(),
         window_secs: crate::live_runner::WINDOW_SECS,
         video: input.video.as_ref().map(|codec| LiveVideo {
-            codec: Some(codec.clone()),
-            width: input.width,
-            height: input.height,
+            codec: Some(picture.map_or(codec.clone(), |_| "h264".into())),
+            width: picture.map_or(input.width, |p| i32::try_from(p.cost().width).ok()),
+            height: picture.map_or(input.height, |p| i32::try_from(p.cost().height).ok()),
         }),
         audio: input.audio.as_ref().map(|codec| LiveAudio {
-            codec: Some(codec.clone()),
-            channels: input.audio_channels,
+            codec: Some(if sound { "aac".into() } else { codec.clone() }),
+            channels: if sound { Some(2) } else { input.audio_channels },
         }),
     }))
 }
@@ -304,6 +332,27 @@ async fn stream_hls(
     Path((channel_id, asset)): Path<(String, String)>,
     Query(q): Query<TokenQuery>,
 ) -> Result<Response, AppError> {
+    serve(app, user, channel_id, asset, q, false).await
+}
+
+/// The same files of the channel's conversion (D151).
+async fn stream_converted(
+    State(app): State<AppState>,
+    user: MaybeUser,
+    Path((channel_id, asset)): Path<(String, String)>,
+    Query(q): Query<TokenQuery>,
+) -> Result<Response, AppError> {
+    serve(app, user, channel_id, asset, q, true).await
+}
+
+async fn serve(
+    app: AppState,
+    user: MaybeUser,
+    channel_id: String,
+    asset: String,
+    q: TokenQuery,
+    converted: bool,
+) -> Result<Response, AppError> {
     let channel_id = channel_id_from_path(&channel_id)?;
     let denied = || AppError::Unauthorized("media access denied".into());
     // T9 (review L12): the channel's grant is checked for a token too.
@@ -322,6 +371,10 @@ async fn stream_hls(
         return Err(AppError::NotFound("not found".into()));
     }
     let dir = match app.playback.live.touch(channel_id) {
+        Ok(dir) if converted => {
+            app.transcodes.live.touch(channel_id);
+            dir.join(crate::live_convert::FOLDER)
+        }
         Ok(dir) => dir,
         Err(true) => {
             return Ok((
@@ -372,6 +425,10 @@ pub fn routes() -> Router<AppState> {
             get(playback_info),
         )
         .route("/api/v1/livetv/channels/{id}/hls/{asset}", get(stream_hls))
+        .route(
+            "/api/v1/livetv/channels/{id}/converted/{asset}",
+            get(stream_converted),
+        )
 }
 
 #[cfg(test)]

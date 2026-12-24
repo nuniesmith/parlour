@@ -617,12 +617,25 @@ D44's proxied remux, built in LTV6 (`parlour_server::live_runner`):
 - **Codecs.** The web player gets **H.264** video with **AAC or MP3**
   sound. Live segments go through hls.js on every browser, so this is
   narrower than the VOD web profile. MPEG-2, HEVC, AC-3 and the rest are
-  refused **with the reason**. A native client name (`?client=`) gets
+  **converted** (below). A native client name (`?client=`) gets
   its own sets: `ios` and `tvos` take H.264 with AAC, MP3, AC-3 or E-AC-3,
   because Apple's player has no MPEG-2 and takes HEVC only in fMP4, not in
-  these MPEG-TS segments (D126). Android's take more. There is **no transcode** until Phase 2. The codecs
+  these MPEG-TS segments (D126). Android's take more. The codecs
   are read from ffmpeg's report of its input. A run started only for a
   refused viewer is stopped at once.
+- **Conversion** (D151, `live_convert`). A second ffmpeg reads the run's
+  own window from disk and writes H.264 and AAC to `converted/` in the
+  run's folder. It opens no connection, and everyone who needs it shares it.
+  - Video that is H.264, and sound that is AAC or MP3, is copied.
+  - The preferred encoder makes the picture: a card up to 1080p at 8 Mb/s,
+    the processor up to 720p at 4.5 Mb/s. Interlaced pictures are
+    deinterlaced and HDR is mapped to SDR. If a card fails before the first
+    segment, the processor tries once.
+  - It takes room from the same encoder budget as films. Downloads being
+    converted give way to it.
+  - It ends with its run, or when nobody has asked for it for the idle
+    grace, while the channel plays on for others.
+  - It takes some seconds more to start than a copied channel.
 - **Sessions.** A live session is in **Now Playing** (Server →
   Sessions), shown as "Watching · live TV" with the channel's number,
   name and logo. A radio station's session says "Listening · radio"
@@ -643,7 +656,9 @@ D44's proxied remux, built in LTV6 (`parlour_server::live_runner`):
 |---|---|---|
 | Every stream busy: a source at its limit, a 503, or HDHomeRun error 805 | "All tuners / connections for this channel are in use. Try again when someone stops watching." (503 `all_tuners_in_use`) | Now Playing shows who holds the channels. For a tuner, the limit is the tuner count on the source list |
 | A channel with only DRM streams (a tuner's `drm` tag) | "This channel is copy-protected (DRM) on its tuner, and Parlour can't play copy-protected channels." (422 `unplayable`), before any tuner is asked | The tuner's page badges the stream "DRM · can't be played"; the list counts copy-protected streams; the channels page marks a channel left with only DRM ones |
-| Codecs the client can't decode | "This channel's video is MPEG-2, which the web player can't decode. Parlour copies live channels as they are and can't convert them until transcoding arrives (Phase 2)." (422 `unplayable`; the codec is named) | No entry: the refusal is the viewer's alone |
+| Codecs the client can't decode | The channel, converted by the server | Now Playing shows Transcode |
+| The same, with no encoder that works | "This channel's video is MPEG-2, which the web player can't decode. This server can't convert video now." (422 `unplayable`; the codec is named) | No entry: the refusal is the viewer's alone |
+| The same, with the encoder full | "… The server is converting as many videos as it can. Try again when one of them ends." (503 `unavailable`) | Now Playing shows what is being converted |
 | No stream answered | "None of this channel's streams could be started. Its provider may be down." (502) | The source's status, if its refreshes fail too |
 | A channel with no available stream | "This channel has no stream to play." (409) | The channel shows as unavailable; its streams show "unavailable" |
 | Still starting after 45 s | "The channel is still starting. Try again in a moment." (503 `unavailable`) | — |
@@ -1111,13 +1126,16 @@ empty list, not a 404.
 Modules `parlour_server::livetv_play` and `live_runner` (LTV6), plus
 `parlour_server::playback` for the sessions.
 
-### 17.1 `GET /api/v1/livetv/channels/{id}/playback-info?client=`
+### 17.1 `GET /api/v1/livetv/channels/{id}/playback-info?client=&convert=`
 
 This starts the channel, or joins its run, and waits for its first
 playlist (up to 45 s).
 - `client`: `web` (the default, and the answer for any unknown name),
   `android`, `androidtv` / `firetv`, `ios` or `tvos`. It picks the codec
   sets (§9).
+- `convert=true`: the device found that it can't decode the channel as it
+  is, so give it converted (D151). The server also converts without being
+  asked when the client's codec set lacks the channel's.
 - There is no `network` parameter any more (one sent is ignored): the
   server works out `lan`, `tailnet` or `public` from the client's
   address (T19, D59) and records it in the session's plan.
@@ -1129,13 +1147,16 @@ playlist (up to 45 s).
  "logo_url": "/api/v1/livetv/channels/…/logo?v=…",
  "stream_kind": "hls",
  "stream_url": "/api/v1/livetv/channels/…/hls/playlist.m3u8?token=…",
- "live": true, "window_secs": 24,
+ "live": true, "converted": false, "window_secs": 24,
  "video": {"codec": "h264", "width": 1280, "height": 720},
  "audio": {"codec": "aac", "channels": 2}}
 ```
 
 - `stream_kind` is always `"hls"` (D44: no direct path).
-- `video` / `audio` are what ffmpeg read from the input, or `null`.
+- `converted`: made for this player. `stream_url` is then under
+  `/converted/` instead of `/hls/`.
+- `video` / `audio` are what ffmpeg read from the input, or what the
+  conversion makes, or `null`.
 
 **Not a stream** (in the order they are checked; with no session at
 all, 401 `not signed in` comes first):
@@ -1150,9 +1171,12 @@ all, 401 `not signed in` comes first):
 | 409 | `conflict` | `This channel has no stream to play.` |
 | 502 | `upstream_error` | `None of this channel's streams could be started. Its provider may be down.` |
 | 502 | `upstream_error` | `The channel's stream stopped as it started. Try again.` |
-| 422 | `unplayable` | `This channel's {what}, which {player} can't decode. Parlour copies live channels as they are and can't convert them until transcoding arrives (Phase 2).` |
+| 422 | `unplayable` | `{why} This server can't convert video now.` / `… can't convert HDR video.` / `{why} There is nothing simpler to convert it to.` |
+| 503 | `unavailable` | `{why} The server is converting as many videos as it can. Try again when one of them ends.` |
+| 502 | `upstream_error` | `{why} The server couldn't convert it.` |
 
-In the codec sentence:
+`{why}` is `This channel's {what}, which {player} can't decode.`, or `This
+device can't decode this channel.` after `convert=true`:
 - `{what}` is `video is {codec}`, `sound is {codec}`, or `video is
   {codec} and its sound is {codec}`. Codecs are named in words: `H.264`,
   `HEVC (H.265)`, `MPEG-2`, `AC-3 (Dolby Digital)`, `E-AC-3 (Dolby
@@ -1435,8 +1459,8 @@ left for later:
 - **No recording, DVR or timeshift storage** (D42 (e)). The only window
   is the runner's 24 seconds.
 - **No direct path.** Every client gets the server's HLS (D44).
-- **No transcode.** Codecs outside the client's set are refused with the
-  reason until Phase 2.
+- **No choice of quality.** A channel is copied, or converted to one
+  quality (D151).
 - **No network discovery** of tuners, and no SiliconDust cloud guide
   (`DeviceAuth` isn't read).
 - **No Dispatcharr API client**: the preset only stores its two links.
@@ -1598,8 +1622,9 @@ address, is a 409.
     logged, stored or put in Activity. The title is UTF-8, else
     Latin-1, trimmed, at most 256 characters.
   - HLS stations and streams without ICY metadata show no title.
-- **Codecs.** The web player plays AAC and MP3 (§9). Opus, Vorbis or
-  FLAC get the 422 with the reason, as for TV.
+- **Codecs.** The web player plays AAC and MP3 (§9). Opus is converted to
+  AAC for the web (D151). Vorbis and FLAC are made AAC in the run itself, for
+  every player, because MPEG-TS can't hold them.
 
 ## 22. Radio: the API contract
 

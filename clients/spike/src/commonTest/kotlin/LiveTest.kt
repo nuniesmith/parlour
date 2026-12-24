@@ -18,9 +18,9 @@ class LiveTest {
         val api = Phone { _, path, body, _ ->
             when {
                 path == "profiles" -> "[]"
-                path.endsWith("playback-info?client=ios") -> {
+                path.substringBefore("&convert=true").endsWith("playback-info?client=ios") -> {
                     val id = path.split('/')[2]
-                    calls.add("tune $id")
+                    calls.add("tune $id" + if ("convert" in path) " converted" else "")
                     if (wait > 0) kotlinx.coroutines.delay(wait)
                     refusal?.let { throw TransportError(it) }
                     """{"channel_id":"$id","stream_url":"/api/v1/$id.m3u8"}"""
@@ -62,6 +62,22 @@ class LiveTest {
         rig.after(30_000)
         assertEquals(listOf("stopped 0 s1"), rig.took())
         assertEquals(1, rig.shuts)
+    }
+
+    @Test fun aChannelThisDeviceCannotDecodeIsAskedForConvertedOnce() = runTest {
+        val rig = Rig(this)
+        val tv = rig.tv()
+        rig.after(200)
+        assertTrue(tv.convert())
+        assertTrue(tv.convert(), "already on its way")
+        rig.after(200)
+        assertEquals(listOf("tune 0", "tune 0 converted"), rig.took())
+        assertFalse(tv.convert(), "it can't be made simpler")
+        tv.playing(); rig.after(1)
+        tv.lost(); rig.after(200)
+        assertEquals("tune 0 converted", rig.took().last(), "also after the stream stops")
+        tv.step(true); rig.after(300)
+        assertEquals("tune 1", rig.took().last(), "another channel as it is")
     }
 
     @Test fun quickPressesPassOverChannels() = runTest {

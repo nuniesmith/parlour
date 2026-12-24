@@ -3517,3 +3517,21 @@ with a word.
     because the next one may be what failed.
   - The web keeps its gap. A browser's audio element can't join two files, and
     the ways around that decode whole songs in memory or rebuild the files.
+- **D151. Live channels a player can't decode are converted.** Decided
+  2026-12-24, ending D44's "no transcode" for live TV.
+  - The server makes H.264 and AAC when the web player, an iPhone or the
+    device's own decoder can't take the channel. What is already H.264, AAC or
+    MP3 is copied.
+  - The conversion reads the channel's own stream from the server's disk, not
+    the provider. A channel takes one tuner however many watch it, and in
+    whichever form.
+  - It counts as a viewer's conversion, beside films. With no room, the viewer
+    is told so at once: a live channel can't wait its turn.
+  - A graphics card makes up to 1080p with a frame for each field, so sport
+    stays smooth. The processor makes up to 720p, to keep up with the broadcast.
+    The picture is always decoded on the processor, which copes better with a
+    damaged broadcast.
+  - Android and Fire TV find out for themselves that they can't decode a
+    channel, and then ask for it converted, once.
+  - Vorbis and FLAC radio is made AAC for everyone, since the server's stream
+    can't hold it.

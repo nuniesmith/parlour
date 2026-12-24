@@ -373,14 +373,14 @@ impl std::fmt::Debug for DirectoryStation {
 
 impl DirectoryStation {
     /// Whether the web player can play the station, as far as the
-    /// directory knows: AAC, MP3, or HLS (LTV6's web codec rule). The
-    /// runner reads the real codecs when it plays.
+    /// directory knows: AAC, MP3, HLS, or what is converted for it
+    /// (D151). The runner reads the real codecs when it plays.
     pub fn playable(&self) -> bool {
         self.hls
             || self.codec.as_deref().is_some_and(|c| {
                 matches!(
                     c.trim().to_ascii_uppercase().as_str(),
-                    "MP3" | "AAC" | "AAC+" | "AACP" | "HE-AAC"
+                    "MP3" | "AAC" | "AAC+" | "AACP" | "HE-AAC" | "OPUS" | "OGG" | "FLAC"
                 )
             })
     }
@@ -957,8 +957,8 @@ mod tests {
         assert_eq!(second.favicon, None);
         assert!(second.hls && second.playable());
         assert_eq!(second.bitrate, None);
-        // Ogg Vorbis isn't playable on the web; an ftp stream has no url.
-        assert!(!stations[2].playable());
+        // Ogg is converted (D151); an ftp stream has no url.
+        assert!(stations[2].playable());
         assert_eq!(stations[3].url, None);
         let shown = format!("{stations:?}");
         assert!(!shown.contains("example.test"), "{shown}");

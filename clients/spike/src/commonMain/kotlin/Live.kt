@@ -77,12 +77,15 @@ internal class Tuner(
     private var session: Session? = null
     private var opening: Job? = null
     private var lastRestart: Long? = null
+    /** This device can't decode the channel, so the server converts it (D151). */
+    private var converting = false
     private val order = Mutex()
 
     /** Leaves what plays now for the channel [find] answers. */
     fun tune(find: suspend () -> String) {
         stop()
         lastRestart = null
+        converting = false
         begin(find)
     }
 
@@ -91,7 +94,7 @@ internal class Tuner(
         tuning = true
         opening = scope.launch {
             try {
-                val plan = api.live(find())
+                val plan = api.live(find(), converting)
                 session = Session(plan.channelId)
                 output.open(origin + plan.streamUrl)
             } catch (e: CancellationException) { throw e }
@@ -131,6 +134,16 @@ internal class Tuner(
                 begin { current.channel }
             }
         }
+    }
+
+    /** This device can't decode the channel: asks for it converted. False when it already is. */
+    fun convert(): Boolean {
+        val current = session ?: return tuning
+        if (converting) return false
+        converting = true
+        end(current)
+        begin { current.channel }
+        return true
     }
 
     /** Stops playing. What went wrong before stays shown. */
@@ -203,6 +216,7 @@ class LiveTv(private val api: Phone, origin: String, first: Channel, private val
     fun retry() = tune()
     fun playing() = tuner.playing()
     fun lost() = tuner.lost()
+    fun convert() = tuner.convert()
 
     /** Presses made while a channel loads step on from it, without starting
      *  the channels passed over. */

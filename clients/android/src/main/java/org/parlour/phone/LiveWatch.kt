@@ -63,7 +63,7 @@ internal class Stall(private val lost: () -> Unit) {
 }
 
 /** The kind of track nothing on this device decodes, in words. The server
- *  sends live channels as they are, and doesn't know this device's decoders. */
+ *  doesn't know this device's decoders, so it is asked to convert then. */
 private fun Tracks.undecodable(): String? = listOf(C.TRACK_TYPE_VIDEO to "video", C.TRACK_TYPE_AUDIO to "sound").firstNotNullOfOrNull { (type, name) ->
     val all = groups.filter { it.type == type }
     if (all.isEmpty() || all.any { it.isSupported(true) }) null else {
@@ -154,7 +154,8 @@ internal class Broadcast(api: Connection, first: Channel, private val player: Pl
 
     override fun onTracksChanged(tracks: Tracks) { if (unable == null) tracks.undecodable()?.let(::refuse) }
 
-    private fun refuse(why: String) { unable = why; player.stop() }
+    /** Said only when the channel converted by the server doesn't play either. */
+    private fun refuse(why: String) { if (!live.convert()) { unable = why; player.stop() } }
 }
 
 @Composable

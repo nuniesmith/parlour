@@ -2010,6 +2010,8 @@ export interface LivePlaybackInfo {
   stream_kind: 'hls';
   stream_url: string;
   live: boolean;
+  /** Made for this player, because it can't show the channel as it is (D151). */
+  converted: boolean;
   window_secs: number;
   video: { codec: string | null; width: number | null; height: number | null } | null;
   audio: { codec: string | null; channels: number | null } | null;

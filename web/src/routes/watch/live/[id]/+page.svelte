@@ -121,7 +121,7 @@
   /** "Live · copied as it is · h264 360p · aac". */
   const planLine = $derived.by(() => {
     if (!info) return '';
-    const parts = ['Live · copied as it is'];
+    const parts = [info.converted ? 'Live · converted by the server' : 'Live · copied as it is'];
     if (info.video?.codec) {
       parts.push(info.video.height ? `${info.video.codec} ${info.video.height}p` : info.video.codec);
     }

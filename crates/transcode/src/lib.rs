@@ -16,6 +16,7 @@
 pub mod budget;
 pub mod ffmpeg;
 pub mod hls;
+pub mod live;
 pub mod probe;
 pub mod trickplay;
 
@@ -235,7 +236,7 @@ fn keyframe_args(idr: Option<&str>) -> Vec<String> {
 }
 
 /// The ladder's sound (D68): AAC-LC, stereo.
-fn sound_args(audio: &parlour_core::ladder::AudioSpec) -> Vec<String> {
+pub fn sound_args(audio: &parlour_core::ladder::AudioSpec) -> Vec<String> {
     vec![
         "-c:a".into(),
         "aac".into(),

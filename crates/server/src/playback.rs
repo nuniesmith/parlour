@@ -261,14 +261,21 @@ impl StreamPlan {
 
 impl StreamPlan {
     /// LTV6: a live channel's plan as Now Playing shows it: the input's
-    /// streams copied into Parlour's live HLS (D44), delivery "live".
+    /// streams copied into Parlour's live HLS (D44) or `converted` for
+    /// this player (D151), delivery "live".
     pub(crate) fn for_live(
         client: ClientKind,
         network: NetworkKind,
         input: &crate::live_runner::InputFacts,
+        converted: Option<&crate::live_convert::Plan>,
     ) -> Self {
+        let mode = |made: bool| if made { "transcode" } else { "copy" };
+        let action = match converted {
+            Some(_) => parlour_core::PlaybackAction::Transcode,
+            None => parlour_core::PlaybackAction::Remux,
+        };
         Self {
-            action: format!("{:?}", parlour_core::PlaybackAction::Remux),
+            action: format!("{action:?}"),
             reason: "Live".to_string(),
             delivery: "live",
             client: client_name(client),
@@ -283,14 +290,14 @@ impl StreamPlan {
                 hdr_format: None,
                 hdr_shown: None,
                 hdr_shown_as: None,
-                mode: "copy",
+                mode: mode(converted.is_some_and(|c| c.picture.is_some())),
             }),
             audio: input.audio.as_ref().map(|codec| AudioPlan {
                 codec: Some(codec.clone()),
                 language: None,
                 channels: input.audio_channels,
                 is_default: true,
-                mode: "copy",
+                mode: mode(converted.is_some_and(|c| c.sound)),
             }),
             decided_at: Utc::now(),
         }

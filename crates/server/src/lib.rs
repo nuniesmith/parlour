@@ -28,6 +28,7 @@ pub mod invites;
 pub mod libraries;
 pub mod limiter;
 pub mod listening;
+pub mod live_convert;
 pub mod live_runner;
 pub mod livetv;
 pub mod livetv_admin;

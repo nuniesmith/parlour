@@ -672,15 +672,17 @@ paths:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
       description: Starts the channel or station, or joins it. Waits up to 45 seconds, so allow for a longer answer than usual.
-      parameters: [{name: client, in: query, schema: {type: string, enum: [ios, android, androidtv]}}]
+      parameters:
+        - {name: client, in: query, schema: {type: string, enum: [ios, android, androidtv]}}
+        - {name: convert, in: query, description: 'This device could not decode the channel as it is: give it in H.264 and AAC', schema: {type: boolean}}
       responses:
         '200':
-          description: A live HLS stream
+          description: A live HLS stream, converted by the server when this client can't play the channel as it is
           content: {application/json: {schema: {$ref: '#/components/schemas/LivePlan'}}}
         '409': {description: The channel has no stream. The message says so.}
-        '422': {description: This client can't play the channel. The message says why.}
+        '422': {description: 'This client can''t play the channel, and the server can''t convert it. The message says why.'}
         '502': {description: The provider could not be reached}
-        '503': {description: 'Every tuner is in use, or the channel is still starting. The message says which.'}
+        '503': {description: 'Every tuner is in use, the server is busy converting, or the channel is still starting. The message says which.'}
   /api/v1/livetv/guide:
     get:
       parameters:
