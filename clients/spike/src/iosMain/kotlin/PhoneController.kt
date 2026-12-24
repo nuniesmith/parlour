@@ -352,7 +352,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     }
     fun leaveOffline() {
         closePlayer()
-        offline = false; keep = null; phone = null; origin = ""
+        offline = false; keep?.close(); keep = null; phone = null; origin = ""
         owners = transport.files().owners()
     }
     fun openWish(wish: Wish) { pages.add(Page(wish.title.title, wish = wish)) }
@@ -470,7 +470,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                         item { TextButton(enabled = !busy, onClick = {
                             closePlayer(); shelves = null; personal = null; asking = null
                             origin = ""; signed = false; home = null; profiles = null; selected = null; error = ""; phone = null; restored = false
-                            keep = null; owners = transport.files().owners()
+                            keep?.close(); keep = null; owners = transport.files().owners()
                         }) { Text("Disconnect") } }
                     }
                     profiles != null -> {

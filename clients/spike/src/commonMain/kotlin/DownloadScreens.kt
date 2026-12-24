@@ -11,6 +11,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
+@Composable
+internal fun Quiet(text: String) = Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
 /** How far a download is, and what can be done about it. */
 @Composable
 private fun Progress(keep: Keep, item: Kept) {

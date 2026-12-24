@@ -2,7 +2,9 @@ package org.parlour.phone
 
 import android.os.Bundle
 import Asking
+import Owner
 import Personal
+import downloads
 import RAIL_LABELS
 import asBook
 import rails
@@ -95,6 +97,9 @@ private fun Phone(accounts: Accounts, listening: Listening) {
     var shelves by remember { mutableStateOf<Shelves?>(null) }
     var personal by remember { mutableStateOf<Personal?>(null) }
     var asking by remember { mutableStateOf<Asking?>(null) }
+    var owners by remember { mutableStateOf(listening.owners()) }
+    /** Whose downloads ask for a PIN. */
+    var locked by remember { mutableStateOf<Owner?>(null) }
     /** The channel that was opened, while the TV screen is. */
     var tuned by remember { mutableStateOf<Channel?>(null) }
     /** The web admin page that is open. */
@@ -121,7 +126,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
             selected != null -> selected = null
             profiles != null -> { profiles = null; password = ""; if (pages.isEmpty()) api = null }
             pages.size > 1 -> pages.removeAt(pages.lastIndex)
-            else -> { pages.clear(); api = null; saved = accounts.names() }
+            else -> { pages.clear(); api = null; saved = accounts.names(); owners = listening.owners(); locked = null }
         }
     }
     fun leavePlayer() {
@@ -131,6 +136,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
             // Another address may answer now.
             if (active.base != api?.base) { personal = personal?.let { Personal(active.phone, it.viewer) }; asking = Asking(active.phone) }
             personal?.stale = true
+            listening.keep?.let { listening.hold(active, it.owner) }
             api = active
             val seen = pages.lastOrNull()
             seen?.detail?.let { seen.detail = active.read("items/${it.id}") }
@@ -142,6 +148,17 @@ private fun Phone(accounts: Accounts, listening: Listening) {
         if (own.stale && pages.size == 1 && playing == null) try { pages.first().browse = api!!.read("home"); own.load() }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { /* The rows from before still stand. */ }
+    }
+    // Sends what was heard without the server once it is back, and looks for newer downloads once.
+    LaunchedEffect(personal, listening.keep) {
+        val own = listening.keep?.takeIf { personal != null } ?: return@LaunchedEffect
+        var checked = false
+        while (true) {
+            try { own.push(); if (!checked) { own.check(); checked = true } }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* Kept, and tried again. */ }
+            delay(30_000)
+        }
     }
     // Requests that arrived, each time Home comes back into view.
     LaunchedEffect(asking, pages.size == 1, playing == null) {
@@ -213,6 +230,8 @@ private fun Phone(accounts: Accounts, listening: Listening) {
             existing.bytes("profiles/${chosen.id}/select", buildJsonObject { if (chosen.hasPin) put("pin", pin) })
             existing
         }
+        accounts.server(address)?.let { listening.hold(active, Owner(it, chosen.id, chosen.name, chosen.hasPin, address)) }
+        if (chosen.hasPin && !isTv) accounts.keepPin(address, chosen.id, pin)
         val own = Personal(active.phone, active.phone.viewer())
         val first = active.read<Browse>("home")
         pages.clear()
@@ -226,6 +245,17 @@ private fun Phone(accounts: Accounts, listening: Listening) {
         selected = null
     }
 
+    /** Opens [owner]'s downloads without asking the server for anything. */
+    fun listenOffline(owner: Owner) = request {
+        listening.leave(owner.address, owner.viewer, offline = true)
+        val away = Connection(owner.address, offline = true)
+        listening.hold(away, owner)
+        address = owner.address; viewer = owner.viewer; admin = false; pin = ""; locked = null
+        personal = null; asking = null; shelves = null
+        api = away
+        pages.add(Page("Downloads", downloads = true))
+    }
+
     val page = pages.lastOrNull()
     val busy = job != null
     Column(Modifier.safeDrawingPadding().imePadding().padding(horizontal = if (isTv) 44.dp else 18.dp,
@@ -234,7 +264,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
             if (page != null || profiles != null) TextButton(onClick = { back() }, Modifier.remoteFocus()) { Text("Back") }
             Text("Parlour", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.headlineMedium,
                 modifier = Modifier.weight(1f).padding(vertical = 16.dp))
-            if (page != null && profiles == null) TextButton(onClick = { request {
+            if (page != null && profiles == null && api?.offline != true) TextButton(onClick = { request {
                 profiles = api!!.read<List<Viewer>>("profiles")
             } }, Modifier.remoteFocus()) { Text("Profiles") }
         }
@@ -258,6 +288,19 @@ private fun Phone(accounts: Accounts, listening: Listening) {
         } else if (page == null) {
             Column(Modifier.align(Alignment.CenterHorizontally).widthIn(max = if (isTv) 480.dp else androidx.compose.ui.unit.Dp.Infinity)
                 .verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (owners.isNotEmpty()) Heading("Downloads on this device")
+                owners.forEach { owner ->
+                    OutlinedButton({ if (owner.hasPin) { locked = owner; pin = ""; error = null } else listenOffline(owner) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("${owner.name}’s downloads") }
+                    if (locked == owner) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(pin, { pin = it }, Modifier.weight(1f), label = { Text("Profile PIN") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                        Button({
+                            val known = accounts.pin(owner.address, owner.viewer)
+                            if (known == null) error = "Sign in once with the server to use this PIN here."
+                            else if (known != pin) error = "That PIN is not right."
+                            else listenOffline(owner)
+                        }, enabled = !busy && pin.isNotEmpty()) { Text("Open") }
+                    }
+                }
                 if (saved.isNotEmpty()) Heading("Your servers")
                 saved.forEach { name ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -266,7 +309,15 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                             val viewers = active.read<List<Viewer>>("profiles")
                             address = name; api = active; profiles = viewers; password = ""; admin = accounts.admin(name)
                         } }, Modifier.weight(1f).remoteFocus(name == saved.first()), enabled = !busy) { Text(name.removePrefix("https://")) }
-                        TextButton({ accounts.forget(name); listening.forget(name); if (!isTv) forgetAdmin(); saved = accounts.names() }, Modifier.remoteFocus(), enabled = !busy) { Text("Forget") }
+                        TextButton({ request {
+                            // Its downloads go with it, unless the same server is saved under another address.
+                            val server = accounts.server(name)
+                            accounts.forget(name)
+                            if (!isTv) forgetAdmin()
+                            saved = accounts.names()
+                            listening.forget(name, server.takeIf { saved.none { other -> accounts.server(other) == server } })
+                            owners = listening.owners(); locked = null
+                        } }, Modifier.remoteFocus(), enabled = !busy) { Text("Forget") }
                     }
                 }
                 Heading("Connect to a server")
@@ -413,6 +464,10 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                     // The web's page needs a touch screen, as the admin ones do.
                     if (page.requests) requests(page, asking, { managing = "/requests" }.takeIf { admin && !isTv }, ::openWish) { change -> request { change() } }
                     page.wish?.let { wish(active, it, asking, ::openRequests) { change -> request { change() } } }
+                }
+                if (page.downloads) listening.keep?.let { downloads(it, active.offline, !busy, { item -> if (item.episode) openEpisode(item.id) else openBook(item.id) }, listening::remove) }
+                if (page.browse != null && !listening.keep?.kept.isNullOrEmpty()) item {
+                    OutlinedButton({ pages.add(Page("Downloads", downloads = true)) }, Modifier.fillMaxWidth()) { Text("Downloads") }
                 }
                 if (page.preferences) personal?.let { preferences(page, it) { change -> request { change() } } }
                 if (page.browse?.libraries.orEmpty().any { it.kind == "audiobooks" || it.kind == "podcasts" }) item {

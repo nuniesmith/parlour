@@ -1,6 +1,11 @@
 package org.parlour.phone
 
 import BookPlayer
+import Keep
+import KeptFiles
+import Owner
+import forget
+import owners
 import RadioPlayer
 import Speaker
 import SpeakerEvents
@@ -34,8 +39,8 @@ import parlour.api.Station
 /** What is being listened to. It belongs to the app, not to a screen: Android
  *  may take the screen away while a book plays. One book or station at a time. */
 @Stable
-internal class Listening(context: Context, open: () -> Player = { narrator(context) }) {
-    private val narration = Narration(context, open)
+internal class Listening(context: Context, private val files: KeptFiles? = if (isTv) null else Downloads.of(context), open: () -> Player = { narrator(context) }) {
+    private val narration = Narration(context, (files as? Downloads)?.root, open)
     private val speeds = context.getSharedPreferences("speeds", Context.MODE_PRIVATE)
     private var work = SupervisorJob()
 
@@ -46,6 +51,9 @@ internal class Listening(context: Context, open: () -> Player = { narrator(conte
     /** Where the book or station came from, with its own sign-in. */
     var api: Connection? = null
         private set
+    /** The downloads of the profile that signed in last. They go on without a screen, as a book does. */
+    var keep by mutableStateOf<Keep?>(null)
+        private set
     /** The saved server and the profile that listens. */
     private var server = ""
     private var viewer = ""
@@ -54,8 +62,8 @@ internal class Listening(context: Context, open: () -> Player = { narrator(conte
     fun play(api: Connection, server: String, viewer: String, book: Book, from: Long?, episode: Episode? = null) {
         if (player?.book?.id != book.id) {
             begin(api, server, viewer)
-            player = BookPlayer(api.phone, book, api.base, narration, CoroutineScope(Dispatchers.Main + work),
-                speeds.getFloat(episode?.podcastId ?: book.id, 1f).toDouble(), episode)
+            player = BookPlayer(api.phone, api.keep?.local(book, episode) ?: book, api.base, narration, CoroutineScope(Dispatchers.Main + work),
+                speeds.getFloat(episode?.podcastId ?: book.id, 1f).toDouble(), episode, keep = api.keep)
         }
         from?.let { player?.seek(it) }
         player?.play()
@@ -99,13 +107,37 @@ internal class Listening(context: Context, open: () -> Player = { narrator(conte
 
     /** Before the sign-in moves to [viewer]: another profile's book stops, and
      *  its last place is saved while the server still counts it as theirs. */
-    suspend fun leave(server: String, viewer: String) {
-        if (this.server == server && this.viewer == viewer) return
+    suspend fun leave(server: String, viewer: String, offline: Boolean = false) {
+        // A book opened without the server never sends anything, so it stops too.
+        if (this.server == server && this.viewer == viewer && (offline || api?.offline != true)) return
         close()
         work.join()
     }
 
-    fun forget(server: String) { if (this.server == server) close() }
+    /** Gives [api] the downloads of [owner]. */
+    fun hold(api: Connection, owner: Owner) {
+        val files = files ?: return
+        val same = keep?.takeIf { it.owner.folder == owner.folder }
+        if (same == null) keep?.close() else same.reach(api.phone, owner, api.base)
+        keep = same ?: Keep(api.phone, files, owner, api.base, CoroutineScope(Dispatchers.Main + SupervisorJob()), "android")
+        api.keep = keep
+    }
+
+    /** Everyone with downloads here. */
+    fun owners() = files?.owners().orEmpty()
+
+    fun remove(id: String) {
+        if (player?.book?.id == id && player?.local == true) close()
+        keep?.remove(id)
+    }
+
+    /** [identity]: the server's, when no other saved address leads to it. Its downloads go too. */
+    suspend fun forget(server: String, identity: String?) {
+        if (this.server == server) { close(); work.join() }
+        if (identity == null) return
+        if (keep?.owner?.server == identity) { keep?.close(); keep = null }
+        files?.forget(identity)
+    }
 
     companion object {
         private var one: Listening? = null
@@ -137,7 +169,7 @@ private fun narrator(context: Context): Player = ExoPlayer.Builder(context)
  *  [RadioPlayer], and shows the chapter or station to
  *  Android: its notification, the lock screen and headset buttons. */
 @OptIn(UnstableApi::class)
-private class Narration(private val context: Context, private val open: () -> Player) : Speaker, Player.Listener {
+private class Narration(private val context: Context, private val folder: java.io.File?, private val open: () -> Player) : Speaker, Player.Listener {
     private var player: Player? = null
     private var session: MediaSession? = null
     private var events: SpeakerEvents? = null
@@ -159,7 +191,8 @@ private class Narration(private val context: Context, private val open: () -> Pl
     override fun load(url: String, position: Long, play: Boolean, speed: Double) {
         val player = opened()
         live = false
-        player.setMediaItem(MediaItem.fromUri(url), position)
+        player.setMediaItem(// Without a scheme, it is a file in the download folder.
+            if ("://" in url) MediaItem.fromUri(url) else MediaItem.fromUri(Uri.fromFile(java.io.File(folder, url))), position)
         player.prepare()
         if (play) play(speed) else player.setPlaybackSpeed(speed.toFloat())
     }

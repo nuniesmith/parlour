@@ -72,9 +72,12 @@ internal fun String.serverOf() = serverId(Json.parseToJsonElement(this).jsonObje
 
 /** One profile's downloads, and what it heard while the server was out of reach (API-AUDIO §7).
  *  [client] is the server's name for this kind of device, which decides the formats. */
-class Keep internal constructor(private val api: Phone, private val files: KeptFiles, internal val owner: Owner, private val origin: String,
+class Keep internal constructor(private var api: Phone, private val files: KeptFiles, owner: Owner, private var origin: String,
                                 private val scope: CoroutineScope, private val client: String = "ios", private val now: () -> Long = ::wallClock) {
+    internal var owner = owner
+        private set
     private val folder = owner.folder
+    private val jobs = SupervisorJob(scope.coroutineContext[Job])
     internal var kept by mutableStateOf(files.read("$folder/$SHELF")?.let { wire.decodeFromString<Shelf>(it).kept }.orEmpty())
         private set
     private var heard = files.read("$folder/$HEARD")?.let { wire.decodeFromString<Heard>(it) } ?: Heard()
@@ -91,6 +94,15 @@ class Keep internal constructor(private val api: Phone, private val files: KeptF
         if (kept.isNotEmpty()) save()
         files.whenReady { kept.filter { it.wanted }.forEach { work(it.id) } }
     }
+
+    /** After signing in again: the server's address, the sign-in and the profile's name or PIN can differ. */
+    internal fun reach(api: Phone, owner: Owner, origin: String) {
+        this.api = api; this.owner = owner; this.origin = origin
+        if (kept.isNotEmpty()) save()
+    }
+
+    /** Stops following the downloads, before another [Keep] does. What is being fetched goes on. */
+    fun close() = jobs.cancel()
 
     internal fun find(id: String) = kept.find { it.id == id }
 
@@ -177,6 +189,9 @@ class Keep internal constructor(private val api: Phone, private val files: KeptF
         return fresh
     }
 
+    /** What is kept of an answer, without asking the server. */
+    internal fun saved(path: String) = kept.firstNotNullOfOrNull { item -> item.copy?.takeIf { path in it.answers }?.let { files.read(answer(item, it, path)) } }
+
     /** Notes where the server says a book is now, after a write. */
     private fun placed(method: String, path: String, answer: String) {
         val parts = path.split('/')
@@ -239,7 +254,7 @@ class Keep internal constructor(private val api: Phone, private val files: KeptF
         } catch (_: Gone) { remove(item.id) }
     }
 
-    private fun work(id: String) { working[id] = scope.launch { try { fetch(id) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+    private fun work(id: String) { working[id] = scope.launch(jobs) { try { fetch(id) } catch (e: CancellationException) { throw e } catch (e: Exception) {
         stop(id, (e as? TransportError)?.message ?: "Could not download this. Try again.")
     } } }
 
@@ -253,11 +268,11 @@ class Keep internal constructor(private val api: Phone, private val files: KeptF
             if (!manifest.downloadable) {
                 if (manifest.reason != "converting") { stop(id, when (manifest.reason) {
                     "not_downloaded" -> "Parlour doesn't have this episode's file, so it can't be downloaded."
-                    "conversion_failed" -> "The server could not convert this for iPhone."
+                    "conversion_failed" -> "The server could not convert this for this device."
                     "changing" -> "Its files are changing on the server. Try again after the next scan."
                     else -> "Its files are not available right now."
                 }); return }
-                notes[id] = "The server is converting this for iPhone"
+                notes[id] = "The server is converting this for this device"
                 delay(5000); continue
             }
             notes.remove(id)

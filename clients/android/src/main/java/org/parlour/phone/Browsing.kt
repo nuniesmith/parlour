@@ -65,7 +65,7 @@ internal class Page(val title: String, browse: Browse? = null, detail: Video? = 
                     val playlist: PlaylistPage? = null, val collection: CollectionPage? = null,
                     val series: SeriesPage? = null, val author: AuthorPage? = null, val listened: HeardPage? = null, val preferences: Boolean = false,
                     val discover: Boolean = false, val requests: Boolean = false, val wish: Wish? = null,
-                    val live: LivePage? = null, val programme: ProgrammePage? = null, val radio: RadioPage? = null) {
+                    val live: LivePage? = null, val programme: ProgrammePage? = null, val radio: RadioPage? = null, val downloads: Boolean = false) {
     var browse by mutableStateOf(browse)
     var detail by mutableStateOf(detail)
     /** More like [detail], once it is known. */
@@ -84,7 +84,7 @@ private val shown = object : LruCache<String, ImageBitmap>((Runtime.getRuntime()
 }
 
 @Composable
-internal fun artwork(api: Connection, path: String?) = artwork(path, api::bytes)
+internal fun artwork(api: Connection, path: String?) = artwork(path, api::cover)
 
 @Composable
 internal fun artwork(path: String?, load: suspend (String) -> ByteArray): ImageBitmap? = key(path) {

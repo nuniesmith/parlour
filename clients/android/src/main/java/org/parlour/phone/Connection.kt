@@ -1,10 +1,16 @@
 package org.parlour.phone
 
+import Gone
+import Keep
 import NotReady
 import Phone
 import Server
 import StoppedByAdmin
 import TransportError
+import Unreachable
+import pinOf
+import serverOf
+import withPin
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -13,6 +19,7 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -26,6 +33,8 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
     .connectTimeout(4, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
@@ -52,18 +61,36 @@ fun message(error: Throwable, signedIn: Boolean = false) = when (error) {
         429 -> "Too many attempts. Wait before trying again."
         else -> "Server returned ${error.status}. Check your server version and access."
     }
-    is IOException -> "Server unavailable. Check your network and try again."
+    is Gone -> error.message!!
+    is IOException, is Unreachable -> "Server unavailable. Check your network and try again."
     else -> "Check the HTTPS address and server version."
 }
 
-class Connection(val base: String, val token: String? = null, private val client: OkHttpClient = http) {
+/** [offline]: opened without the server, so nothing is sent and only downloads answer. */
+class Connection(val base: String, val token: String? = null, private val client: OkHttpClient = http, val offline: Boolean = false) {
+    /** The profile's downloads. A TV has none. */
+    internal var keep: Keep? = null
+
     /** The shared calls, for the screens that use them. */
-    internal val phone by lazy { Phone("android", token) { method, path, body, _ ->
+    internal val phone by lazy { Phone("android", if (offline) "offline" else token) { method, path, body, _ ->
+        val ask = suspend { ask(method, path, body) }
+        keep?.answer(method, path, ask.takeUnless { offline }) ?: ask()
+    } }
+
+    private suspend fun ask(method: String, path: String, body: String?): String {
         val answer = try { send(method, path, body) }
             catch (e: HttpFailure) { throw if (method == "HEAD" && e.status == 503) NotReady()
-                else if (path.startsWith("livetv/") && e.reason != null) TransportError(e.reason) else e }
-        if (listOf("/artwork", "/logo", "/icon").any { it in path }) withContext(Dispatchers.Default) { Base64.encodeToString(lighter(answer), Base64.NO_WRAP) } else answer.decodeToString()
-    } }
+                else if (path.startsWith("livetv/") && e.reason != null) TransportError(e.reason)
+                else if (keep != null && e.status == 404) Gone()
+                // A proxy answers, the server doesn't.
+                else if (keep != null && e.status in 502..504 && e.reason == null) Unreachable() else e }
+            catch (e: IOException) { throw if (keep != null) Unreachable() else e }
+        return if (listOf("/artwork", "/logo", "/icon").any { it in path }) withContext(Dispatchers.Default) { Base64.encodeToString(lighter(answer), Base64.NO_WRAP) } else answer.decodeToString()
+    }
+
+    /** Artwork, from the device when the server can't be reached. */
+    internal suspend fun cover(path: String) = try { bytes(path) }
+        catch (e: IOException) { keep?.saved(path)?.let { Base64.decode(it, Base64.DEFAULT) } ?: throw e }
 
     /** A picture from outside the server, asked for without the sign-in. */
     suspend fun picture(address: String) = withContext(Dispatchers.IO) {
@@ -77,16 +104,22 @@ class Connection(val base: String, val token: String? = null, private val client
     suspend fun bytes(path: String, body: JsonObject? = null) = send(if (body == null) "GET" else "POST", path, body?.toString())
 
     private suspend fun send(method: String, path: String, body: String?) = withContext(Dispatchers.IO) {
+        if (offline) throw IOException()
         val request = Request.Builder().url(origin(base) + "/api/v1/" + path)
         token?.let { request.header("Authorization", "Bearer $it") }
         // OkHttp refuses a PUT or POST with no body at all.
         request.method(method, body?.toRequestBody("application/json".toMediaType()) ?: ByteArray(0).toRequestBody().takeIf { method in listOf("POST", "PUT", "PATCH") })
         // A channel's tuner can take the server 45 seconds.
         val patient = if (path.startsWith("livetv/") && "/playback-info" in path) client.newBuilder().readTimeout(60, TimeUnit.SECONDS).build() else client
-        patient.newCall(request.build()).execute().use {
-            if (path == "playback/progress" && it.code == 409) throw StoppedByAdmin()
-            if (!it.isSuccessful) throw HttpFailure(it.code, path, reason(it, path))
-            it.body?.bytes() ?: byteArrayOf()
+        val call = patient.newCall(request.build())
+        // Leaving, or having waited long enough, ends the call itself: it would hold its caller until then.
+        suspendCancellableCoroutine { waiting ->
+            waiting.invokeOnCancellation { call.cancel() }
+            try { waiting.resume(call.execute().use {
+                if (path == "playback/progress" && it.code == 409) throw StoppedByAdmin()
+                if (!it.isSuccessful) throw HttpFailure(it.code, path, reason(it, path))
+                it.body?.bytes() ?: byteArrayOf()
+            }) } catch (e: Exception) { waiting.resumeWithException(e) }
         }
     }
 
@@ -153,6 +186,14 @@ class Accounts(private val store: android.content.SharedPreferences, private val
 
     fun names() = store.all.keys.sorted()
     fun forget(name: String) = store.edit().remove(name).apply()
+
+    /** The identity of the server saved as [name]. */
+    internal fun server(name: String) = store.getString(name, null)?.serverOf()
+    internal fun pin(name: String, viewer: String) = store.getString(name, null)?.pinOf(viewer)
+    /** Kept so a profile's downloads stay behind its PIN without the server (D135). */
+    internal fun keepPin(name: String, viewer: String, pin: String) {
+        store.getString(name, null)?.let { store.edit().putString(name, it.withPin(viewer, pin)).apply() }
+    }
 
     /** Whether to offer the web admin (D120). It only shows the button: the
      *  token is never an admin. Older records don't say, so they offer it too. */
