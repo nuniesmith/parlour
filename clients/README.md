@@ -246,7 +246,8 @@ rules are in `Transcripts.kt` (D133).
 **Download to this device** on a book's or an episode's page keeps it for
 listening without the server; **Downloads** on Home lists them (D135). iOS
 fetches the files itself, also while the app is closed, though swiping the app
-away in the app switcher stops it. Each file must match the server's SHA-256.
+away in the app switcher stops it. An episode the server only streams is
+downloaded there first (D140); keep the app open until the percentage shows. Each file must match the server's SHA-256.
 Without a server, the sign-in screen opens a profile's downloads, after its PIN
 if it has one. Your place and listening time are kept and sent when the server
 is back; the newest place wins. The rules are in `Keep.kt`. On an iPhone, check

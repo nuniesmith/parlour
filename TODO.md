@@ -2321,6 +2321,8 @@ the shared screens. The S tasks below stay as the iOS checklist.
   - [x] The same on Android phones (D136). Fire TV leaves it out.
   - [ ] Check downloads on an Android phone: the steps are in
     `clients/README.md`.
+  - [x] Any podcast episode can be kept: the server downloads it first. Admins
+    can turn that off per account under Server → Users (D140).
 - [ ] S4 (L) Offline downloads of films and shows, on phones only.
   - *Design proposed 2026-12-24:* `docs/OFFLINE-VIDEO.md`, with four
     questions for the owner. It recommends one MP4 file fetched like an

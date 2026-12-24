@@ -1,6 +1,7 @@
 <script lang="ts">
   // Server → Users: accounts (an admin can rename any of them —
   // UI10 — and set a new password for any of them — D37), invites,
+  // which accounts may download podcasts through the server (D140),
   // which profiles may see which libraries, and (D41, POD5) which
   // profiles may see explicit podcasts.
   import { onMount } from 'svelte';
@@ -26,6 +27,7 @@
   let passwordSaving = $state(false);
   let profiles = $state<AdminProfile[]>([]);
   let explicitSaving = $state<string | null>(null);
+  let downloadsSaving = $state<string | null>(null);
   let grants = $state<LibraryGrant[]>([]);
   let revoking = $state<string | null>(null);
 
@@ -74,6 +76,26 @@
     } else {
       error = err ?? 'Could not change that profile.';
       await loadProfiles();
+    }
+  }
+
+  async function setDownloads(u: AdminUser, allow: boolean) {
+    error = null;
+    notice = null;
+    downloadsSaving = u.id;
+    const { data, error: err } = await api<AdminUser>(`/api/v1/admin/users/${u.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ podcast_downloads: allow }),
+    });
+    downloadsSaving = null;
+    if (data) {
+      users = users.map((x) => (x.id === data.id ? data : x));
+      notice = allow
+        ? `${data.username} can download any podcast episode.`
+        : `${data.username} can only download episodes the server already has.`;
+    } else {
+      error = err ?? 'Could not change that user.';
+      await loadUsers();
     }
   }
 
@@ -199,7 +221,7 @@
 
 <h2>Users</h2>
 <div class="table-wrap"><table>
-  <thead><tr><th>Username</th><th>Admin</th><th>Profiles</th><th>Since</th><th></th></tr></thead>
+  <thead><tr><th>Username</th><th>Admin</th><th>Profiles</th><th>Podcast downloads</th><th>Since</th><th></th></tr></thead>
   <tbody>
     {#each users as u (u.id)}
       <tr>
@@ -244,6 +266,18 @@
         </td>
         <td>{u.is_admin ? 'yes' : '—'}</td>
         <td>{u.profile_count}</td>
+        <td>
+          <label>
+            <input
+              type="checkbox"
+              checked={u.podcast_downloads}
+              disabled={downloadsSaving === u.id}
+              aria-label="Podcast downloads for {u.username}"
+              onchange={(e) => setDownloads(u, (e.currentTarget as HTMLInputElement).checked)}
+            />
+            {u.podcast_downloads ? 'Allowed' : 'Off'}
+          </label>
+        </td>
         <td class="dim">{new Date(u.created_at).toLocaleDateString()}</td>
         <td>
           {#if renamingId !== u.id && passwordId !== u.id}
@@ -259,6 +293,10 @@
   Renaming keeps the account's password, profiles and signed-in sessions. Usernames are unique
   regardless of capitals. Setting a password signs the account out everywhere else; accounts marked
   “No password” came from an import without passwords and can't sign in until you set one.
+</p>
+<p class="dim">
+  Podcast downloads let someone keep any episode on their phone. The server downloads the episode
+  first, which uses its disk space. Turned off, they can still keep episodes the server already has.
 </p>
 
 <h2>Profiles</h2>
@@ -367,6 +405,9 @@
 {/if}
 
 <style>
+  td label {
+    white-space: nowrap;
+  }
   .link {
     color: var(--accent);
   }

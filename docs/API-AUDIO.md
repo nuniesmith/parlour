@@ -263,7 +263,7 @@ only. All paths are under `/api/v1`.
 | playlists | `GET`/`POST /playlists`; `GET`/`PATCH`/`DELETE /playlists/{id}`; `POST`/`PUT /playlists/{id}/items`; `DELETE /playlists/{id}/items/{entry}` |
 | collections | `GET /collections`, `/collections/{id}` (read only) |
 | sync | `GET /sync`, `POST /sync/progress` |
-| offline | `GET /audiobooks/{id}/download`, `GET /podcast-episodes/{id}/download` |
+| offline | `GET /audiobooks/{id}/download`; `GET`/`POST /podcast-episodes/{id}/download` |
 
 On **every other route**, a request with a bearer header is a **401**
 `device tokens aren't accepted here`, as if it carried no credential.
@@ -981,10 +981,19 @@ empty, `version: null`, `total_bytes: 0`, and a `reason`:
 | `reason` | Meaning | The app |
 |---|---|---|
 | `unavailable` | The book is unavailable, or has no track the scan found | keeps what it has, asks later |
-| `not_downloaded` | The episode isn't on the server. It plays through the redirect to its publisher, which has no size or hash | streams it instead, or asks later |
+| `not_downloaded` | The episode isn't on the server. It plays through the redirect to its publisher, which has no size or hash | has the server download it (below), or streams it |
+| `downloading` | The server is downloading the episode | asks again after a few seconds |
 | `changing` | A file on disk no longer matches the catalog (another size, gone, unreadable) until the next scan | asks later |
 | `converting` | With `?client=`: AAC copies are still being made | asks again after a few seconds, as for the stream's 503 |
 | `conversion_failed` | With `?client=`: a copy can't be made | gives up on this book for this profile; streaming its copy is a 500 with the same code, `conversion_failed` (§5.6) |
+
+**An episode the server only streams (D140).**
+`POST /podcast-episodes/{id}/download` has the server download it, and
+answers 202, also when it has the episode or is already getting it. Then ask
+for the manifest until it is `downloadable`. `not_downloaded` again means the
+publisher didn't deliver it. A 409 means an admin turned this off for the
+account. `can_download` on `GET /podcast-episodes/{id}` says whether to offer
+the download at all.
 
 **Copies are made two at a time.** For one manifest, at most two of its
 copies are in the making at once. Each request starts the next ones, so

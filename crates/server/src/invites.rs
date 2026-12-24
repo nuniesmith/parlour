@@ -233,6 +233,9 @@ struct AdminUserDto {
     /// queries' `split_part(…) LIKE 'parlourLocked000%'` is
     /// `auth::is_locked_hash` in SQL (the salt's fixed marker).
     password_locked: bool,
+    /// D140: whether its listeners may have the server download a
+    /// podcast episode, to keep it on their phones.
+    podcast_downloads: bool,
 }
 
 /// Admin: every account with its profile count (W7 user admin).
@@ -243,7 +246,8 @@ async fn list_users(
     let rows = sqlx::query_as::<_, AdminUserDto>(
         "SELECT u.id, u.username, u.is_admin, u.created_at,
                 (SELECT count(*) FROM profiles p WHERE p.user_id = u.id) AS profile_count,
-                split_part(u.password_hash, '$', 5) LIKE 'parlourLocked000%' AS password_locked
+                split_part(u.password_hash, '$', 5) LIKE 'parlourLocked000%' AS password_locked,
+                u.podcast_downloads
          FROM users u ORDER BY u.created_at",
     )
     .fetch_all(&state.pool)
@@ -254,14 +258,16 @@ async fn list_users(
 
 #[derive(Deserialize)]
 struct UpdateUser {
-    username: String,
+    username: Option<String>,
+    podcast_downloads: Option<bool>,
 }
 
 /// UI10: an admin renames any account (including their own) —
 /// no password, the admin session is the authority, as for every
 /// other admin action. Same rules as self-service
 /// ([`rename_user`]): case-insensitive unique, sessions survive.
-/// Unknown id is a 404.
+/// D140: also whether the account may have the server download podcast
+/// episodes. A field left out stays as it is. Unknown id is a 404.
 async fn update_user(
     State(state): State<AppState>,
     admin: AdminUser,
@@ -269,35 +275,66 @@ async fn update_user(
     Json(body): Json<UpdateUser>,
 ) -> Result<Json<AdminUserDto>, AppError> {
     let id = Uuid::parse_str(&id).map_err(|_| AppError::NotFound("no such user".into()))?;
-    let new_username = body.username.trim();
-    let old = rename_user(&state.pool, id, new_username)
-        .await?
-        .ok_or_else(|| AppError::NotFound("no such user".into()))?;
-    crate::activity::record(
-        &state.pool,
-        crate::activity::Entry::by_user(
-            "user.renamed",
-            admin.0.user_id,
-            &admin.0.username,
-            format!("{} renamed {old} to {new_username}", admin.0.username),
+    let gone = || AppError::NotFound("no such user".into());
+    if let Some(username) = &body.username {
+        let new_username = username.trim();
+        let old = rename_user(&state.pool, id, new_username)
+            .await?
+            .ok_or_else(gone)?;
+        crate::activity::record(
+            &state.pool,
+            crate::activity::Entry::by_user(
+                "user.renamed",
+                admin.0.user_id,
+                &admin.0.username,
+                format!("{} renamed {old} to {new_username}", admin.0.username),
+            )
+            .detail(serde_json::json!({
+                "user_id": id,
+                "old_username": old,
+                "new_username": new_username,
+            })),
         )
-        .detail(serde_json::json!({
-            "user_id": id,
-            "old_username": old,
-            "new_username": new_username,
-        })),
-    )
-    .await;
+        .await;
+    }
+    if let Some(allow) = body.podcast_downloads {
+        let (username,): (String,) = sqlx::query_as(
+            "UPDATE users SET podcast_downloads = $2 WHERE id = $1 RETURNING username",
+        )
+        .bind(id)
+        .bind(allow)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(AppError::from)?
+        .ok_or_else(gone)?;
+        crate::activity::record(
+            &state.pool,
+            crate::activity::Entry::by_user(
+                "user.podcast_downloads",
+                admin.0.user_id,
+                &admin.0.username,
+                format!(
+                    "{} {} podcast downloads for {username}",
+                    admin.0.username,
+                    if allow { "allowed" } else { "turned off" }
+                ),
+            )
+            .detail(serde_json::json!({ "user_id": id, "podcast_downloads": allow })),
+        )
+        .await;
+    }
     let row = sqlx::query_as::<_, AdminUserDto>(
         "SELECT u.id, u.username, u.is_admin, u.created_at,
                 (SELECT count(*) FROM profiles p WHERE p.user_id = u.id) AS profile_count,
-                split_part(u.password_hash, '$', 5) LIKE 'parlourLocked000%' AS password_locked
+                split_part(u.password_hash, '$', 5) LIKE 'parlourLocked000%' AS password_locked,
+                u.podcast_downloads
          FROM users u WHERE u.id = $1",
     )
     .bind(id)
-    .fetch_one(&state.pool)
+    .fetch_optional(&state.pool)
     .await
-    .map_err(AppError::from)?;
+    .map_err(AppError::from)?
+    .ok_or_else(gone)?;
     Ok(Json(row))
 }
 

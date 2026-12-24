@@ -3358,7 +3358,8 @@ with a word.
   offline. Places reached offline go through the replay, where the newer time
   wins, and never through the online write. Downloads use any connection,
   mobile data included. An episode the server hasn't downloaded can't be kept,
-  because its publisher gives no hash to check it by. Forget removes the
+  because its publisher gives no hash to check it by (*D140: the server
+  downloads it first*). Forget removes the
   server's downloads.
 - **D136. Android's download manager fetches the downloads, and Fire TV has
   none.** Decided 2026-12-24; the rules are D135's, in the same `Keep.kt`. The
@@ -3380,3 +3381,14 @@ with a word.
   succeeded and the import then refused it. The writer now applies the
   reader's limit, so such an export or nightly backup fails and says why.
   Raising the limit is left until a server gets near it.
+- **D140 — DECIDED 2026-12-24 (owner): any listener can keep any podcast
+  episode, and an admin can turn that off per account.** Until now a phone
+  could keep only what the server had already downloaded, and only an admin
+  could start that (D32, D135). Now the app asks the server to download the
+  episode first, then fetches it like any other, so the SHA-256 check stays.
+  `users.podcast_downloads` is on by default; admins change it under
+  **Server → Users**. Turned off, the account can still keep episodes the
+  server has. Asking is its own request, because the app also reads manifests
+  to look for newer versions, and that must not bring back a file retention
+  removed. A show's "episodes to keep" still applies to these files. The bundle
+  leaves the setting out, so an imported account starts with it on.

@@ -351,6 +351,11 @@ paths:
         '200':
           description: The file to fetch to keep the episode on the device
           content: {application/json: {schema: {$ref: '#/components/schemas/DownloadManifest'}}}
+    post:
+      description: Has the server download an episode it only streams (D140). Then ask for the manifest until it is downloadable.
+      responses:
+        '202': {description: 'The server has it, or is getting it.'}
+        '409': {description: An admin turned this off for the account.}
   /api/v1/sync/progress:
     post:
       description: Places reached offline. The newer client time wins (API-AUDIO 7.3).
@@ -1154,7 +1159,7 @@ components:
       required: [downloadable, files]
       properties:
         downloadable: {type: boolean}
-        reason: {type: string, nullable: true, description: 'Why not: unavailable, not_downloaded, changing, converting or conversion_failed.'}
+        reason: {type: string, nullable: true, description: 'Why not: unavailable, not_downloaded, downloading, changing, converting or conversion_failed.'}
         version: {type: string, nullable: true, description: Changes when any file does.}
         files: {type: array, items: {$ref: '#/components/schemas/DownloadFile'}}
     DownloadFile:
@@ -1238,6 +1243,7 @@ components:
         downloaded: {type: boolean}
         stream_url: {type: string, description: 'Signed for 6 hours. Redirects to the publisher when delivery is enclosure.'}
         delivery: {type: string, description: 'file, aac (503 until the copy is made) or enclosure.'}
+        can_download: {type: boolean, description: 'Episode detail only: the server has the file, or may download it for this account.'}
         progress: {$ref: '#/components/schemas/BookProgress'}
         transcripts: {type: array, description: Episode detail only., items: {$ref: '#/components/schemas/Transcript'}}
         funding: {type: array, description: "Episode detail only; the show's.", items: {$ref: '#/components/schemas/FundingLink'}}

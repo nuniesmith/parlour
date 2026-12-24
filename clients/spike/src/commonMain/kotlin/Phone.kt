@@ -294,6 +294,9 @@ class Phone(private val client: String = "ios", private var token: String? = nul
     suspend fun manifest(id: String, episode: Boolean) = phoneWire.decodeFromString<DownloadManifest>(
         send("${heard(id, episode)}/download?client=$client", null, checkNotNull(token)))
 
+    /** Has the server download an episode it only streams, so there is a file to keep (D140). */
+    internal suspend fun fetch(episode: String) { send("podcast-episodes/$episode/download", "{}", checkNotNull(token)) }
+
     /** Places reached without the server; the newer one wins there (§7.3). */
     internal suspend fun replay(places: List<Place>) = phoneWire.decodeFromString<ReplayAnswer>(send("sync/progress", buildJsonObject {
         putJsonArray("progress") { places.forEach { place -> addJsonObject {

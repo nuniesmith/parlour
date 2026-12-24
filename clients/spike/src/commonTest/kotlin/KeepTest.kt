@@ -30,6 +30,7 @@ class KeepTest {
         var reachable = true
         var offline = false
         var slow = 0L
+        var refused = false
         var manifest = manifest("v1", "aa", "bb")
         var place = 10_000L
         var replies = mutableListOf<String>()
@@ -50,7 +51,11 @@ class KeepTest {
             if (body != null) sent.add("$method $path" to Json.parseToJsonElement(body).jsonObject)
             return when {
                 path == "profiles" -> "[]"
+                method == "POST" && "/download" in path -> { if (refused) throw TransportError("Turned off."); manifest = none("downloading"); "" }
                 "/download" in path -> if (manifest == "gone") throw Gone() else manifest
+                path == "podcast-episodes/b?client=ios" -> """{"id":"b","podcast_id":"s","show_title":"Calm","title":"Tides","downloaded":true,
+                    "stream_url":"/api/v1/one","delivery":"file","progress":{"position_ms":0,"finished":false}}"""
+                path.endsWith("/chapters") -> """{"chapters":[]}"""
                 path == "audiobooks/b?client=ios" -> """{"id":"b","title":"Tides","authors":["Ann"],"duration_ms":120000,"has_cover":true,
                     "progress":{"position_ms":$place,"finished":false},"tracks":[{"start_ms":0,"stream_url":"/api/v1/one"}],
                     "chapters":[{"title":"A","start_ms":0,"end_ms":120000}]}"""
@@ -96,6 +101,32 @@ class KeepTest {
         assertTrue(rig.keep.line(rig.item()).startsWith("Could not download"))
         rig.keep.download("b", false, "Tides", "Ann"); rig.after(1); rig.folder.arrive("bb"); rig.after(1000)
         assertNotNull(rig.item().copy)
+    }
+
+    @Test fun theServerFetchesAnEpisodeItOnlyStreams() = runTest {
+        val rig = Rig(this); rig.signIn()
+        rig.manifest = none("not_downloaded")
+        rig.keep.download("b", true, "Tides", "Calm"); rig.after(1)
+        assertEquals("The server is getting this episode first", rig.keep.line(rig.item()))
+        rig.after(20_000)
+        assertEquals(1, rig.bodies("POST podcast-episodes/b/download").size, "asked once, then waited for")
+        rig.manifest = manifest("v1", "aa"); rig.after(5000)
+        rig.folder.arrive("aa"); rig.after(1000)
+        assertNotNull(rig.item().copy)
+    }
+
+    @Test fun anEpisodeTheServerCannotGetStops() = runTest {
+        val rig = Rig(this); rig.signIn()
+        rig.manifest = none("not_downloaded")
+        rig.keep.download("b", true, "Tides", "Calm"); rig.after(1)
+        rig.manifest = none("not_downloaded"); rig.after(5000)
+        assertFalse(rig.item().wanted)
+        assertTrue("could not get this episode" in rig.keep.line(rig.item()))
+        // Trying again asks the server again, which may now refuse.
+        rig.refused = true
+        rig.keep.download("b", true, "Tides", "Calm"); rig.after(1)
+        assertEquals("Turned off.", rig.keep.line(rig.item()))
+        assertEquals(2, rig.bodies("POST podcast-episodes/b/download").size)
     }
 
     @Test fun anUnfinishedDownloadGoesOnAfterARestartAndWithoutAServer() = runTest {
@@ -234,6 +265,7 @@ class KeepTest {
 
     private companion object {
         const val NOW = 1_798_000_000_000
+        fun none(why: String) = """{"downloadable":false,"reason":"$why","version":null,"files":[]}"""
         fun manifest(version: String, vararg shas: String) = """{"downloadable":true,"reason":null,"version":"$version","files":[""" +
             shas.withIndex().joinToString(",") { (i, sha) -> """{"name":"$i.MP3","start_ms":${i * 60_000},"size_bytes":100,"sha256":"$sha","url":"/api/v1/stream/$sha"}""" } + "]}"
     }

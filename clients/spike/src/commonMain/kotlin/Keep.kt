@@ -260,19 +260,30 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
 
     private suspend fun fetch(id: String) {
         var tries = 0
+        var asked = false
         while (true) {
             if (whole(id)) return
             val item = find(id) ?: return
             val manifest = try { api.manifest(id, item.episode) }
                 catch (_: Unreachable) { notes[id] = "Waiting for the server"; delay(15_000); continue }
             if (!manifest.downloadable) {
-                if (manifest.reason != "converting") { stop(id, when (manifest.reason) {
-                    "not_downloaded" -> "Parlour doesn't have this episode's file, so it can't be downloaded."
+                if (manifest.reason == "not_downloaded" && !asked) {
+                    try { api.fetch(id) } catch (_: Unreachable) { notes[id] = "Waiting for the server"; delay(15_000); continue }
+                    asked = true
+                    continue
+                }
+                val note = when (manifest.reason) {
+                    "converting" -> "The server is converting this for this device"
+                    "downloading" -> "The server is getting this episode first"
+                    else -> null
+                }
+                if (note == null) { stop(id, when (manifest.reason) {
+                    "not_downloaded" -> "The server could not get this episode from its publisher. Try again later."
                     "conversion_failed" -> "The server could not convert this for this device."
                     "changing" -> "Its files are changing on the server. Try again after the next scan."
                     else -> "Its files are not available right now."
                 }); return }
-                notes[id] = "The server is converting this for this device"
+                notes[id] = note
                 delay(5000); continue
             }
             notes.remove(id)

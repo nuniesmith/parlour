@@ -8,6 +8,8 @@
 //!   file does
 //! - `GET /api/v1/podcast-episodes/{id}/download` — the same for an
 //!   episode: its one enclosure file, as the server downloaded it
+//! - `POST /api/v1/podcast-episodes/{id}/download` — asks the server to
+//!   download an episode it only streams, so a phone can keep it (D140)
 //! - `POST /api/v1/sync/progress` — the **replay** of progress the app
 //!   recorded offline: 1–100 records, each the app's state of one book
 //!   or episode at the app's own `client_updated_at`
@@ -34,6 +36,7 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Duration, Utc};
@@ -86,6 +89,8 @@ pub enum NotDownloadable {
     /// redirect to its publisher (D32 as amended), which has no size or
     /// hash to check a copy against.
     NotDownloaded,
+    /// D140: the server is downloading the episode. Ask again.
+    Downloading,
     /// A file on disk no longer matches the catalog (another size, or
     /// gone or unreadable since the last scan); the next scan settles it.
     Changing,
@@ -614,6 +619,42 @@ struct EpisodeHead {
     file_codec: Option<String>,
 }
 
+/// `POST /api/v1/podcast-episodes/{id}/download` (D140): have the server
+/// download the episode, so its manifest has a file to offer. 202, also
+/// when it has the file or is getting it.
+async fn fetch_episode(
+    State(app): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+) -> Result<StatusCode, AppError> {
+    let profile_id = active_profile(&user)?;
+    let episode_id = parse_id(&id, "episode")?;
+    crate::podcast_api::require_episode_access(&app, profile_id, episode_id).await?;
+    let (here, allowed): (bool, bool) = sqlx::query_as(
+        "SELECT e.file_path IS NOT NULL, u.podcast_downloads
+         FROM podcast_episodes e JOIN users u ON u.id = $2
+         WHERE e.id = $1",
+    )
+    .bind(episode_id)
+    .bind(user.user_id)
+    .fetch_optional(&app.pool)
+    .await
+    .map_err(AppError::from)?
+    .ok_or_else(|| AppError::NotFound("no such episode".into()))?;
+    if here {
+        return Ok(StatusCode::ACCEPTED);
+    }
+    if !allowed {
+        return Err(AppError::Conflict(
+            "An admin has turned off podcast downloads for this account.".into(),
+        ));
+    }
+    if !crate::podcast_admin::episode_coming(&app, episode_id).await? {
+        let _job = crate::podcast_admin::queue(&app, "episode_id", episode_id).await?;
+    }
+    Ok(StatusCode::ACCEPTED)
+}
+
 /// `GET /api/v1/podcast-episodes/{id}/download`: the episode's download
 /// manifest — its one file, as the server downloaded it.
 async fn episode_manifest(
@@ -658,7 +699,12 @@ async fn episode_manifest(
         urls_expire_at: urls_expire_at(),
     };
     let Some(path) = e.file_path else {
-        manifest.reason = Some(NotDownloadable::NotDownloaded);
+        let coming = crate::podcast_admin::episode_coming(&app, episode_id).await?;
+        manifest.reason = Some(if coming {
+            NotDownloadable::Downloading
+        } else {
+            NotDownloadable::NotDownloaded
+        });
         return Ok(Json(manifest));
     };
     // CL5: the episode decided for the profile named, as its detail is.
@@ -1228,7 +1274,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/audiobooks/{id}/download", get(book_manifest))
         .route(
             "/api/v1/podcast-episodes/{id}/download",
-            get(episode_manifest),
+            get(episode_manifest).post(fetch_episode),
         )
         .route("/api/v1/sync/progress", post(replay_progress))
 }

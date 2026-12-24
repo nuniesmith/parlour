@@ -483,6 +483,8 @@ export interface AdminUser {
   is_admin: boolean;
   created_at: string;
   profile_count: number;
+  /** D140: may have the server download podcast episodes for a phone. */
+  podcast_downloads: boolean;
   /** D37: imported without a password; an admin must set one. */
   password_locked: boolean;
 }

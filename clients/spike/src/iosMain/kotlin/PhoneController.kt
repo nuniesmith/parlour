@@ -409,6 +409,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                         page.episode?.let { open -> episode(api, open, player?.takeIf { it.book.id == open.episode.id }, !busy, ::openShow,
                             { pages.add(Page("Transcript", transcript = TranscriptPage(open))) },
                             { from -> listen(open.episode.asBook(open.chapters.orEmpty()), from, open.episode) },
+                            keep?.find(open.episode.id)?.copy != null,
                             { keep?.let { DownloadLine(it, open.episode.id, true, open.episode.title, open.episode.showTitle, ::removeDownload) } }) { change -> run(change) } }
                         if (page.downloads) keep?.let { downloads(it, offline, !busy, { item -> if (item.episode) openEpisode(item.id) else openBook(item.id) }, ::removeDownload) }
                         page.transcript?.let { reading ->
