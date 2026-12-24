@@ -389,7 +389,10 @@
 
   /** "S1:E3 · Title" for the next episode, or its title alone. */
   function nextLabel(next: RailItem): string {
-    return episodeLabel(next.season_number, next.episode_number, next.title) ?? next.title;
+    return (
+      episodeLabel(next.season_number, next.episode_number, next.title, next.episode_number_end) ??
+      next.title
+    );
   }
 
   /** The roll (SEG6, D23), on Play now or when the countdown runs out.

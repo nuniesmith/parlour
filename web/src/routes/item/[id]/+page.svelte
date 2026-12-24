@@ -10,6 +10,7 @@
   import { session } from '$lib/session.svelte';
   import {
     backdropUrl,
+    episodeNumbers,
     formatBytes,
     formatDurationMs,
     type Item,
@@ -157,7 +158,9 @@
               {#each seasons[season.id] as ep (ep.id)}
                 <li>
                   <a href={`/item/${ep.id}`}>
-                    <span class="ep-num">{ep.episode_number ?? ''}</span>
+                    <span class="ep-num">{ep.episode_number === null
+                        ? ''
+                        : episodeNumbers(ep.episode_number, ep.episode_number_end)}</span>
                     <span class="ep-title">{ep.title}</span>
                     {#if !ep.available}<span class="error">Unavailable</span>{/if}
                   </a>
@@ -316,6 +319,7 @@
   .ep-num {
     color: var(--text-dim);
     min-width: 1.6rem;
+    white-space: nowrap;
   }
   .file {
     background: var(--bg-raise);

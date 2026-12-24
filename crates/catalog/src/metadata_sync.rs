@@ -29,8 +29,8 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use parlour_metadata::{
-    extract_provider_ids, score_candidate, Details, MediaKind, MetadataProvider, ProviderError,
-    AUTO_MATCH_MARGIN, AUTO_MATCH_THRESHOLD, REVIEW_THRESHOLD,
+    extract_provider_ids, score_candidate, Details, EpisodeInfo, MediaKind, MetadataProvider,
+    ProviderError, AUTO_MATCH_MARGIN, AUTO_MATCH_THRESHOLD, REVIEW_THRESHOLD,
 };
 
 use crate::parse::sort_title;
@@ -214,9 +214,19 @@ pub async fn apply_details<P: MetadataProvider>(
         .fetch_all(pool)
         .await?;
         for (season_id, season_number) in seasons {
-            let episodes = provider
+            let mut episodes = provider
                 .season_episodes(details.provider_id, season_number)
                 .await?;
+            let several: Vec<(i32, i32)> = sqlx::query_as(
+                "SELECT episode_number, episode_number_end FROM media_items
+                 WHERE parent_id = $1 AND kind = 'episode' AND episode_number_end IS NOT NULL",
+            )
+            .bind(season_id)
+            .fetch_all(pool)
+            .await?;
+            for (first, last) in several {
+                join_episodes(&mut episodes, first, last);
+            }
             for ep in episodes {
                 let air_date = ep
                     .air_date
@@ -283,6 +293,29 @@ pub async fn apply_details<P: MetadataProvider>(
         }
     }
     Ok(())
+}
+
+/// Make `first`'s record describe `first` to `last`, for a file that holds
+/// them all (D134): their titles, overviews and running times together.
+/// Without every title, the item keeps the one its file name gave.
+fn join_episodes(episodes: &mut [EpisodeInfo], first: i32, last: i32) {
+    let mut held: Vec<EpisodeInfo> = episodes
+        .iter()
+        .filter(|e| (first..=last).contains(&e.episode))
+        .cloned()
+        .collect();
+    held.sort_by_key(|e| e.episode);
+    held.dedup_by_key(|e| e.episode);
+    let complete = held.len() as i32 == last - first + 1;
+    let Some(record) = episodes.iter_mut().find(|e| e.episode == first) else {
+        return;
+    };
+    let titles: Option<Vec<String>> = held.iter().map(|e| e.title.clone()).collect();
+    record.title = titles.filter(|_| complete).map(|t| t.join(" / "));
+    let overviews: Vec<String> = held.iter().filter_map(|e| e.overview.clone()).collect();
+    record.overview = (!overviews.is_empty()).then(|| overviews.join("\n\n"));
+    let minutes: Option<i32> = held.iter().map(|e| e.runtime_minutes).sum();
+    record.runtime_minutes = minutes.filter(|_| complete);
 }
 
 /// Match one top-level item (movie/series) against a provider.

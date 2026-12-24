@@ -685,5 +685,151 @@ async fn full_catalog_flow() {
     assert_eq!(detail["available"], false);
     assert_eq!(detail["files"][0]["available"], false);
 
+    // D134: titles that start with a number, and several episodes in one
+    // file. The state an older parser left is put back by hand.
+    for name in [
+        "24 (2001)/Season 01/24 - S01E01.mkv",
+        "24 (2001)/Season 01/24 - S01E02.mkv",
+        "100 Days (2014)/Season 01/S01E02.mkv",
+        "9-1-1 (2018)/Season 01/S01E02.mkv",
+        "Old Show (2019)/Season 2023/Old Show - S2023E06-E07.mkv",
+        "1917 (2019)/1917.mkv",
+    ] {
+        let to = shows.join(name);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::copy(&episode, &to).unwrap();
+    }
+    scan_and_wait(&client, &admin, &shows_id).await;
+    sqlx::raw_sql(
+        "UPDATE media_items SET stable_key = replace(stable_key, 'series:24:2001', 'series:24:0'),
+                year = NULL, metadata_status = 'matched', last_metadata_at = '2026-06-01'
+         WHERE stable_key LIKE 'series:24:%';
+         UPDATE media_items SET stable_key = 'movie:1917-2019:1917:0', year = NULL,
+                last_metadata_at = '2026-06-01'
+         WHERE title = '1917';
+         UPDATE media_items SET episode_number_end = NULL, title = 'E07'
+         WHERE episode_number = 6;
+         INSERT INTO media_items (library_id, kind, stable_key, title, sort_title)
+         SELECT id, 'series', 'series::0', '', '' FROM libraries WHERE kind = 'shows';
+         INSERT INTO media_items (library_id, parent_id, kind, stable_key, title, sort_title,
+                                  season_number)
+         SELECT library_id, id, 'season', 'series::0:s01', 'Season 1', 'season 1', 1
+         FROM media_items WHERE stable_key = 'series::0';
+         INSERT INTO media_items (library_id, parent_id, kind, stable_key, title, sort_title,
+                                  season_number, episode_number)
+         SELECT library_id, id, 'episode', 'series::0:s01:e002', 'Episode 2', 'episode 2', 1, 2
+         FROM media_items WHERE stable_key = 'series::0:s01';
+         UPDATE media_files SET parse_version = 1;
+         UPDATE media_files SET item_id =
+                (SELECT id FROM media_items WHERE stable_key = 'series::0:s01:e002')
+         WHERE relative_path LIKE '100 Days%' OR relative_path LIKE '9-1-1%';
+         DELETE FROM media_items WHERE title IN ('100 Days', '9-1-1');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO user_data (profile_id, item_id, position_ms, played)
+         SELECT $1, id, 700, false FROM media_items
+         WHERE stable_key IN ('series::0:s01:e002', 'series:24:0:s01:e002',
+                              'movie:1917-2019:1917:0')
+            OR episode_number = 6",
+    )
+    .bind(uuid::Uuid::parse_str(&profile_id).unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let show_24 = "SELECT id FROM media_items WHERE title = '24' AND kind = 'series'";
+    let before: Vec<uuid::Uuid> = sqlx::query_scalar(show_24).fetch_all(&pool).await.unwrap();
+
+    scan_and_wait(&client, &admin, &shows_id).await;
+    // The show with a match is the same item, now with its year.
+    let after: Vec<uuid::Uuid> = sqlx::query_scalar(show_24).fetch_all(&pool).await.unwrap();
+    assert_eq!((before.len(), &after), (1, &before));
+    type Named = (String, String, Option<i32>, Option<i32>, bool, Option<i64>);
+    let named = "SELECT i.stable_key, i.title, i.year, i.episode_number_end,
+                        i.last_metadata_at IS NULL, u.position_ms
+                 FROM media_items i LEFT JOIN user_data u ON u.item_id = i.id
+                 WHERE i.stable_key ~ '^(series:(24|100-days|9-1-1|):|movie:1917)'
+                       AND i.kind <> 'season'
+                    OR i.episode_number = 6 ORDER BY 1";
+    let row =
+        |key: &str, title: &str, year: i32, end: Option<i32>, untried: bool, at: Option<i64>| {
+            (
+                key.to_string(),
+                title.to_string(),
+                Some(year),
+                end,
+                untried,
+                at,
+            )
+        };
+    let expected: Vec<Named> = vec![
+        // An unmatched film is looked up again under its new year.
+        row(
+            "movie:1917-2019:1917:2019",
+            "1917",
+            2019,
+            None,
+            true,
+            Some(700),
+        ),
+        // The untitled show splits up. Its history follows the first file.
+        row("series:100-days:2014", "100 Days", 2014, None, true, None),
+        row(
+            "series:100-days:2014:s01:e002",
+            "Episode 2",
+            2014,
+            None,
+            true,
+            Some(700),
+        ),
+        row("series:24:2001", "24", 2001, None, false, None),
+        row(
+            "series:24:2001:s01:e001",
+            "Episode 1",
+            2001,
+            None,
+            false,
+            None,
+        ),
+        row(
+            "series:24:2001:s01:e002",
+            "Episode 2",
+            2001,
+            None,
+            false,
+            Some(700),
+        ),
+        row("series:9-1-1:2018", "9-1-1", 2018, None, true, None),
+        row(
+            "series:9-1-1:2018:s01:e002",
+            "Episode 2",
+            2018,
+            None,
+            true,
+            None,
+        ),
+        row(
+            "series:old-show:2019:s2023:e006",
+            "Episodes 6–7",
+            2019,
+            Some(7),
+            true,
+            Some(700),
+        ),
+    ];
+    let mut found: Vec<Named> = sqlx::query_as(named).fetch_all(&pool).await.unwrap();
+    found.sort();
+    assert_eq!(found, expected);
+
+    // A second scan touches no item.
+    let rows = "SELECT id, stable_key, updated_at::text FROM media_items ORDER BY id";
+    type Row = (uuid::Uuid, String, String);
+    let before: Vec<Row> = sqlx::query_as(rows).fetch_all(&pool).await.unwrap();
+    scan_and_wait(&client, &admin, &shows_id).await;
+    let after: Vec<Row> = sqlx::query_as(rows).fetch_all(&pool).await.unwrap();
+    assert_eq!(after, before);
+
     std::fs::remove_dir_all(&root).ok();
 }

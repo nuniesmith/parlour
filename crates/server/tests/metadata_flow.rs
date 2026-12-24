@@ -105,7 +105,11 @@ async fn stub_season(AxumPath((_, season)): AxumPath<(i64, i32)>) -> Json<Value>
     Json(json!({ "episodes": [
         {"season_number": season, "episode_number": 1, "name": if season == 2 { "The Return" } else { "The Beginning" },
          "overview": "It begins.", "air_date": "2020-03-01", "runtime": 42,
-         "still_path": "/still301.jpg"}
+         "still_path": "/still301.jpg"},
+        {"season_number": season, "episode_number": 5, "name": "Low Tide",
+         "overview": "Out.", "air_date": "2020-03-29", "runtime": 40},
+        {"season_number": season, "episode_number": 6, "name": "High Tide",
+         "overview": "In.", "air_date": "2020-03-29", "runtime": 41}
     ]}))
 }
 
@@ -277,6 +281,7 @@ async fn metadata_flow_end_to_end() {
     make_media(&media.join("Ambiguous Tale (2020)/Ambiguous Tale (2020).mkv"));
     make_media(&media.join("Obscure Thing (1984)/Obscure Thing (1984).mkv"));
     make_media(&media.join("Test Show/Season 1/Test Show - S01E01.mkv"));
+    make_media(&media.join("Test Show/Season 1/Test Show - S01E05-E06.mkv"));
 
     let artwork_dir = root.join("artwork");
     let mut state = AppState::new(pool.clone(), None, false);
@@ -588,6 +593,14 @@ async fn metadata_flow_end_to_end() {
         season_detail["children"][0]["overview"],
         json!("It begins.")
     );
+    // D134: one file, two episodes, both described.
+    let pair = &season_detail["children"][1];
+    assert_eq!(
+        (&pair["episode_number"], &pair["episode_number_end"]),
+        (&json!(5), &json!(6))
+    );
+    assert_eq!(pair["title"], json!("Low Tide / High Tide"));
+    assert_eq!(pair["overview"], json!("Out.\n\nIn."));
 
     // Review queue carries both candidates for the ambiguous item.
     let (_, queue) = client

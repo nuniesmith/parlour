@@ -3575,6 +3575,7 @@ struct SessionDto {
     series_title: Option<String>,
     season_number: Option<i32>,
     episode_number: Option<i32>,
+    episode_number_end: Option<i32>,
     /// The item whose poster to show (the series for an episode),
     /// or null when neither has one.
     poster_item_id: Option<Uuid>,
@@ -3610,6 +3611,7 @@ struct SessionRow {
     item_kind: String,
     season_number: Option<i32>,
     episode_number: Option<i32>,
+    episode_number_end: Option<i32>,
     series_title: Option<String>,
     poster_item_id: Option<Uuid>,
     file_duration_ms: Option<i64>,
@@ -3642,7 +3644,7 @@ async fn list_sessions(
             let row = sqlx::query_as::<_, SessionRow>(
                 "SELECT u.username, p.name AS profile_name, c.name AS item_title,
                         'livetv_channel' AS item_kind, NULL::int AS season_number,
-                        NULL::int AS episode_number, NULL::text AS series_title,
+                        NULL::int AS episode_number, NULL::int AS episode_number_end, NULL::text AS series_title,
                         NULL::uuid AS poster_item_id, NULL::bigint AS file_duration_ms,
                         NULL::uuid AS podcast_id, NULL::text AS show_image_path,
                         c.number AS channel_number, c.logo_path,
@@ -3669,7 +3671,7 @@ async fn list_sessions(
             let row = sqlx::query_as::<_, SessionRow>(
                 "SELECT u.username, p.name AS profile_name, e.title AS item_title,
                         'podcast_episode' AS item_kind, e.season AS season_number,
-                        e.episode_number, pc.title AS series_title,
+                        e.episode_number, NULL::int AS episode_number_end, pc.title AS series_title,
                         NULL::uuid AS poster_item_id,
                         COALESCE(e.file_duration_ms, e.duration_ms) AS file_duration_ms,
                         pc.id AS podcast_id, pc.image_path AS show_image_path,
@@ -3695,7 +3697,7 @@ async fn list_sessions(
         let row = sqlx::query_as::<_, SessionRow>(
             "SELECT u.username, p.name AS profile_name, i.title AS item_title,
                     i.kind AS item_kind, i.season_number, i.episode_number,
-                    sr.title AS series_title,
+                    i.episode_number_end, sr.title AS series_title,
                     (SELECT c.id FROM media_items c
                       WHERE c.id IN (sr.id, i.id)
                         AND EXISTS (SELECT 1 FROM images im
@@ -3742,6 +3744,7 @@ fn session_dto(session_id: Uuid, s: SessionInfo, row: SessionRow) -> SessionDto 
         series_title: row.series_title,
         season_number: row.season_number,
         episode_number: row.episode_number,
+        episode_number_end: row.episode_number_end,
         poster_item_id: row.poster_item_id,
         artwork_url: row
             .podcast_id

@@ -67,7 +67,7 @@
     // its series.
     if (s.item_kind === 'podcast_episode') return s.item_title;
     if (s.item_kind !== 'episode') return null;
-    return episodeLabel(s.season_number, s.episode_number, s.item_title);
+    return episodeLabel(s.season_number, s.episode_number, s.item_title, s.episode_number_end);
   }
 
   function fraction(s: PlaybackSession): number {

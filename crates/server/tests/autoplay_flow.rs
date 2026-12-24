@@ -341,6 +341,18 @@ async fn autoplay_flow() {
         "season 0 sorts first, so the last special rolls into S1:E1"
     );
     assert_eq!(app.next_of(other).await, None, "a series of one episode");
+    // D134: a file holding episodes 1 and 2 leads to 3, though 2 has a
+    // file of its own.
+    for end in [Some(2), None] {
+        sqlx::query("UPDATE media_items SET episode_number_end = $2 WHERE id = $1")
+            .bind(s1e1)
+            .bind(end)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let next = if end.is_some() { s1e3 } else { s1e2 };
+        assert_eq!(app.next_of(s1e1).await, Some(next), "{end:?}");
+    }
     let film_info = app.info(film).await;
     assert!(film_info["next_episode"].is_null(), "{film_info}");
     assert_eq!(film_info["autoplay_next"], true, "{film_info}");

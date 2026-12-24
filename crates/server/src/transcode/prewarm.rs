@@ -104,7 +104,7 @@ fn choose(mut rows: Vec<(Uuid, i32, DateTime<Utc>)>) -> Vec<Uuid> {
 
 async fn batch(app: &AppState, end: DateTime<Utc>) -> Result<(usize, usize), sqlx::Error> {
     let rows=sqlx::query_as("WITH latest AS (
-        SELECT DISTINCT ON (u.profile_id,s.parent_id) u.profile_id,s.parent_id AS series,e.season_number,e.episode_number,u.updated_at
+        SELECT DISTINCT ON (u.profile_id,s.parent_id) u.profile_id,s.parent_id AS series,e.season_number,COALESCE(e.episode_number_end,e.episode_number) AS episode_number,u.updated_at
         FROM user_data u JOIN media_items e ON e.id=u.item_id JOIN media_items s ON s.id=e.parent_id
         WHERE u.played AND e.kind='episode'
         ORDER BY u.profile_id,s.parent_id,e.season_number DESC,e.episode_number DESC
