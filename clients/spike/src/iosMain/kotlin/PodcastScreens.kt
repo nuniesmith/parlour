@@ -171,7 +171,7 @@ internal fun LazyListScope.show(api: Phone, page: ShowPage, enabled: Boolean, op
 }
 
 internal fun LazyListScope.episode(api: Phone, page: EpisodePage, player: BookPlayer?, enabled: Boolean, openShow: (String) -> Unit, openTranscript: () -> Unit,
-                                   play: (Long?) -> Unit, change: (suspend () -> Unit) -> Unit) {
+                                   play: (Long?) -> Unit, download: @Composable () -> Unit, change: (suspend () -> Unit) -> Unit) {
     val episode = page.episode
     val book = player?.book ?: episode.asBook(page.chapters.orEmpty())
     val here = player?.position ?: book.resumePosition
@@ -189,6 +189,7 @@ internal fun LazyListScope.episode(api: Phone, page: EpisodePage, player: BookPl
         Text(if (here > 0) "Resume at ${clockTime(here)}" else "Play")
     } }
     if (episode.delivery == "enclosure") item { Quiet("Not downloaded to Parlour. It plays from the publisher's server.") }
+    else item(key = "download") { download() }
     item(key = "manage") {
         fun manage(restart: Boolean, write: suspend () -> BookProgress) = change {
             val progress = write()

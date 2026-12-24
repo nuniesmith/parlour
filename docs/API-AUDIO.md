@@ -1379,4 +1379,5 @@ phone:**
 replaying and uploading are fully settled by the server. They were
 checked on 2026-11-30 under a device token against a private instance,
 and the flows cover them. Only step 4, downloading files the device
-really plays, leans on the checks above (CL6 reading 7).
+really plays, leans on the checks above (CL6 reading 7). The iOS app has
+done all of steps 4 to 6 and 8 since 2026-12-24 (D135), in the simulator.
