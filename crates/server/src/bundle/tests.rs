@@ -396,6 +396,19 @@ fn the_writer_refuses_an_inconsistent_bundle() {
     }
 }
 
+#[test]
+fn the_writer_refuses_a_document_the_reader_would() {
+    let bundle = fixture();
+    let catalog = entry_text(&write(&bundle), CATALOG_JSON).len() as u64;
+    let write_within = |max| BundleWriter::new_with_limit(Cursor::new(Vec::new()), &bundle, max);
+    match write_within(catalog - 1) {
+        Err(BundleError::TooLarge { file, .. }) => assert_eq!(file, CATALOG_JSON),
+        Err(e) => panic!("wrong error: {e}"),
+        Ok(_) => panic!("wrote a bundle that can't be read back"),
+    }
+    assert!(write_within(catalog).is_ok());
+}
+
 // ------------------------------------------------------------ the reader's refusals
 
 #[test]

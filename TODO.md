@@ -3352,10 +3352,8 @@ this track among the streaming stages.
     balances.
 
   Depends on: P2.0-1 and the KMP app (Phase 3).
-- [ ] P2.0-W (M) **Whisper pilot (D55), after P2.0-2.**
-  whisper.cpp, opt-in for one show, one job at a time, writing
-  transcripts with `source = 'whisper'`. Measure the time per audio
-  hour on sullivan's GPU. Going further is a new decision.
+- [x] P2.0-W **Whisper pilot: dropped (D137).** Parlour shows the
+  transcripts a feed provides and makes none.
 - [ ] P2.0-5 (—) The long tail (liveItem, alternateEnclosure,
   socialInteract, location, person credits), as feeds the owner follows
   use them.
@@ -5860,9 +5858,11 @@ them. Those tracked elsewhere:
     grant, `DELETE /api/v1/admin/libraries/{id}/access/{profile_id}`
     removes one, and Server → Users shows the list with Remove.
     Re-granting from the UI still clears a cap (REVIEW-2026-12-03 M3).
-- [ ] Review M12 (M): **export holds every carried row in memory.**
-  - **Next:** measure on a large library first, then stream the rows
-    into the bundle if it matters.
+- [x] Review M12 (M): **export holds every carried row in memory.**
+  - *Done 2026-12-24 (D138):* measured, and not streamed: about 55 MB
+    and half a second at Sullivan's size. An export whose documents
+    are too large to import now fails instead of reporting success.
+    Numbers: `docs/IMPORT-EXPORT.md` §11, "Size".
 - [x] Review L2 (S): **a paid feed's address can reach the log.**
   - **Now:** an import error path formats the feed URL into the
     job's errors and the log (`import/apply.rs:1555`, `:1594`).

@@ -1452,6 +1452,7 @@ fact, had none.
   Its transcripts go in the same table, marked as generated
   (`source = 'whisper'`). Going past the pilot is a new decision,
   made on those numbers.
+  *Replaced 2026-12-24 by D137: no Whisper.*
   *Question as put (DN-6):* "Whisper (a local speech-to-text model)
   could generate transcripts for podcast episodes whose feed has
   none. It is CPU/GPU-heavy and a big new dependency. When should it
@@ -3368,3 +3369,14 @@ with a word.
   folder, and only then counts it; a large file briefly takes twice its size.
   The downloads belong to the app and not to a screen, like the player (D129).
   A TV stays where its server is.
+- **D137 — DECIDED 2026-12-24 (owner): Parlour doesn't make transcripts.**
+  An episode has a transcript when its feed provides one the Podcasting 2.0
+  way (D133), and none otherwise. This replaces D55's Whisper pilot.
+- **D138. An export is built in memory, and fails when it couldn't be
+  imported.** Decided 2026-12-24, from measurements (`docs/IMPORT-EXPORT.md`
+  §11, "Size"). Streaming the rows would save about 55 MB for half a second at
+  Sullivan's size, and the import reads each document whole anyway. The
+  measurement found something worse: past 512 MiB in one document, an export
+  succeeded and the import then refused it. The writer now applies the
+  reader's limit, so such an export or nightly backup fails and says why.
+  Raising the limit is left until a server gets near it.
