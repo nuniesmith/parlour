@@ -3454,3 +3454,18 @@ with a word.
   it would leave a gap in the story. Pressing the button again before watching
   any adds nothing. Downloads that run together share the free space: the ones
   first in the list get it.
+- **D146. Films a phone can't keep as they are get converted.** Decided
+  2026-12-24, under D141, after the owner measured Oryx: the RTX 3080 converts
+  at 16 to 26 times playing speed, so a 43-minute episode takes about 2 minutes
+  and a 146-minute film about 8.
+  - The copy is made with the settings of a stream of that size: H.264, 720p at
+    most, 4.5 Mb/s at most, stereo AAC, and HDR mapped to SDR. Nothing is made
+    larger. It is the same for every phone, so one copy serves the household.
+  - One runs at a time, in a slot of its own. Plain copies don't wait behind it.
+  - It waits while any viewer's video is being converted, and stops when one
+    starts. It then begins again, because FFmpeg can't resume a file. At these
+    speeds that costs minutes.
+  - When the card fails on a file, the CPU tries once.
+  - The manifest says `converting` for all of this, so the apps already on
+    phones work with it. `needs_conversion` now means this server can't: no
+    working encoder, or HDR without a tone mapper.

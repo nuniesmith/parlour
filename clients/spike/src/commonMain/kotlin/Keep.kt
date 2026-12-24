@@ -352,12 +352,12 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
                     continue
                 }
                 val note = when (manifest.reason) {
-                    "converting" -> "The server is ${if (item.video) "preparing" else "converting"} this for this device"
+                    "converting" -> if (item.video) "The server is preparing this. You can close Parlour and open it again later." else "The server is converting this for this device"
                     "downloading" -> "The server is getting this episode first"
                     else -> null
                 }
                 if (manifest.reason == "needs_conversion") {
-                    stop(id, "Parlour can't make this small enough for a phone yet, or this device can't show its picture.")
+                    stop(id, "This server can't convert this video for a phone.")
                     // Nothing to try again, so it leaves the list. Its page says why.
                     if (item.copy == null) { kept = kept.filter { it.id != id }; save() }
                     return

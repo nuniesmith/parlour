@@ -228,7 +228,7 @@ class DownloadsTest {
         filmReady = false
         show(); signIn()
         click("Harbour"); click("Download to this device")
-        shown("Parlour can't make this small enough for a phone yet, or this device can't show its picture.")
+        shown("This server can't convert this video for a phone.")
         assertEquals(0, manager.requestCount)
     }
 
@@ -237,7 +237,7 @@ class DownloadsTest {
         show(); signIn()
         click("Lantern Bay"); click("Download next 3 episodes")
         shown("S1:E4 · Harbour"); shown("S1:E5 · Night")
-        shown("Parlour can't make this small enough for a phone yet, or this device can't show its picture.")
+        shown("This server can't convert this video for a phone.")
         arrive("stream/ff", film)
         shown("On this device · 1 kB")
         picture("next-episodes")

@@ -261,8 +261,10 @@ a large book on mobile data with the phone locked, then turn on flight mode,
 reopen the app, listen, and see the place on the web once you are back online.
 
 Films and episodes of shows have the same button (D141, D143). They wait for
-Wi-Fi unless you choose **Download now anyway**. One that is over 5 Mb/s, or
-whose picture the phone can't show, can't be kept yet, and its page says so. A
+Wi-Fi unless you choose **Download now anyway**. The server first converts one
+that is over 5 Mb/s, or whose picture the phone can't show (D146). That takes
+minutes, and waits while someone watches a converted video. You can close the
+app meanwhile; the download starts when you open it again. A
 kept one plays from the device with its text captions, Skip buttons and saved
 place. The next episode follows only when it is kept too. On an iPhone, check a
 film over Wi-Fi with the phone locked; start one on mobile data and see it wait;

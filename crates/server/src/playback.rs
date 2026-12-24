@@ -424,6 +424,9 @@ pub struct PlaybackState {
     /// The one copy made for a download at a time (D141), beside the
     /// remuxes, so a download never takes a viewer's slot.
     download_slot: std::sync::Arc<tokio::sync::Semaphore>,
+    /// The one conversion for a download at a time (D146). It can wait
+    /// long for viewers, so it doesn't hold up the plain copies.
+    convert_slot: std::sync::Arc<tokio::sync::Semaphore>,
     /// T30: how long a cache job's ffmpeg may go without progress before
     /// it is stopped (`REMUX_STALL`; tests shorten it).
     remux_stall: std::time::Duration,
@@ -458,6 +461,7 @@ impl PlaybackState {
             remux: std::sync::Arc::new(Mutex::new(HashMap::new())),
             remux_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_REMUXES)),
             download_slot: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
+            convert_slot: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
             remux_stall: REMUX_STALL,
             remux_asked: Mutex::new(HashMap::new()),
             remux_abandoned: Mutex::new(REMUX_ABANDONED),
@@ -1996,6 +2000,10 @@ struct CacheJob {
     /// manager makes before ffmpeg starts (the video remux: its file's
     /// size). 0 makes no room: an audio copy is small.
     reserve: u64,
+    /// D146: it runs only while no viewer's video is being converted.
+    yields: bool,
+    /// D146: the arguments tried once when `args` fail.
+    fallback: Option<Vec<String>>,
 }
 
 /// Where a job stands. Ready only when `.ready` holds the job's stamp;
@@ -2062,11 +2070,13 @@ fn ensure_job(app: &AppState, job: CacheJob) {
         let CacheJob {
             dir,
             stamp,
-            args,
+            mut args,
             publish,
             slots,
             fresh,
             reserve,
+            yields,
+            mut fallback,
         } = job;
         // A phone that is away still wants its download, so its copy
         // isn't given up like a video nobody watches.
@@ -2077,6 +2087,9 @@ fn ensure_job(app: &AppState, job: CacheJob) {
             (None, Some(slots)) => slots.acquire_owned().await.ok(),
             (None, None) => None,
         };
+        if yields {
+            no_viewers(&app).await;
+        }
         map.lock()
             .unwrap()
             .insert(dir.clone(), (stamp.clone(), RemuxStatus::Starting));
@@ -2114,30 +2127,45 @@ fn ensure_job(app: &AppState, job: CacheJob) {
         // T30: and it is stopped once it makes no progress for the
         // stall limit, so a read stuck on a dead mount frees its slot.
         use parlour_transcode::ffmpeg::{self as ff, Watched};
-        let args: Vec<String> = ff::PROGRESS_ARGS
-            .iter()
-            .map(|a| a.to_string())
-            .chain(args)
-            .collect();
         // T12: a video remux nobody asks about any more gives its slot to
         // a queued one. Its FFmpeg is killed as dropped, and its folder
         // deleted: an event playlist can't be resumed.
-        let run = ff::run_watched(&ffmpeg, &args, &dir, app.playback.remux_stall, |_| {});
-        let result = if gives_way {
+        // D146: a download's conversion stops for a viewer who needs the
+        // encoder, and starts again from the beginning once they are done.
+        let result = loop {
+            let command: Vec<String> = ff::PROGRESS_ARGS
+                .iter()
+                .map(|a| a.to_string())
+                .chain(args.iter().cloned())
+                .collect();
+            let run = ff::run_watched(&ffmpeg, &command, &dir, app.playback.remux_stall, |_| {});
             tokio::pin!(run);
             let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
-            loop {
+            let ended = loop {
                 tokio::select! {
                     r = &mut run => break Some(r),
-                    _ = tick.tick() => {
-                        if app.playback.remux_abandoned(&dir) {
+                    _ = tick.tick(), if gives_way || yields => {
+                        let stop = match yields {
+                            true => !app.transcodes.is_empty(),
+                            false => app.playback.remux_abandoned(&dir),
+                        };
+                        if stop {
                             break None;
                         }
                     }
                 }
+            };
+            let worked = matches!(&ended, Some(Ok(run))
+                if matches!(run.end, Watched::Exited(s) if s.success()));
+            if ended.is_none() && yields {
+                tracing::info!(dir = %dir.display(), "download conversion stopped for a viewer");
+            } else if let Some(other) = fallback.take_if(|_| ended.is_some() && !worked) {
+                tracing::warn!(dir = %dir.display(), "download conversion failed; trying the CPU");
+                args = other;
+            } else {
+                break ended;
             }
-        } else {
-            Some(run.await)
+            no_viewers(&app).await;
         };
         let Some(result) = result else {
             tracing::info!(dir = %dir.display(), "remux abandoned: nobody asked for it, and another waits");
@@ -2184,6 +2212,13 @@ fn ensure_job(app: &AppState, job: CacheJob) {
         // T21: the cache has grown; the sweeper checks it soon.
         crate::cache::wake(&app);
     });
+}
+
+/// Return once no viewer's video is being converted (D146).
+async fn no_viewers(app: &AppState) {
+    while !app.transcodes.is_empty() {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
 }
 
 /// T21: forget that the job in `dir` found no room, so the next
@@ -2431,7 +2466,53 @@ fn download_job(app: &AppState, file: &FileRow, sound: RemuxSound, audio: usize)
         slots: Some(app.playback.download_slot.clone()),
         fresh: true,
         reserve: u64::try_from(file.size_bytes).unwrap_or(0),
+        yields: false,
+        fallback: None,
     }
+}
+
+/// The recipe of a download whose picture is converted (D146), as
+/// [`REMUX_RECIPE`]. The encoder isn't part of it: a copy stays good when
+/// the server gets another card.
+const CONVERT_RECIPE: &str = "download-h264-1";
+
+/// A download's conversion. `args` and `fallback` as [`CacheJob`] has
+/// them; empty to only find what was made.
+fn convert_job(
+    app: &AppState,
+    file: &FileRow,
+    audio: usize,
+    args: Vec<String>,
+    fallback: Option<Vec<String>>,
+    reserve: u64,
+) -> CacheJob {
+    let source = remux_stamp(RemuxSound::Aac, file.size_bytes, file.mtime, audio);
+    CacheJob {
+        dir: app
+            .playback
+            .cache_dir
+            .join(crate::cache::DOWNLOAD_H264_DIR)
+            .join(track_folder(file.id, audio)),
+        stamp: format!("{CONVERT_RECIPE}:{source}"),
+        args,
+        publish: Some((DOWNLOAD_PART, DOWNLOAD_FILE)),
+        slots: Some(app.playback.convert_slot.clone()),
+        fresh: true,
+        reserve,
+        yields: true,
+        fallback,
+    }
+}
+
+/// How a phone gets a video (D141).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Delivery {
+    /// The library's own file.
+    Original,
+    /// A copy with the same picture, and its sound as this says.
+    Copy(RemuxSound),
+    /// A copy with the picture converted (D146).
+    Convert,
 }
 
 /// What a phone fetches to keep a video (D141).
@@ -2442,6 +2523,8 @@ pub(crate) enum VideoFile {
     Making,
     Failed,
     NoRoom,
+    /// This server can't convert its picture (D146).
+    Impossible,
 }
 
 impl VideoSource {
@@ -2453,13 +2536,90 @@ impl VideoSource {
         &self.file.path
     }
 
-    /// The original, or with `sound` the copy, which is started when it
-    /// isn't there.
-    pub(crate) fn download(&self, app: &AppState, sound: Option<RemuxSound>) -> VideoFile {
-        let Some(sound) = sound else {
-            return VideoFile::Ready(self.file.path.clone().into(), self.file.size_bytes, false);
+    /// This video converted for a phone (D146): H.264 within
+    /// [`crate::offline::MAX_DOWNLOAD_KBPS`], which is 720p at most, and
+    /// stereo AAC, made as a stream of that size is. A card that fails is
+    /// followed by the CPU. `None` when this server can't.
+    fn conversion(&self, app: &AppState) -> Option<CacheJob> {
+        use parlour_transcode::{hls, BackendKind};
+        let source = parlour_transcode::SourceFacts {
+            codec: self.video_facts.as_ref().and_then(|v| v.codec.clone()),
+            bit_depth: self.video_facts.as_ref().and_then(|v| v.bit_depth),
+            rotation: self.video_facts.as_ref().and_then(|v| v.rotation),
         };
-        let job = download_job(app, &self.file, sound, self.audio_place.unwrap_or(0));
+        let args = |kind: BackendKind| {
+            let mapper = app.transcoding.tonemapper(kind);
+            // Planned as with a subtitle to draw in: that converts the
+            // picture whatever the device plays.
+            let video = parlour_playback::plan(
+                &self.facts,
+                &DeviceCaps::table(ClientKind::Web),
+                Some(parlour_playback::Encoder {
+                    name: kind.name(),
+                    rungs: usize::MAX,
+                }),
+                None,
+                true,
+                mapper.is_some(),
+            )
+            .video?
+            .ok()?;
+            let limit = crate::offline::MAX_DOWNLOAD_KBPS;
+            let rung = hls::rungs_out(&video.ladder, self.facts.frame_rate)
+                .into_iter()
+                .rfind(|r| i64::from(r.max_kbps + video.ladder.audio.kbps) <= limit)?;
+            let kbps = u64::from(rung.max_kbps + video.ladder.audio.kbps);
+            let out = hls::Output {
+                rungs: vec![rung],
+                start: 0,
+                audio: self.audio_place.map(|i| (video.ladder.audio, i)),
+                duration_ms: u64::try_from(self.file.duration_ms?).ok()?,
+                burn: None,
+                tonemap: parlour_playback::hdr_transfer(&self.facts)
+                    .zip(mapper)
+                    .map(|(transfer, mapper)| hls::ToneMap { transfer, mapper }),
+            };
+            let job = parlour_transcode::Job {
+                src: &self.file.path,
+                out: &out,
+                start_segment: 0,
+                run: 0,
+                source: &source,
+            };
+            let args = parlour_transcode::backend(kind)?.file_args(&job, DOWNLOAD_PART);
+            Some((args, kbps * out.duration_ms / 8))
+        };
+        let kind = app.transcoding.preferred()?;
+        let (first, reserve) = args(kind)?;
+        let spare = (kind != BackendKind::Software && app.transcoding.software_works())
+            .then(|| args(BackendKind::Software))
+            .flatten();
+        Some(convert_job(
+            app,
+            &self.file,
+            self.audio_place.unwrap_or(0),
+            first,
+            spare.map(|(args, _)| args),
+            reserve,
+        ))
+    }
+
+    /// The original, or the copy, which is started when it isn't there.
+    pub(crate) fn download(&self, app: &AppState, delivery: Delivery) -> VideoFile {
+        let job = match delivery {
+            Delivery::Original => {
+                return VideoFile::Ready(self.file.path.clone().into(), self.file.size_bytes, false)
+            }
+            Delivery::Copy(sound) => {
+                download_job(app, &self.file, sound, self.audio_place.unwrap_or(0))
+            }
+            // Just started, the server is still testing its encoders.
+            Delivery::Convert if app.transcoding.last().is_none() => return VideoFile::Making,
+            Delivery::Convert => match self.conversion(app) {
+                Some(job) => job,
+                None => return VideoFile::Impossible,
+            },
+        };
         let dir = job.dir.clone();
         match copy_state(app, &job, DOWNLOAD_FILE) {
             CopyState::Ready(path) => match std::fs::metadata(&path) {
@@ -2481,19 +2641,16 @@ impl VideoSource {
     }
 
     /// The copy's address, without its token.
-    pub(crate) fn download_url(&self, sound: Option<RemuxSound>) -> String {
+    pub(crate) fn download_url(&self, delivery: Delivery) -> String {
         let id = self.file.id;
-        match sound {
-            None => format!("/api/v1/stream/{id}?"),
-            Some(sound) => format!(
-                "/api/v1/stream/{id}/{}?audio={}&",
-                match sound {
-                    RemuxSound::Copy => "download.mp4",
-                    RemuxSound::Aac => "download-aac.mp4",
-                },
-                self.audio_place.unwrap_or(0)
-            ),
-        }
+        let name = match delivery {
+            Delivery::Original => return format!("/api/v1/stream/{id}?"),
+            Delivery::Copy(RemuxSound::Copy) => "download.mp4",
+            Delivery::Copy(RemuxSound::Aac) => "download-aac.mp4",
+            Delivery::Convert => "download-h264.mp4",
+        };
+        let audio = self.audio_place.unwrap_or(0);
+        format!("/api/v1/stream/{id}/{name}?audio={audio}&")
     }
 
     /// What the player needs beside the file when the server is out of
@@ -2553,7 +2710,7 @@ async fn stream_download(
     Path(file_id): Path<Uuid>,
     Query(q): Query<TokenQuery>,
 ) -> Result<Response, AppError> {
-    serve_download(app, headers, user, file_id, q, RemuxSound::Copy).await
+    serve_download(app, headers, user, file_id, q, Some(RemuxSound::Copy)).await
 }
 
 /// `GET /api/v1/stream/{file_id}/download-aac.mp4`: the same, with the
@@ -2565,20 +2722,37 @@ async fn stream_download_aac(
     Path(file_id): Path<Uuid>,
     Query(q): Query<TokenQuery>,
 ) -> Result<Response, AppError> {
-    serve_download(app, headers, user, file_id, q, RemuxSound::Aac).await
+    serve_download(app, headers, user, file_id, q, Some(RemuxSound::Aac)).await
 }
 
+/// `GET /api/v1/stream/{file_id}/download-h264.mp4`: the same, with the
+/// picture converted (D146).
+async fn stream_download_h264(
+    State(app): State<AppState>,
+    headers: HeaderMap,
+    user: MaybeUser,
+    Path(file_id): Path<Uuid>,
+    Query(q): Query<TokenQuery>,
+) -> Result<Response, AppError> {
+    serve_download(app, headers, user, file_id, q, None).await
+}
+
+/// A download's copy with its sound as `sound` says, or the converted one.
 async fn serve_download(
     app: AppState,
     headers: HeaderMap,
     user: MaybeUser,
     file_id: Uuid,
     q: TokenQuery,
-    sound: RemuxSound,
+    sound: Option<RemuxSound>,
 ) -> Result<Response, AppError> {
     authorise_media(&app, file_id, q.token.as_deref(), user.0.as_ref()).await?;
     let file = load_file(&app, file_id).await?;
-    let job = download_job(&app, &file, sound, q.audio.unwrap_or(0));
+    let audio = q.audio.unwrap_or(0);
+    let job = match sound {
+        Some(sound) => download_job(&app, &file, sound, audio),
+        None => convert_job(&app, &file, audio, Vec::new(), None, 0),
+    };
     let gone = || AppError::NotFound("file".into());
     let CopyState::Ready(path) = copy_state(&app, &job, DOWNLOAD_FILE) else {
         return Err(gone());
@@ -2609,6 +2783,8 @@ fn remux_job(app: &AppState, file: &FileRow, sound: RemuxSound, audio: usize) ->
         // A stream copy is about the size of its file, and smaller with
         // its sound as AAC.
         reserve: u64::try_from(file.size_bytes).unwrap_or(0),
+        yields: false,
+        fallback: None,
     }
 }
 
@@ -2976,6 +3152,8 @@ fn audio_fallback_job(app: &AppState, src: &AudioSource) -> CacheJob {
         slots: None,
         fresh: false,
         reserve: 0,
+        yields: false,
+        fallback: None,
     }
 }
 
@@ -4444,6 +4622,10 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/api/v1/stream/{file_id}/download-aac.mp4",
             get(stream_download_aac),
+        )
+        .route(
+            "/api/v1/stream/{file_id}/download-h264.mp4",
+            get(stream_download_h264),
         )
         .route("/api/v1/playback/start", post(report_start))
         .route("/api/v1/playback/progress", post(report_progress))

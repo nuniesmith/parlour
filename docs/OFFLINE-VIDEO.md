@@ -75,8 +75,21 @@ order:
 | HDR the server can't map, or no working encoder | Nothing, with the reason | None |
 
 A one-minute 1080p test file on an 8-core orb took 1.5 s to copy and 4.5 s
-to convert to 720p. The picture was artificial, so real films will be slower.
-Sullivan and Oryx haven't been measured.
+to convert to 720p. On Oryx, real films convert to 720p at these speeds
+(measured 2026-12-24, two minutes of one file of each kind; 1x is playing
+speed):
+
+| File | Like it | Card | Processor |
+|---|---|---|---|
+| Show, H.264 1080p | 2,954 | 23.7x | 11.0x |
+| Show, HEVC 1080p | 661 | 25.8x | 8.8x |
+| Show, HEVC 1600p | 197 | 16.2x | 4.1x |
+| Film, H.264 800p | 111 | 18.5x | 7.6x |
+| Show, MPEG-4 360p | 82 | 23.3x | 11.0x |
+| Film, HEVC 804p | 13 | 17.7x | 6.6x |
+
+So a 43-minute episode takes about 2 minutes and a 146-minute film about 8.
+HDR files weren't measured. Their colours are mapped too, so they take longer.
 
 - **The iPhone says whether it plays HEVC.** For downloads the app asks iOS and
   reports the answer. Streaming keeps its own report, which is H.264 only
@@ -129,16 +142,17 @@ things needed care:
    yet. A flow test covers each row of the table above.
 2. *Built (D142).* **Server:** offline positions for films and episodes.
 3. *Built (D143).* **iPhone:** Download on films and episodes, and playing from Downloads.
-4. **Measure** a few real films' conversion on the server that will run
+4. *Done on Oryx, above.* **Measure** a few real films' conversion on the server that will run
    Parlour, on its card and on its CPU.
-5. **Server:** conversions, one at a time, giving way to viewers. If they
+5. *Built (D146).* **Server:** conversions, one at a time, giving way to viewers. If they
    take too long to wait for, the app says so and picks the file up later.
 6. *Built (D144).* **Android:** the same as step 3.
 7. *Built (D145).* "Download next 3 episodes" on a show, on both phones.
 
 ## Not checked yet
 
-- Conversion speed on Sullivan or Oryx.
+- Conversion speed of HDR films, and a conversion made by Parlour itself on
+  Oryx's card.
 - Whether iOS and Android finish a file of several gigabytes in the
   background, with the phone locked. The largest download tested was a
   635 MB audiobook, in the iPhone simulator.

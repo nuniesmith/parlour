@@ -2331,8 +2331,9 @@ the shared screens. The S tasks below stay as the iOS checklist.
   - [x] iPhone: Download on films and episodes (D143).
   - [ ] Check film downloads on an iPhone: the steps are in
     `clients/README.md`.
-  - [ ] Measure real conversions on the server that runs Parlour.
-  - [ ] Server: conversions, one at a time, giving way to viewers.
+  - [x] Measure real conversions on the server that runs Parlour: 16 to 26
+    times playing speed on Oryx's card (`docs/OFFLINE-VIDEO.md`).
+  - [x] Server: conversions, one at a time, giving way to viewers (D146).
   - [x] Android phones: Download on films and episodes (D144).
   - [ ] Check film downloads on an Android phone: the steps are in
     `clients/README.md`.

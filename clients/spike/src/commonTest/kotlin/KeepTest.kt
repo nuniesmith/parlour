@@ -297,7 +297,7 @@ class KeepTest {
         val ready = rig.film
         rig.film = none("converting")
         rig.keep.download("f", false, "Harbour", "", video = true); rig.after(1)
-        assertEquals("The server is preparing this for this device", rig.keep.line(rig.keep.find("f")!!))
+        assertEquals("The server is preparing this. You can close Parlour and open it again later.", rig.keep.line(rig.keep.find("f")!!))
         assertEquals("PLAYS", rig.sent.first { "items/f/download" in it.first }.second["caps"]!!.jsonPrimitive.content)
         rig.film = ready; rig.after(5000)
         rig.folder.arrive("mm"); rig.after(1000)
@@ -311,7 +311,7 @@ class KeepTest {
         rig.film = none("needs_conversion")
         rig.keep.download("f", false, "Harbour", "", video = true); rig.after(1)
         assertNull(rig.keep.find("f"))
-        assertTrue("small enough" in rig.keep.note("f")!!)
+        assertEquals("This server can't convert this video for a phone.", rig.keep.note("f"))
     }
 
     @Test fun aFullDeviceFetchesNothing() = runTest {

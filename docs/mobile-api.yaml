@@ -1184,7 +1184,7 @@ components:
       required: [downloadable, files]
       properties:
         downloadable: {type: boolean}
-        reason: {type: string, nullable: true, description: 'Why not: unavailable, not_downloaded, downloading, changing, converting or conversion_failed. For a film or an episode also needs_conversion (too large, or a picture the device cannot show) or no_room.'}
+        reason: {type: string, nullable: true, description: 'Why not: unavailable, not_downloaded, downloading, changing, converting or conversion_failed. For a film or an episode also needs_conversion (this server cannot convert it) or no_room.'}
         version: {type: string, nullable: true, description: Changes when any file does.}
         files: {type: array, items: {$ref: '#/components/schemas/DownloadFile'}}
         video: {$ref: '#/components/schemas/OfflineVideo'}

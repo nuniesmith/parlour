@@ -104,8 +104,9 @@ pub enum NotDownloadable {
     /// the source); it is tried again when the source changes or the
     /// server restarts.
     ConversionFailed,
-    /// D141: the video is larger than [`MAX_DOWNLOAD_KBPS`], or the phone
-    /// can't show it as it is. Converting the picture isn't built yet.
+    /// D146: the video is larger than [`MAX_DOWNLOAD_KBPS`], or the phone
+    /// can't show it, and this server can't convert it: it has no working
+    /// encoder, or no tone mapper for an HDR picture.
     NeedsConversion,
     /// D141: a video's copy doesn't fit on the server's cache disk.
     NoRoom,
@@ -316,7 +317,7 @@ pub async fn prune_hashes(pool: &parlour_db::PgPool) -> u64 {
            AND NOT EXISTS (
                SELECT 1
                FROM (SELECT substring(h.path FROM
-                       '(?:^|/)(?:audio-aac|download|download-aac)/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:-a[0-9]+)?/(?:audio[.]m4a|video[.]mp4)$'
+                       '(?:^|/)(?:audio-aac|download|download-aac|download-h264)/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:-a[0-9]+)?/(?:audio[.]m4a|video[.]mp4)$'
                      ) AS id) c
                WHERE c.id IS NOT NULL
                  AND (EXISTS (SELECT 1 FROM media_files f WHERE f.id = c.id::uuid)
@@ -787,32 +788,30 @@ async fn episode_manifest(
 // ================================================================== video
 
 /// D141: the most a video may average to be kept on a phone as it is:
-/// about 4.5 GB for two hours. A larger one needs converting.
+/// about 4.5 GB for two hours. A larger one is converted.
 pub const MAX_DOWNLOAD_KBPS: i64 = 5000;
 
 /// How long a video's manifest waits for its file to be hashed before it
 /// says to ask again: reading several gigabytes outlasts a request.
 const HASH_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// What of a video a phone fetches: `Some(None)` the original,
-/// `Some(Some(_))` a copy with that sound, `None` neither, because the
-/// picture would have to be converted.
+/// What of a video a phone fetches.
 pub fn video_delivery(
     facts: &parlour_playback::FileFacts,
     caps: &parlour_playback::DeviceCaps,
-) -> Option<Option<crate::playback::RemuxSound>> {
-    use crate::playback::RemuxSound;
+) -> crate::playback::Delivery {
+    use crate::playback::{Delivery, RemuxSound};
     use parlour_core::{PlaybackAction, PlaybackReason};
     // Without a length its size for two hours isn't known.
     if facts.bitrate_kbps.is_none_or(|k| k > MAX_DOWNLOAD_KBPS) {
-        return None;
+        return Delivery::Convert;
     }
     let plan = parlour_playback::decide(facts, caps);
     match (plan.action, plan.reason) {
-        (PlaybackAction::DirectPlay, _) => Some(None),
-        (PlaybackAction::Remux, _) => Some(Some(RemuxSound::Copy)),
-        (_, PlaybackReason::AudioCodecUnsupported) => Some(Some(RemuxSound::Aac)),
-        _ => None,
+        (PlaybackAction::DirectPlay, _) => Delivery::Original,
+        (PlaybackAction::Remux, _) => Delivery::Copy(RemuxSound::Copy),
+        (_, PlaybackReason::AudioCodecUnsupported) => Delivery::Copy(RemuxSound::Aac),
+        _ => Delivery::Convert,
     }
 }
 
@@ -866,7 +865,7 @@ async fn video_manifest(
     Query(q): Query<VideoQuery>,
     Json(body): Json<crate::playback::PlaybackInfoBody>,
 ) -> Result<Json<Manifest>, AppError> {
-    use crate::playback::VideoFile;
+    use crate::playback::{Delivery, VideoFile};
     let profile_id = active_profile(&user)?;
     let item_id = parse_id(&id, "video")?;
     let client = crate::playback::audio_client(q.client.as_deref())?
@@ -910,14 +909,13 @@ async fn video_manifest(
     let Some(source) = source else {
         return no(manifest, NotDownloadable::Unavailable);
     };
-    let Some(sound) = video_delivery(&source.facts, &caps) else {
-        return no(manifest, NotDownloadable::NeedsConversion);
-    };
-    let (path, size_bytes, copy) = match source.download(&app, sound) {
+    let delivery = video_delivery(&source.facts, &caps);
+    let (path, size_bytes, copy) = match source.download(&app, delivery) {
         VideoFile::Ready(path, size, copy) => (path.to_string_lossy().to_string(), size, copy),
         VideoFile::Making => return no(manifest, NotDownloadable::Converting),
         VideoFile::Failed => return no(manifest, NotDownloadable::ConversionFailed),
         VideoFile::NoRoom => return no(manifest, NotDownloadable::NoRoom),
+        VideoFile::Impossible => return no(manifest, NotDownloadable::NeedsConversion),
     };
     let sha256 = match hash_in_time(&app, &path, size_bytes).await? {
         Some(Some(sha256)) => sha256,
@@ -947,10 +945,13 @@ async fn video_manifest(
             content_type_for(source.facts.container.as_deref(), source.path())
         },
         container: source.facts.container.clone(),
-        codec: source.facts.video_codec.clone(),
+        codec: match delivery {
+            Delivery::Convert => Some("h264".into()),
+            _ => source.facts.video_codec.clone(),
+        },
         delivery: if copy { "mp4" } else { "file" },
         plan: None,
-        url: format!("{}token={token}", source.download_url(sound)),
+        url: format!("{}token={token}", source.download_url(delivery)),
     };
     Ok(Json(finish(manifest, vec![file])))
 }
