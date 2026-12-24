@@ -3497,3 +3497,14 @@ with a word.
     would take a player of our own, losing its picture-in-picture, AirPlay and
     accessibility. On a slow connection the video can lag behind the finger.
   - A download has no pictures: its manifest doesn't name them.
+- **D149. Albums kept on a phone.** Decided 2026-12-24, extending D135 and D136.
+  - An album is kept whole, as a book is, on any network. A song can't be kept
+    alone: a page of half-kept albums would be harder to follow than it is worth.
+  - Each song is the file the app would stream: the largest it can play as it
+    is, or else the AAC copy. A FLAC album therefore takes as much room on the
+    phone as on the server.
+  - A kept song plays from the phone everywhere, also in a playlist or a queue
+    with the server in reach.
+  - Plays and likes made without the server are lost. Places in books are worth
+    a queue of things to send; a play count isn't.
+  - Fire TV has no downloads (D136).

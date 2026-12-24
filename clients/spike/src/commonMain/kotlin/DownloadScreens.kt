@@ -36,12 +36,12 @@ private fun Actions(keep: Keep, item: Kept, remove: (String) -> Unit) {
     }
 }
 
-/** On a title's page. [episode]: a podcast's. [video]: a film, or an episode of a show. */
+/** On a title's page. [episode]: a podcast's. [video]: a film, or an episode of a show. [album]: of music. */
 @Composable
-internal fun DownloadLine(keep: Keep, id: String, episode: Boolean, title: String, by: String, remove: (String) -> Unit, video: Boolean = false) {
+internal fun DownloadLine(keep: Keep, id: String, episode: Boolean, title: String, by: String, remove: (String) -> Unit, video: Boolean = false, album: Boolean = false) {
     val item = keep.find(id)
     if (item == null) Column {
-        OutlinedButton({ keep.download(id, episode, title, by, video) }, Modifier.fillMaxWidth()) { Text("Download to this device") }
+        OutlinedButton({ keep.download(id, episode, title, by, video, album) }, Modifier.fillMaxWidth()) { Text("Download to this device") }
         keep.note(id)?.let { Quiet(it) }
     }
     else Row(verticalAlignment = Alignment.CenterVertically) {

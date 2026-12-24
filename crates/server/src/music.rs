@@ -422,16 +422,25 @@ impl Player {
     }
 }
 
-/// The track as this player gets it: the largest file it opens as it is,
-/// or else a copy of the largest.
-fn ready(app: &AppState, profile_id: Uuid, player: &Player, row: TrackRow) -> Option<TrackDto> {
-    let direct = row.files.iter().position(|f| {
+/// A song's file for this player: the largest it opens as it is, or else
+/// the largest, to be copied.
+fn choose(
+    player: &Player,
+    files: Vec<FileRow>,
+) -> Option<(FileRow, Option<(PlaybackPlan, ClientKind)>)> {
+    let direct = files.iter().position(|f| {
         player
             .decide(f)
             .is_none_or(|p| p.action == PlaybackAction::DirectPlay)
     });
-    let file = row.files.into_iter().nth(direct.unwrap_or(0))?;
+    let file = files.into_iter().nth(direct.unwrap_or(0))?;
     let decision = player.decide(&file).zip(player.client);
+    Some((file, decision))
+}
+
+/// The track as this player gets it.
+fn ready(app: &AppState, profile_id: Uuid, player: &Player, row: TrackRow) -> Option<TrackDto> {
+    let (file, decision) = choose(player, row.files)?;
     let token = make_token(&app.playback, file.id, profile_id, player.device);
     let copied = decision.is_some_and(|(plan, _)| audio_delivery(plan) == "aac");
     let (stream_url, content_type) = if copied {
@@ -499,13 +508,12 @@ struct TrackWish<'a> {
     genre: Option<&'a str>,
 }
 
-async fn tracks(
+async fn track_rows(
     app: &AppState,
     profile_id: Uuid,
-    player: &Player,
     wish: TrackWish<'_>,
-) -> Result<Vec<TrackDto>, AppError> {
-    let rows = sqlx::query_as::<_, TrackRow>(TRACKS_SQL)
+) -> Result<Vec<TrackRow>, AppError> {
+    sqlx::query_as::<_, TrackRow>(TRACKS_SQL)
         .bind(profile_id)
         .bind(wish.ids)
         .bind(wish.album_id)
@@ -519,10 +527,52 @@ async fn tracks(
         .bind(wish.genre)
         .fetch_all(&app.pool)
         .await
-        .map_err(AppError::from)?;
-    Ok(rows
+        .map_err(AppError::from)
+}
+
+async fn tracks(
+    app: &AppState,
+    profile_id: Uuid,
+    player: &Player,
+    wish: TrackWish<'_>,
+) -> Result<Vec<TrackDto>, AppError> {
+    Ok(track_rows(app, profile_id, wish)
+        .await?
         .into_iter()
         .filter_map(|r| ready(app, profile_id, player, r))
+        .collect())
+}
+
+/// An album's songs in its order, for a phone to keep (D149).
+pub(crate) async fn album_sources(
+    app: &AppState,
+    profile_id: Uuid,
+    player: &Player,
+    album_id: Uuid,
+) -> Result<Vec<crate::offline::ManifestSource>, AppError> {
+    let wish = TrackWish {
+        album_id: Some(album_id),
+        ..TrackWish::default()
+    };
+    let rows = track_rows(app, profile_id, wish).await?;
+    Ok((0..)
+        .zip(rows)
+        .filter_map(|(index, row)| {
+            let (file, decision) = choose(player, row.files)?;
+            Some(crate::offline::ManifestSource {
+                file_id: file.id,
+                item_id: Some(row.id),
+                index,
+                name: crate::offline::file_name(&file.path),
+                path: file.path,
+                start_ms: 0,
+                duration_ms: file.duration_ms,
+                size_bytes: file.size_bytes,
+                container: file.container,
+                codec: file.codec,
+                plan: decision.map(|(plan, client)| (client, plan)),
+            })
+        })
         .collect())
 }
 

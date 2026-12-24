@@ -183,7 +183,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         keep?.answer(method, path, send) ?: send()
     }
     fun removeDownload(id: String) {
-        if (player?.book?.id == id && player?.local == true) closePlayer()
+        if (player?.book?.id == id && player?.local == true || music?.playsFrom(id) == true) closePlayer()
         keep?.remove(id)
     }
     fun openKeep(api: Phone, viewer: Viewer) {
@@ -325,12 +325,6 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
             pages.add(Page(detail.title, detail, context))
         }
     }
-    fun openKept(item: Kept) {
-        if (item.episode) openEpisode(item.id) else if (!item.video) openBook(item.id) else run {
-            val detail = phone!!.detail(item.id)
-            pages.add(Page(detail.title, detail, item.by.ifEmpty { null }))
-        }
-    }
     fun watch(video: Video) = run {
         val api = phone!!
         val plan = keep?.plan(video.id) ?: api.plan(video.id)
@@ -380,7 +374,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     /** The player that is open, or a new one in place of whatever else plays. */
     fun songs(): MusicPlayer {
         chosen()
-        if (music == null) { closePlayer(); music = MusicPlayer(phone!!, origin, transport.speaker(), scope) }
+        if (music == null) { closePlayer(); music = MusicPlayer(phone!!, origin, transport.speaker(), scope, local = { keep?.song(it) }) }
         return music!!
     }
     fun openAlbum(id: String) {
@@ -389,6 +383,12 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         run {
             val album = phone!!.album(id)
             pages.add(Page(album.title, album = AlbumPage(album)))
+        }
+    }
+    fun openKept(item: Kept) {
+        if (item.album) openAlbum(item.id) else if (item.episode) openEpisode(item.id) else if (!item.video) openBook(item.id) else run {
+            val detail = phone!!.detail(item.id)
+            pages.add(Page(detail.title, detail, item.by.ifEmpty { null }))
         }
     }
     fun openArtist(id: String) {
@@ -412,7 +412,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         // The sign-in is never sent: every answer comes from the device.
         val api = Phone(token = "offline") { method, path, _, _ -> keep?.answer(method, path, null) ?: throw Unreachable() }
         offline = true; origin = owner.address; locked = null; pin = ""; error = ""
-        phone = api
+        phone = api; likes = Likes(api)
         keep = Keep(api, transport.files(), owner, origin, scope, plays = { plays() })
         pages.add(Page("Downloads", downloads = true))
     }
@@ -448,7 +448,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                         val page = pages.last()
                         val api = phone!!
                         val acts = likes?.let { MusicActs(api, it, music, { songs, index, shuffle -> if (songs.isNotEmpty()) songs().play(songs, index, shuffle) },
-                            { songs, next -> songs().add(songs, next) }, ::openAlbum, ::openArtist, ::openGenre) { change -> run(change) } }
+                            { songs, next -> songs().add(songs, next) }, ::openAlbum, ::openArtist, ::openGenre, keep, ::removeDownload) { change -> run(change) } }
                         page.detail?.let { video ->
                             detail(api, video, page.context, page.related, personal?.feedback?.get(video.id), !busy, ::watch, ::open,
                                 { played, favorite -> run { page.detail = video.copy(userState = api.mark(video.id, played, favorite)); personal?.stale = true } },

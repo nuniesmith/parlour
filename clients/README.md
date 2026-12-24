@@ -286,6 +286,11 @@ film over Wi-Fi with the phone locked; start one on mobile data and see it wait;
 play an HEVC one and one with several languages; then watch in flight mode and
 see the place on the web later.
 
+An album of music has the button too (D149), and downloads on any network. Its
+songs then play from the device, also from a playlist. On a phone, keep a FLAC
+album, turn on flight mode, open it from the first screen and listen to several
+songs with the phone locked. Plays and likes made offline aren't sent later.
+
 **Download next 3 episodes** on a show's page keeps the next three this profile
 hasn't watched, and lists what became of each (D145).
 

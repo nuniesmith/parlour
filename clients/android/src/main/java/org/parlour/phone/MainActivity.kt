@@ -266,7 +266,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
         val away = Connection(owner.address, offline = true)
         listening.hold(away, owner)
         address = owner.address; viewer = owner.viewer; admin = false; pin = ""; locked = null
-        personal = null; asking = null; shelves = null
+        personal = null; asking = null; shelves = null; likes = Likes(away.phone)
         api = away
         pages.add(Page("Downloads", downloads = true))
     }
@@ -412,20 +412,20 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                     pages.add(Page(detail.title, detail = detail, context = context))
                 }
             }
-            fun openKept(item: Kept) {
-                if (item.episode) openEpisode(item.id) else if (!item.video) openBook(item.id) else request {
-                    val detail = active.phone.detail(item.id)
-                    pages.add(Page(detail.title, detail = detail, context = item.by.ifEmpty { null }))
-                }
-            }
             fun watch(channel: Channel) { chosen(); if (job == null) { listening.rest(); tuned = channel } }
             fun listen(station: Station) = chosen().also { listening.tune(active, address, viewer, station) }
             fun songs() = listening.songs(active, address, viewer).also { chosen() }
             fun openAlbum(id: String) = request { chosen(); active.phone.album(id).let { pages.add(Page(it.title, album = it)) } }
+            fun openKept(item: Kept) {
+                if (item.album) openAlbum(item.id) else if (item.episode) openEpisode(item.id) else if (!item.video) openBook(item.id) else request {
+                    val detail = active.phone.detail(item.id)
+                    pages.add(Page(detail.title, detail = detail, context = item.by.ifEmpty { null }))
+                }
+            }
             fun openArtist(id: String) = request { chosen(); active.phone.artist(id).let { pages.add(Page(it.name, artist = it)) } }
             val acts = likes?.let { MusicActs(active, page, it, listening.music, { songs, index, shuffle -> if (songs.isNotEmpty()) songs().play(songs, index, shuffle) },
                 { songs, next -> songs().add(songs, next) }, ::openAlbum, ::openArtist,
-                { library, genre -> pages.add(Page(genre, music = MusicLibrary(active.phone, library, MusicFilter(genre = genre)))) }) { change -> request { change() } } }
+                { library, genre -> pages.add(Page(genre, music = MusicLibrary(active.phone, library, MusicFilter(genre = genre)))) }, active.keep, listening::remove) { change -> request { change() } } }
             fun openWish(wish: Wish) { pages.add(Page(wish.title.title, wish = wish)) }
             fun openRequests() { if (page.browse != null) page.left = "requests"; pages.add(Page("Requests", requests = true)) }
             val columns = coverColumns(LocalConfiguration.current.screenWidthDp.dp - if (isTv) 88.dp else 36.dp)

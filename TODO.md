@@ -2357,6 +2357,9 @@ the shared screens. The S tasks below stay as the iOS checklist.
       `clients/README.md`.
     - [x] Songs in playlists, on the server and the web.
     - [x] Songs in playlists, in the apps.
+    - [x] Albums kept on an iPhone or an Android phone (D149).
+    - [ ] Check a kept album on both phones, a FLAC one among them: the steps
+      are in `clients/README.md`.
     - [ ] Scan the household's own music on Oryx and look through the albums.
   - [ ] G5: suggestions on Fire TV's own home screen. Needs a real Fire TV.
 

@@ -263,7 +263,7 @@ only. All paths are under `/api/v1`.
 | playlists | `GET`/`POST /playlists`; `GET`/`PATCH`/`DELETE /playlists/{id}`; `POST`/`PUT /playlists/{id}/items`; `DELETE /playlists/{id}/items/{entry}` |
 | collections | `GET /collections`, `/collections/{id}` (read only) |
 | sync | `GET /sync`, `POST /sync/progress` |
-| offline | `GET /audiobooks/{id}/download`; `GET`/`POST /podcast-episodes/{id}/download`; `POST /items/{id}/download` (films and episodes, D141); `GET /items/{id}/next-episodes` (D145) |
+| offline | `GET /audiobooks/{id}/download`; `GET /music/albums/{id}/download` (D149); `GET`/`POST /podcast-episodes/{id}/download`; `POST /items/{id}/download` (films and episodes, D141); `GET /items/{id}/next-episodes` (D145) |
 
 On **every other route**, a request with a bearer header is a **401**
 `device tokens aren't accepted here`, as if it carried no credential.
@@ -583,7 +583,7 @@ decides a stream. The server never guesses from a User-Agent
 | `GET /podcast-episodes/{id}` | a `plan`; the copy's URL where needed; starts the copy |
 | `GET /podcasts/{id}` | each downloaded episode decided as above; starts nothing |
 | `GET /playlists/{id}` | episode entries decided as above. Book entries carry no tracks, so no plan: open the book's detail to play it |
-| `GET /audiobooks/{id}/download`, `GET /podcast-episodes/{id}/download` | each file decided; a file the profile can't play is listed as its AAC copy (§7.2) |
+| `GET /audiobooks/{id}/download`, `GET /podcast-episodes/{id}/download`, `GET /music/albums/{id}/download` | each file decided; a file the profile can't play is listed as its AAC copy (§7.2) |
 
 The stream routes themselves ignore `?client=`. The URL you were given
 already says which bytes you get.
@@ -978,12 +978,17 @@ The same book with no `?client=` lists the originals:
 | `total_bytes` | The sum of `size_bytes` |
 | `urls_expire_at` | When the URLs' tokens run out. After that, ask again |
 
+**An album's manifest** (`GET /music/albums/{id}/download?client=&plays=`, D149)
+has `"kind": "album"` and one file for each song, the one `/music/tracks` would
+stream to that player. `item_id` is the song's id, `start_ms` is always 0, and
+`"chapters": []`.
+
 **When there is nothing to fetch now:** `downloadable: false`, `files`
 empty, `version: null`, `total_bytes: 0`, and a `reason`:
 
 | `reason` | Meaning | The app |
 |---|---|---|
-| `unavailable` | The book is unavailable, or has no track the scan found | keeps what it has, asks later |
+| `unavailable` | The book is unavailable, or the book or album has no track the scan found | keeps what it has, asks later |
 | `not_downloaded` | The episode isn't on the server. It plays through the redirect to its publisher, which has no size or hash | has the server download it (below), or streams it |
 | `downloading` | The server is downloading the episode | asks again after a few seconds |
 | `changing` | A file on disk no longer matches the catalog (another size, gone, unreadable) until the next scan | asks later |

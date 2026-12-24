@@ -22,7 +22,7 @@ unit tests.** Android and Fire TV have not run on a real device yet
 | Marks, ratings, recommendations, preferences | Yes | Yes | Yes | Yes |
 | Recent searches | Yes | Yes | Yes | Yes |
 | Discover and requests | Yes | Yes | Yes | Yes |
-| Downloads | No, by design | Yes | Yes | No, by design (D136) |
+| Downloads: films, episodes, books, podcasts, albums | No, by design | Yes | Yes | No, by design (D136) |
 | Server admin | Yes | Yes, the web pages | Yes, the web pages | No, by design (D120) |
 | Suggestions on the TV's own home screen | — | — | — | No (G5) |
 

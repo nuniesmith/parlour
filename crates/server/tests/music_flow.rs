@@ -398,6 +398,59 @@ async fn music_flow() {
         std::fs::read(root.join("Mix/1.opus")).unwrap()
     );
 
+    // --------------------------------------------------- kept on a phone
+    let kept = app
+        .get(&format!("/music/albums/{moon_id}/download?client=ios"))
+        .await;
+    assert_eq!(kept["downloadable"], true, "{kept}");
+    let listed: Vec<_> = album["tracks"].as_array().unwrap().iter().collect();
+    let files = kept["files"].as_array().unwrap();
+    assert_eq!(files.len(), 3);
+    // Each song's own file, the one this player would be streamed.
+    for (song, file) in listed.iter().zip(files) {
+        assert_eq!(file["item_id"], song["id"]);
+        assert_eq!(file["file_id"], song["file_id"]);
+        let url = format!("{}{}", app.base, file["url"].as_str().unwrap());
+        let bytes = app.client.get(url).send().await.unwrap();
+        let bytes = bytes.bytes().await.unwrap();
+        assert_eq!(file["size_bytes"], bytes.len());
+        assert_eq!(
+            file["sha256"].as_str().unwrap(),
+            parlour_server::offline::hex(&<sha2::Sha256 as sha2::Digest>::digest(&bytes))
+        );
+    }
+    let browser = app
+        .get(&format!("/music/albums/{moon_id}/download?client=web"))
+        .await;
+    assert_ne!(browser["version"], kept["version"], "the MP3, not the FLAC");
+    // Opus: as it is for a player that has it, else three copies are made first.
+    let opus = app
+        .get(&format!(
+            "/music/albums/{mix}/download?client=web&plays=opus"
+        ))
+        .await;
+    assert_eq!(opus["files"][0]["delivery"], "file");
+    let mut copies = Value::Null;
+    for i in 0..120 {
+        copies = app
+            .get(&format!("/music/albums/{mix}/download?client=web"))
+            .await;
+        if copies["downloadable"] == true {
+            break;
+        }
+        assert_eq!(copies["reason"], "converting", "{i}: {copies}");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let copies = copies["files"].as_array().unwrap();
+    assert_eq!(copies.len(), 3);
+    assert!(copies
+        .iter()
+        .all(|f| f["delivery"] == "aac" && f["name"].as_str().unwrap().ends_with(".m4a")));
+    // A song isn't an album.
+    let song_id = listed[0]["id"].as_str().unwrap();
+    let missing = format!("/music/albums/{song_id}/download");
+    assert_eq!(app.req(Method::GET, &missing, Value::Null).await.0, 404);
+
     // ----------------------------------------------------- plays and likes
     let track = sexy("ios").await;
     app.play(&track, 1_000, 4_000).await;

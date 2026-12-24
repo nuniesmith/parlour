@@ -68,6 +68,8 @@ class KeepTest {
                 "/download" in path -> if (manifest == "gone") throw Gone() else manifest
                 path == "podcast-episodes/b?client=ios" -> """{"id":"b","podcast_id":"s","show_title":"Calm","title":"Tides","downloaded":true,
                     "stream_url":"/api/v1/one","delivery":"file","progress":{"position_ms":0,"finished":false}}"""
+                path == "music/albums/al?client=ios" -> """{"id":"al","library_id":"m","title":"Tidewater Songs","artists":[],"has_cover":true,"track_count":2,"duration_ms":120000,"is_favorite":false,
+                    "tracks":[${song("w")},${song("k")}]}"""
                 path.endsWith("/chapters") -> """{"chapters":[]}"""
                 path == "audiobooks/b?client=ios" -> """{"id":"b","title":"Tides","authors":["Ann"],"duration_ms":120000,"has_cover":true,
                     "progress":{"position_ms":$place,"finished":false},"tracks":[{"start_ms":0,"stream_url":"/api/v1/one"}],
@@ -103,6 +105,27 @@ class KeepTest {
         val local = rig.keep.local(rig.api.book("b"))!!
         assertEquals(listOf("srv-me/b/aa.mp3" to 0L, "srv-me/b/bb.mp3" to 60_000L), local.tracks!!.map { it.streamUrl to it.startMs })
         assertEquals(1, rig.folder.owners().size)
+    }
+
+    @Test fun anAlbumPlaysFromTheDeviceSongBySong() = runTest {
+        val rig = Rig(this); rig.signIn()
+        rig.manifest = """{"downloadable":true,"version":"v1","files":[${listOf("w" to "aa", "k" to "bb").joinToString(",") { (id, sha) ->
+            """{"file_id":"f$id","item_id":"$id","name":"$id.flac","start_ms":0,"size_bytes":100,"sha256":"$sha","url":"/api/v1/stream/$sha"}""" }}]}"""
+        rig.keep.download("al", false, "Tidewater Songs", "Mara Finch", album = true); rig.after(1)
+        val songs = rig.api.album("al").tracks!!
+        rig.folder.arrive("aa"); rig.after(1000)
+        assertNull(rig.keep.song(songs[0]), "half an album streams")
+        rig.folder.arrive("bb"); rig.after(1000)
+        rig.restartOffline()
+        val kept = rig.api.album("al").tracks!!
+        assertEquals("picture", rig.api.poster("al"))
+        val output = BookPlayerTest.Output { testScheduler.currentTime }
+        val player = MusicPlayer(rig.api, "https://h", output, backgroundScope, clock = { testScheduler.currentTime }, local = { rig.keep.song(it) })
+        player.play(kept, 1)
+        assertEquals("srv-me/al/bb.flac @0", output.loads.single(), "at once, without asking for an address")
+        assertTrue(player.playsFrom("al"))
+        player.play(listOf(kept[0].copy(id = "new")))
+        assertFalse(player.playsFrom("al"), "a song added since isn't here")
     }
 
     @Test fun aFailedTransferAsksAgainThenGivesUp() = runTest {
@@ -421,6 +444,8 @@ class KeepTest {
         fun film(version: String) = """{"downloadable":true,"reason":null,"version":"$version","files":[{"file_id":"ff","name":"Harbour.mkv","start_ms":0,"duration_ms":100000,
             "size_bytes":100,"sha256":"mm","url":"/api/v1/stream/mm"}],"video":{"audio_stream_index":1,"subtitles":[{"id":"s1","language":"en","url":"/api/v1/subtitles/s1?token=x"},{"id":"s2","url":null}],
             "default_subtitle_id":"s1","picture_subtitles_left_out":1,"segments":[],"segment_skip":"button","next_episode":{"id":"g","title":"Night","kind":"episode"},"autoplay_next":true}}"""
+        fun song(id: String) = """{"id":"$id","album_id":"al","album":"Tidewater Songs","title":"$id","artists":[],"has_cover":true,"is_favorite":false,"file_id":"f$id","duration_ms":60000,
+            "stream_url":"/api/v1/$id/aac.m4a","plan":{"action":"Transcode"}}"""
         fun none(why: String) = """{"downloadable":false,"reason":"$why","version":null,"files":[]}"""
         fun manifest(version: String, vararg shas: String) = """{"downloadable":true,"reason":null,"version":"$version","files":[""" +
             shas.withIndex().joinToString(",") { (i, sha) -> """{"name":"$i.MP3","start_ms":${i * 60_000},"size_bytes":100,"sha256":"$sha","url":"/api/v1/stream/$sha"}""" } + "]}"

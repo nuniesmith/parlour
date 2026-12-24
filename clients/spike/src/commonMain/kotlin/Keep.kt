@@ -38,9 +38,10 @@ interface KeptFiles {
 }
 
 /** [copy] can be played. [coming] is being fetched, and replaces it once it is whole. [episode]: a podcast's.
- *  [video]: a film, or an episode of a show, which waits for Wi-Fi unless [anyNetwork]. */
+ *  [video]: a film, or an episode of a show, which waits for Wi-Fi unless [anyNetwork].
+ *  [album]: of music. Each of its files is a song, named by the song's id. */
 @Serializable internal data class Kept(val id: String, val episode: Boolean, val title: String, val by: String,
-    val copy: Copy? = null, val coming: Copy? = null, val wanted: Boolean = true, val video: Boolean = false, val anyNetwork: Boolean = false)
+    val copy: Copy? = null, val coming: Copy? = null, val wanted: Boolean = true, val video: Boolean = false, val anyNetwork: Boolean = false, val album: Boolean = false)
 
 /** Whose downloads these are: one profile's on one server. [address] names the saved sign-in. */
 @Serializable internal data class Owner(val server: String, val viewer: String, val name: String, val hasPin: Boolean, val address: String) {
@@ -115,11 +116,11 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
 
     internal fun find(id: String) = kept.find { it.id == id }
 
-    internal fun download(id: String, episode: Boolean, title: String, by: String, video: Boolean = false) {
+    internal fun download(id: String, episode: Boolean, title: String, by: String, video: Boolean = false, album: Boolean = false) {
         if (working[id]?.isActive == true) return
         notes.remove(id)
         val before = find(id)
-        kept = if (before == null) kept + Kept(id, episode, title, by, video = video) else kept.map { if (it.id == id) it.copy(wanted = true) else it }
+        kept = if (before == null) kept + Kept(id, episode, title, by, video = video, album = album) else kept.map { if (it.id == id) it.copy(wanted = true) else it }
         save()
         work(id)
     }
@@ -205,6 +206,12 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
         val own = if (episode == null) try { wire.decodeFromString<Book>(files.read(answer(item, copy, detail(item))) ?: return null) } catch (_: Exception) { return null }
             else book
         return own.copy(progress = book.progress, tracks = copy.files.map { Track(it.startMs, path(item, it)) })
+    }
+
+    /** Where [song] is in the download folder, or null when its album isn't downloaded. */
+    internal fun song(song: Song): String? {
+        val item = find(song.albumId)?.takeIf { it.album } ?: return null
+        return item.copy?.files?.find { it.id == song.id }?.let { path(item, it) }
     }
 
     /** A kept film or episode for the player, from its last known place, or null when it isn't here.
@@ -327,7 +334,7 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
         try {
             // Asking for a film's manifest can start a copy, so only its page is asked for.
             if (item.video) { api.text(detail(item)); return@forEach }
-            val manifest = api.manifest(item.id, item.episode)
+            val manifest = api.manifest(item.id, item.episode, item.album)
             if (manifest.downloadable && manifest.version != item.copy?.version) { if (item.id !in changed) changed.add(item.id) }
             else if (manifest.downloadable) changed.remove(item.id)
         } catch (_: Gone) { remove(item.id) }
@@ -343,7 +350,7 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
         while (true) {
             if (whole(id)) return
             val item = find(id) ?: return
-            val manifest = try { if (item.video) api.videoManifest(id, plays()) else api.manifest(id, item.episode) }
+            val manifest = try { if (item.video) api.videoManifest(id, plays()) else api.manifest(id, item.episode, item.album) }
                 catch (_: Unreachable) { notes[id] = "Waiting for the server"; delay(15_000); continue }
             if (!manifest.downloadable) {
                 if (manifest.reason == "not_downloaded" && !asked) {
@@ -373,7 +380,7 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
                 delay(5000); continue
             }
             notes.remove(id)
-            val coming = Copy(requireNotNull(manifest.version), manifest.files.map { KeptFile(it.name, it.sha256, it.sizeBytes, it.startMs, it.fileId.orEmpty(), it.durationMs) },
+            val coming = Copy(requireNotNull(manifest.version), manifest.files.map { KeptFile(it.name, it.sha256, it.sizeBytes, it.startMs, it.itemId ?: it.fileId.orEmpty(), it.durationMs) },
                 pictures = manifest.video?.pictureSubtitlesLeftOut ?: 0)
             if (item.coming?.version != coming.version) {
                 drop(item, item.coming, item.copy)
@@ -441,7 +448,7 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
             val paths = if (item.video) wire.decodeFromString<Video>(text).let { listOfNotNull(it.posterId?.let { id -> "items/$id/artwork/poster?v=w300" },
                     "items/${item.id}/artwork/backdrop".takeIf { _ -> it.hasBackdrop }) }
                 else if (item.episode) listOfNotNull(about["artwork_url"]?.jsonPrimitive?.contentOrNull?.removePrefix("/api/v1/"), "podcast-episodes/${item.id}/chapters")
-                else listOfNotNull("items/${item.id}/artwork/poster?v=w300".takeIf { about["has_cover"]?.jsonPrimitive?.booleanOrNull == true }, "audiobooks/${item.id}/bookmarks")
+                else listOfNotNull("items/${item.id}/artwork/poster?v=w300".takeIf { about["has_cover"]?.jsonPrimitive?.booleanOrNull == true }, "audiobooks/${item.id}/bookmarks".takeIf { !item.album })
             val all = copy.copy(answers = listOf(first) + paths + if (video == null) emptyList() else listOf(PLAYER) + captions.map(::caption))
             // The captions' addresses run out, and hold a key.
             val player = video?.let { of -> wire.encodeToString(of.copy(subtitles = captions.map { it.copy(url = null) })) }
@@ -454,7 +461,7 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
         } finally { collecting = null }
     }
 
-    private fun detail(item: Kept) = if (item.video) "items/${item.id}" else (if (item.episode) "podcast-episodes/" else "audiobooks/") + item.id + "?client=$client"
+    private fun detail(item: Kept) = if (item.album) api.albumPath(item.id) else if (item.video) "items/${item.id}" else (if (item.episode) "podcast-episodes/" else "audiobooks/") + item.id + "?client=$client"
 
     /** Named by its content, so a changed book fetches only the files that changed. */
     private fun path(item: Kept, file: KeptFile) = "$folder/${item.id}/${file.sha256}.${file.name.substringAfterLast('.', "bin").lowercase()}"

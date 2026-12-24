@@ -83,8 +83,22 @@ song from its ⋯ menu, or a whole album from its page. Playing a song goes on
 through the list, and **Play** and **Shuffle** start all of it. In the apps, a
 song's ⋯ menu on the playlist's page also moves and removes it.
 
+## Downloads
+
+**Download to this device** on an album's page keeps the whole album on an
+iPhone or an Android phone (D149). **Downloads** opens it, also from the first
+screen when there is no server. Its songs then play from the phone everywhere,
+in playlists and queues too.
+
+Each song is the file the app would stream, so a FLAC album takes as much room
+on the phone as on the server. The songs a phone can't play come as AAC copies,
+which the server makes first. When the album changes on the server, the phone
+offers the update.
+
 ## What music leaves out
 
+- **Plays and likes without the server aren't sent later.**
+- **Only albums can be downloaded**, not a single song or a playlist.
 - **No online lookups.** Titles, artists and covers come from your files only.
 - **No parental ratings.** Music files carry none. A profile hears music when it
   has been given the library, and none otherwise.

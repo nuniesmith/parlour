@@ -48,9 +48,10 @@ data class SongQueue(val songs: List<Queued> = emptyList(), val index: Int = 0, 
     }
 }
 
-/** Plays songs one after another, also while the phone is locked. */
+/** Plays songs one after another, also while the phone is locked. [local]: where a song is in the
+ *  download folder, when its album is kept on this device (D149). */
 class MusicPlayer(private val api: Phone, private val origin: String, private val speaker: Speaker, private val scope: CoroutineScope,
-                  private val random: Random = Random.Default, private val clock: () -> Long = monotonic()) : SpeakerEvents {
+                  private val random: Random = Random.Default, private val clock: () -> Long = monotonic(), private val local: (Song) -> String? = { null }) : SpeakerEvents {
     var queue by mutableStateOf(SongQueue())
         private set
     var repeat by mutableStateOf(Repeat.Off)
@@ -71,6 +72,8 @@ class MusicPlayer(private val api: Phone, private val origin: String, private va
     private var keys = 0
     private var wanted by mutableStateOf(false)
     private var loaded = false
+    /** The song that is loaded plays from this device. */
+    private var here = false
     private var retried = false
     private var heard: Heard? = null
     private var pictured: String? = null
@@ -82,6 +85,10 @@ class MusicPlayer(private val api: Phone, private val origin: String, private va
     val song get() = queue.current?.song
     val length get() = speaker.length().takeIf { it > 0 && loaded } ?: song?.durationMs ?: 0
     val shuffled get() = queue.unshuffled != null
+
+    /** Whether it is playing a file of the download of [album]. */
+    fun playsFrom(album: String) = here && song?.albumId == album
+
     /** What the button shows: a song that is still loading is on its way. */
     val on get() = playing || wanted
 
@@ -150,8 +157,8 @@ class MusicPlayer(private val api: Phone, private val origin: String, private va
     private fun open(at: Long) {
         val entry = queue.current ?: return
         opening?.cancel()
-        position = at; error = null; wanted = true; loaded = false; preparing = false
-        if (entry.isFresh() && !entry.song.isCopy) { load(entry.song); return }
+        position = at; error = null; wanted = true; loaded = false; preparing = false; here = false
+        if (local(entry.song) != null || entry.isFresh() && !entry.song.isCopy) { load(entry.song); return }
         speaker.pause()
         wanted = true
         opening = scope.launch {
@@ -168,7 +175,9 @@ class MusicPlayer(private val api: Phone, private val origin: String, private va
     private fun load(song: Song) {
         loaded = true
         if (pictured != song.albumId) speaker.cover(null)
-        speaker.load(origin + song.streamUrl, position, wanted, 1.0)
+        val own = local(song)
+        here = own != null
+        speaker.load(own ?: (origin + song.streamUrl), position, wanted, 1.0)
         show()
         if (pictured != song.albumId) { pictured = song.albumId; if (song.hasCover) scope.launch {
             try { api.poster(song.albumId).let { if (this@MusicPlayer.song?.albumId == song.albumId) speaker.cover(it) } }
@@ -188,7 +197,7 @@ class MusicPlayer(private val api: Phone, private val origin: String, private va
     /** Has the next song's address and copy ready before it is needed. */
     private fun prepareNext() {
         val next = queue.after(repeat, ended = false)?.takeIf { it != queue.index }?.let { queue.songs[it] } ?: return
-        if (next.isFresh() && !next.song.isCopy) return
+        if (local(next.song) != null || next.isFresh() && !next.song.isCopy) return
         scope.launch {
             try { fresh(next).let { if (it.isCopy) api.ready(it.streamUrl) } }
             catch (e: CancellationException) { throw e } catch (_: Exception) { /* Asked for again when it is due. */ }
@@ -197,7 +206,8 @@ class MusicPlayer(private val api: Phone, private val origin: String, private va
 
     private fun lost() {
         wanted = false; loaded = false
-        error = "Could not play “${song?.title}”. Check the connection and try again."
+        error = if (here) "Could not play the copy of “${song?.title}” on this device. Try again, or remove the download."
+            else "Could not play “${song?.title}”. Check the connection and try again."
         show()
     }
 

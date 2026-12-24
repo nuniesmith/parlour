@@ -26,7 +26,7 @@ internal class MusicActs(
     val api: Phone, val likes: Likes, val player: MusicPlayer?,
     val play: (songs: List<Song>, index: Int?, shuffle: Boolean) -> Unit, val add: (songs: List<Song>, next: Boolean) -> Unit,
     val openAlbum: (String) -> Unit, val openArtist: (String) -> Unit, val openGenre: (library: String, genre: String) -> Unit,
-    val change: (suspend () -> Unit) -> Unit,
+    val keep: Keep?, val remove: (String) -> Unit, val change: (suspend () -> Unit) -> Unit,
 ) {
     fun like(id: String, liked: Boolean) = change { likes.set(id, liked) }
 }
@@ -148,6 +148,7 @@ internal fun LazyListScope.album(page: AlbumPage, acts: MusicActs, enabled: Bool
                 Quiet(album.facts)
             }
         }
+        if (songs.isNotEmpty()) acts.keep?.let { DownloadLine(it, album.id, false, album.title, album.artists.names, acts.remove, album = true) }
         val liked = acts.likes.has(album)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button({ player?.toggle() ?: acts.play(songs, 0, false) }, enabled = enabled && songs.isNotEmpty()) { Text(if (player?.on == true) "Pause" else "Play") }

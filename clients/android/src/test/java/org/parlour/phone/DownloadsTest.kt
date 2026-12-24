@@ -63,10 +63,16 @@ class DownloadsTest {
             path == "auth/me" -> """{"active_profile":{"id":"p","name":"Alex","has_pin":$pin}}"""
             path == "feedback" -> "{}"
             path.startsWith("recommendations") || path.startsWith("requests") || path.endsWith("/bookmarks") || path.startsWith("playlists") -> "[]"
-            path == "home" -> """{"libraries":[{"name":"Books","id":"b","kind":"audiobooks"}],"recently_added":[{"id":"f","title":"Harbour","kind":"movie"},{"id":"s","title":"Lantern Bay","kind":"series"}]}"""
+            path == "home" -> """{"libraries":[{"name":"Books","id":"b","kind":"audiobooks"},{"name":"Music","id":"m","kind":"music"}],"recently_added":[{"id":"f","title":"Harbour","kind":"movie"},{"id":"s","title":"Lantern Bay","kind":"series"}]}"""
             path == "items/s" -> """{"id":"s","title":"Lantern Bay","kind":"series"}"""
             path == "items/s/next-episodes" -> """[{"id":"f","title":"Harbour","kind":"episode","season_number":1,"episode_number":4},{"id":"g","title":"Night","kind":"episode","season_number":1,"episode_number":5}]"""
             path == "items/g/download" -> """{"downloadable":false,"reason":"needs_conversion","files":[]}"""
+            path == "music/albums" -> "[${album()}]"
+            path == "music/genres" -> "[]"
+            path == "music/albums/al" -> album(""","tracks":[${listOf("w" to "Low Water", "k" to "Kelp").joinToString(",") { (id, title) ->
+                """{"id":"$id","library_id":"m","album_id":"al","album":"Tidewater Songs","title":"$title","artists":[],"has_cover":true,"is_favorite":false,"file_id":"f$id","duration_ms":60000,"stream_url":"/api/v1/stream/$id","plan":{"action":"DirectPlay"}}""" }}]""")
+            path == "music/albums/al/download" -> """{"downloadable":true,"version":"a1-0123456789abcdef","files":[${sounds.withIndex().joinToString(",") { (i, bytes) ->
+                """{"file_id":"f$i","item_id":"${listOf("w", "k")[i]}","name":"$i.flac","start_ms":0,"size_bytes":${bytes.size},"sha256":"${hash(bytes)}","url":"/api/v1/stream/$i?token=x"}""" }}]}"""
             path == "audiobooks/home" -> """{"continue_listening":[$book],"recently_added":[]}"""
             path == "audiobooks/t" -> book
             path == "audiobooks/t/download" -> """{"downloadable":true,"version":"v1-0123456789abcdef","files":[${sounds.withIndex().joinToString(",") { (i, bytes) ->
@@ -84,6 +90,8 @@ class DownloadsTest {
     }
     private val book = """{"id":"t","library_id":"b","title":"Tidewater","authors":["Mara Finch"],"has_cover":true,"duration_ms":120000,"progress":{"position_ms":70000,"finished":false},
         "tracks":[{"start_ms":0,"stream_url":"/api/v1/t/one"},{"start_ms":60000,"stream_url":"/api/v1/t/two"}],"chapters":[{"title":"Ebb","start_ms":0,"end_ms":120000}]}"""
+
+    private fun album(more: String = "") = """{"id":"al","library_id":"m","title":"Tidewater Songs","artists":[{"id":"a","name":"Mara Finch"}],"has_cover":true,"track_count":2,"duration_ms":120000,"is_favorite":false$more}"""
 
     @Before fun saved() {
         store.edit().clear().putString("https://home.example.com", """{"identity":{"server_id":"srv"},"addresses":{},"token":"t","admin":false}""").commit()
@@ -166,6 +174,33 @@ class DownloadsTest {
         back(); back(); signIn()
         until("not sent") { sent.any { it.startsWith("POST sync/progress") && "\"position_ms\":90000" in it } }
         ui.runOnIdle { assertNull("the offline player is gone", listening.player) }
+    }
+
+    @Test fun anAlbumIsDownloadedAndHeardWithoutTheServer() {
+        assumeFalse(isTv)
+        show(); signIn()
+        click("Music"); click("Tidewater Songs"); click("Download to this device")
+        until("not asked for") { manager.requestCount == 2 }
+        arrive("stream/0", sounds[0]); arrive("stream/1", sounds[1])
+        shown("On this device · 1 kB")
+        picture("album-kept")
+        back(); back(); shown("Downloads"); back()
+
+        reachable = false
+        click("Alex’s downloads")
+        shown("Mara Finch")
+        click("Tidewater Songs")
+        shown("Kelp")
+        picture("album-offline")
+        fun file(bytes: ByteArray) = until("not from the device") { ui.runOnIdle { decoder.opened.lastOrNull()?.localConfiguration?.uri == Uri.fromFile(files.root.walk().first { hash(bytes) in it.name }) } }
+        click("Play")
+        file(sounds[0])
+        ui.runOnIdle { decoder.move(60_000, ended = true) }
+        file(sounds[1])
+        // Its files go, so it can't play on.
+        click("Remove")
+        until("still playing") { ui.runOnIdle { listening.music == null } }
+        assertTrue(files.root.walk().none { it.extension == "flac" })
     }
 
     /** The film's own player, without its screen. */

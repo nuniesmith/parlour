@@ -237,6 +237,16 @@ paths:
     delete:
       responses:
         '204': {description: Progress cleared}
+  /api/v1/music/albums/{id}/download:
+    get:
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {name: client, in: query, schema: {type: string, enum: [ios, android]}}
+        - {name: plays, in: query, description: As for songs, schema: {type: string}}
+      responses:
+        '200':
+          description: What to fetch to keep an album, a file for each song. Asking has the server make the AAC copies this device needs.
+          content: {application/json: {schema: {$ref: '#/components/schemas/DownloadManifest'}}}
   /api/v1/playlists:
     get:
       parameters:
@@ -1378,6 +1388,7 @@ components:
       required: [name, start_ms, size_bytes, sha256, url]
       properties:
         file_id: {type: string}
+        item_id: {type: string, description: 'The song it is, of an album.'}
         name: {type: string}
         duration_ms: {type: integer, format: int64, nullable: true}
         start_ms: {type: integer, format: int64}

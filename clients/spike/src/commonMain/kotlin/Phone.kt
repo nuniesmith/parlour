@@ -252,7 +252,9 @@ class Phone(private val client: String = "ios", private var token: String? = nul
     suspend fun albums(library: String, query: String = "", sort: String = "title", genre: String? = null, offset: Int = 0) = phoneWire.decodeFromString<List<Album>>(
         send("music/albums?library_id=$library&sort=$sort&limit=$MUSIC_PAGE&offset=$offset" + about(query) + (genre?.let { "&genre=${queryValue(it)}" } ?: ""), null, checkNotNull(token)))
 
-    suspend fun album(id: String) = phoneWire.decodeFromString<Album>(send("music/albums/$id?$musician", null, checkNotNull(token)))
+    internal fun albumPath(id: String) = "music/albums/$id?$musician"
+
+    suspend fun album(id: String) = phoneWire.decodeFromString<Album>(send(albumPath(id), null, checkNotNull(token)))
 
     suspend fun artists(library: String, query: String = "") = phoneWire.decodeFromString<List<MusicArtist>>(
         send("music/artists?library_id=$library" + about(query), null, checkNotNull(token)))
@@ -347,9 +349,9 @@ class Phone(private val client: String = "ios", private var token: String? = nul
     /** An answer as the server gave it. */
     internal suspend fun text(path: String) = send(path, null, checkNotNull(token))
 
-    /** What to fetch to keep a book or an episode on this device (API-AUDIO §7.2). */
-    suspend fun manifest(id: String, episode: Boolean) = phoneWire.decodeFromString<DownloadManifest>(
-        send("${heard(id, episode)}/download?client=$client", null, checkNotNull(token)))
+    /** What to fetch to keep a book, an episode or an [album] on this device (API-AUDIO §7.2). */
+    suspend fun manifest(id: String, episode: Boolean, album: Boolean = false) = phoneWire.decodeFromString<DownloadManifest>(
+        send(if (album) "music/albums/$id/download?$musician" else "${heard(id, episode)}/download?client=$client", null, checkNotNull(token)))
 
     /** The same for a film or an episode of a show (D141). [plays] is the device's report of the
      *  files it plays. Asking can have the server start a copy. */

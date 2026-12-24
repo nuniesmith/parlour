@@ -83,7 +83,7 @@ internal class Listening(context: Context, private val files: KeptFiles? = if (i
     /** The queue that is open, or a new one in place of whatever else plays. */
     fun songs(api: Connection, server: String, viewer: String): MusicPlayer = music ?: run {
         begin(api, server, viewer)
-        MusicPlayer(api.phone, api.base, narration, CoroutineScope(Dispatchers.Main + work)).also { music = it }
+        MusicPlayer(api.phone, api.base, narration, CoroutineScope(Dispatchers.Main + work), local = { api.keep?.song(it) }).also { music = it }
     }
 
     private fun begin(api: Connection, server: String, viewer: String) {
@@ -140,7 +140,7 @@ internal class Listening(context: Context, private val files: KeptFiles? = if (i
     fun owners() = files?.owners().orEmpty()
 
     fun remove(id: String) {
-        if (player?.book?.id == id && player?.local == true) close()
+        if (player?.book?.id == id && player?.local == true || music?.playsFrom(id) == true) close()
         keep?.remove(id)
     }
 
