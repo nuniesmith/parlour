@@ -310,6 +310,15 @@ frees its tuner. Search finds channels and stations too. A channel the phone
 can't decode, such as MPEG-2 or HEVC, says so. The rules are in `Live.kt`;
 `App.swift` plays the streams (D126).
 
+A music library lists its albums, artists and songs (D147). Tap a song to play
+the list from there; its ⋯ button plays it next, adds it to the queue, likes it
+or opens its artist. The bar at the bottom opens the player, with the queue,
+shuffle and repeat. Search finds music too. On an iPhone, check an album with
+the phone locked for several songs, the lock screen's next, previous and
+scrubber, a phone call in the middle of a song, and unplugged headphones; then
+switch between music, a book and a radio station
+([how it works](../docs/MUSIC.md)).
+
 Admin accounts see **Server admin** on Home (D120). It opens the server's web
 admin with its own username and password, because a device token is never an
 admin. The sign-in lasts 30 days, until Sign out there, or until Forget.

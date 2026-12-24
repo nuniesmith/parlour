@@ -13,7 +13,8 @@ import kotlin.uuid.Uuid
 /** The phone's audio output: one file at a time. Positions are in that
  *  file, in ms. The native side implements it. */
 interface Speaker {
-    /** [back]: how far the lock screen's back button skips, in seconds. */
+    /** [back]: how far the lock screen's back button skips, in seconds. 0: it
+     *  has next and previous buttons instead, for music. */
     fun listen(events: SpeakerEvents?, back: Int)
     fun load(url: String, position: Long, play: Boolean, speed: Double)
     fun play(speed: Double)
@@ -24,12 +25,14 @@ interface Speaker {
     fun length(): Long
     /** What the lock screen shows. [elapsed] and [length] are the chapter's. */
     fun show(title: String, book: Book, elapsed: Long, length: Long, speed: Double, playing: Boolean)
-    /** The lock screen's picture, as base64. */
-    fun cover(data: String)
+    /** The lock screen's picture, as base64. Null takes the last one away. */
+    fun cover(data: String?)
     /** Plays a radio station's live stream from its newest part. Pausing drops it. */
     fun live(url: String)
     /** What the lock screen shows of a station. */
     fun station(name: String, title: String?, playing: Boolean)
+    /** What the lock screen shows of a song. */
+    fun song(title: String, artist: String, album: String, elapsed: Long, length: Long, playing: Boolean)
     /** Stops, and gives back the lock screen. */
     fun close()
 }
@@ -45,6 +48,8 @@ interface SpeakerEvents {
     fun remoteSkip(seconds: Int)
     /** The lock screen's scrubber, from the start of the chapter. */
     fun remoteSeek(position: Long)
+    fun remoteNext() {}
+    fun remotePrevious() {}
 }
 
 /** Plays one book, file after file, and keeps its place on the server. A

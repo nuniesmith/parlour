@@ -328,6 +328,71 @@ paths:
         '200':
           description: The author's books by title, and the series they sit in
           content: {application/json: {schema: {$ref: '#/components/schemas/Author'}}}
+  /api/v1/music/albums:
+    get:
+      parameters:
+        - {name: library_id, in: query, schema: {type: string, format: uuid}}
+        - {name: genre, in: query, schema: {type: string}}
+        - {name: q, in: query, schema: {type: string}}
+        - {name: sort, in: query, schema: {type: string, enum: [title, artist, year, added, played]}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 500}}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0}}
+      responses:
+        '200':
+          description: Albums without their songs
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Album'}}}}
+  /api/v1/music/albums/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      parameters:
+        - {name: client, in: query, description: The player's audio profile, schema: {type: string}}
+        - {name: plays, in: query, description: 'Formats it tested beyond that: flac, opus, vorbis', schema: {type: string}}
+      responses:
+        '200':
+          description: The album and its songs in order
+          content: {application/json: {schema: {$ref: '#/components/schemas/Album'}}}
+  /api/v1/music/artists:
+    get:
+      parameters:
+        - {name: library_id, in: query, schema: {type: string, format: uuid}}
+        - {name: q, in: query, schema: {type: string}}
+      responses:
+        '200':
+          description: Everyone with an album, by name
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/MusicArtist'}}}}
+  /api/v1/music/artists/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      responses:
+        '200':
+          description: Their albums, and those they only appear on
+          content: {application/json: {schema: {$ref: '#/components/schemas/MusicArtist'}}}
+  /api/v1/music/genres:
+    get:
+      parameters:
+        - {name: library_id, in: query, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: The genres of the albums
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/MusicGenre'}}}}
+  /api/v1/music/tracks:
+    get:
+      parameters:
+        - {name: library_id, in: query, schema: {type: string, format: uuid}}
+        - {name: artist_id, in: query, schema: {type: string, format: uuid}}
+        - {name: genre, in: query, schema: {type: string}}
+        - {name: ids, in: query, description: Comma-separated; answered in this order, schema: {type: string}}
+        - {name: q, in: query, schema: {type: string}}
+        - {name: liked, in: query, schema: {type: boolean}}
+        - {name: sort, in: query, schema: {type: string, enum: [title, random, played, most_played]}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 500}}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0}}
+        - {name: client, in: query, description: The player's audio profile, schema: {type: string}}
+        - {name: plays, in: query, description: 'Formats it tested beyond that: flac, opus, vorbis', schema: {type: string}}
+      responses:
+        '200':
+          description: Songs, ready to play
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Song'}}}}
   /api/v1/listening/stats:
     get:
       parameters: [{name: tz, in: query, description: IANA name; an unknown one is a 400, schema: {type: string}}]
@@ -932,6 +997,67 @@ components:
         podcasts: {type: array, description: Search only, items: {$ref: '#/components/schemas/Show'}}
         channels: {type: array, description: Search only, items: {$ref: '#/components/schemas/Channel'}}
         stations: {type: array, description: Search only, items: {$ref: '#/components/schemas/Station'}}
+        music: {$ref: '#/components/schemas/MusicHits'}
+    MusicHits:
+      type: object
+      properties:
+        artists: {type: array, items: {$ref: '#/components/schemas/MusicArtist'}}
+        albums: {type: array, items: {$ref: '#/components/schemas/Album'}}
+        tracks: {type: array, description: 'Without a plan: ask again by id to play one.', items: {$ref: '#/components/schemas/Song'}}
+    ArtistRef:
+      type: object
+      required: [id, name]
+      properties:
+        id: {type: string}
+        name: {type: string}
+    MusicArtist:
+      type: object
+      required: [id, name]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        album_count: {type: integer, description: In a list only}
+        cover_item_id: {type: string, nullable: true}
+        albums: {type: array, description: Artist page only, items: {$ref: '#/components/schemas/Album'}}
+        appears_on: {type: array, description: Artist page only, items: {$ref: '#/components/schemas/Album'}}
+    MusicGenre:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+        album_count: {type: integer}
+    Album:
+      type: object
+      required: [id, library_id, title, artists, has_cover, track_count, duration_ms, is_favorite]
+      properties:
+        id: {type: string}
+        library_id: {type: string}
+        title: {type: string}
+        artists: {type: array, items: {$ref: '#/components/schemas/ArtistRef'}}
+        year: {type: integer, nullable: true}
+        genres: {type: array, items: {type: string}}
+        has_cover: {type: boolean}
+        track_count: {type: integer}
+        duration_ms: {type: integer, format: int64}
+        is_favorite: {type: boolean}
+        tracks: {type: array, description: Album page only, items: {$ref: '#/components/schemas/Song'}}
+    Song:
+      type: object
+      required: [id, album_id, album, title, artists, has_cover, is_favorite, file_id, stream_url]
+      properties:
+        id: {type: string}
+        album_id: {type: string, description: Its cover is this item's poster}
+        album: {type: string}
+        title: {type: string}
+        artists: {type: array, items: {$ref: '#/components/schemas/ArtistRef'}}
+        disc: {type: integer, nullable: true}
+        number: {type: integer, nullable: true}
+        has_cover: {type: boolean}
+        is_favorite: {type: boolean}
+        file_id: {type: string}
+        duration_ms: {type: integer, format: int64, nullable: true}
+        stream_url: {type: string, description: 'Signed for 6 hours. An AAC copy answers 503 until it is made.'}
+        plan: {$ref: '#/components/schemas/TrackPlan'}
     Channel:
       type: object
       required: [id, name]

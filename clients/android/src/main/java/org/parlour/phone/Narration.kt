@@ -228,7 +228,10 @@ private class Narration(private val context: Context, private val file: (String)
     override fun show(title: String, book: Book, elapsed: Long, length: Long, speed: Double, playing: Boolean) =
         controls.show(title, book, elapsed, length, speed, playing)
 
-    override fun cover(data: String) { artwork = Base64.decode(data, Base64.DEFAULT); controls.invalidate() }
+    override fun cover(data: String?) { artwork = data?.let { Base64.decode(it, Base64.DEFAULT) }; controls.invalidate() }
+
+    /** Music isn't in this app yet, so nothing asks for it. */
+    override fun song(title: String, artist: String, album: String, elapsed: Long, length: Long, playing: Boolean) {}
 
     override fun live(url: String) {
         val player = opened()

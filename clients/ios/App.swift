@@ -311,8 +311,8 @@ private struct Stall {
     }
 }
 
-/// Plays audiobooks and podcasts, one file at a time, and radio, with the lock
-/// screen's controls. `BookPlayer` and `RadioPlayer` (shared Kotlin) decide what plays.
+/// Plays audiobooks, podcasts and music, one file at a time, and radio, with the lock
+/// screen's controls. `BookPlayer`, `MusicPlayer` and `RadioPlayer` (shared Kotlin) decide what plays.
 private final class Narration: NSObject, Speaker {
     private let player = AVPlayer()
     private var events: SpeakerEvents?
@@ -331,6 +331,8 @@ private final class Narration: NSObject, Speaker {
     private var opening: URLSessionTask?
     /// A radio station: no place, no speed, and nothing to skip.
     private var live = false
+    /// Songs: next and previous in place of the skips.
+    private var music: Bool { back == 0 && !live }
     private var stall = Stall()
     private var checks: Timer?
     private var pausedAt = Date.distantPast
@@ -348,7 +350,8 @@ private final class Narration: NSObject, Speaker {
     }
 
     private func changed() {
-        let playing = player.timeControlStatus != .paused
+        // Between two songs the player rests, but the music doesn't.
+        let playing = player.timeControlStatus != .paused || music && wanted && target != nil
         if !playing {
             // Time to save the place before iOS suspends a locked phone's app.
             stayAwake(10)
@@ -368,6 +371,8 @@ private final class Narration: NSObject, Speaker {
         ready = false
         wanted = false
         target = position
+        // At a song's end the next one follows without a pause between.
+        player.actionAtItemEnd = music ? .none : .pause
         player.replaceCurrentItem(with: nil)
         if play { self.play(speed: speed) }
         guard !url.isFileURL, url.path.contains("/podcast-episodes/"), url.lastPathComponent == "stream" else { open(url, at: position); return }
@@ -435,7 +440,7 @@ private final class Narration: NSObject, Speaker {
         wanted = true
         takeCommands()
         do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: live ? .default : .spokenAudio, policy: .longFormAudio)
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: live || music ? .default : .spokenAudio, policy: .longFormAudio)
             try AVAudioSession.sharedInstance().setActive(true)
         } catch { events?.failed(); return }
         if target == nil { go() }
@@ -503,9 +508,22 @@ private final class Narration: NSObject, Speaker {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
-    func cover(data: String) {
-        guard let bytes = Data(base64Encoded: data), let image = UIImage(data: bytes) else { return }
-        artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+    func song(title: String, artist: String, album: String, elapsed: Int64, length: Int64, playing: Bool) {
+        guard !commands.isEmpty else { return }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: title,
+            MPMediaItemPropertyAlbumTitle: album,
+            MPMediaItemPropertyArtist: artist,
+            MPMediaItemPropertyPlaybackDuration: Double(length) / 1000,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: Double(elapsed) / 1000,
+            MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0]
+        info[MPMediaItemPropertyArtwork] = artwork
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    func cover(data: String?) {
+        let image = data.flatMap { Data(base64Encoded: $0) }.flatMap { UIImage(data: $0) }
+        artwork = image.map { image in MPMediaItemArtwork(boundsSize: image.size) { _ in image } }
         MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] = artwork
     }
 
@@ -531,7 +549,7 @@ private final class Narration: NSObject, Speaker {
     private func takeCommands() {
         guard commands.isEmpty else { return }
         let center = MPRemoteCommandCenter.shared()
-        if !live { center.skipBackwardCommand.preferredIntervals = [NSNumber(value: back)] }
+        if !live && !music { center.skipBackwardCommand.preferredIntervals = [NSNumber(value: back)] }
         center.skipForwardCommand.preferredIntervals = [30]
         func on(_ command: MPRemoteCommand, _ act: @escaping (SpeakerEvents, MPRemoteCommandEvent) -> Void) {
             commands.append((command, command.addTarget { [weak self] event in
@@ -546,8 +564,13 @@ private final class Narration: NSObject, Speaker {
             if self?.player.timeControlStatus == .paused { stayAwake(30); events.remotePlay() } else { events.remotePause() }
         }
         guard !live else { return }
-        on(center.skipBackwardCommand) { [weak self] events, _ in events.remoteSkip(seconds: -Int32(self?.back ?? 30)) }
-        on(center.skipForwardCommand) { events, _ in events.remoteSkip(seconds: 30) }
+        if music {
+            on(center.previousTrackCommand) { events, _ in stayAwake(30); events.remotePrevious() }
+            on(center.nextTrackCommand) { events, _ in stayAwake(30); events.remoteNext() }
+        } else {
+            on(center.skipBackwardCommand) { [weak self] events, _ in events.remoteSkip(seconds: -Int32(self?.back ?? 30)) }
+            on(center.skipForwardCommand) { events, _ in events.remoteSkip(seconds: 30) }
+        }
         on(center.changePlaybackPositionCommand) { events, event in
             guard let event = event as? MPChangePlaybackPositionCommandEvent else { return }
             events.remoteSeek(position: Int64(event.positionTime * 1000))
@@ -555,7 +578,12 @@ private final class Narration: NSObject, Speaker {
     }
 
     @objc private func finished(_ note: Notification) {
-        DispatchQueue.main.async { if note.object as? AVPlayerItem === self.player.currentItem { self.events?.ended() } }
+        DispatchQueue.main.async {
+            guard note.object as? AVPlayerItem === self.player.currentItem else { return }
+            // The next song has to load before a locked phone would suspend the app.
+            if self.music { stayAwake(30) }
+            self.events?.ended()
+        }
     }
 
     @objc private func broke(_ note: Notification) {

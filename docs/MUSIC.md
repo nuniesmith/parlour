@@ -52,6 +52,21 @@ radio station starts. The queue lasts until the page is reloaded.
 
 Media keys and the lock screen belong to whichever player started last.
 
+## On iPhone and iPad
+
+The app has the same lists, queue, shuffle, repeat and likes, and follows the
+web player's rules (`MusicPlayer.kt`, `Music.kt`). Music goes on in other apps
+and with the phone locked, where the lock screen has next and previous buttons.
+A song whose address is ready starts without asking the server first, because
+iOS suspends an app that is silent for long.
+
+One thing plays at a time: starting a book, an episode or a station closes the
+queue, and the other way round. A film or a TV channel only pauses it. The queue
+lasts until the app is closed.
+
+There is a short gap between two songs, so albums that run together aren't
+seamless.
+
 ## What music leaves out
 
 - **No online lookups.** Titles, artists and covers come from your files only.

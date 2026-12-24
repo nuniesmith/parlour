@@ -423,3 +423,10 @@ Web,list artists,GET,/api/v1/music/artists,profile,visible library,yes,Read,musi
 Web,get artist,GET,/api/v1/music/artists/{id},profile,visible library,yes,Read,music_flow: contents and access; web screen checked by hand in Chrome,routes/artist/[id] → get_artist music.rs
 Web,list music genres,GET,/api/v1/music/genres,profile,visible library,yes,Read,music_flow: contents and access; web screen checked by hand in Chrome,lib/MusicShelf.svelte → list_genres music.rs
 Web,"list songs, shuffle, refresh the queue",GET,/api/v1/music/tracks,profile,visible library,yes,Read,music_flow: contents and access; web screen checked by hand in Chrome,"lib/MusicShelf.svelte, lib/musicPlayer.svelte.ts, routes/artist/[id] → list_tracks music.rs"
+iOS,list albums,GET,/api/v1/music/albums,profile,visible library,yes,Read,"MusicTest: pages, late answers; music_flow: contents and access; screen checked by hand",Phone.kt → list_albums music.rs
+iOS,get album,GET,/api/v1/music/albums/{id},profile,visible library,yes,Read,"MusicTest: discs; music_flow: contents and access; screen checked by hand",Phone.kt → get_album music.rs
+iOS,list artists,GET,/api/v1/music/artists,profile,visible library,yes,Read,"music_flow: contents and access; screen checked by hand",Phone.kt → list_artists music.rs
+iOS,get artist,GET,/api/v1/music/artists/{id},profile,visible library,yes,Read,"music_flow: contents and access; screen checked by hand",Phone.kt → get_artist music.rs
+iOS,list music genres,GET,/api/v1/music/genres,profile,visible library,yes,Read,"music_flow: contents and access; screen checked by hand",Phone.kt → list_genres music.rs
+iOS,"list songs, shuffle, refresh the queue",GET,/api/v1/music/tracks,profile,visible library,yes,Read,"MusicPlayerTest: old address asked for again once; music_flow: contents and access; screen checked by hand",Phone.kt → list_tracks music.rs
+iOS,report a song,POST,/api/v1/playback/stopped,profile,visible library,yes,Counts a play when it stops,"MusicPlayerTest: once per song, in order, admin stop; music_flow: play count",Phone.kt → playback.rs

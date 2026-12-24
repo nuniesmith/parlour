@@ -59,8 +59,8 @@ image, for 64-bit Intel and AMD machines (`linux/amd64`) only.
   services such as TMDB, podcast feeds and guide sources only for the features
   that use them.
 
-Not here: music in the phone and TV apps (the web plays it), ebook libraries,
-DVR, plugins, and clustering.
+Not here: music on Android and Fire TV (the web and the iPhone app play it),
+ebook libraries, DVR, plugins, and clustering.
 [What works where](docs/PLATFORMS.md) compares the web, phone and TV apps.
 
 ## Try it

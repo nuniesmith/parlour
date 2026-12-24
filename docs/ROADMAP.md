@@ -192,7 +192,7 @@ and private testing on Sullivan through Princess over Tailscale. Steps: TODO.md,
 Phase 13.
 
 ## Growth after that
-Music began on 2026-12-24 with the server and the web (`docs/MUSIC.md`); the
-apps follow. Ebooks would be the next library type, as catalog + metadata
+Music began on 2026-12-24 with the server, the web and the iPhone app
+(`docs/MUSIC.md`); Android and Fire TV follow. Ebooks would be the next library type, as catalog + metadata
 additions; new hardware as a `HwBackend`;
 new clients against `/api/v1`. See `ARCHITECTURE.md` §11.

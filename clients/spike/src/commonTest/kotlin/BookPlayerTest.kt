@@ -23,9 +23,10 @@ class BookPlayerTest {
         override fun seek(position: Long) { from = position; if (since != null) { since = time(); events?.playing(true) } }
         override fun place() = from + (since?.let { ((time() - it) * speed).toLong() } ?: 0)
         override fun show(title: String, book: Book, elapsed: Long, length: Long, speed: Double, playing: Boolean) { shown = "$title $elapsed/$length" }
-        override fun cover(data: String) {}
+        override fun cover(data: String?) {}
         override fun live(url: String) = error("not a station")
         override fun station(name: String, title: String?, playing: Boolean) = error("not a station")
+        override fun song(title: String, artist: String, album: String, elapsed: Long, length: Long, playing: Boolean) { shown = "$title $elapsed/$length" }
         override fun close() { closed = true }
     }
 

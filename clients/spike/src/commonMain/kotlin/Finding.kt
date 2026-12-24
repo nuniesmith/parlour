@@ -93,7 +93,8 @@ class Finder(private val listen: (suspend (String) -> List<TranscriptHit>)? = nu
 }
 
 internal val Browse.foundNothing get() =
-    items.isNullOrEmpty() && episodes.isNullOrEmpty() && podcasts.isNullOrEmpty() && channels.isNullOrEmpty() && stations.isNullOrEmpty() && people.orEmpty().all { it.items.isEmpty() }
+    items.isNullOrEmpty() && episodes.isNullOrEmpty() && podcasts.isNullOrEmpty() && channels.isNullOrEmpty() && stations.isNullOrEmpty() &&
+        music?.run { artists.isNullOrEmpty() && albums.isNullOrEmpty() && tracks.isNullOrEmpty() } != false && people.orEmpty().all { it.items.isEmpty() }
 
 /** The item whose poster stands for this one: an episode row names its show. */
 internal val Video.posterId get() = posterItemId ?: id.takeIf { hasPoster == true }

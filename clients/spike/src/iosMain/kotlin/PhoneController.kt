@@ -41,7 +41,7 @@ interface Transport {
     fun play(origin: String, plan: Plan, viewing: Viewing)
     /** Opens the live TV screen. */
     fun watch(live: LiveTv)
-    /** Plays audiobooks and radio, also while the phone is locked. */
+    /** Plays audiobooks, music and radio, also while the phone is locked. */
     fun speaker(): Speaker
     fun files(): KeptFiles
     /** Opens a page of the web UI over the app, for admins (D120). */
@@ -96,7 +96,8 @@ private class Page(val title: String, detail: Video? = null, val context: String
                    val playlist: PlaylistPage? = null, val collection: CollectionPage? = null,
                    val series: SeriesPage? = null, val author: AuthorPage? = null, val listening: ListeningPage? = null, val preferences: Boolean = false,
                    val discover: Boolean = false, val requests: Boolean = false, val wish: Wish? = null,
-                   val live: LivePage? = null, val programme: ProgrammePage? = null, val radio: RadioPage? = null, val downloads: Boolean = false) {
+                   val live: LivePage? = null, val programme: ProgrammePage? = null, val radio: RadioPage? = null, val downloads: Boolean = false,
+                   val music: MusicLibrary? = null, val album: AlbumPage? = null, val artist: ArtistPage? = null, val nowPlaying: Boolean = false) {
     var detail by mutableStateOf(detail)
     var related by mutableStateOf<List<Video>?>(null)
 
@@ -126,6 +127,8 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     var shelves by remember { mutableStateOf<Shelves?>(null) }
     var player by remember { mutableStateOf<BookPlayer?>(null) }
     var radio by remember { mutableStateOf<RadioPlayer?>(null) }
+    var music by remember { mutableStateOf<MusicPlayer?>(null) }
+    var likes by remember { mutableStateOf<Likes?>(null) }
     var personal by remember { mutableStateOf<Personal?>(null) }
     var asking by remember { mutableStateOf<Asking?>(null) }
     var keep by remember { mutableStateOf<Keep?>(null) }
@@ -171,6 +174,8 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
             closing.close()
         }
         player = null; radio?.close(); radio = null
+        music?.close(); music = null
+        pages.removeAll { it.nowPlaying }
     }
     fun connect(address: String) = Phone { method, path, body, token ->
         val send: suspend () -> String = { transport.call(address, path, method, body, token) }
@@ -227,6 +232,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         openKeep(api, viewer)
         home = api.home()
         personal = Personal(api, viewer)
+        likes = Likes(api)
         asking = Asking(api)
     }
     suspend fun choose(viewers: List<Viewer>) {
@@ -356,6 +362,28 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         if (radio?.station?.id != station.id) { closePlayer(); radio = RadioPlayer(phone!!, station, origin, transport.speaker(), scope) }
         if (radio?.playing == false && radio?.tuning == false) radio?.play()
     }
+    /** The player that is open, or a new one in place of whatever else plays. */
+    fun songs(): MusicPlayer {
+        if (music == null) { closePlayer(); music = MusicPlayer(phone!!, origin, transport.speaker(), scope) }
+        return music!!
+    }
+    fun openAlbum(id: String) {
+        if (pages.lastOrNull()?.album?.album?.id == id) return
+        run {
+            val album = phone!!.album(id)
+            pages.add(Page(album.title, album = AlbumPage(album)))
+        }
+    }
+    fun openArtist(id: String) {
+        if (pages.lastOrNull()?.artist?.artist?.id == id) return
+        run {
+            val artist = phone!!.artist(id)
+            pages.add(Page(artist.name, artist = ArtistPage(artist)))
+        }
+    }
+    fun openGenre(library: String, genre: String) {
+        pages.add(Page(genre, music = MusicLibrary(phone!!, library, MusicFilter(genre = genre))))
+    }
     fun openRequests() {
         // From a title found on Requests, go back to it.
         if (pages.getOrNull(pages.lastIndex - 1)?.requests == true) pages.removeAt(pages.lastIndex)
@@ -401,6 +429,8 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                     pages.isNotEmpty() -> {
                         val page = pages.last()
                         val api = phone!!
+                        val acts = likes?.let { MusicActs(api, it, music, { songs, index, shuffle -> if (songs.isNotEmpty()) songs().play(songs, index, shuffle) },
+                            { songs, next -> songs().add(songs, next) }, ::openAlbum, ::openArtist, ::openGenre) { change -> run(change) } }
                         page.detail?.let { video ->
                             detail(api, video, page.context, page.related, personal?.feedback?.get(video.id), !busy, ::watch, ::open,
                                 { played, favorite -> run { page.detail = video.copy(userState = api.mark(video.id, played, favorite)); personal?.stale = true } },
@@ -408,7 +438,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                                     keep?.let { if (video.kind == "series") NextDownloads(it, video) else DownloadLine(it, video.id, false, video.keptTitle, page.context.orEmpty(), ::removeDownload, video = true) }
                                 }
                         }
-                            ?: page.book ?: page.show ?: page.episode ?: page.transcript ?: page.playlist ?: page.collection ?: page.series ?: page.author ?: page.wish ?: page.programme ?: item { Text(page.title, style = MaterialTheme.typography.headlineMedium) }
+                            ?: page.book ?: page.show ?: page.episode ?: page.transcript ?: page.playlist ?: page.collection ?: page.series ?: page.author ?: page.wish ?: page.programme ?: page.album ?: page.artist ?: page.takeIf { it.nowPlaying } ?: item { Text(page.title, style = MaterialTheme.typography.headlineMedium) }
                         page.library?.let { library(api, it, columns, !busy, ::open) }
                         page.books?.let { bookLibrary(api, it, personal.rails, columns, !busy, { book -> openBook(book.id) }, ::openSeries, { author -> openAuthor(author, it.id) }) { lists(api, it.lists, !busy, ::openPlaylist, ::openCollection) { change -> run(change) } } }
                         page.book?.let { open -> book(api, open, player?.takeIf { it.book.id == open.book.id }, !busy, ::openSeries,
@@ -440,9 +470,18 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                                 listen(open.episode.asBook(open.chapters.orEmpty()), from, open.episode)
                             }
                         }
-                        page.finder?.let { search(api, it, columns, !busy, ::open, ::openShow, ::openSaid) { it.results?.let { found -> liveFound(api, found, !busy, ::watch, ::listen) } } }
+                        page.finder?.let { search(api, it, columns, !busy, ::open, ::openShow, ::openSaid) { it.results?.let { found ->
+                            if (acts != null) found.music?.let { hits -> musicFound(hits, acts, columns, !busy) }
+                            liveFound(api, found, !busy, ::watch, ::listen)
+                        } } }
                         page.live?.let { live(api, it, !busy, ::watch) { channel, programme -> pages.add(Page(programme.title, programme = ProgrammePage(channel, programme))) } }
                         page.programme?.let { programme(api, it, !busy, ::watch) }
+                        if (acts != null) {
+                            page.music?.let { musicLibrary(it, acts, columns, !busy) }
+                            page.album?.let { album(it, acts, !busy) }
+                            page.artist?.let { artist(it, acts, columns, !busy) }
+                            if (page.nowPlaying) music?.let { nowPlaying(it, acts, !busy) }
+                        }
                         page.radio?.let { radio(api, it, radio, !busy, ::listen) { change -> run(change) } }
                     }
                     signed -> {
@@ -453,13 +492,14 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                         } }
                         asking?.let { news(it, !busy, ::openRequests) { change -> run(change) } }
                         home?.let { data ->
-                            val libraries = data.libraries.orEmpty().filter { it.kind in listOf("movies", "shows", "audiobooks", "podcasts", "livetv", "radio") }
+                            val libraries = data.libraries.orEmpty().filter { it.kind in listOf("movies", "shows", "audiobooks", "podcasts", "music", "livetv", "radio") }
                             if (libraries.isNotEmpty()) item { LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 items(libraries) { library ->
                                     FilledTonalButton({
                                         val api = phone!!
                                         if (library.kind == "audiobooks") pages.add(Page(library.name, books = BookLibrary(library.id)))
                                         else if (library.kind == "podcasts") pages.add(Page(library.name, shows = ShowLibrary(library.id)))
+                                        else if (library.kind == "music") pages.add(Page(library.name, music = MusicLibrary(api, library.id)))
                                         else if (library.kind == "livetv") pages.add(Page(library.name, live = LivePage(library.id)))
                                         else if (library.kind == "radio") pages.add(Page(library.name, radio = RadioPage(library.id)))
                                         else pages.add(Page(library.name, library = LibraryTitles({ api.filters(library.id) }) { filter, after -> api.library(library.id, filter, after) }))
@@ -491,7 +531,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                         item { OutlinedButton({ pages.add(Page("Preferences", preferences = true)) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Preferences") } }
                         if (phone?.admin == true) item { OutlinedButton({ transport.admin(origin, "admin") }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Server admin") } }
                         item { TextButton(enabled = !busy, onClick = {
-                            closePlayer(); shelves = null; personal = null; asking = null
+                            closePlayer(); shelves = null; personal = null; likes = null; asking = null
                             origin = ""; signed = false; home = null; profiles = null; selected = null; error = ""; phone = null; restored = false
                             keep?.close(); keep = null; owners = transport.files().owners()
                         }) { Text("Disconnect") } }
@@ -568,6 +608,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                 MiniPlayer(phone!!, playing, { if (playing.episode == null) openBook(playing.book.id) else openEpisode(playing.book.id) }, ::closePlayer)
             }
             radio?.let { MiniRadio(phone!!, it, ::closePlayer) }
+            music?.takeIf { pages.lastOrNull()?.nowPlaying != true }?.let { MiniMusic(phone!!, it, { pages.add(Page("Now playing", nowPlaying = true)) }, ::closePlayer) }
             }
             }
         }

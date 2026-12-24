@@ -150,6 +150,7 @@ class LiveTest {
     private class Sound : Speaker {
         var events: SpeakerEvents? = null
         val heard = mutableListOf<String>()
+        override fun song(title: String, artist: String, album: String, elapsed: Long, length: Long, playing: Boolean) = error("not a song")
         override fun listen(events: SpeakerEvents?, back: Int) { this.events = events }
         override fun live(url: String) { heard.add("live"); events?.playing(true) }
         override fun pause() { heard.add("pause"); events?.playing(false) }
@@ -161,7 +162,7 @@ class LiveTest {
         override fun place() = 0L
         override fun length() = 0L
         override fun show(title: String, book: Book, elapsed: Long, length: Long, speed: Double, playing: Boolean) = error("not a book")
-        override fun cover(data: String) {}
+        override fun cover(data: String?) {}
     }
 
     @Test fun pausingAStationEndsItsSessionAndPlayingTunesInAgain() = runTest {

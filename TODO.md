@@ -2347,7 +2347,8 @@ the shared screens. The S tasks below stay as the iOS checklist.
   - [ ] G4: music ([how it works](docs/MUSIC.md), D147).
     - [x] Server: scan, albums, artists, genres, tracks, plays, likes, search.
     - [x] Web: albums, artists, songs, search, and a player with a queue.
-    - [ ] iPhone and iPad.
+    - [x] iPhone and iPad.
+    - [ ] Check music on an iPhone: the steps are in `clients/README.md`.
     - [ ] Android phones and Fire TV.
     - [ ] Songs in playlists.
     - [ ] Scan the household's own music on Oryx and look through the albums.

@@ -2,6 +2,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.*
 import parlour.api.*
 
+/** How many albums or songs one page of a list has. */
+internal const val MUSIC_PAGE = 100
+
 private val phoneWire = Json { ignoreUnknownKeys = true }
 
 internal fun phoneOrigin(input: String): String {
@@ -233,6 +236,43 @@ class Phone(private val client: String = "ios", private var token: String? = nul
     /** With only their books in [library], when it is given. */
     suspend fun author(id: String, library: String?) = phoneWire.decodeFromString<Author>(
         send("authors/$id" + (library?.let { "?library_id=$it" } ?: ""), null, checkNotNull(token)))
+
+    suspend fun albums(library: String, query: String = "", sort: String = "title", genre: String? = null, offset: Int = 0) = phoneWire.decodeFromString<List<Album>>(
+        send("music/albums?library_id=$library&sort=$sort&limit=$MUSIC_PAGE&offset=$offset" + about(query) + (genre?.let { "&genre=${queryValue(it)}" } ?: ""), null, checkNotNull(token)))
+
+    suspend fun album(id: String) = phoneWire.decodeFromString<Album>(send("music/albums/$id?client=$client", null, checkNotNull(token)))
+
+    suspend fun artists(library: String, query: String = "") = phoneWire.decodeFromString<List<MusicArtist>>(
+        send("music/artists?library_id=$library" + about(query), null, checkNotNull(token)))
+
+    suspend fun artist(id: String) = phoneWire.decodeFromString<MusicArtist>(send("music/artists/$id", null, checkNotNull(token)))
+
+    suspend fun musicGenres(library: String) = phoneWire.decodeFromString<List<MusicGenre>>(send("music/genres?library_id=$library", null, checkNotNull(token)))
+
+    /** Songs ready to play. [sort]: "title", "random", "played" or "most_played". */
+    suspend fun songs(library: String, query: String = "", sort: String = "title", liked: Boolean = false, genre: String? = null, offset: Int = 0) =
+        songs("library_id=$library&sort=$sort&limit=$MUSIC_PAGE&offset=$offset" + about(query) + (if (liked) "&liked=true" else "") + (genre?.let { "&genre=${queryValue(it)}" } ?: ""))
+
+    /** An artist's songs, album by album, or [shuffled]. */
+    suspend fun songsBy(artist: String, shuffled: Boolean) = songs("artist_id=$artist" + if (shuffled) "&sort=random" else "")
+
+    /** The same song again, with a new address. */
+    suspend fun song(id: String) = songs("ids=$id").firstOrNull() ?: throw Gone()
+
+    private suspend fun songs(which: String) = phoneWire.decodeFromString<List<Song>>(send("music/tracks?$which&client=$client", null, checkNotNull(token)))
+
+    private fun about(query: String) = if (query.isBlank()) "" else "&q=${queryValue(query.trim())}"
+
+    /** One report of a song. The server counts the play when it stops. */
+    suspend fun heard(song: Song, position: Long, length: Long, session: String?, stopped: Boolean = false): String {
+        val event = if (session == null) "start" else if (stopped) "stopped" else "progress"
+        val answer = send("playback/$event", buildJsonObject {
+            put("item_id", song.id); put("file_id", song.fileId); put("position_ms", position)
+            if (length > 0) put("duration_ms", length)
+            if (session == null) put("client_name", app) else put("session_id", session)
+        }.toString(), checkNotNull(token))
+        return session ?: phoneWire.decodeFromString<Started>(answer).sessionId
+    }
 
     /** Days are counted in [zone], such as "America/Toronto". */
     suspend fun listening(zone: String) = phoneWire.decodeFromString<ListeningStats>(
