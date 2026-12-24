@@ -34,7 +34,8 @@ server, and since D131 it is open to testers and contributors.
 - **Next to build:** editions and films in several parts (M7), once its
   questions are answered, then podcast payments (P2.0-4).
 - **Waiting for the owner:** the cutover week (E4), the device checks
-  (R21-11, R21-12), and the questions in `docs/EDITIONS-AND-PARTS.md`.
+  (R21-11, R21-12), and the questions in `docs/EDITIONS-AND-PARTS.md` and
+  `docs/OFFLINE-VIDEO.md`.
 
 Unchecked boxes below are the open work. The dated notes under each task
 are its history.
@@ -2066,7 +2067,8 @@ streaming stages. D57 sets profile switching (N10).
 - [ ] N5 Verify Android and Fire TV on household devices over Tailscale
   through Princess to Sullivan. Store distribution is out of scope.
 - [ ] N6 (S) Optional later: offline downloads in the **phone**
-  build only (truck use); TV build stays streaming-only
+  build only (truck use); TV build stays streaming-only.
+  Audiobooks and podcasts are done (S6). Films and shows: S4.
 
 ## Phase 4 — Recommendations + requests + integrations (`integrations`, `discord`)
 
@@ -2319,11 +2321,10 @@ the shared screens. The S tasks below stay as the iOS checklist.
   - [x] The same on Android phones (D136). Fire TV leaves it out.
   - [ ] Check downloads on an Android phone: the steps are in
     `clients/README.md`.
-- [ ] S4 (M) Optional later: offline downloads of films and shows via
-  `AVAssetDownloadTask` — clean for Parlour's **unencrypted**
-  HLS (no FairPlay complexity — don't import it); downloads
-  are sandbox assets, rendition chosen from the T10 ladder.
-  Phone only, like N6.
+- [ ] S4 (L) Offline downloads of films and shows, on phones only.
+  - *Design proposed 2026-12-24:* `docs/OFFLINE-VIDEO.md`, with four
+    questions for the owner. It recommends one MP4 file fetched like an
+    audiobook, in place of `AVAssetDownloadTask`.
 
 ---
 
