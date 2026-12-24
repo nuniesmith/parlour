@@ -2327,7 +2327,7 @@ the shared screens. The S tasks below stay as the iOS checklist.
   - Design accepted 2026-12-24 (D141): `docs/OFFLINE-VIDEO.md`. One MP4 file
     fetched like an audiobook, in place of `AVAssetDownloadTask`.
   - [x] Server: the manifest, originals and quick copies.
-  - [ ] Server: places reached offline in films and episodes.
+  - [x] Server: places reached offline in films and episodes (D142).
   - [ ] iPhone: Download on films and episodes.
   - [ ] Measure real conversions on the server that runs Parlour.
   - [ ] Server: conversions, one at a time, giving way to viewers.

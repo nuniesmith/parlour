@@ -9,6 +9,8 @@
 //! - the bytes served match the manifest's size and SHA-256, with Range,
 //!   under a token alone, and stop when the device is signed out;
 //! - the text subtitles come along, picture ones are counted;
+//! - a place reached offline wins only when it is newer than the stored
+//!   position, whatever else changed since (D142);
 //! - nothing is counted as played, and no grant is a 404.
 //!
 //! Ignored by default; needs PARLOUR_TEST_DATABASE_URL (a fresh
@@ -99,6 +101,14 @@ impl App {
         .await
     }
 
+    /// One place reached offline, and what became of it.
+    async fn replay(&self, record: Value) -> Value {
+        let body = Some(json!({ "progress": [record] }));
+        let (s, v) = self.json(Method::POST, "/api/v1/sync/progress", body).await;
+        assert_eq!(s, 200, "{v}");
+        v["results"][0].clone()
+    }
+
     /// The manifest, once nothing is being made for it.
     async fn manifest(&self, item: &str, more: &str) -> Value {
         for _ in 0..120 {
@@ -129,6 +139,10 @@ impl App {
         assert_eq!(part.bytes().await.unwrap(), bytes[100..200]);
         bytes
     }
+}
+
+fn at(result: &Value) -> i64 {
+    result["progress"]["position_ms"].as_i64().unwrap()
 }
 
 /// The kinds, codecs and tags of a file's streams.
@@ -486,6 +500,44 @@ async fn video_download_flow() {
     let (_, sessions) = web.json(Method::GET, "/api/v1/admin/sessions", None).await;
     assert_eq!(sessions, json!([]));
 
+    // ------------------------------------------------ places reached offline
+    let now = chrono::Utc::now();
+    let ago = |minutes: i64| (now - chrono::Duration::minutes(minutes)).to_rfc3339();
+    let place = |title: &str, minutes: i64, position: i64| json!({"item_id": id(title), "position_ms": position, "client_updated_at": ago(minutes)});
+    let like = json!({"favorite": true});
+    let marks = format!("/api/v1/items/{}/mark", id("Plain"));
+    let r = phone.replay(place("Plain", 60, 1000)).await;
+    assert_eq!((&r["status"], at(&r)), (&json!("applied"), 1000));
+    let r = phone.replay(place("Plain", 60, 1000)).await;
+    assert_eq!(r["status"], "unchanged", "sent again");
+    // A favourite set since is no newer place.
+    let (s, _) = web.json(Method::POST, &marks, Some(like.clone())).await;
+    assert_eq!(s, 200);
+    let r = phone.replay(place("Plain", 30, 2000)).await;
+    assert_eq!((&r["status"], at(&r)), (&json!("applied"), 2000));
+    let r = phone.replay(place("Plain", 45, 500)).await;
+    assert_eq!((&r["status"], at(&r)), (&json!("stale"), 2000));
+    // Near the end is watched, and going back in doesn't undo that.
+    let r = phone.replay(place("Plain", 20, 3800)).await;
+    assert_eq!(r["progress"]["finished"], true, "{r}");
+    let mut back = place("Plain", 10, 700);
+    back["finished"] = json!(false);
+    let r = phone.replay(back).await;
+    assert_eq!((at(&r), &r["progress"]["finished"]), (700, &json!(true)));
+    // Marked unwatched on the web since: that is newer.
+    let unwatch = Some(json!({"played": false}));
+    let (s, state) = web.json(Method::POST, &marks, unwatch).await;
+    assert_eq!((s, &state["play_count"]), (200, &json!(0)), "{state}");
+    assert_eq!(state["is_favorite"], true);
+    let r = phone.replay(place("Plain", 5, 900)).await;
+    assert_eq!((&r["status"], at(&r)), (&json!("stale"), 0));
+    // A favourite alone never had a place.
+    let marks = format!("/api/v1/items/{}/mark", id("Opus"));
+    let (s, _) = web.json(Method::POST, &marks, Some(like)).await;
+    assert_eq!(s, 200);
+    let r = phone.replay(place("Opus", 60, 1500)).await;
+    assert_eq!((&r["status"], at(&r)), (&json!("applied"), 1500));
+
     // ------------------------------------------------ access
     let url = format!("{}{}", phone.base, f["url"].as_str().unwrap());
     let (s, _) = web
@@ -494,6 +546,11 @@ async fn video_download_flow() {
     assert_eq!(s, 204);
     let (s, _) = phone.ask(&id("Boxed"), "").await;
     assert_eq!(s, 404, "no grant");
+    let r = phone.replay(place("Boxed", 5, 900)).await;
+    assert_eq!(
+        (&r["status"], &r["reason"]),
+        (&json!("rejected"), &json!("not_found"))
+    );
     let (s, _) = web.json(Method::POST, &access, grant).await;
     assert_eq!(s, 204);
     assert_eq!(phone.http.get(&url).send().await.unwrap().status(), 200);

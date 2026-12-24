@@ -386,15 +386,19 @@ async fn move_file(
         sqlx::query(
             "INSERT INTO user_data
                  (profile_id, item_id, position_ms, duration_ms, played, is_favorite,
-                  play_count, last_played_at, created_at, updated_at)
+                  play_count, last_played_at, created_at, updated_at, position_at)
              SELECT profile_id, $2, position_ms, duration_ms, played, is_favorite,
-                    play_count, last_played_at, created_at, updated_at
+                    play_count, last_played_at, created_at, updated_at, position_at
              FROM user_data WHERE item_id = $1
              ON CONFLICT (profile_id, item_id) DO UPDATE SET
                  position_ms = CASE
                      WHEN EXCLUDED.last_played_at
                           > COALESCE(user_data.last_played_at, '-infinity')
                      THEN EXCLUDED.position_ms ELSE user_data.position_ms END,
+                 position_at = CASE
+                     WHEN EXCLUDED.last_played_at
+                          > COALESCE(user_data.last_played_at, '-infinity')
+                     THEN EXCLUDED.position_at ELSE user_data.position_at END,
                  duration_ms = CASE
                      WHEN EXCLUDED.last_played_at
                           > COALESCE(user_data.last_played_at, '-infinity')

@@ -3407,3 +3407,12 @@ with a word.
   - The copy's index stays at the end of the file. Moving it would make FFmpeg
     rewrite the whole file without reporting progress, which looks like a
     stall, and a file on the phone's own disk doesn't need it.
+- **D142. A place reached offline in a film is judged by when the position was
+  set, not by when the row changed.** Decided 2026-12-24. `POST /sync/progress`
+  now takes films and episodes of shows, under the rule books have (D33): the
+  newer time wins. `user_data.updated_at` can't be that time, because a
+  favourite moves it too, so `user_data.position_at` holds it. Watching and
+  marking as watched or unwatched set it. As online, 90% counts as watched and
+  watched stays watched. An offline viewing adds no play count and no Activity
+  line. Existing rows start with their `updated_at`. An import does the same, so
+  the bundle format doesn't change; an Emby import uses Emby's last-played time.

@@ -382,6 +382,10 @@ pub const SCHEMA: &[Table] = &[
                 "play_count",
                 Value("user_data.json profiles[].items[].play_count"),
             ),
+            (
+                "position_at",
+                Left("an import sets it from the row's updated_at (D142)"),
+            ),
         ],
     },
     Table::Carried {

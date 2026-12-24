@@ -1,7 +1,7 @@
 # Films and episodes offline: design (2026-12-24)
 
-**Accepted by the owner on 2026-12-24 (D141). Step 1 of the build order is
-built; no app uses it yet.** Counts and code were read at `a26a0a2`.
+**Accepted by the owner on 2026-12-24 (D141). Steps 1 and 2 of the build order
+are built; no app uses them yet.** Counts and code were read at `a26a0a2`.
 It covers TODO's S4 (iOS) and N6 (Android). Fire TV has no downloads
 (D136).
 
@@ -112,13 +112,13 @@ the skip times and which episode comes next.
 ## Where you got to
 
 Positions watched offline go to the server later, and the newer one wins, as
-for audiobooks. `POST /api/v1/sync/progress` refuses films today. Two things
-need care:
+for audiobooks. `POST /api/v1/sync/progress` takes films since D142. Two
+things needed care:
 
 - **The time to compare.** `user_data.updated_at` also changes with a
-  favourite, so it would wrongly beat an offline position. A new column holds
-  when the position last changed, by watching or by marking. Exports have to
-  carry it or leave it out by name (`bundle::coverage`).
+  favourite, so it would wrongly beat an offline position. A new
+  column, `position_at`, holds when the position last changed, by watching or
+  by marking. Exports leave it out; an import sets it from `updated_at`.
 - **Watched stays watched**, as it does online. An offline viewing adds
   no play count and no Activity line in the first version.
 
@@ -127,7 +127,7 @@ need care:
 1. *Built.* **Server:** the manifest, originals and quick copies, and the longer
    addresses. A title that needs a conversion says it can't be downloaded
    yet. A flow test covers each row of the table above.
-2. **Server:** offline positions for films and episodes.
+2. *Built (D142).* **Server:** offline positions for films and episodes.
 3. **iPhone:** Download on films and episodes, and playing from Downloads.
 4. **Measure** a few real films' conversion on the server that will run
    Parlour, on its card and on its CPU.

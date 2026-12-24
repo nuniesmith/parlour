@@ -961,7 +961,7 @@ async fn video_manifest(
 /// book or episode at `client_updated_at`, by its own clock.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ReplayRecord {
-    /// The book, or…
+    /// The book, film or episode of a show, or…
     #[serde(default)]
     pub item_id: Option<Uuid>,
     /// …the podcast episode (exactly one of the two).
@@ -1383,6 +1383,105 @@ async fn store_replay(
     Ok(outcome)
 }
 
+#[derive(FromRow)]
+struct WatchedRow {
+    position_ms: i64,
+    duration_ms: Option<i64>,
+    played: bool,
+    last_played_at: Option<DateTime<Utc>>,
+    updated_at: DateTime<Utc>,
+    position_at: Option<DateTime<Utc>>,
+}
+
+impl From<WatchedRow> for ProgressDto {
+    fn from(r: WatchedRow) -> Self {
+        ProgressDto {
+            position_ms: r.position_ms,
+            duration_ms: r.duration_ms,
+            finished: r.played,
+            finished_at: None,
+            last_listened_at: r.last_played_at,
+            updated_at: Some(r.updated_at),
+            hidden: false,
+            client_updated_at: r.position_at,
+        }
+    }
+}
+
+/// A place reached offline in a film or a show's episode (D142), by the
+/// same rule: the newer time wins, against when the position was last
+/// set. As online, watched stays watched; no play is counted. `None` when
+/// the item is no such video, or out of the profile's reach.
+async fn replay_video(
+    app: &AppState,
+    profile_id: Uuid,
+    item_id: Uuid,
+    v: &ValidReplay,
+) -> Result<Option<(ReplayStatus, Option<ProgressDto>)>, AppError> {
+    let reached: Option<(Option<i64>,)> = sqlx::query_as(
+        "SELECT (SELECT max(f.duration_ms) FROM media_files f WHERE f.item_id = i.id)
+         FROM media_items i
+         JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $1
+           AND parlour_rating_allows(a.max_rating, i.id)
+         WHERE i.id = $2 AND i.kind IN ('movie', 'episode')",
+    )
+    .bind(profile_id)
+    .bind(item_id)
+    .fetch_optional(&app.pool)
+    .await
+    .map_err(AppError::from)?;
+    let Some((length,)) = reached else {
+        return Ok(None);
+    };
+    let length = length.filter(|d| *d > 0);
+    let position = clamp_position(v.position_ms, length);
+    let played = v.finished == Some(true) || crate::playback::watched(position, length);
+    let written: Option<WatchedRow> = sqlx::query_as(
+        "INSERT INTO user_data (profile_id, item_id, position_ms, duration_ms, played,
+                                last_played_at, updated_at, position_at)
+         VALUES ($1, $2, $3, $4, $5, $6, now(), $6)
+         ON CONFLICT (profile_id, item_id) DO UPDATE SET
+            position_ms = EXCLUDED.position_ms,
+            duration_ms = COALESCE(EXCLUDED.duration_ms, user_data.duration_ms),
+            played = user_data.played OR EXCLUDED.played,
+            last_played_at = GREATEST(user_data.last_played_at, EXCLUDED.last_played_at),
+            updated_at = now(),
+            position_at = EXCLUDED.position_at
+         WHERE user_data.position_at IS NULL OR user_data.position_at < EXCLUDED.position_at
+         RETURNING position_ms, duration_ms, played, last_played_at, updated_at, position_at",
+    )
+    .bind(profile_id)
+    .bind(item_id)
+    .bind(position)
+    .bind(length)
+    .bind(played)
+    .bind(v.at)
+    .fetch_optional(&app.pool)
+    .await
+    .map_err(AppError::from)?;
+    if let Some(row) = written {
+        return Ok(Some((ReplayStatus::Applied, Some(row.into()))));
+    }
+    let stored: Option<WatchedRow> = sqlx::query_as(
+        "SELECT position_ms, duration_ms, played, last_played_at, updated_at, position_at
+         FROM user_data WHERE profile_id = $1 AND item_id = $2",
+    )
+    .bind(profile_id)
+    .bind(item_id)
+    .fetch_optional(&app.pool)
+    .await
+    .map_err(AppError::from)?;
+    let same = stored
+        .as_ref()
+        .is_some_and(|s| s.position_at == Some(v.at) && s.position_ms == position);
+    let status = if same {
+        ReplayStatus::Unchanged
+    } else {
+        ReplayStatus::Stale
+    };
+    Ok(Some((status, stored.map(ProgressDto::from))))
+}
+
 #[derive(Deserialize)]
 struct ReplayBody {
     progress: Vec<ReplayRecord>,
@@ -1437,14 +1536,18 @@ async fn replay_progress(
                 continue;
             }
         };
-        let Some(reached) = reach(&app, profile_id, v.target).await? else {
+        let stored = match (reach(&app, profile_id, v.target).await?, v.target) {
+            (Some(reached), _) => Some(store_replay(&app, profile_id, &v, &reached).await?),
+            (None, Target::Book(item)) => replay_video(&app, profile_id, item, &v).await?,
+            (None, Target::Episode(_)) => None,
+        };
+        let Some((status, progress)) = stored else {
             results.push(rejected(
                 ReplayReject::NotFound,
-                "no such book or episode".into(),
+                "no such book, video or episode".into(),
             ));
             continue;
         };
-        let (status, progress) = store_replay(&app, profile_id, &v, &reached).await?;
         results.push(ReplayResult {
             item_id: r.item_id,
             episode_id: r.episode_id,

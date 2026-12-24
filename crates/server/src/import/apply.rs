@@ -1419,10 +1419,12 @@ async fn watch_state(
             let returned: Option<(bool,)> = sqlx::query_as(
                 "INSERT INTO user_data (profile_id, item_id, position_ms, duration_ms, played,
                                         is_favorite, play_count, last_played_at, created_at,
-                                        updated_at)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                                        updated_at, position_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+                         CASE WHEN $3 > 0 OR $5 THEN $10 END)
                  ON CONFLICT (profile_id, item_id) DO UPDATE
-                     SET position_ms = EXCLUDED.position_ms, duration_ms = EXCLUDED.duration_ms,
+                     SET position_at = EXCLUDED.position_at,
+                         position_ms = EXCLUDED.position_ms, duration_ms = EXCLUDED.duration_ms,
                          played = EXCLUDED.played, is_favorite = EXCLUDED.is_favorite,
                          play_count = EXCLUDED.play_count,
                          last_played_at = EXCLUDED.last_played_at,

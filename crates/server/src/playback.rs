@@ -3268,6 +3268,11 @@ async fn require_item_access(
         .ok_or_else(|| AppError::NotFound("not found".into()))
 }
 
+/// Whether a video left at `position` counts as watched.
+pub(crate) fn watched(position: i64, duration: Option<i64>) -> bool {
+    duration.is_some_and(|d| d > 0 && position * 100 >= d * 90)
+}
+
 async fn upsert_position(
     app: &AppState,
     profile_id: Uuid,
@@ -3276,20 +3281,18 @@ async fn upsert_position(
 ) -> Result<(), AppError> {
     let position = body.position_ms.unwrap_or(0).max(0);
     let duration = body.duration_ms;
-    let played = match duration {
-        Some(d) if d > 0 => position * 100 >= d * 90,
-        _ => false,
-    };
+    let played = watched(position, duration);
     sqlx::query(
-        "INSERT INTO user_data (profile_id, item_id, position_ms, duration_ms, played, last_played_at, play_count, updated_at)
-         VALUES ($1, $2, $3, $4, $5, now(), $6, now())
+        "INSERT INTO user_data (profile_id, item_id, position_ms, duration_ms, played, last_played_at, play_count, updated_at, position_at)
+         VALUES ($1, $2, $3, $4, $5, now(), $6, now(), now())
          ON CONFLICT (profile_id, item_id) DO UPDATE SET
             position_ms = EXCLUDED.position_ms,
             duration_ms = COALESCE(EXCLUDED.duration_ms, user_data.duration_ms),
             played = user_data.played OR EXCLUDED.played,
             last_played_at = now(),
             play_count = user_data.play_count + $6,
-            updated_at = now()",
+            updated_at = now(),
+            position_at = now()",
     )
     .bind(profile_id)
     .bind(body.item_id)
@@ -4195,12 +4198,13 @@ async fn mark(
     require_item_access(&app, profile_id, item_id).await?;
     if let Some(played) = body.played {
         sqlx::query(
-            "INSERT INTO user_data (profile_id, item_id, played, position_ms, updated_at)
-             VALUES ($1, $2, $3, 0, now())
+            "INSERT INTO user_data (profile_id, item_id, played, position_ms, updated_at, position_at)
+             VALUES ($1, $2, $3, 0, now(), now())
              ON CONFLICT (profile_id, item_id) DO UPDATE SET
                 played = EXCLUDED.played,
                 position_ms = CASE WHEN EXCLUDED.played THEN user_data.position_ms ELSE 0 END,
-                updated_at = now()",
+                updated_at = now(),
+                position_at = now()",
         )
         .bind(profile_id)
         .bind(item_id)

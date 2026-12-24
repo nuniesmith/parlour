@@ -1045,11 +1045,15 @@ Content-Type: application/json
 
 | Field | |
 |---|---|
-| `item_id` / `episode_id` | The book or the episode: exactly one |
+| `item_id` / `episode_id` | The book, film or episode of a show, or the podcast episode: exactly one |
 | `position_ms` | **Required.** Where the app was, book-global for a book. Not negative; clamped onto the book or episode |
 | `finished` | Optional. Without it, the library's finish rule decides from the position |
 | `hidden` | Optional: hidden from Continue Listening. Without it, a moved position clears the flag and an unmoved one keeps it |
 | `client_updated_at` | **Required.** When the app made this state, by its own clock. It is what the rule compares |
+
+**A film or an episode of a show (D142)** follows the same rule, against the
+time its position was last set. `finished` is "watched": 90% of the length sets
+it, and `false` never clears it. `hidden` is ignored.
 
 **The answer** has one result per record, in the order sent:
 
@@ -1067,7 +1071,7 @@ Content-Type: application/json
      "reason": null, "error": null,
      "progress": {"position_ms": 2400000, "finished": true, "…": "…"}},
     {"item_id": null, "episode_id": "e3b9…", "status": "rejected",
-     "reason": "not_found", "error": "no such book or episode", "progress": null}
+     "reason": "not_found", "error": "no such book, video or episode", "progress": null}
   ]
 }
 ```
