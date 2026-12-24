@@ -359,6 +359,15 @@ paths:
           content: {application/json: {schema: {$ref: '#/components/schemas/DownloadManifest'}}}
         '400': {description: Invalid capability report}
         '404': {description: Item unavailable to this profile}
+  /api/v1/items/{id}/next-episodes:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      description: What this profile has yet to watch of a show, for a phone to keep (D145).
+      responses:
+        '200':
+          description: Up to three episodes with files, in order; none when the last one was watched
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Video'}}}}
+        '404': {description: Item unavailable to this profile}
   /api/v1/podcast-episodes/{id}/download:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:

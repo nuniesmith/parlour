@@ -1,6 +1,8 @@
 package org.parlour.phone
 
 import DownloadLine
+import NextDownloads
+import keptTitle
 import Finder
 import LIBRARY_PAGE
 import LibraryTitles
@@ -322,8 +324,9 @@ internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, sig
         }
     } }
     val keep = api.keep
-    if (keep != null && (video.kind == "movie" || video.kind == "episode") && video.available != false) item {
-        DownloadLine(keep, video.id, false, listOfNotNull(video.episodeLabel, video.title).joinToString(" · "), page.context.orEmpty(), remove, video = true)
+    if (keep != null && video.kind in listOf("movie", "episode", "series") && video.available != false) item {
+        if (video.kind == "series") NextDownloads(keep, video)
+        else DownloadLine(keep, video.id, false, video.keptTitle, page.context.orEmpty(), remove, video = true)
     }
     if (!api.offline && (video.kind == "movie" || video.kind == "episode")) item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         val played = video.userState?.played == true

@@ -63,7 +63,10 @@ class DownloadsTest {
             path == "auth/me" -> """{"active_profile":{"id":"p","name":"Alex","has_pin":$pin}}"""
             path == "feedback" -> "{}"
             path.startsWith("recommendations") || path.startsWith("requests") || path.endsWith("/bookmarks") || path.startsWith("playlists") -> "[]"
-            path == "home" -> """{"libraries":[{"name":"Books","id":"b","kind":"audiobooks"}],"recently_added":[{"id":"f","title":"Harbour","kind":"movie"}]}"""
+            path == "home" -> """{"libraries":[{"name":"Books","id":"b","kind":"audiobooks"}],"recently_added":[{"id":"f","title":"Harbour","kind":"movie"},{"id":"s","title":"Lantern Bay","kind":"series"}]}"""
+            path == "items/s" -> """{"id":"s","title":"Lantern Bay","kind":"series"}"""
+            path == "items/s/next-episodes" -> """[{"id":"f","title":"Harbour","kind":"episode","season_number":1,"episode_number":4},{"id":"g","title":"Night","kind":"episode","season_number":1,"episode_number":5}]"""
+            path == "items/g/download" -> """{"downloadable":false,"reason":"needs_conversion","files":[]}"""
             path == "audiobooks/home" -> """{"continue_listening":[$book],"recently_added":[]}"""
             path == "audiobooks/t" -> book
             path == "audiobooks/t/download" -> """{"downloadable":true,"version":"v1-0123456789abcdef","files":[${sounds.withIndex().joinToString(",") { (i, bytes) ->
@@ -227,6 +230,18 @@ class DownloadsTest {
         click("Harbour"); click("Download to this device")
         shown("Parlour can't make this small enough for a phone yet, or this device can't show its picture.")
         assertEquals(0, manager.requestCount)
+    }
+
+    @Test fun aShowsNextEpisodesAreKept() {
+        assumeFalse(isTv)
+        show(); signIn()
+        click("Lantern Bay"); click("Download next 3 episodes")
+        shown("S1:E4 · Harbour"); shown("S1:E5 · Night")
+        shown("Parlour can't make this small enough for a phone yet, or this device can't show its picture.")
+        arrive("stream/ff", film)
+        shown("On this device · 1 kB")
+        picture("next-episodes")
+        assertEquals(listOf("f"), ui.runOnIdle { listening.keep!!.kept.map { it.id } })
     }
 
     @Test fun aLargeFileStaysWhereAndroidSavedIt() {

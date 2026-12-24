@@ -114,6 +114,68 @@ pub(crate) async fn next_episode(
     .map_err(AppError::from)
 }
 
+/// How many episodes "Download next 3 episodes" asks for (D141).
+const NEXT_EPISODES: i64 = 3;
+
+/// `GET /api/v1/items/{id}/next-episodes` (D145): what this profile has
+/// yet to watch of a series, in order, for a phone to keep. It starts at
+/// the furthest episode the profile has started, or at the first; an
+/// episode skipped before that one isn't offered, as in Next Up. Specials
+/// have no place in the running order, so they are never offered.
+async fn next_episodes(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(series_id): Path<Uuid>,
+) -> Result<Json<Vec<ItemDto>>, AppError> {
+    let profile_id = require_profile(&user)?;
+    let (reachable,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS (
+           SELECT 1 FROM media_items i
+           JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $2
+             AND parlour_rating_allows(a.max_rating, i.id)
+           WHERE i.id = $1)",
+    )
+    .bind(series_id)
+    .bind(profile_id)
+    .fetch_one(&state.pool)
+    .await?;
+    if !reachable {
+        return Err(AppError::NotFound("no such item".into()));
+    }
+    let episodes = sqlx::query_as::<_, ItemDto>(
+        "SELECT i.id, i.library_id, i.parent_id, i.kind, i.title, i.sort_title,
+                i.year, i.season_number, i.episode_number, i.episode_number_end, i.overview, i.content_rating,
+                i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider,
+                EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id AND im.kind = 'poster'
+                        AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_poster,
+                i.created_at, i.updated_at
+         FROM media_items se
+         JOIN media_items i ON i.parent_id = se.id AND i.kind = 'episode'
+         JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $2
+           AND parlour_rating_allows(a.max_rating, i.id)
+         WHERE se.parent_id = $1 AND se.kind = 'season'
+           AND i.season_number > 0 AND i.episode_number IS NOT NULL
+           AND EXISTS (SELECT 1 FROM media_files f WHERE f.item_id = i.id AND f.available)
+           AND NOT EXISTS (SELECT 1 FROM user_data u
+                            WHERE u.profile_id = $2 AND u.item_id = i.id AND u.played)
+           AND NOT EXISTS (
+             SELECT 1 FROM user_data u
+             JOIN media_items o ON o.id = u.item_id AND o.kind = 'episode' AND o.id <> i.id
+             JOIN media_items os ON os.id = o.parent_id AND os.parent_id = $1
+             WHERE u.profile_id = $2 AND (u.played OR u.position_ms > 0)
+               AND (o.season_number, COALESCE(o.episode_number_end, o.episode_number))
+                   >= (i.season_number, COALESCE(i.episode_number_end, i.episode_number)))
+         ORDER BY i.season_number, i.episode_number, i.id
+         LIMIT $3",
+    )
+    .bind(series_id)
+    .bind(profile_id)
+    .bind(NEXT_EPISODES)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(episodes))
+}
+
 /// One tile in Home's library row (UI8).
 #[derive(Debug, Serialize, FromRow)]
 struct LibraryTileDto {
@@ -952,6 +1014,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/api/v1/recommendations", get(recommendations))
         .route("/api/v1/home", get(home))
+        .route("/api/v1/items/{id}/next-episodes", get(next_episodes))
         .route("/api/v1/search", get(search))
         .route(
             "/api/v1/search/recent",

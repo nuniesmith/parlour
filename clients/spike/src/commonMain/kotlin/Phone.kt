@@ -148,6 +148,10 @@ class Phone(private val client: String = "ios", private var token: String? = nul
     suspend fun detail(id: String) = phoneWire.decodeFromString<Video>(
         send("items/$id", null, checkNotNull(token)))
 
+    /** The few episodes of a show this profile has yet to watch (D145). */
+    internal suspend fun nextEpisodes(series: String) = phoneWire.decodeFromString<List<Video>>(
+        send("items/$series/next-episodes", null, checkNotNull(token)))
+
     /** [audio]: the `stream_index` of the track to play (D121). */
     suspend fun plan(id: String, audio: Int? = null): Plan {
         val caps = """{"caps":{"direct":[],"hls":{"video":["h264"],"audio":["aac"]}}}"""

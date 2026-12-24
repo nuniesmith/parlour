@@ -40,6 +40,7 @@ class KeepTest {
         var place = 10_000L
         var film = film("m1")
         var watched = 0L to false
+        var next = "[]"
         var replies = mutableListOf<String>()
         val sent = mutableListOf<Pair<String, JsonObject>>()
         val owner = Owner("srv", "me", "Jo", false, "https://h")
@@ -60,6 +61,7 @@ class KeepTest {
                 path == "profiles" -> "[]"
                 path == "items/f/download?client=ios" || path == "items/g/download?client=ios" -> film
                 path == "items/f" -> """{"id":"f","title":"Harbour","kind":"movie","has_poster":true,"user_state":{"position_ms":${watched.first},"played":${watched.second},"is_favorite":true}}"""
+                path == "items/s/next-episodes" -> next
                 path == "items/g" -> """{"id":"g","title":"Night","kind":"episode"}"""
                 path.startsWith("subtitles/") -> "WEBVTT"
                 method == "POST" && "/download" in path -> { if (refused) throw TransportError("Turned off."); manifest = none("downloading"); "" }
@@ -370,6 +372,39 @@ class KeepTest {
         assertEquals("srv-me/g/mm.mkv", reports.next(100_000).streamUrl)
         reports.event(2000, false)
         assertEquals(2000, rig.keep.plan("g")!!.resumePositionMs)
+    }
+
+    @Test fun theNextEpisodesAreKeptInOrderAndOnlyOnce() = runTest {
+        val rig = Rig(this); rig.signIn(); rig.keepFilm("g")
+        val show = parlour.api.Video(id = "s", title = "Lantern Bay", kind = "series")
+        rig.next = """[{"id":"g","title":"Night","kind":"episode","season_number":1,"episode_number":9},{"id":"f","title":"Harbour","kind":"episode","season_number":2,"episode_number":1}]"""
+        // Watched while away: the server must know before it says what is next.
+        rig.keep.at("g", false, 50_000, false)
+        rig.sent.clear(); rig.folder.fetched.clear()
+        rig.keep.downloadNext(show); rig.after(1)
+        assertEquals(listOf("POST sync/progress", "POST items/f/download?client=ios"), rig.sent.map { it.first }, "the kept one isn't fetched again")
+        assertEquals(listOf("g", "f"), rig.keep.chosen["s"]!!.map { it.id })
+        val kept = rig.keep.find("f")!!
+        assertEquals(listOf("S2:E1 · Harbour", "Lantern Bay · Season 2"), listOf(kept.title, kept.by))
+        assertTrue(kept.video && rig.folder.wifi.values.last(), "it waits for Wi-Fi")
+        rig.next = "[]"; rig.keep.downloadNext(show); rig.after(1)
+        assertEquals("No unwatched episodes left to download.", rig.keep.note("s"))
+        assertTrue(rig.keep.chosen["s"]!!.isEmpty())
+        rig.reachable = false; rig.keep.downloadNext(show); rig.after(1)
+        assertTrue(rig.keep.note("s")!!.startsWith("Could not reach Parlour"))
+    }
+
+    @Test fun downloadsTogetherShareTheFreeSpace() = runTest {
+        val rig = Rig(this); rig.signIn()
+        // Each needs 100 bytes, so there is room for one.
+        rig.folder.free = SPARE + 150
+        rig.keep.download("f", false, "Harbour", "", video = true); rig.keep.download("g", false, "Night", "", video = true); rig.after(1)
+        assertTrue(rig.keep.find("f")!!.wanted, "the first goes on")
+        assertFalse(rig.keep.find("g")!!.wanted)
+        assertTrue(rig.keep.note("g")!!.endsWith("is free beside the other downloads."), rig.keep.note("g"))
+        rig.folder.arrive("mm"); rig.after(1000)
+        rig.keep.download("g", false, "Night", "", video = true); rig.after(1)
+        assertTrue(rig.keep.find("g")!!.wanted, "what has arrived is no longer counted")
     }
 
     @Test fun downloadsSavedByAnOlderAppStillOpen() {

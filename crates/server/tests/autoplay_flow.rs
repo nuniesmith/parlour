@@ -575,6 +575,69 @@ async fn autoplay_flow() {
     assert_eq!(app.next_of(sp1).await, Some(s1e1));
     assert_eq!(app.next_of(s1e1).await, Some(s1e2));
 
+    // --- "Download next 3 episodes" (D145): what is left to watch, from
+    // the furthest episode started. The profile has played S1:E1 and
+    // S1:E4 and is partway through S1:E2.
+    let (roll_id,): (Uuid,) =
+        sqlx::query_as("SELECT id FROM media_items WHERE kind = 'series' AND title = 'Roll Show'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let next_episodes = format!("/api/v1/items/{roll_id}/next-episodes");
+    let left = || async {
+        let (status, rows) = app.get(&next_episodes).await;
+        assert_eq!(status, 200, "{rows}");
+        ids(&rows)
+            .iter()
+            .map(|id| id.parse::<Uuid>().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let watched = |item: Uuid, played: bool, position: i64| {
+        let (pool, profile) = (pool.clone(), profile_id.parse::<Uuid>().unwrap());
+        async move {
+            sqlx::query("DELETE FROM user_data WHERE profile_id = $1")
+                .bind(profile)
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO user_data (profile_id, item_id, played, position_ms)
+                 VALUES ($1, $2, $3, $4)",
+            )
+            .bind(profile)
+            .bind(item)
+            .bind(played)
+            .bind(position)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+    };
+    assert_eq!(left().await, [s2e1, s2e2], "skipped ones aren't offered");
+    watched(sp1, true, 0).await;
+    assert_eq!(left().await, [s1e1, s1e2, s1e3], "no specials, and three");
+    watched(s1e3, false, 1000).await;
+    assert_eq!(left().await, [s1e3, s1e4, s2e1], "from the one half seen");
+    watched(s1e2, true, 0).await;
+    set_available(s1e3, false).await;
+    assert_eq!(left().await, [s1e4, s2e1, s2e2], "only what has a file");
+    set_available(s1e3, true).await;
+    // A file holding S1:E1 and 2, half seen, is itself still to watch.
+    // S1:E2's own file isn't.
+    sqlx::query("UPDATE media_items SET episode_number_end = 2 WHERE id = $1")
+        .bind(s1e1)
+        .execute(&pool)
+        .await
+        .unwrap();
+    watched(s1e1, false, 1000).await;
+    assert_eq!(left().await, [s1e1, s1e3, s1e4]);
+    watched(s2e2, true, 0).await;
+    assert!(left().await.is_empty(), "the last one was watched");
+    let (status, guest) = app.post("/api/v1/profiles", json!({"name": "Guest"})).await;
+    assert_eq!(status, 201, "{guest}");
+    app.select(guest["id"].as_str().unwrap()).await;
+    assert_eq!(app.get(&next_episodes).await.0, 404, "no access");
+
     let _ = std::fs::remove_dir_all(&fixtures);
     server.abort();
 }

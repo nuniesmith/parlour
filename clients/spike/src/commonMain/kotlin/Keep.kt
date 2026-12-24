@@ -124,6 +124,26 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
         work(id)
     }
 
+    /** The episodes the last [downloadNext] of a show chose, in order. */
+    internal val chosen = mutableStateMapOf<String, List<Video>>()
+
+    /** Keeps the next few episodes of [series] that this profile has yet to watch (D145). */
+    internal fun downloadNext(series: Video) {
+        if (working[series.id]?.isActive == true) return
+        notes.remove(series.id)
+        working[series.id] = scope.launch(jobs) {
+            try {
+                // What was watched without the server decides which come next.
+                push()
+                val next = api.nextEpisodes(series.id)
+                if (next.isEmpty()) notes[series.id] = "No unwatched episodes left to download."
+                next.filter { find(it.id)?.copy == null }.forEach { download(it.id, false, it.keptTitle, "${series.title} · Season ${it.seasonNumber}", video = true) }
+                chosen[series.id] = next
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { notes[series.id] = (e as? TransportError)?.message ?: "Could not find the next episodes. Try again." }
+        }
+    }
+
     internal fun waitsForWifi(id: String) = notes[id] == WIFI
 
     /** Lets a film use the connection there is. */
@@ -360,12 +380,13 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
                 val answers = collect(item, coming, manifest.video)
                 change(id) { it.copy(coming = coming.copy(answers = answers)) }
             }
-            val need = coming.files.distinctBy { it.sha256 }.sumOf { file ->
-                val path = path(item, file)
-                if (files.has(path)) 0 else file.bytes - files.arrived(path).coerceAtLeast(0)
+            val need = left(item, coming)
+            // Those before it in the list get the space first.
+            val taken = kept.takeWhile { it.id != id }.filter { it.wanted }.sumOf { left(it, it.coming) }
+            val free = (files.free() - taken).coerceAtLeast(0)
+            if (need > 0 && need + SPARE > free) {
+                stop(id, "Not enough space: this needs ${size(need)} and ${size(free)} is free${if (taken > 0) " beside the other downloads" else ""}."); return
             }
-            val free = files.free()
-            if (need > 0 && need + SPARE > free) { stop(id, "Not enough space: this needs ${size(need)} and ${size(free)} is free."); return }
             val wifi = item.video && !item.anyNetwork
             manifest.files.zip(coming.files).forEach { (from, file) ->
                 val path = path(item, file)
@@ -385,6 +406,12 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
             if (++tries == 3) { stop(id, "Could not download this. Check the connection and the free space, then try again."); return }
             delay(1000)
         }
+    }
+
+    /** The bytes of [copy] that have yet to arrive. */
+    private fun left(item: Kept, copy: Copy?) = copy?.files.orEmpty().distinctBy { it.sha256 }.sumOf { file ->
+        val path = path(item, file)
+        if (files.has(path)) 0 else file.bytes - files.arrived(path).coerceAtLeast(0)
     }
 
     /** Takes over the version that was coming, once every file is here. */
@@ -444,6 +471,9 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
 
     private fun save() { files.write("$folder/$SHELF", wire.encodeToString(Shelf(owner, kept))) }
 }
+
+/** What the Downloads list calls a film or an episode of a show. */
+internal val Video.keptTitle get() = listOfNotNull(episodeLabel, title).joinToString(" · ")
 
 private const val SHELF = "kept.json"
 private const val HEARD = "heard.json"

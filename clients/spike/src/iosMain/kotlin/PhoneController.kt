@@ -405,7 +405,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                             detail(api, video, page.context, page.related, personal?.feedback?.get(video.id), !busy, ::watch, ::open,
                                 { played, favorite -> run { page.detail = video.copy(userState = api.mark(video.id, played, favorite)); personal?.stale = true } },
                                 { signal -> run { personal?.rate(video.id, signal) } }, offline) {
-                                    keep?.let { DownloadLine(it, video.id, false, listOfNotNull(video.episodeLabel, video.title).joinToString(" · "), page.context.orEmpty(), ::removeDownload, video = true) }
+                                    keep?.let { if (video.kind == "series") NextDownloads(it, video) else DownloadLine(it, video.id, false, video.keptTitle, page.context.orEmpty(), ::removeDownload, video = true) }
                                 }
                         }
                             ?: page.book ?: page.show ?: page.episode ?: page.transcript ?: page.playlist ?: page.collection ?: page.series ?: page.author ?: page.wish ?: page.programme ?: item { Text(page.title, style = MaterialTheme.typography.headlineMedium) }

@@ -2336,7 +2336,7 @@ the shared screens. The S tasks below stay as the iOS checklist.
   - [x] Android phones: Download on films and episodes (D144).
   - [ ] Check film downloads on an Android phone: the steps are in
     `clients/README.md`.
-  - [ ] "Download next 3 episodes".
+  - [x] "Download next 3 episodes" on a show's page (D145).
 
 ---
 

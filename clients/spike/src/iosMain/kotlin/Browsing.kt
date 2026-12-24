@@ -251,7 +251,7 @@ internal fun LazyListScope.detail(api: Phone, video: Video, context: String?, re
             FilterChip(favorite, { mark(null, !favorite) }, { Text(if (favorite) "★ Favourite" else "☆ Favourite") }, Modifier.align(Alignment.CenterVertically), enabled = enabled)
         }
     }
-    if (video.kind in listOf("movie", "episode") && video.available != false) item { download() }
+    if (video.kind in listOf("movie", "episode", "series") && video.available != false) item { download() }
     if (!offline && (video.kind == "movie" || video.kind == "series")) item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         SIGNALS.forEach { (id, label) -> FilterChip(signal == id, { rate(id.takeIf { signal != id }) }, { Text(label) }, enabled = enabled) }
     } }

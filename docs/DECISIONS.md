@@ -3443,3 +3443,14 @@ with a word.
   too. On Android 10 and older, other apps with file access can see those files.
   The manifest lists the sounds in the file, so the player picks the right one
   in an original and can switch to the others.
+- **D145. Which episodes "Download next 3 episodes" takes.** Decided
+  2026-12-24, under D141. The server chooses, because only it knows what the
+  profile watched on every device. It starts at the furthest episode the
+  profile has started, or at the first, and takes the next three unwatched ones
+  that have a file, in order and on into later seasons. As in Next Up, episodes
+  skipped before that point aren't offered. Specials never are, because they
+  have no place in the running order. An episode that can't be kept yet still
+  counts as one of the three, and the show's page says why: taking the one after
+  it would leave a gap in the story. Pressing the button again before watching
+  any adds nothing. Downloads that run together share the free space: the ones
+  first in the list get it.

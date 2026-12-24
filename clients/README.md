@@ -269,6 +269,9 @@ film over Wi-Fi with the phone locked; start one on mobile data and see it wait;
 play an HEVC one and one with several languages; then watch in flight mode and
 see the place on the web later.
 
+**Download next 3 episodes** on a show's page keeps the next three this profile
+hasn't watched, and lists what became of each (D145).
+
 **Series** and **Authors** list and search an audiobooks library too, and the
 names on a book's page open them. An author's page keeps to the library it was
 opened from. **Your listening** on Home shows the profile's totals, last 14

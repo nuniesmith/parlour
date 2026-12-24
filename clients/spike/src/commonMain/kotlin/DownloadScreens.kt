@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import parlour.api.Video
 
 @Composable
 internal fun Quiet(text: String) = Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -46,6 +47,22 @@ internal fun DownloadLine(keep: Keep, id: String, episode: Boolean, title: Strin
     else Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) { Progress(keep, item) }
         Actions(keep, item, remove)
+    }
+}
+
+/** On a show's page. Says of each episode it chose what became of it. */
+@Composable
+internal fun NextDownloads(keep: Keep, series: Video) = Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    OutlinedButton({ keep.downloadNext(series) }, Modifier.fillMaxWidth()) { Text("Download next 3 episodes") }
+    keep.note(series.id)?.let { Quiet(it) }
+    keep.chosen[series.id].orEmpty().forEach { episode ->
+        val item = keep.find(episode.id)
+        val note = keep.note(episode.id)
+        // One removed since has neither.
+        if (item != null || note != null) Column {
+            Text(episode.keptTitle, style = MaterialTheme.typography.bodyMedium)
+            if (item != null) Progress(keep, item) else Quiet(note!!)
+        }
     }
 }
 

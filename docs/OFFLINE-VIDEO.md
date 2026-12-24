@@ -134,7 +134,7 @@ things needed care:
 5. **Server:** conversions, one at a time, giving way to viewers. If they
    take too long to wait for, the app says so and picks the file up later.
 6. *Built (D144).* **Android:** the same as step 3.
-7. "Download next 3 episodes".
+7. *Built (D145).* "Download next 3 episodes" on a show, on both phones.
 
 ## Not checked yet
 

@@ -164,6 +164,7 @@ pub const BEARER_ROUTES: &[(&str, &[&str])] = &[
     ("/api/v1/audiobooks/{id}/download", &["GET"]),
     ("/api/v1/podcast-episodes/{id}/download", &["GET", "POST"]),
     ("/api/v1/items/{id}/download", &["POST"]),
+    ("/api/v1/items/{id}/next-episodes", &["GET"]),
     ("/api/v1/sync/progress", &["POST"]),
 ];
 
