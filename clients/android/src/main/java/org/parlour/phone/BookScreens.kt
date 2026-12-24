@@ -1,5 +1,6 @@
 package org.parlour.phone
 
+import DownloadLine
 import BookPlayer
 import RadioPlayer
 import RAIL_LABELS
@@ -240,6 +241,7 @@ internal fun Controls(listening: Listening, player: BookPlayer, first: Boolean) 
         Button(player::toggle, Modifier.remoteFocus(first)) { Text(if (player.preparing) "Preparing…" else if (player.playing) "Pause" else "Play") }
         OutlinedButton({ player.skip(30) }, Modifier.remoteFocus().semantics { contentDescription = "Forward 30 seconds" }) { Text("+30 s") }
     }
+    if (player.away) Quiet("Parlour can't be reached. Your place is kept on this device and sent later.")
     if (player.preparing) Text("The server is converting this ${if (player.episode == null) "part of the book" else "episode"} for this device. It is kept once made.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -295,6 +297,7 @@ internal fun LazyListScope.book(api: Connection, page: Page, open: BookPage, lis
         val finished = book.progress?.finished == true
         val hidden = book.progress?.hidden == true
         val started = (player?.position ?: book.resumePosition) > 0
+        if (playable) api.keep?.let { DownloadLine(it, book.id, false, book.title, book.byline, listening::remove) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             @Composable fun Act(name: String, act: () -> Unit) = OutlinedButton(act, Modifier.remoteFocus(), enabled = enabled) { Text(name) }
             // Un-finishing puts the place back to the start, as on the web.

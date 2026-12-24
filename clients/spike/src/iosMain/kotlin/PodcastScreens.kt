@@ -122,9 +122,6 @@ private fun Heading(api: Phone, artwork: String?, title: String, facts: @Composa
     Column(verticalArrangement = Arrangement.spacedBy(6.dp), content = facts)
 }
 
-@Composable
-internal fun Quiet(text: String) = Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-
 internal fun LazyListScope.show(api: Phone, page: ShowPage, enabled: Boolean, open: (Episode) -> Unit, change: (suspend () -> Unit) -> Unit) {
     val show = page.show
     item(key = "show") {

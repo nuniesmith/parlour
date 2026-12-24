@@ -78,6 +78,16 @@ publisher: real publishers often redirect several times, and a hop to plain HTTP
 fails. Seek in both, tap a link in the notes, and look at a show's artwork on the
 lock screen.
 
+**Download to this device** and **Downloads** work as on iOS (below), on phones
+only (D136). Android's download manager fetches the files; `Downloads.kt` checks
+and keeps them. The unit tests use a stand-in for it, so check on a phone:
+download a long book on mobile data, lock the phone, swipe the app away and see
+the notification go on. Open the app: the book should say **On this device**.
+Remove one while it downloads: its notification goes. Then turn on flight mode,
+reopen the app, open your downloads from the first screen, listen with the phone
+locked, and see the place on the web once you are back online. Downloading needs
+Tailscale to cover every app, which it does unless you left some out.
+
 **Transcript**, **Said in podcasts** and the support links work as on iOS
 (below). Search for something said, open it, and press **Play from**. Check that
 the marked passage keeps up with the voice, that a scroll stops the following,

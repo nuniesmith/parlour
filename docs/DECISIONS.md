@@ -3359,3 +3359,12 @@ with a word.
   mobile data included. An episode the server hasn't downloaded can't be kept,
   because its publisher gives no hash to check it by. Forget removes the
   server's downloads.
+- **D136. Android's download manager fetches the downloads, and Fire TV has
+  none.** Decided 2026-12-24; the rules are D135's, in the same `Keep.kt`. The
+  download manager goes on while the app is gone, as iOS's transfers do, needs
+  no new dependency, and shows Android's own notification. A service of ours
+  would stop when Android stops the app. It writes to the app's shared-storage
+  folder, so the app checks each file's SHA-256 while copying it into its own
+  folder, and only then counts it; a large file briefly takes twice its size.
+  The downloads belong to the app and not to a screen, like the player (D129).
+  A TV stays where its server is.

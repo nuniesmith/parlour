@@ -1,5 +1,6 @@
 package org.parlour.phone
 
+import DownloadLine
 import android.content.SharedPreferences
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -210,6 +211,7 @@ internal fun LazyListScope.episode(api: Connection, page: Page, open: EpisodePag
             open.episode = open.episode.copy(progress = progress)
             player?.changed(book.copy(progress = progress), restart)
         }
+        if (episode.delivery != "enclosure") api.keep?.let { DownloadLine(it, episode.id, true, episode.title, episode.showTitle, listening::remove) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             // Un-playing puts the place back to the start, as on the web.
             OutlinedButton({ manage(finished) { api.phone.progress(episode.id, finished = !finished, episode = true) } }, Modifier.remoteFocus(), enabled = enabled) {

@@ -2316,7 +2316,9 @@ the shared screens. The S tasks below stay as the iOS checklist.
     playing without the server, and sending the place and the listens later.
   - [ ] Check on the owner's iPhone: download on mobile data and with the
     phone locked, then listen in flight mode. Steps in `clients/README.md`.
-  - [ ] The same on Android phones. Fire TV leaves it out.
+  - [x] The same on Android phones (D136). Fire TV leaves it out.
+  - [ ] Check downloads on an Android phone: the steps are in
+    `clients/README.md`.
 - [ ] S4 (M) Optional later: offline downloads of films and shows via
   `AVAssetDownloadTask` — clean for Parlour's **unencrypted**
   HLS (no FairPlay complexity — don't import it); downloads

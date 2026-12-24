@@ -107,6 +107,17 @@ class KeepTest {
         assertNotNull(rig.item().copy)
     }
 
+    @Test fun aClosedOneWritesNothingOverTheNext() = runTest {
+        val rig = Rig(this); rig.signIn()
+        rig.keep.download("b", false, "Tides", "Ann"); rig.after(1)
+        rig.keep.close(); rig.open(); rig.after(1)
+        rig.keep.remove("b"); rig.after(60_000)
+        assertFalse(rig.folder.held.keys.any { it.startsWith("srv-me/b/") }, "the first one would fetch it again")
+        assertEquals(listOf("aa", "bb"), rig.folder.fetched)
+        rig.open()
+        assertNull(rig.keep.find("b"))
+    }
+
     @Test fun anUpdateKeepsTheOldFilesUntilTheNewOnesAreHere() = runTest {
         val rig = Rig(this); rig.signIn(); rig.downloaded()
         rig.manifest = manifest("v2", "aa", "cc")
