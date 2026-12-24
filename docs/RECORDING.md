@@ -11,7 +11,9 @@ an indexer's file is smaller, has no adverts and isn't cut off at the ends.
 
 If the answer is yes, press **Record** on a programme in the guide. When it
 ends, it is an ordinary title in a Recordings library, so playing, resuming,
-search, captions and downloads work on every platform without new code there.
+search and downloads work on every platform without new code there. Broadcast
+captions are carried inside the picture; whether Parlour can show those is
+unchecked.
 
 ## Questions for the owner
 
