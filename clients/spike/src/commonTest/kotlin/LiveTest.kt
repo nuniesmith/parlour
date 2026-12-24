@@ -157,6 +157,7 @@ class LiveTest {
         override fun station(name: String, title: String?, playing: Boolean) { heard.add("$title $playing") }
         override fun close() { heard.add("close") }
         override fun load(url: String, position: Long, play: Boolean, speed: Double) = error("not a book")
+        override fun next(url: String?) = false
         override fun play(speed: Double) = error("not a book")
         override fun seek(position: Long) = error("not a book")
         override fun place() = 0L

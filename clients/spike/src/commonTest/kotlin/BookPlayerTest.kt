@@ -14,9 +14,13 @@ class BookPlayerTest {
         override fun listen(events: SpeakerEvents?, back: Int) { this.events = events }
         override fun length() = length
         override fun load(url: String, position: Long, play: Boolean, speed: Double) {
-            loads.add("$url @$position"); since = null; from = position; this.speed = speed
+            loads.add("$url @$position"); next = null; since = null; from = position; this.speed = speed
             if (play) play(speed)
         }
+        /** What follows by itself, when [gapless]. */
+        var gapless = false; var next: String? = null
+        override fun next(url: String?): Boolean { if (gapless) next = url; return gapless }
+        fun goOn() { loads.add("${checkNotNull(next)} by itself"); next = null; from = 0; since = time(); events?.moved() }
         override fun play(speed: Double) { from = place(); this.speed = speed; since = time(); events?.playing(true) }
         override fun pause() { from = place(); since = null; events?.playing(false) }
         // Like the phone's: a seek goes on playing unless it was paused.

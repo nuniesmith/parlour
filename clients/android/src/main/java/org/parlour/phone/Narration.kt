@@ -178,7 +178,7 @@ private fun narrator(context: Context): Player = ExoPlayer.Builder(context)
     .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(), true)
     .setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_NETWORK).build()
 
-/** Plays one file at a time for [BookPlayer] and [MusicPlayer], or a station
+/** Plays one file at a time for [BookPlayer] and one after another for [MusicPlayer], or a station
  *  for [RadioPlayer], and shows the chapter, song or station to
  *  Android: its notification, the lock screen and headset buttons. */
 @OptIn(UnstableApi::class)
@@ -205,10 +205,27 @@ private class Narration(private val context: Context, private val file: (String)
         val player = opened()
         live = false
         if (back == 0) player.sings()
-        player.setMediaItem(// Without a scheme, it is a file in the download folder.
-            if ("://" in url) MediaItem.fromUri(url) else MediaItem.fromUri(Uri.fromFile(file(url))), position)
+        player.setMediaItem(item(url), position)
         player.prepare()
         if (play) play(speed) else player.setPlaybackSpeed(speed.toFloat())
+    }
+
+    /** Without a scheme, it is a file in the download folder. */
+    private fun item(url: String) = MediaItem.fromUri(if ("://" in url) Uri.parse(url) else Uri.fromFile(file(url)))
+
+    override fun next(url: String?): Boolean {
+        val player = player ?: return false
+        player.removeMediaItems(player.currentMediaItemIndex + 1, player.mediaItemCount)
+        if (url != null) player.addMediaItem(item(url))
+        return true
+    }
+
+    override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+        if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) return
+        // The next song may still have to load.
+        stayAwake()
+        player?.let { it.removeMediaItems(0, it.currentMediaItemIndex) }
+        events?.moved()
     }
 
     private fun Player.sings() = setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)

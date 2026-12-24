@@ -19,6 +19,7 @@ unit tests.** Android and Fire TV have not run on a real device yet
 | Live TV with the XMLTV guide | Yes | Yes | Yes | Yes |
 | Internet radio, favourites, now playing | Yes | Yes | Yes | Yes |
 | Music | Yes | Yes | Yes | Yes |
+| No gap between songs | No (D150) | Yes | Yes | Yes |
 | Marks, ratings, recommendations, preferences | Yes | Yes | Yes | Yes |
 | Recent searches | Yes | Yes | Yes | Yes |
 | Discover and requests | Yes | Yes | Yes | Yes |

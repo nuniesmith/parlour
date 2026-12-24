@@ -3508,3 +3508,12 @@ with a word.
   - Plays and likes made without the server are lost. Places in books are worth
     a queue of things to send; a play count isn't.
   - Fire TV has no downloads (D136).
+- **D150. No gap between songs in the apps.** Decided 2026-12-24.
+  - The app gives the device's own player the next song early, and the player
+    goes on by itself. The app then moves its queue along and reports both songs.
+  - The next song is given only once its address and AAC copy are ready.
+    Otherwise it is loaded when the one before ends, with a short silence.
+  - After a failure the rest of that song plays without a next one lined up,
+    because the next one may be what failed.
+  - The web keeps its gap. A browser's audio element can't join two files, and
+    the ways around that decode whole songs in memory or rebuild the files.

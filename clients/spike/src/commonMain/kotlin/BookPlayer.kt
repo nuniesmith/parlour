@@ -17,6 +17,9 @@ interface Speaker {
      *  has next and previous buttons instead, for music. */
     fun listen(events: SpeakerEvents?, back: Int)
     fun load(url: String, position: Long, play: Boolean, speed: Double)
+    /** What follows the loaded song without a gap, in place of what was to follow. False: too
+     *  late, because the one before has begun, and [SpeakerEvents.moved] is on its way. */
+    fun next(url: String?): Boolean
     fun play(speed: Double)
     fun pause()
     fun seek(position: Long)
@@ -42,6 +45,8 @@ interface SpeakerEvents {
     /** Playing started or paused, whoever asked. */
     fun playing(now: Boolean)
     fun ended()
+    /** The song given to [Speaker.next] has begun. */
+    fun moved() {}
     fun failed()
     fun remotePlay()
     fun remotePause()

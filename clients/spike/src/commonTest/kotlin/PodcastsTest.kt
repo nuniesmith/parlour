@@ -12,6 +12,7 @@ class PodcastsTest {
         override fun song(title: String, artist: String, album: String, elapsed: Long, length: Long, playing: Boolean) = error("not a song")
         override fun listen(events: SpeakerEvents?, back: Int) { this.events = events; this.back = back }
         override fun load(url: String, position: Long, play: Boolean, speed: Double) { loads.add("$url @$position"); from = position; since = null; if (play) play(speed) }
+        override fun next(url: String?) = false
         override fun play(speed: Double) { from = place(); since = time(); events?.playing(true) }
         override fun pause() { from = place(); since = null; events?.playing(false) }
         override fun seek(position: Long) { from = position; if (since != null) since = time() }

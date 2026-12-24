@@ -70,6 +70,57 @@ class MusicPlayerTest {
         assertEquals("start b 0", rig.calls.last(), "the last song again, from its start")
     }
 
+    @Test fun theNextSongIsLinedUpAndReportedWhenItBegins() = runTest {
+        val rig = Rig(this); val player = rig.open(); val out = rig.output; out.gapless = true
+        player.play(listOf(rig.song("a"), rig.song("b"), rig.song("c")))
+        rig.after(20_000)
+        assertEquals("https://h/api/v1/b?n=0", out.next)
+        out.length = 5; out.goOn(); rig.after(1000)
+        assertEquals("b", player.song?.id)
+        assertEquals(listOf("start a 0", "progress a 15000", "stopped a 60000", "start b 0"), rig.calls, "a's own length, not b's")
+        assertTrue(player.playing && player.position in 500..1000)
+        assertEquals("https://h/api/v1/c?n=0", out.next)
+        out.goOn(); rig.after(1000)
+        assertNull(out.next, "nothing after the last one")
+        out.events!!.ended(); rig.after(100)
+        assertFalse(player.on)
+    }
+
+    @Test fun whatFollowsChangesWithTheQueue() = runTest {
+        val rig = Rig(this); val player = rig.open(); val out = rig.output; out.gapless = true
+        fun next() = rig.after(100).let { out.next?.substringAfter("v1/")?.substringBefore("?") }
+        player.play(listOf(rig.song("a"), rig.song("b")))
+        assertEquals("b", next())
+        player.add(listOf(rig.song("x")), next = true); assertEquals("x", next())
+        player.remove(player.queue.songs[1].key); assertEquals("b", next())
+        player.remove(player.queue.songs[1].key); assertNull(next())
+        player.repeatNext(); assertEquals("a", next(), "all: from the top")
+        player.repeatNext(); assertEquals("a", next(), "one")
+        out.goOn(); assertEquals("a", next(), "again and again")
+        player.repeatNext(); assertNull(next())
+        assertEquals(1, out.loads.count { it.endsWith("@0") }, "the song playing was never loaded again")
+    }
+
+    @Test fun aCopyIsLinedUpOnlyOnceItIsMade() = runTest {
+        val rig = Rig(this, plan = "Transcode"); val player = rig.open(); val out = rig.output; out.gapless = true
+        player.play(listOf(rig.song("a"), rig.song("b")))
+        rig.notReady = 1; rig.after(0)
+        rig.after(1500); assertNull(out.next)
+        rig.after(10_000); assertNotNull(out.next)
+    }
+
+    @Test fun aBrokenNextSongDoesNotStopTheOneBefore() = runTest {
+        val rig = Rig(this); val player = rig.open(); val out = rig.output; out.gapless = true
+        player.play(listOf(rig.song("a"), rig.song("b")))
+        rig.after(30_000)
+        out.events!!.failed(); rig.after(1000)
+        assertEquals("a", player.song?.id)
+        assertTrue(player.playing)
+        assertNull(out.next, "one by one after a failure")
+        out.events!!.ended(); rig.after(1000)
+        assertEquals("b", player.song?.id)
+    }
+
     @Test fun aCopyIsWaitedForUnlessTheListenerPauses() = runTest {
         val rig = Rig(this, plan = "Transcode"); val player = rig.open()
         rig.notReady = 2

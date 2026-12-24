@@ -78,6 +78,9 @@ class MusicPlayer(private val api: Phone, private val origin: String, private va
     private var heard: Heard? = null
     private var pictured: String? = null
     private var opening: Job? = null
+    private var coming: Job? = null
+    /** The place in the queue that the speaker goes on to by itself. */
+    private var lined: Int? = null
     private var ticking: Job? = null
     private var lastReport = 0L
     private val order = Mutex()
@@ -108,18 +111,18 @@ class MusicPlayer(private val api: Phone, private val origin: String, private va
     }
 
     fun add(songs: List<Song>, next: Boolean) {
-        if (queue.current == null) play(songs) else { queue = queue.plus(queued(songs), next); prepareNext() }
+        if (queue.current == null) play(songs) else { queue = queue.plus(queued(songs), next); lineUp() }
     }
 
-    fun remove(key: Int) { queue = queue.minus(key) }
+    fun remove(key: Int) { queue = queue.minus(key); lineUp() }
     fun jump(key: Int) { queue.songs.indexOfFirst { it.key == key }.takeIf { it >= 0 }?.let(::go) }
     fun next() { queue.after(repeat, ended = false)?.let(::go) }
 
     /** The song's start, or the song before when this one has only just begun. */
     fun previous() { if (position > 3000 || queue.index == 0) seek(0) else go(queue.index - 1) }
 
-    fun shuffle() { queue = queue.shuffled(!shuffled, random); prepareNext() }
-    fun repeatNext() { repeat = Repeat.entries[(repeat.ordinal + 1) % Repeat.entries.size] }
+    fun shuffle() { queue = queue.shuffled(!shuffled, random); lineUp() }
+    fun repeatNext() { repeat = Repeat.entries[(repeat.ordinal + 1) % Repeat.entries.size]; lineUp() }
 
     fun toggle() = if (on) pause() else resume()
 
@@ -137,7 +140,7 @@ class MusicPlayer(private val api: Phone, private val origin: String, private va
 
     fun close() {
         finish()
-        opening?.cancel(); ticking?.cancel()
+        opening?.cancel(); coming?.cancel(); ticking?.cancel()
         wanted = false; playing = false
         speaker.listen(null, 0)
         speaker.close()
@@ -156,7 +159,8 @@ class MusicPlayer(private val api: Phone, private val origin: String, private va
      *  suspends an app that is silent for long. */
     private fun open(at: Long) {
         val entry = queue.current ?: return
-        opening?.cancel()
+        opening?.cancel(); coming?.cancel()
+        lined = null
         position = at; error = null; wanted = true; loaded = false; preparing = false; here = false
         if (local(entry.song) != null || entry.isFresh() && !entry.song.isCopy) { load(entry.song); return }
         speaker.pause()
@@ -174,16 +178,22 @@ class MusicPlayer(private val api: Phone, private val origin: String, private va
 
     private fun load(song: Song) {
         loaded = true
+        speaker.load(address(song), position, wanted, 1.0)
+        present(song)
+    }
+
+    private fun address(song: Song) = local(song) ?: (origin + song.streamUrl)
+
+    /** Shows [song], which the speaker has, and lines up the one after it. */
+    private fun present(song: Song) {
+        here = local(song) != null
         if (pictured != song.albumId) speaker.cover(null)
-        val own = local(song)
-        here = own != null
-        speaker.load(own ?: (origin + song.streamUrl), position, wanted, 1.0)
         show()
         if (pictured != song.albumId) { pictured = song.albumId; if (song.hasCover) scope.launch {
             try { api.poster(song.albumId).let { if (this@MusicPlayer.song?.albumId == song.albumId) speaker.cover(it) } }
             catch (e: CancellationException) { throw e } catch (_: Exception) { pictured = null }
         } }
-        prepareNext()
+        lineUp()
     }
 
     private suspend fun fresh(entry: Queued): Song {
@@ -194,13 +204,22 @@ class MusicPlayer(private val api: Phone, private val origin: String, private va
         return now.song
     }
 
-    /** Has the next song's address and copy ready before it is needed. */
-    private fun prepareNext() {
-        val next = queue.after(repeat, ended = false)?.takeIf { it != queue.index }?.let { queue.songs[it] } ?: return
-        if (local(next.song) != null || next.isFresh() && !next.song.isCopy) return
-        scope.launch {
-            try { fresh(next).let { if (it.isCopy) api.ready(it.streamUrl) } }
-            catch (e: CancellationException) { throw e } catch (_: Exception) { /* Asked for again when it is due. */ }
+    /** Gives the speaker the song that follows this one, once its address and copy are ready.
+     *  After a failure the songs are loaded one by one: it may have been the next one that failed. */
+    private fun lineUp() {
+        coming?.cancel()
+        val entry = if (loaded) queue.after(repeat, ended = true)?.let { queue.songs[it] } else null
+        if (lined != null) {
+            if (lined == entry?.key || !speaker.next(null)) return
+            lined = null
+        }
+        if (entry == null) return
+        coming = scope.launch {
+            try {
+                val song = if (local(entry.song) != null) entry.song else fresh(entry)
+                if (local(song) == null && song.isCopy) while (!api.ready(song.streamUrl)) delay(5000)
+                if (!retried && speaker.next(address(song))) lined = entry.key
+            } catch (e: CancellationException) { throw e } catch (_: Exception) { /* Asked for again when it is due. */ }
         }
     }
 
@@ -245,6 +264,22 @@ class MusicPlayer(private val api: Phone, private val origin: String, private va
         playing = false; wanted = false; loaded = false; position = 0
         speaker.pause()
         show()
+    }
+
+    override fun moved() {
+        val key = lined ?: return
+        lined = null
+        // The speaker's length is the new song's by now.
+        loaded = false
+        if (length > 0) position = length
+        finish()
+        val index = queue.songs.indexOfFirst { it.key == key }
+        // Taken out of the queue at the last moment.
+        if (index < 0) { queue.after(repeat, ended = true)?.let(::go) ?: pause(); return }
+        queue = queue.copy(index = index)
+        retried = false; loaded = true; position = 0
+        present(queue.songs[index].song)
+        if (playing) begin()
     }
 
     /** Addresses last 6 hours, so one failure asks for a new one and goes on. */

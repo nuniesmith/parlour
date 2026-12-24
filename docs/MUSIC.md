@@ -68,8 +68,9 @@ One thing plays at a time: starting a book, an episode or a station closes the
 queue, and the other way round. A film or a TV channel only pauses it. The queue
 lasts until the app is closed.
 
-There is a short gap between two songs, so albums that run together aren't
-seamless.
+Songs follow each other without a gap, so live albums and mixes run through
+(D150). A short silence remains when the server is still making the next song's
+AAC copy, and on Next or Previous. On the web there is always one.
 
 ## Playlists
 
