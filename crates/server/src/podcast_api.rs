@@ -588,6 +588,9 @@ struct EpisodeDetailDto {
     #[serde(flatten)]
     episode: EpisodeDto,
     transcripts: Vec<TranscriptDto>,
+    /// D140: whether this account can keep it on a phone: the server has
+    /// it, or may download it for them.
+    can_download: bool,
     /// The show's.
     funding: DbJson<Vec<Funding>>,
     /// The episode's own, else the show's.
@@ -623,12 +626,15 @@ async fn get_episode(
     if let Some(plan) = plan {
         crate::playback::remember_book_plan(&app.playback, profile_id, episode_id, plan);
     }
-    let (funding, value) = sqlx::query_as(
-        "SELECT p.funding, COALESCE(e.value_block, p.value_block)
+    let (funding, value, can_download) = sqlx::query_as(
+        "SELECT p.funding, COALESCE(e.value_block, p.value_block),
+                e.file_path IS NOT NULL OR u.podcast_downloads
          FROM podcast_episodes e JOIN podcasts p ON p.id = e.podcast_id
+         JOIN users u ON u.id = $2
          WHERE e.id = $1",
     )
     .bind(episode_id)
+    .bind(user.user_id)
     .fetch_optional(&app.pool)
     .await
     .map_err(AppError::from)?
@@ -652,6 +658,7 @@ async fn get_episode(
     Ok(Json(EpisodeDetailDto {
         episode: dto,
         transcripts,
+        can_download,
         funding,
         value,
     }))

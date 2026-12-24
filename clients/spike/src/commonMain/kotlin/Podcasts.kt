@@ -122,3 +122,6 @@ internal fun feedNotes(source: String?): List<Note> {
     add(text.substring(at))
     return notes
 }
+
+/** Whether to offer the download. An older server doesn't say, and can only give what it has. */
+internal val Episode.keepable get() = canDownload ?: (delivery != "enclosure")

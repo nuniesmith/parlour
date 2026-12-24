@@ -3358,7 +3358,8 @@ with a word.
   offline. Places reached offline go through the replay, where the newer time
   wins, and never through the online write. Downloads use any connection,
   mobile data included. An episode the server hasn't downloaded can't be kept,
-  because its publisher gives no hash to check it by. Forget removes the
+  because its publisher gives no hash to check it by (*D140: the server
+  downloads it first*). Forget removes the
   server's downloads.
 - **D136. Android's download manager fetches the downloads, and Fire TV has
   none.** Decided 2026-12-24; the rules are D135's, in the same `Keep.kt`. The
@@ -3387,3 +3388,58 @@ with a word.
   own disk. D118 still holds, with Oryx in Sullivan's place: the publish job
   starts `media-deploy.yml` in `nuniesmith/oryx`, which dumps the database
   before it recreates Parlour.
+- **D140 — DECIDED 2026-12-24 (owner): any listener can keep any podcast
+  episode, and an admin can turn that off per account.** Until now a phone
+  could keep only what the server had already downloaded, and only an admin
+  could start that (D32, D135). Now the app asks the server to download the
+  episode first, then fetches it like any other, so the SHA-256 check stays.
+  `users.podcast_downloads` is on by default; admins change it under
+  **Server → Users**. Turned off, the account can still keep episodes the
+  server has. Asking is its own request, because the app also reads manifests
+  to look for newer versions, and that must not bring back a file retention
+  removed. A show's "episodes to keep" still applies to these files. The bundle
+  leaves the setting out, so an imported account starts with it on.
+- **D141 — DECIDED 2026-12-24 (owner): how films and episodes are kept on a
+  phone.** The owner accepted `docs/OFFLINE-VIDEO.md`: about 4.5 GB for two
+  hours at most (5 Mb/s) and 720p when converted, one rule for everyone (D46);
+  Wi-Fi only, with "Download now anyway"; single titles first, then "Download
+  next 3 episodes"; iPhone first. On the server:
+  - The app asks with `POST`, because it sends what it can play and because
+    asking may start a copy. It must not ask only to look for a newer version.
+  - One copy is made at a time, beside the viewers' own limit, so a download
+    never takes a viewer's place. It goes on while the phone is away.
+  - A copy stays 24 hours after its last use, whatever the cache's size limit.
+    The free-space floor still wins (D62).
+  - Its address lasts 24 hours, and still stops with the device or the grant.
+  - The copy's index stays at the end of the file. Moving it would make FFmpeg
+    rewrite the whole file without reporting progress, which looks like a
+    stall, and a file on the phone's own disk doesn't need it.
+- **D142. A place reached offline in a film is judged by when the position was
+  set, not by when the row changed.** Decided 2026-12-24. `POST /sync/progress`
+  now takes films and episodes of shows, under the rule books have (D33): the
+  newer time wins. `user_data.updated_at` can't be that time, because a
+  favourite moves it too, so `user_data.position_at` holds it. Watching and
+  marking as watched or unwatched set it. As online, 90% counts as watched and
+  watched stays watched. An offline viewing adds no play count and no Activity
+  line. Existing rows start with their `updated_at`. An import does the same, so
+  the bundle format doesn't change; an Emby import uses Emby's last-played time.
+- **D143. How the iPhone keeps films and episodes.** Decided 2026-12-24, under
+  D141.
+  - HEVC is reported as playable only in the server's copy, never as an
+    original. iOS refuses HEVC tagged `hev1`, the manifest doesn't say which tag
+    a file has, and the quick copy always writes `hvc1`.
+  - The player never draws captions stored inside a kept file. iOS turns them on
+    by itself, even after the app deselects them. Parlour's own are drawn.
+  - A title that needs a conversion leaves the Downloads list, and its page says
+    why. There is nothing to try again until the server can convert.
+  - A kept title plays from the device even when the server is there, and still
+    reports to it.
+- **D144. On Android, a large download stays in shared storage.** Decided
+  2026-12-24; it narrows D136. The download manager can only write there, and
+  copying a 4.5 GB film into the app's own folder would need twice its size. A
+  file over 200 MB is checked and moved within the app's shared-storage folder.
+  That is also the space Parlour always leaves free, so the copy of a smaller
+  file fits. The rule goes by size, not by kind, so long audiobooks follow it
+  too. On Android 10 and older, other apps with file access can see those files.
+  The manifest lists the sounds in the file, so the player picks the right one
+  in an original and can switch to the others.

@@ -898,6 +898,123 @@ async fn podcast_manage_flow() {
         .unwrap();
     assert_eq!(s, 401, "signed out");
 
+    // ------------------------- 8b. a listener keeps an episode (D140)
+    let two = admin
+        .get(&format!("/api/v1/admin/podcasts/{tones_id}"))
+        .await["episodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["title"] == "Tone two")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    sqlx::query(
+        "UPDATE podcast_episodes SET file_path = NULL, downloaded_at = NULL WHERE id = $1::uuid",
+    )
+    .bind(&two)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (sam_id, sam_profile): (Uuid, Uuid) = sqlx::query_as(
+        "SELECT u.id, p.id FROM users u JOIN profiles p ON p.user_id = u.id
+         WHERE u.username = 'sam'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let (s, _) = sam
+        .req(
+            Method::POST,
+            &format!("/api/v1/profiles/{sam_profile}/select"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(s, 200);
+    let page = format!("/api/v1/podcast-episodes/{two}");
+    let keep = format!("{page}/download");
+    sqlx::query("DELETE FROM library_access WHERE profile_id = $1")
+        .bind(sam_profile)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (s, _) = sam.req(Method::POST, &keep, Some(json!({}))).await;
+    assert_eq!(s, 404, "no grant");
+    sqlx::query(
+        "INSERT INTO library_access (library_id, profile_id)
+         SELECT p.library_id, $1 FROM podcasts p WHERE p.id = $2::uuid",
+    )
+    .bind(sam_profile)
+    .bind(&tones_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(sam.get(&page).await["can_download"], true, "on by default");
+
+    // Turned off by an admin: refused, and nothing is queued.
+    let user = format!("/api/v1/admin/users/{sam_id}");
+    let (s, _) = sam
+        .req(
+            Method::PATCH,
+            &user,
+            Some(json!({"podcast_downloads": true})),
+        )
+        .await;
+    assert_eq!(s, 404, "only an admin may change it");
+    let (s, v) = admin
+        .req(
+            Method::PATCH,
+            &user,
+            Some(json!({"podcast_downloads": false})),
+        )
+        .await;
+    assert_eq!((s, &v["podcast_downloads"]), (200, &json!(false)), "{v}");
+    assert_eq!(v["username"], "sam", "the name stays");
+    assert_eq!(sam.get(&page).await["can_download"], false);
+    let (s, v) = sam.req(Method::POST, &keep, Some(json!({}))).await;
+    assert_eq!(s, 409, "{v}");
+    assert_eq!(sam.get(&keep).await["reason"], "not_downloaded");
+
+    // Allowed again: asked twice, downloaded once, then kept like any other.
+    let (s, _) = admin
+        .req(
+            Method::PATCH,
+            &user,
+            Some(json!({"podcast_downloads": true})),
+        )
+        .await;
+    assert_eq!(s, 200);
+    for _ in 0..2 {
+        let (s, v) = sam.req(Method::POST, &keep, Some(json!({}))).await;
+        assert_eq!(s, 202, "{v}");
+    }
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM jobs WHERE status = 'queued'").await,
+        1
+    );
+    assert_eq!(sam.get(&keep).await["reason"], "downloading");
+    run_queued(&pool, &feed_http).await;
+    let manifest = sam.get(&keep).await;
+    assert_eq!(manifest["downloadable"], true, "{manifest}");
+    assert_eq!(manifest["files"][0]["size_bytes"], mp3.len());
+    // What the server already has needs no permission.
+    let (s, _) = admin
+        .req(
+            Method::PATCH,
+            &user,
+            Some(json!({"podcast_downloads": false})),
+        )
+        .await;
+    assert_eq!(s, 200);
+    assert_eq!(sam.get(&page).await["can_download"], true);
+    let (s, _) = sam.req(Method::POST, &keep, Some(json!({}))).await;
+    assert_eq!(s, 202);
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM jobs WHERE status = 'queued'").await,
+        0
+    );
+
     // ------------------------------------------- 9. the token stays put
     let jobs: Vec<(Value, Value, Option<Value>)> =
         sqlx::query_as("SELECT payload, errors, result FROM jobs")

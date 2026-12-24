@@ -8,6 +8,10 @@
 //!   file does
 //! - `GET /api/v1/podcast-episodes/{id}/download` — the same for an
 //!   episode: its one enclosure file, as the server downloaded it
+//! - `POST /api/v1/podcast-episodes/{id}/download` — asks the server to
+//!   download an episode it only streams, so a phone can keep it (D140)
+//! - `POST /api/v1/items/{id}/download` — the same for a film or an
+//!   episode (D141): one file, the original or a copy in MP4
 //! - `POST /api/v1/sync/progress` — the **replay** of progress the app
 //!   recorded offline: 1–100 records, each the app's state of one book
 //!   or episode at the app's own `client_updated_at`
@@ -34,6 +38,7 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Duration, Utc};
@@ -86,6 +91,8 @@ pub enum NotDownloadable {
     /// redirect to its publisher (D32 as amended), which has no size or
     /// hash to check a copy against.
     NotDownloaded,
+    /// D140: the server is downloading the episode. Ask again.
+    Downloading,
     /// A file on disk no longer matches the catalog (another size, or
     /// gone or unreadable since the last scan); the next scan settles it.
     Changing,
@@ -97,6 +104,11 @@ pub enum NotDownloadable {
     /// the source); it is tried again when the source changes or the
     /// server restarts.
     ConversionFailed,
+    /// D141: the video is larger than [`MAX_DOWNLOAD_KBPS`], or the phone
+    /// can't show it as it is. Converting the picture isn't built yet.
+    NeedsConversion,
+    /// D141: a video's copy doesn't fit on the server's cache disk.
+    NoRoom,
 }
 
 /// CL5: how many AAC copies one book's manifest keeps in the making at
@@ -111,7 +123,7 @@ pub struct ManifestFile {
     pub file_id: Uuid,
     /// The track's place in the book (0 for an episode's enclosure).
     pub index: i32,
-    /// `track` (a book's) or `enclosure` (an episode's).
+    /// `track` (a book's), `enclosure` (an episode's) or `video`.
     pub role: &'static str,
     /// The file's own name, without any folder; for an AAC copy, the
     /// source's name with `.m4a` for its extension.
@@ -126,8 +138,8 @@ pub struct ManifestFile {
     /// The source's, as the detail gives them (also for an AAC copy).
     pub container: Option<String>,
     pub codec: Option<String>,
-    /// CL5: `file` (the original) or `aac` (the AAC copy, `audio/mp4`):
-    /// what `url`, `size_bytes` and `sha256` describe.
+    /// CL5: `file` (the original), `aac` (the AAC copy, `audio/mp4`) or
+    /// `mp4` (a video's copy, D141): what `url`, `size_bytes` and `sha256` describe.
     pub delivery: &'static str,
     /// CL5: with `?client=`, the decision for that profile, as the
     /// detail's tracks have it; `null` without one.
@@ -148,9 +160,9 @@ pub struct ManifestChapter {
     pub end_ms: i64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Serialize)]
 pub struct Manifest {
-    /// `book` or `episode`.
+    /// `book`, `episode` (a podcast's) or `video`.
     pub kind: &'static str,
     pub id: Uuid,
     pub library_id: Uuid,
@@ -172,6 +184,9 @@ pub struct Manifest {
     pub chapters: Vec<ManifestChapter>,
     /// When the URLs' tokens run out.
     pub urls_expire_at: DateTime<Utc>,
+    /// D141: what a video's player needs beside the file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) video: Option<crate::playback::OfflineVideo>,
 }
 
 /// A manifest's version: SHA-256 over its kind, its id and every file's
@@ -290,8 +305,9 @@ pub async fn file_sha256(
 /// Drop cached hashes whose path no book track or downloaded episode
 /// names any more. Run by the server's 15-minute tick. CL5: an AAC copy
 /// (`…/audio-aac/<id>/audio.m4a`, the download manifests hash those too)
-/// keeps its hash while the track or episode it was made from exists,
-/// so a long book's copies aren't read again every quarter hour.
+/// or a video's (`…/download/<id>/video.mp4`, D141) keeps its hash while
+/// the file or episode it was made from exists, so a long book's copies
+/// aren't read again every quarter hour.
 pub async fn prune_hashes(pool: &parlour_db::PgPool) -> u64 {
     let done = sqlx::query(
         "DELETE FROM offline_file_hashes h
@@ -300,7 +316,7 @@ pub async fn prune_hashes(pool: &parlour_db::PgPool) -> u64 {
            AND NOT EXISTS (
                SELECT 1
                FROM (SELECT substring(h.path FROM
-                       '(?:^|/)audio-aac/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/audio[.]m4a$'
+                       '(?:^|/)(?:audio-aac|download|download-aac)/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:-a[0-9]+)?/(?:audio[.]m4a|video[.]mp4)$'
                      ) AS id) c
                WHERE c.id IS NOT NULL
                  AND (EXISTS (SELECT 1 FROM media_files f WHERE f.id = c.id::uuid)
@@ -414,7 +430,7 @@ async fn fetch_for(
         return Ok(Fetch::Failed);
     };
     Ok(match crate::playback::audio_copy(app, &src) {
-        crate::playback::AudioCopy::Ready(path) => {
+        crate::playback::CopyState::Ready(path) => {
             let path = path.to_string_lossy().to_string();
             let size = match tokio::fs::metadata(&path).await {
                 Ok(m) => m.len() as i64,
@@ -429,19 +445,23 @@ async fn fetch_for(
                 None => Fetch::Pending(None),
             }
         }
-        crate::playback::AudioCopy::Running => Fetch::Pending(None),
-        crate::playback::AudioCopy::NotStarted => Fetch::Pending(Some(src)),
-        crate::playback::AudioCopy::Failed => Fetch::Failed,
+        crate::playback::CopyState::Running => Fetch::Pending(None),
+        crate::playback::CopyState::NotStarted => Fetch::Pending(Some(src)),
+        crate::playback::CopyState::Failed | crate::playback::CopyState::NoRoom => Fetch::Failed,
     })
 }
 
 /// The name an AAC copy is saved under: the source's, as `.m4a`.
 pub fn copy_name(source_name: &str) -> String {
+    renamed(source_name, "m4a")
+}
+
+fn renamed(source_name: &str, extension: &str) -> String {
     let stem = match source_name.rsplit_once('.') {
         Some((stem, _)) if !stem.is_empty() => stem,
         _ => source_name,
     };
-    format!("{stem}.m4a")
+    format!("{stem}.{extension}")
 }
 
 /// `GET /api/v1/audiobooks/{id}/download`: the book's download manifest.
@@ -504,6 +524,7 @@ async fn book_manifest(
         files: Vec::new(),
         chapters,
         urls_expire_at: urls_expire_at(),
+        video: None,
     };
     if !book.available || tracks.is_empty() {
         manifest.reason = Some(NotDownloadable::Unavailable);
@@ -614,6 +635,42 @@ struct EpisodeHead {
     file_codec: Option<String>,
 }
 
+/// `POST /api/v1/podcast-episodes/{id}/download` (D140): have the server
+/// download the episode, so its manifest has a file to offer. 202, also
+/// when it has the file or is getting it.
+async fn fetch_episode(
+    State(app): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+) -> Result<StatusCode, AppError> {
+    let profile_id = active_profile(&user)?;
+    let episode_id = parse_id(&id, "episode")?;
+    crate::podcast_api::require_episode_access(&app, profile_id, episode_id).await?;
+    let (here, allowed): (bool, bool) = sqlx::query_as(
+        "SELECT e.file_path IS NOT NULL, u.podcast_downloads
+         FROM podcast_episodes e JOIN users u ON u.id = $2
+         WHERE e.id = $1",
+    )
+    .bind(episode_id)
+    .bind(user.user_id)
+    .fetch_optional(&app.pool)
+    .await
+    .map_err(AppError::from)?
+    .ok_or_else(|| AppError::NotFound("no such episode".into()))?;
+    if here {
+        return Ok(StatusCode::ACCEPTED);
+    }
+    if !allowed {
+        return Err(AppError::Conflict(
+            "An admin has turned off podcast downloads for this account.".into(),
+        ));
+    }
+    if !crate::podcast_admin::episode_coming(&app, episode_id).await? {
+        let _job = crate::podcast_admin::queue(&app, "episode_id", episode_id).await?;
+    }
+    Ok(StatusCode::ACCEPTED)
+}
+
 /// `GET /api/v1/podcast-episodes/{id}/download`: the episode's download
 /// manifest — its one file, as the server downloaded it.
 async fn episode_manifest(
@@ -656,9 +713,15 @@ async fn episode_manifest(
         files: Vec::new(),
         chapters: Vec::new(),
         urls_expire_at: urls_expire_at(),
+        video: None,
     };
     let Some(path) = e.file_path else {
-        manifest.reason = Some(NotDownloadable::NotDownloaded);
+        let coming = crate::podcast_admin::episode_coming(&app, episode_id).await?;
+        manifest.reason = Some(if coming {
+            NotDownloadable::Downloading
+        } else {
+            NotDownloadable::NotDownloaded
+        });
         return Ok(Json(manifest));
     };
     // CL5: the episode decided for the profile named, as its detail is.
@@ -721,13 +784,184 @@ async fn episode_manifest(
     Ok(Json(finish(manifest, vec![file])))
 }
 
+// ================================================================== video
+
+/// D141: the most a video may average to be kept on a phone as it is:
+/// about 4.5 GB for two hours. A larger one needs converting.
+pub const MAX_DOWNLOAD_KBPS: i64 = 5000;
+
+/// How long a video's manifest waits for its file to be hashed before it
+/// says to ask again: reading several gigabytes outlasts a request.
+const HASH_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// What of a video a phone fetches: `Some(None)` the original,
+/// `Some(Some(_))` a copy with that sound, `None` neither, because the
+/// picture would have to be converted.
+pub fn video_delivery(
+    facts: &parlour_playback::FileFacts,
+    caps: &parlour_playback::DeviceCaps,
+) -> Option<Option<crate::playback::RemuxSound>> {
+    use crate::playback::RemuxSound;
+    use parlour_core::{PlaybackAction, PlaybackReason};
+    // Without a length its size for two hours isn't known.
+    if facts.bitrate_kbps.is_none_or(|k| k > MAX_DOWNLOAD_KBPS) {
+        return None;
+    }
+    let plan = parlour_playback::decide(facts, caps);
+    match (plan.action, plan.reason) {
+        (PlaybackAction::DirectPlay, _) => Some(None),
+        (PlaybackAction::Remux, _) => Some(Some(RemuxSound::Copy)),
+        (_, PlaybackReason::AudioCodecUnsupported) => Some(Some(RemuxSound::Aac)),
+        _ => None,
+    }
+}
+
+/// [`file_sha256`], in a task of its own that goes on when the request
+/// ends. `None` while it is still reading; one task per file.
+async fn hash_in_time(
+    app: &AppState,
+    path: &str,
+    size: i64,
+) -> Result<Option<Option<String>>, AppError> {
+    static READING: OnceLock<std::sync::Mutex<HashSet<String>>> = OnceLock::new();
+    let reading = READING.get_or_init(Default::default);
+    if !reading.lock().unwrap().insert(path.to_string()) {
+        return Ok(None);
+    }
+    let (pool, owned) = (app.pool.clone(), path.to_string());
+    let task = tokio::spawn(async move {
+        let hash = file_sha256(&pool, &owned, size).await;
+        reading.lock().unwrap().remove(&owned);
+        hash
+    });
+    match tokio::time::timeout(HASH_WAIT, task).await {
+        Err(_) => Ok(None),
+        Ok(done) => done
+            .map_err(|e| AppError::Internal(e.to_string()))?
+            .map(Some),
+    }
+}
+
+#[derive(FromRow)]
+struct VideoHead {
+    library_id: Uuid,
+    title: String,
+}
+
+#[derive(Deserialize)]
+struct VideoQuery {
+    client: Option<String>,
+    /// The `stream_index` of the sound to keep (D121).
+    audio: Option<i32>,
+}
+
+/// `POST /api/v1/items/{id}/download` (D141): a film's or an episode's
+/// download manifest, one file. The body is playback-info's report of what
+/// the device plays. Unlike playback-info it starts no stream and counts
+/// no play; it starts the copy, when one is needed.
+async fn video_manifest(
+    State(app): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+    Query(q): Query<VideoQuery>,
+    Json(body): Json<crate::playback::PlaybackInfoBody>,
+) -> Result<Json<Manifest>, AppError> {
+    use crate::playback::VideoFile;
+    let profile_id = active_profile(&user)?;
+    let item_id = parse_id(&id, "video")?;
+    let client = crate::playback::audio_client(q.client.as_deref())?
+        .unwrap_or(parlour_core::ClientKind::Web);
+    let caps = match body.caps {
+        Some(report) => crate::playback::caps_from_report(report)
+            .map_err(|why| AppError::BadRequest(format!("capability report: {why}")))?,
+        None => None,
+    }
+    .unwrap_or_else(|| parlour_playback::DeviceCaps::table(client));
+    let head: VideoHead = sqlx::query_as(
+        "SELECT library_id, title FROM media_items WHERE id = $1 AND kind IN ('movie', 'episode')",
+    )
+    .bind(item_id)
+    .fetch_optional(&app.pool)
+    .await
+    .map_err(AppError::from)?
+    .ok_or_else(|| AppError::NotFound("no such video".into()))?;
+    // 404 for a video this profile can't reach.
+    let source = crate::playback::load_video(&app, profile_id, item_id, q.audio).await?;
+    let mut manifest = Manifest {
+        kind: "video",
+        id: item_id,
+        library_id: head.library_id,
+        podcast_id: None,
+        title: head.title,
+        duration_ms: source.as_ref().and_then(|s| s.facts.duration_ms),
+        downloadable: false,
+        reason: None,
+        version: None,
+        total_bytes: 0,
+        files: Vec::new(),
+        chapters: Vec::new(),
+        urls_expire_at: Utc::now() + Duration::seconds(crate::playback::DOWNLOAD_TTL_SECS),
+        video: None,
+    };
+    let no = |mut manifest: Manifest, why| {
+        manifest.reason = Some(why);
+        Ok(Json(manifest))
+    };
+    let Some(source) = source else {
+        return no(manifest, NotDownloadable::Unavailable);
+    };
+    let Some(sound) = video_delivery(&source.facts, &caps) else {
+        return no(manifest, NotDownloadable::NeedsConversion);
+    };
+    let (path, size_bytes, copy) = match source.download(&app, sound) {
+        VideoFile::Ready(path, size, copy) => (path.to_string_lossy().to_string(), size, copy),
+        VideoFile::Making => return no(manifest, NotDownloadable::Converting),
+        VideoFile::Failed => return no(manifest, NotDownloadable::ConversionFailed),
+        VideoFile::NoRoom => return no(manifest, NotDownloadable::NoRoom),
+    };
+    let sha256 = match hash_in_time(&app, &path, size_bytes).await? {
+        Some(Some(sha256)) => sha256,
+        None => return no(manifest, NotDownloadable::Converting),
+        Some(None) => return no(manifest, NotDownloadable::Changing),
+    };
+    let token = crate::playback::make_download_token(
+        &app.playback,
+        source.file_id(),
+        profile_id,
+        user.device_id(),
+    );
+    manifest.video = Some(source.offline(&app, profile_id, &token, copy).await?);
+    let name = file_name(source.path());
+    let file = ManifestFile {
+        file_id: source.file_id(),
+        index: 0,
+        role: "video",
+        name: if copy { renamed(&name, "mp4") } else { name },
+        start_ms: 0,
+        duration_ms: source.facts.duration_ms,
+        size_bytes,
+        sha256,
+        content_type: if copy {
+            "video/mp4"
+        } else {
+            content_type_for(source.facts.container.as_deref(), source.path())
+        },
+        container: source.facts.container.clone(),
+        codec: source.facts.video_codec.clone(),
+        delivery: if copy { "mp4" } else { "file" },
+        plan: None,
+        url: format!("{}token={token}", source.download_url(sound)),
+    };
+    Ok(Json(finish(manifest, vec![file])))
+}
+
 // ================================================================= replay
 
 /// One progress record the app kept while offline: its state of one
 /// book or episode at `client_updated_at`, by its own clock.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ReplayRecord {
-    /// The book, or…
+    /// The book, film or episode of a show, or…
     #[serde(default)]
     pub item_id: Option<Uuid>,
     /// …the podcast episode (exactly one of the two).
@@ -1149,6 +1383,105 @@ async fn store_replay(
     Ok(outcome)
 }
 
+#[derive(FromRow)]
+struct WatchedRow {
+    position_ms: i64,
+    duration_ms: Option<i64>,
+    played: bool,
+    last_played_at: Option<DateTime<Utc>>,
+    updated_at: DateTime<Utc>,
+    position_at: Option<DateTime<Utc>>,
+}
+
+impl From<WatchedRow> for ProgressDto {
+    fn from(r: WatchedRow) -> Self {
+        ProgressDto {
+            position_ms: r.position_ms,
+            duration_ms: r.duration_ms,
+            finished: r.played,
+            finished_at: None,
+            last_listened_at: r.last_played_at,
+            updated_at: Some(r.updated_at),
+            hidden: false,
+            client_updated_at: r.position_at,
+        }
+    }
+}
+
+/// A place reached offline in a film or a show's episode (D142), by the
+/// same rule: the newer time wins, against when the position was last
+/// set. As online, watched stays watched; no play is counted. `None` when
+/// the item is no such video, or out of the profile's reach.
+async fn replay_video(
+    app: &AppState,
+    profile_id: Uuid,
+    item_id: Uuid,
+    v: &ValidReplay,
+) -> Result<Option<(ReplayStatus, Option<ProgressDto>)>, AppError> {
+    let reached: Option<(Option<i64>,)> = sqlx::query_as(
+        "SELECT (SELECT max(f.duration_ms) FROM media_files f WHERE f.item_id = i.id)
+         FROM media_items i
+         JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $1
+           AND parlour_rating_allows(a.max_rating, i.id)
+         WHERE i.id = $2 AND i.kind IN ('movie', 'episode')",
+    )
+    .bind(profile_id)
+    .bind(item_id)
+    .fetch_optional(&app.pool)
+    .await
+    .map_err(AppError::from)?;
+    let Some((length,)) = reached else {
+        return Ok(None);
+    };
+    let length = length.filter(|d| *d > 0);
+    let position = clamp_position(v.position_ms, length);
+    let played = v.finished == Some(true) || crate::playback::watched(position, length);
+    let written: Option<WatchedRow> = sqlx::query_as(
+        "INSERT INTO user_data (profile_id, item_id, position_ms, duration_ms, played,
+                                last_played_at, updated_at, position_at)
+         VALUES ($1, $2, $3, $4, $5, $6, now(), $6)
+         ON CONFLICT (profile_id, item_id) DO UPDATE SET
+            position_ms = EXCLUDED.position_ms,
+            duration_ms = COALESCE(EXCLUDED.duration_ms, user_data.duration_ms),
+            played = user_data.played OR EXCLUDED.played,
+            last_played_at = GREATEST(user_data.last_played_at, EXCLUDED.last_played_at),
+            updated_at = now(),
+            position_at = EXCLUDED.position_at
+         WHERE user_data.position_at IS NULL OR user_data.position_at < EXCLUDED.position_at
+         RETURNING position_ms, duration_ms, played, last_played_at, updated_at, position_at",
+    )
+    .bind(profile_id)
+    .bind(item_id)
+    .bind(position)
+    .bind(length)
+    .bind(played)
+    .bind(v.at)
+    .fetch_optional(&app.pool)
+    .await
+    .map_err(AppError::from)?;
+    if let Some(row) = written {
+        return Ok(Some((ReplayStatus::Applied, Some(row.into()))));
+    }
+    let stored: Option<WatchedRow> = sqlx::query_as(
+        "SELECT position_ms, duration_ms, played, last_played_at, updated_at, position_at
+         FROM user_data WHERE profile_id = $1 AND item_id = $2",
+    )
+    .bind(profile_id)
+    .bind(item_id)
+    .fetch_optional(&app.pool)
+    .await
+    .map_err(AppError::from)?;
+    let same = stored
+        .as_ref()
+        .is_some_and(|s| s.position_at == Some(v.at) && s.position_ms == position);
+    let status = if same {
+        ReplayStatus::Unchanged
+    } else {
+        ReplayStatus::Stale
+    };
+    Ok(Some((status, stored.map(ProgressDto::from))))
+}
+
 #[derive(Deserialize)]
 struct ReplayBody {
     progress: Vec<ReplayRecord>,
@@ -1203,14 +1536,18 @@ async fn replay_progress(
                 continue;
             }
         };
-        let Some(reached) = reach(&app, profile_id, v.target).await? else {
+        let stored = match (reach(&app, profile_id, v.target).await?, v.target) {
+            (Some(reached), _) => Some(store_replay(&app, profile_id, &v, &reached).await?),
+            (None, Target::Book(item)) => replay_video(&app, profile_id, item, &v).await?,
+            (None, Target::Episode(_)) => None,
+        };
+        let Some((status, progress)) = stored else {
             results.push(rejected(
                 ReplayReject::NotFound,
-                "no such book or episode".into(),
+                "no such book, video or episode".into(),
             ));
             continue;
         };
-        let (status, progress) = store_replay(&app, profile_id, &v, &reached).await?;
         results.push(ReplayResult {
             item_id: r.item_id,
             episode_id: r.episode_id,
@@ -1228,7 +1565,13 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/audiobooks/{id}/download", get(book_manifest))
         .route(
             "/api/v1/podcast-episodes/{id}/download",
-            get(episode_manifest),
+            get(episode_manifest).post(fetch_episode),
+        )
+        .route(
+            "/api/v1/items/{id}/download",
+            post(video_manifest).layer(axum::extract::DefaultBodyLimit::max(
+                crate::playback::CAPS_REPORT_BYTES,
+            )),
         )
         .route("/api/v1/sync/progress", post(replay_progress))
 }

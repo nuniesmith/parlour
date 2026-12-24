@@ -89,6 +89,10 @@ pub const SCHEMA: &[Table] = &[
             ("is_admin", Value("users.json users[].is_admin")),
             ("created_at", Value("users.json users[].created_at")),
             ("disabled_at", Value("users.json users[].disabled_at")),
+            (
+                "podcast_downloads",
+                Left("not in the format; an imported account starts with the default (on, D140)"),
+            ),
         ],
     },
     Table::Carried {
@@ -377,6 +381,10 @@ pub const SCHEMA: &[Table] = &[
             (
                 "play_count",
                 Value("user_data.json profiles[].items[].play_count"),
+            ),
+            (
+                "position_at",
+                Left("an import sets it from the row's updated_at (D142)"),
             ),
         ],
     },

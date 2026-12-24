@@ -26,8 +26,12 @@ import parlour.api.Plan
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.coroutines.resume
+import platform.AVFoundation.AVPlayer
+import platform.AVFoundation.eligibleForHDRPlayback
+import platform.CoreMedia.kCMVideoCodecType_HEVC
 import platform.UIKit.UIDevice
 import platform.UIKit.UIUserInterfaceIdiomPad
+import platform.VideoToolbox.VTIsHardwareDecodeSupported
 
 interface Transport {
     fun send(origin: String, path: String, method: String, body: String?, token: String?, done: (String?, String?) -> Unit)
@@ -72,6 +76,16 @@ private suspend fun Transport.call(origin: String, path: String, method: String 
 
 private suspend fun Transport.picture(address: String) = suspendCancellableCoroutine<String> { continuation ->
     picture(address) { data -> if (continuation.isActive) continuation.resumeWith(data?.let { Result.success(it) } ?: Result.failure(TransportError("No picture."))) }
+}
+
+/** What this device plays from a file, for downloads. Streams have their own report ([Phone.plan]).
+ *  HEVC isn't under `direct`: iOS refuses a file that tags it `hev1`, and the server's copy says `hvc1`. */
+@OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+private fun plays(): String {
+    val hevc = VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)
+    return """{"caps":{"direct":[{"container":"mp4","video":["h264"],"audio":["aac","ac3","eac3","alac","mp3"]}],
+        "hls":{"video":["h264"${if (hevc) ",\"hevc\"" else ""}],"audio":["aac","ac3","eac3"]},
+        "ten_bit":[${if (hevc) "\"hevc\"" else ""}],"hdr":[${if (hevc && AVPlayer.eligibleForHDRPlayback) "\"hdr10\",\"hlg\"" else ""}]}}"""
 }
 
 /** One screen on the back stack. It keeps its own scroll position. */
@@ -145,7 +159,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     }
     LaunchedEffect(pages.lastOrNull()) {
         val page = pages.lastOrNull() ?: return@LaunchedEffect
-        page.detail?.let { if (page.related == null) page.related = related(phone!!, it) }
+        page.detail?.let { if (page.related == null && !offline) page.related = related(phone!!, it) }
     }
     fun closePlayer() {
         // The pages outlive the player, and resume from where it was.
@@ -168,7 +182,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     }
     fun openKeep(api: Phone, viewer: Viewer) {
         val server = api.server ?: return
-        keep = Keep(api, transport.files(), Owner(server, viewer.id, viewer.name, viewer.hasPin, saved), origin, scope)
+        keep = Keep(api, transport.files(), Owner(server, viewer.id, viewer.name, viewer.hasPin, saved), origin, scope, plays = { plays() })
     }
     // Sends what was heard without the server once it is back, and looks for newer versions once.
     LaunchedEffect(keep) {
@@ -291,10 +305,16 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
             pages.add(Page(detail.title, detail, context))
         }
     }
+    fun openKept(item: Kept) {
+        if (item.episode) openEpisode(item.id) else if (!item.video) openBook(item.id) else run {
+            val detail = phone!!.detail(item.id)
+            pages.add(Page(detail.title, detail, item.by.ifEmpty { null }))
+        }
+    }
     fun watch(video: Video) = run {
         val api = phone!!
-        val plan = api.plan(video.id)
-        val reports = PlaybackReports(api, plan)
+        val plan = keep?.plan(video.id) ?: api.plan(video.id)
+        val reports = PlaybackReports(api, plan, keep)
         val order = Mutex()
         suspendCancellableCoroutine<Unit> { finished ->
             fun inOrder(block: suspend () -> Unit) {
@@ -347,7 +367,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         val api = Phone(token = "offline") { method, path, _, _ -> keep?.answer(method, path, null) ?: throw Unreachable() }
         offline = true; origin = owner.address; locked = null; pin = ""; error = ""
         phone = api
-        keep = Keep(api, transport.files(), owner, origin, scope)
+        keep = Keep(api, transport.files(), owner, origin, scope, plays = { plays() })
         pages.add(Page("Downloads", downloads = true))
     }
     fun leaveOffline() {
@@ -384,7 +404,9 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                         page.detail?.let { video ->
                             detail(api, video, page.context, page.related, personal?.feedback?.get(video.id), !busy, ::watch, ::open,
                                 { played, favorite -> run { page.detail = video.copy(userState = api.mark(video.id, played, favorite)); personal?.stale = true } },
-                                { signal -> run { personal?.rate(video.id, signal) } })
+                                { signal -> run { personal?.rate(video.id, signal) } }, offline) {
+                                    keep?.let { DownloadLine(it, video.id, false, listOfNotNull(video.episodeLabel, video.title).joinToString(" · "), page.context.orEmpty(), ::removeDownload, video = true) }
+                                }
                         }
                             ?: page.book ?: page.show ?: page.episode ?: page.transcript ?: page.playlist ?: page.collection ?: page.series ?: page.author ?: page.wish ?: page.programme ?: item { Text(page.title, style = MaterialTheme.typography.headlineMedium) }
                         page.library?.let { library(api, it, columns, !busy, ::open) }
@@ -409,8 +431,9 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                         page.episode?.let { open -> episode(api, open, player?.takeIf { it.book.id == open.episode.id }, !busy, ::openShow,
                             { pages.add(Page("Transcript", transcript = TranscriptPage(open))) },
                             { from -> listen(open.episode.asBook(open.chapters.orEmpty()), from, open.episode) },
+                            keep?.find(open.episode.id)?.copy != null,
                             { keep?.let { DownloadLine(it, open.episode.id, true, open.episode.title, open.episode.showTitle, ::removeDownload) } }) { change -> run(change) } }
-                        if (page.downloads) keep?.let { downloads(it, offline, !busy, { item -> if (item.episode) openEpisode(item.id) else openBook(item.id) }, ::removeDownload) }
+                        if (page.downloads) keep?.let { downloads(it, offline, !busy, ::openKept, ::removeDownload) }
                         page.transcript?.let { reading ->
                             val open = reading.open
                             transcript(api, reading, page.scroll, player?.takeIf { it.book.id == open.episode.id }, !busy) { from ->

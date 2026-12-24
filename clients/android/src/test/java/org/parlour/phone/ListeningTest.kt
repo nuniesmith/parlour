@@ -71,7 +71,7 @@ class ListeningTest {
 
     private fun episode(id: String, title: String, more: String) = """{"id":"$id","podcast_id":"c","show_title":"Calm Show","library_id":"o","title":"$title","downloaded":false,
         "artwork_url":"/api/v1/podcasts/c/artwork","stream_url":"/api/v1/podcast-episodes/$id/stream?token=x","published_at":"2026-12-20T00:00:00Z",$more}"""
-    private val cut = episode("e1", "The longer cut", """"delivery":"enclosure","length_ms":60000,"progress":{"position_ms":20000,"finished":false},
+    private val cut = episode("e1", "The longer cut", """"delivery":"enclosure","can_download":true,"length_ms":60000,"progress":{"position_ms":20000,"finished":false},
         "description":"<p>From the publisher.</p><p>See <a href=\"https://calm.example.test/\">our site</a>.</p><script>alert(1)</script>","funding":[{"url":"https://www.tips.example.test/calm","text":"Buy Ann a tea"}],
         "transcripts":[{"id":"es","language":"es","ready":true,"timed":false},{"id":"en","language":"en-GB","ready":true,"timed":true},{"id":"fr","language":"fr","ready":false,"timed":false}]""")
     private val unknown = episode("e2", "No length given", """"delivery":"enclosure","progress":{"position_ms":0,"finished":false}""")
@@ -401,6 +401,7 @@ class ListeningTest {
         click("The longer cut")
         shown("Letters")
         assertTrue("$reads", "podcast-episodes/e1?client=android" in reads)
+        shown("Download to this device") // Though the server only streams it (D140).
         assertTrue(ui.onAllNodesWithText("alert(1)", substring = true).fetchSemanticsNodes().isEmpty())
         click("Resume at 0:20")
         loaded("/api/v1/podcast-episodes/e1/stream?token=x", 20_000)

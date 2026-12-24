@@ -1,6 +1,7 @@
 # Films and episodes offline: design (2026-12-24)
 
-**This is a proposal. Nothing here is built.** Base: `a26a0a2` on main.
+**Accepted by the owner on 2026-12-24 (D141). Steps 1 to 3 and 6 of the build
+order are built, so phones can keep what needs no conversion.** Counts and code were read at `a26a0a2`.
 It covers TODO's S4 (iOS) and N6 (Android). Fire TV has no downloads
 (D136).
 
@@ -26,7 +27,7 @@ two hours and those episodes 3.5 GB for 44 minutes. So the build starts
 with the 2,860 episodes and 31 films that need none, and conversion speed is
 measured before the rest is promised.
 
-## Questions for the owner
+## Questions for the owner (answered: all as recommended)
 
 1. **How big may a download be?** Recommended: about 4.5 GB for a two-hour
    film at most, which is 720p when Parlour has to convert it. You ruled out
@@ -61,7 +62,7 @@ One MP4 plays from disk in both apps' players and reuses the shared code.
 
 ## What the server does
 
-**A manifest**, `GET /api/v1/items/{id}/download`, in the shape of the
+**A manifest**, `POST /api/v1/items/{id}/download`, in the shape of the
 audiobook one (`API-AUDIO.md` §7.2): size, SHA-256, address, version, and
 `converting` while the file is being made. It lists one file, picked in this
 order:
@@ -77,9 +78,9 @@ A one-minute 1080p test file on an 8-core orb took 1.5 s to copy and 4.5 s
 to convert to 720p. The picture was artificial, so real films will be slower.
 Sullivan and Oryx haven't been measured.
 
-- **The iPhone must say it plays HEVC.** The app now reports H.264 only
-  (`Phone.kt`, `plan`), so each HEVC film would be converted. For downloads
-  the app asks iOS and reports the answer. Streaming keeps its own report.
+- **The iPhone says whether it plays HEVC.** For downloads the app asks iOS and
+  reports the answer. Streaming keeps its own report, which is H.264 only
+  (`Phone.kt`, `plan`).
 - **Watching comes first.** One download conversion runs at a time. It waits
   while a viewer needs the encoder, and stops for one who arrives.
 - **The copy waits for the phone.** Today's cache may delete a copy 15
@@ -104,35 +105,35 @@ the skip times and which episode comes next.
 - **The next episode** plays by itself only when it is downloaded too.
 - **Space:** the app checks the free space before it starts. Android copies
   each file after checking it, so a 4.5 GB film would need 9 GB for a moment.
-  For video it stays where Android saved it. Other apps with file access
-  could then see it.
+  A file over 200 MB stays where Android saved it. On Android 10 and older,
+  other apps with file access can see it there.
 - **Finished films stay** until someone removes them, as audiobooks do.
 
 ## Where you got to
 
 Positions watched offline go to the server later, and the newer one wins, as
-for audiobooks. `POST /api/v1/sync/progress` refuses films today. Two things
-need care:
+for audiobooks. `POST /api/v1/sync/progress` takes films since D142. Two
+things needed care:
 
 - **The time to compare.** `user_data.updated_at` also changes with a
-  favourite, so it would wrongly beat an offline position. A new column holds
-  when the position last changed, by watching or by marking. Exports have to
-  carry it or leave it out by name (`bundle::coverage`).
+  favourite, so it would wrongly beat an offline position. A new
+  column, `position_at`, holds when the position last changed, by watching or
+  by marking. Exports leave it out; an import sets it from `updated_at`.
 - **Watched stays watched**, as it does online. An offline viewing adds
   no play count and no Activity line in the first version.
 
 ## Build order
 
-1. **Server:** the manifest, originals and quick copies, and the longer
+1. *Built.* **Server:** the manifest, originals and quick copies, and the longer
    addresses. A title that needs a conversion says it can't be downloaded
    yet. A flow test covers each row of the table above.
-2. **Server:** offline positions for films and episodes.
-3. **iPhone:** Download on films and episodes, and playing from Downloads.
+2. *Built (D142).* **Server:** offline positions for films and episodes.
+3. *Built (D143).* **iPhone:** Download on films and episodes, and playing from Downloads.
 4. **Measure** a few real films' conversion on the server that will run
    Parlour, on its card and on its CPU.
 5. **Server:** conversions, one at a time, giving way to viewers. If they
    take too long to wait for, the app says so and picks the file up later.
-6. **Android:** the same as step 3.
+6. *Built (D144).* **Android:** the same as step 3.
 7. "Download next 3 episodes".
 
 ## Not checked yet

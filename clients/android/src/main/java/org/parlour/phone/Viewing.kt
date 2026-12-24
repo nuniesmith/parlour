@@ -1,8 +1,10 @@
 package org.parlour.phone
 
+import PlaybackReports
 import PlayerGuide
 import Step
 import StoppedByAdmin
+import kept
 import android.net.Uri
 import android.os.SystemClock
 import androidx.compose.runtime.*
@@ -15,13 +17,15 @@ import kotlinx.serialization.json.*
 import parlour.api.Plan
 import parlour.api.Started
 import parlour.api.Video
+import java.io.File
 import java.io.IOException
 
 private const val TICK = 200L
 private const val REPORT_EVERY = 10_000L
 
-private fun Plan.media(base: String, caption: String?): MediaItem {
+private fun Plan.media(base: String?, caption: String?, file: (String) -> File): MediaItem {
     fun source(path: String): Uri {
+        if (kept) return Uri.fromFile(file(path))
         require(path.startsWith("/api/v1/"))
         return Uri.parse(base + path)
     }
@@ -52,6 +56,9 @@ internal class Viewing(
     first: Video,
     private val player: Player,
     private val clock: () -> Long = SystemClock::elapsedRealtime,
+    /** The sign-in in use. What its downloads hold plays from [file], also without the server. */
+    private val here: Connection? = null,
+    private val file: (String) -> File = ::File,
     /** What this device decodes, asked once. */
     private val caps: suspend () -> JsonObject,
 ) : Player.Listener {
@@ -76,6 +83,8 @@ internal class Viewing(
     private var api: Connection? = null
     private var failed = emptySet<String>()
     private var session: String? = null
+    /** Reports for a title that plays from the device. */
+    private var kept: PlaybackReports? = null
     private var position: Long? = null
     private var placing = false
     private var reported: Long? = null
@@ -126,6 +135,10 @@ internal class Viewing(
     private suspend fun load(at: Long?, play: Boolean) {
         loading = true
         step = Step()
+        here?.keep?.plan(item)?.let { plan ->
+            kept = PlaybackReports(here.phone, plan, here.keep)
+            return show(plan, null, at, play)
+        }
         while (true) try {
             val link = api?.takeIf { it.base !in failed } ?: accounts.connect(server, failed).also { api = it }
             show(ask(link, heard), link, at, play)
@@ -145,10 +158,10 @@ internal class Viewing(
         return true
     }
 
-    private fun show(next: Plan, link: Connection, at: Long?, play: Boolean) {
+    private fun show(next: Plan, link: Connection?, at: Long?, play: Boolean) {
         val same = plan?.itemId == next.itemId
         // Captions chosen during this title stay; a new one starts with the profile's.
-        val media = next.media(link.base, (if (same) caption() else null) ?: next.defaultSubtitleId)
+        val media = next.media(link?.base, (if (same) caption() else null) ?: next.defaultSubtitleId, file)
         val start = at ?: next.resumePositionMs
         guide.let { if (it == null) guide = PlayerGuide(next) else if (!same) it.begin(next) }
         nextLine = guide?.nextLine.orEmpty()
@@ -182,20 +195,27 @@ internal class Viewing(
         if (sounds.isEmpty() || sounds.size != streams.size) return
         if (placing) {
             placing = false
-            val wanted = sounds.getOrNull(streams.indexOfFirst { it.streamIndex == plan.audioStreamIndex })
-            if (wanted != null && !wanted.isSelected) {
-                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                    .setOverrideForType(TrackSelectionOverride(wanted.mediaTrackGroup, 0)).build()
-                return
-            }
+            if (plan.audioStreamIndex?.let(::pick) == true) return
         }
         streams.getOrNull(sounds.indexOfFirst { it.isSelected })?.let { heard = it.streamIndex }
+    }
+
+    /** Has the player use another sound of the whole file. False when it already does, or can't. */
+    private fun pick(track: Int): Boolean {
+        val sounds = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        val streams = plan?.audioStreams.orEmpty()
+        val wanted = sounds.takeIf { it.size == streams.size }?.getOrNull(streams.indexOfFirst { it.streamIndex == track }) ?: return false
+        if (wanted.isSelected) return false
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setOverrideForType(TrackSelectionOverride(wanted.mediaTrackGroup, 0)).build()
+        return true
     }
 
     /** Another audio track (D121): a new stream in the same session. The
      *  place is saved first, because the server prepares the stream from
      *  there. If this fails, the old stream goes on. */
     private suspend fun change(track: Int) {
+        if (kept != null) { pick(track); return }
         val link = api ?: return
         loading = true
         beat?.join()
@@ -293,8 +313,9 @@ internal class Viewing(
 
     private suspend fun save() {
         val plan = plan ?: return
-        val link = api ?: return
         val at = position ?: return
+        kept?.let { if (it.event(at, false)) stoppedByAdmin = true; return }
+        val link = api ?: return
         try {
             val open = session
             if (open == null) session = link.read<Started>("playback/start", plan.report(at, null)).sessionId
@@ -309,6 +330,11 @@ internal class Viewing(
     private suspend fun finish() {
         beat?.join()
         reported = null
+        kept?.let { reports ->
+            kept = null
+            position?.let { reports.event(it, true) }
+            return
+        }
         val open = session ?: return
         session = null
         val plan = plan ?: return

@@ -368,10 +368,11 @@ async fn apply_state(
     data: &EmbyUserData,
 ) -> Result<(), EmbyError> {
     sqlx::query(
-        "INSERT INTO user_data (profile_id, item_id, position_ms, played, is_favorite, last_played_at, play_count, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+        "INSERT INTO user_data (profile_id, item_id, position_ms, played, is_favorite, last_played_at, play_count, updated_at, position_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, now(), $6)
          ON CONFLICT (profile_id, item_id) DO UPDATE SET
             position_ms = EXCLUDED.position_ms,
+            position_at = EXCLUDED.position_at,
             played = EXCLUDED.played,
             is_favorite = EXCLUDED.is_favorite,
             last_played_at = COALESCE(EXCLUDED.last_played_at, user_data.last_played_at),

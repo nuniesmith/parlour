@@ -4,6 +4,7 @@ import Security
 import WebKit
 import MediaPlayer
 import CryptoKit
+import Network
 import ParlourSpike
 
 private final class NoRedirect: NSObject, URLSessionTaskDelegate {
@@ -169,6 +170,7 @@ private final class Downloads: NSObject, KeptFiles, URLSessionDownloadDelegate {
     private var session: URLSession!
     private var running = [String: Int64]()
     private var waiting: [() -> Void]? = []
+    private let network = NWPathMonitor()
 
     override init() {
         root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("downloads", isDirectory: true)
@@ -179,8 +181,9 @@ private final class Downloads: NSObject, KeptFiles, URLSessionDownloadDelegate {
         var folder = root
         try? folder.setResourceValues(values)
         let setup = URLSessionConfiguration.background(withIdentifier: "com.nuniesmith.parlour.downloads")
-        // The addresses work for six hours.
-        setup.timeoutIntervalForResource = 6 * 3600
+        // As long as a film's address works. A book's stops after six hours, and is asked for again.
+        setup.timeoutIntervalForResource = 24 * 3600
+        network.start(queue: .main)
         // Its own queue: checking a large file takes seconds.
         session = URLSession(configuration: setup, delegate: self, delegateQueue: nil)
         session.getAllTasks { tasks in DispatchQueue.main.async {
@@ -213,9 +216,20 @@ private final class Downloads: NSObject, KeptFiles, URLSessionDownloadDelegate {
 
     func has(path: String) -> Bool { FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path) }
 
-    func fetch(path: String, url: String, sha256: String) {
+    func metered() -> Bool { network.currentPath.isExpensive }
+
+    func free() -> Int64 {
+        // Counts what iOS would clear for something the user asked for.
+        let values = try? root.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
+        return max(values?.volumeAvailableCapacityForImportantUsage ?? 0, Int64(values?.volumeAvailableCapacity ?? 0))
+    }
+
+    func fetch(path: String, url: String, sha256: String, wifi: Bool) {
         guard running[path] == nil, let url = URL(string: url), url.scheme == "https" else { return }
-        let task = session.downloadTask(with: url)
+        var request = URLRequest(url: url)
+        request.allowsCellularAccess = !wifi
+        request.allowsExpensiveNetworkAccess = !wifi
+        let task = session.downloadTask(with: request)
         task.taskDescription = path + "\n" + sha256
         running[path] = 0
         task.resume()
@@ -737,8 +751,10 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
         position = start
         spinner.startAnimating()
         listTracks()
-        guard let url = URL(string: origin + plan.streamUrl) else { finish(true); return }
-        waitFor(url, until: Date() + 120) { [weak self] in
+        // A download: its addresses are paths in the download folder.
+        let local = plan.streamKind == "file"
+        guard let url = local ? Downloads.shared.root.appendingPathComponent(plan.streamUrl) : URL(string: origin + plan.streamUrl) else { finish(true); return }
+        let open = { [weak self] in
             guard let self, !self.closed, self.plan === plan else { return }
             let item = AVPlayerItem(url: url)
             // AVPlayer follows network changes, including metered Wi-Fi hotspots.
@@ -751,10 +767,30 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
                 DispatchQueue.main.async {
                     guard let self, !self.closed, self.player.currentItem === item else { return }
                     if item.status == .failed { self.fail() }
-                    if item.status == .readyToPlay { self.begin(item, at: start, play: play) }
+                    if item.status == .readyToPlay {
+                        Task { @MainActor in
+                            if local { await self.pick(item, plan) }
+                            self.begin(item, at: start, play: play)
+                        }
+                    }
                 }
             }
+            if local {
+                // iOS turns a file's own captions on by itself, also after they are deselected. Ours are drawn instead.
+                let own = AVPlayerItemLegibleOutput()
+                own.suppressesPlayerRendering = true
+                item.add(own)
+            }
             self.player.replaceCurrentItem(with: item)
+        }
+        if local { open() } else { waitFor(url, until: Date() + 120, then: open) }
+    }
+
+    /// An original can hold several sounds. ffprobe counts a file's tracks in the order AVFoundation lists them.
+    @MainActor private func pick(_ item: AVPlayerItem, _ plan: Plan) async {
+        let all = (try? await item.asset.load(.tracks)) ?? []
+        if let index = plan.audioStreamIndex?.intValue, all.indices.contains(index), all[index].mediaType == .audio {
+            for track in item.tracks where track.assetTrack?.mediaType == .audio { track.isEnabled = track.assetTrack?.trackID == all[index].trackID }
         }
     }
 
@@ -825,8 +861,12 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
         cues = []
         captions.text = nil
         listTracks()
-        guard let path = plan.subtitles.first(where: { $0.id == id })?.url, path.hasPrefix("/api/v1/"),
-              let url = URL(string: origin + path) else { return }
+        guard let path = plan.subtitles.first(where: { $0.id == id })?.url else { return }
+        if plan.streamKind == "file" {
+            cues = parseVTT(Downloads.shared.read(path: path) ?? "")
+            return
+        }
+        guard path.hasPrefix("/api/v1/"), let url = URL(string: origin + path) else { return }
         session.dataTask(with: url) { [weak self] data, response, _ in
             guard let self, self.caption == id else { return }
             guard (response as? HTTPURLResponse)?.statusCode == 200, let data else {
@@ -843,13 +883,14 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
             return used[title] == 1 ? title : "\(title) (\(used[title]!))"
         }
         func language(_ code: String?) -> String? { code.map { Locale.current.localizedString(forLanguageCode: $0) ?? $0 } }
-        let sound = plan.audioStreams ?? []
+        // A kept file plays the sound chosen on its page.
+        let sound = plan.streamKind == "file" ? [] : plan.audioStreams ?? []
         let audio = sound.map { track in
             UIAction(title: name([language(track.language) ?? "Unknown language", track.codec?.uppercased()].compactMap { $0 }.joined(separator: " · ")),
                      state: track.streamIndex == plan.audioStreamIndex?.int32Value ? .on : .off) { [weak self] _ in self?.choose(audio: track.streamIndex) }
         }
         used = [:]
-        let texts = plan.subtitles.filter { $0.url?.hasPrefix("/api/v1/") == true }
+        let texts = plan.subtitles.filter { $0.url != nil && (plan.streamKind == "file" || $0.url!.hasPrefix("/api/v1/")) }
         let subtitles = [UIAction(title: "Off", state: texts.contains { $0.id == caption } ? .off : .on) { [weak self] _ in self?.choose(caption: nil) }]
             + texts.map { track in
                 UIAction(title: name(track.title ?? language(track.language) ?? "Captions"), state: track.id == caption ? .on : .off) { [weak self] _ in self?.choose(caption: track.id) }

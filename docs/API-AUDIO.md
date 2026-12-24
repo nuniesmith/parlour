@@ -263,7 +263,7 @@ only. All paths are under `/api/v1`.
 | playlists | `GET`/`POST /playlists`; `GET`/`PATCH`/`DELETE /playlists/{id}`; `POST`/`PUT /playlists/{id}/items`; `DELETE /playlists/{id}/items/{entry}` |
 | collections | `GET /collections`, `/collections/{id}` (read only) |
 | sync | `GET /sync`, `POST /sync/progress` |
-| offline | `GET /audiobooks/{id}/download`, `GET /podcast-episodes/{id}/download` |
+| offline | `GET /audiobooks/{id}/download`; `GET`/`POST /podcast-episodes/{id}/download`; `POST /items/{id}/download` (films and episodes, D141) |
 
 On **every other route**, a request with a bearer header is a **401**
 `device tokens aren't accepted here`, as if it carried no credential.
@@ -981,10 +981,19 @@ empty, `version: null`, `total_bytes: 0`, and a `reason`:
 | `reason` | Meaning | The app |
 |---|---|---|
 | `unavailable` | The book is unavailable, or has no track the scan found | keeps what it has, asks later |
-| `not_downloaded` | The episode isn't on the server. It plays through the redirect to its publisher, which has no size or hash | streams it instead, or asks later |
+| `not_downloaded` | The episode isn't on the server. It plays through the redirect to its publisher, which has no size or hash | has the server download it (below), or streams it |
+| `downloading` | The server is downloading the episode | asks again after a few seconds |
 | `changing` | A file on disk no longer matches the catalog (another size, gone, unreadable) until the next scan | asks later |
 | `converting` | With `?client=`: AAC copies are still being made | asks again after a few seconds, as for the stream's 503 |
 | `conversion_failed` | With `?client=`: a copy can't be made | gives up on this book for this profile; streaming its copy is a 500 with the same code, `conversion_failed` (§5.6) |
+
+**An episode the server only streams (D140).**
+`POST /podcast-episodes/{id}/download` has the server download it, and
+answers 202, also when it has the episode or is already getting it. Then ask
+for the manifest until it is `downloadable`. `not_downloaded` again means the
+publisher didn't deliver it. A 409 means an admin turned this off for the
+account. `can_download` on `GET /podcast-episodes/{id}` says whether to offer
+the download at all.
 
 **Copies are made two at a time.** For one manifest, at most two of its
 copies are in the making at once. Each request starts the next ones, so
@@ -1036,11 +1045,15 @@ Content-Type: application/json
 
 | Field | |
 |---|---|
-| `item_id` / `episode_id` | The book or the episode: exactly one |
+| `item_id` / `episode_id` | The book, film or episode of a show, or the podcast episode: exactly one |
 | `position_ms` | **Required.** Where the app was, book-global for a book. Not negative; clamped onto the book or episode |
 | `finished` | Optional. Without it, the library's finish rule decides from the position |
 | `hidden` | Optional: hidden from Continue Listening. Without it, a moved position clears the flag and an unmoved one keeps it |
 | `client_updated_at` | **Required.** When the app made this state, by its own clock. It is what the rule compares |
+
+**A film or an episode of a show (D142)** follows the same rule, against the
+time its position was last set. `finished` is "watched": 90% of the length sets
+it, and `false` never clears it. `hidden` is ignored.
 
 **The answer** has one result per record, in the order sent:
 
@@ -1058,7 +1071,7 @@ Content-Type: application/json
      "reason": null, "error": null,
      "progress": {"position_ms": 2400000, "finished": true, "…": "…"}},
     {"item_id": null, "episode_id": "e3b9…", "status": "rejected",
-     "reason": "not_found", "error": "no such book or episode", "progress": null}
+     "reason": "not_found", "error": "no such book, video or episode", "progress": null}
   ]
 }
 ```

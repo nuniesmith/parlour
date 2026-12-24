@@ -197,6 +197,9 @@ session's uplink share, D46).
   - The rest is the remux's: the event playlist, the slots, the
     stamp, the failures, room made before it starts, and the cache
     manager's `remux` kind.
+  - A copy for a phone to keep (D141) uses the same streams, as one MP4
+    in `download/` or `download-aac/`. It has a slot of its own and stays
+    24 hours after its last use.
 - **The session.** Its plan names each stream's mode: the video
   `copy`, the sound `transcode`.
 

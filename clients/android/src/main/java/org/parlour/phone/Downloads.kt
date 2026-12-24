@@ -1,19 +1,25 @@
 package org.parlour.phone
 
 import KeptFiles
+import SPARE
 import android.app.DownloadManager
 import android.content.Context
+import android.net.ConnectivityManager
 import android.net.Uri
 import kotlinx.coroutines.*
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /** The download folder, and the transfers into it. Android's download manager
- *  runs those, so they go on while the phone is locked or the app is gone. */
-internal class Downloads(context: Context, private val pause: Long = 500) : KeptFiles {
+ *  runs those, so they go on while the phone is locked or the app is gone.
+ *  It can only write to shared storage. Small files are copied from there into
+ *  the app's own folder; one over [large] bytes stays, or it would need twice
+ *  its size (D144). */
+internal class Downloads(context: Context, private val pause: Long = 500, private val large: Long = SPARE) : KeptFiles {
     /** [name]: the file the download manager writes, which is checked before it counts. */
     private class Transfer(val id: Long, val sha256: String, val name: String) { @Volatile var bytes = 0L }
 
@@ -35,11 +41,15 @@ internal class Downloads(context: Context, private val pause: Long = 500) : Kept
 
     override fun folders() = root.list().orEmpty().sorted()
     override fun read(path: String) = try { File(root, path).readText() } catch (_: IOException) { null }
-    override fun has(path: String) = File(root, path).exists()
+    override fun has(path: String) = file(path).exists()
+
+    /** Where [path] is, whichever folder holds it. */
+    fun file(path: String) = File(root, path).let { own -> if (own.exists()) own else outside(path)?.takeIf { it.exists() } ?: own }
+    private fun outside(path: String) = context.getExternalFilesDir(null)?.let { File(it, "kept/$path") }
 
     override fun write(path: String, text: String?): Boolean {
         val file = File(root, path)
-        if (text == null) return file.deleteRecursively()
+        if (text == null) { outside(path)?.deleteRecursively(); return file.deleteRecursively() }
         return try {
             file.parentFile!!.mkdirs()
             // Whole or not at all, even when Android stops the app here.
@@ -49,17 +59,21 @@ internal class Downloads(context: Context, private val pause: Long = 500) : Kept
         } catch (_: IOException) { false }
     }
 
-    @Synchronized override fun fetch(path: String, url: String, sha256: String) {
+    @Synchronized override fun fetch(path: String, url: String, sha256: String, wifi: Boolean) {
         if (path in running) return
         val name = UUID.randomUUID().toString()
         val id = try {
-            manager.enqueue(DownloadManager.Request(Uri.parse(url)).setTitle("Parlour").setDescription("Downloading for offline listening")
+            manager.enqueue(DownloadManager.Request(Uri.parse(url)).setTitle("Parlour").setDescription("Downloading for offline listening").setAllowedOverMetered(!wifi)
                 .setDestinationInExternalFilesDir(context, null, name))
         } catch (_: IllegalStateException) { return } // The shared storage is away. It is tried again.
         running[path] = Transfer(id, sha256, name)
         notes.edit().putString(path, "$id\n$sha256\n$name").apply()
         follow()
     }
+
+    override fun metered() = context.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered
+
+    override fun free() = root.usableSpace
 
     override fun arrived(path: String) = running[path]?.bytes ?: -1
 
@@ -108,30 +122,40 @@ internal class Downloads(context: Context, private val pause: Long = 500) : Kept
         } }
     }
 
-    /** Copies a finished transfer in, and keeps it only when its SHA-256 matches. */
+    /** Keeps a finished transfer only when its SHA-256 matches. */
     private fun take(path: String, transfer: Transfer) {
+        val arrived = file(transfer)
+        if (arrived.length() > large) {
+            val whole = try { digest(arrived) == transfer.sha256 } catch (_: IOException) { false }
+            return settle(path, transfer, arrived.takeIf { whole }, outside(path))
+        }
         val part = File(root, "$path.part")
         val whole = try {
-            val hash = MessageDigest.getInstance("SHA-256")
-            file(transfer).inputStream().use { from -> part.outputStream().use { to ->
-                val piece = ByteArray(1 shl 16)
-                while (true) {
-                    val size = from.read(piece)
-                    if (size < 0) break
-                    hash.update(piece, 0, size)
-                    to.write(piece, 0, size)
-                }
-            } }
-            hash.digest().joinToString("") { "%02x".format(it) } == transfer.sha256
+            part.outputStream().use { digest(arrived, it) } == transfer.sha256
         } catch (_: IOException) { false } // Out of space, or the download was removed with its folder.
-        settle(path, transfer, part.takeIf { whole })
+        settle(path, transfer, part.takeIf { whole }, File(root, path))
         part.delete()
     }
 
-    @Synchronized private fun settle(path: String, transfer: Transfer, whole: File?) {
+    /** The SHA-256 of [file], which is copied [into] another on the way. */
+    private fun digest(file: File, into: OutputStream? = null): String {
+        val hash = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { from ->
+            val piece = ByteArray(1 shl 16)
+            while (true) {
+                val size = from.read(piece)
+                if (size < 0) break
+                hash.update(piece, 0, size)
+                into?.write(piece, 0, size)
+            }
+        }
+        return hash.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    @Synchronized private fun settle(path: String, transfer: Transfer, whole: File?, to: File? = null) {
         // Cancelled meanwhile, and perhaps asked for again.
         if (running[path] !== transfer) return
-        whole?.renameTo(File(root, path))
+        if (whole != null && to != null) { to.parentFile!!.mkdirs(); whole.renameTo(to) }
         end(path)
     }
 

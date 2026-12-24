@@ -691,7 +691,22 @@ async fn waiting_job(state: &AppState, key: &str, value: Uuid) -> Result<Option<
     Ok(row.map(|(id,)| id))
 }
 
-async fn queue(
+/// Whether the server is about to download this episode, or is at it.
+pub(crate) async fn episode_coming(state: &AppState, id: Uuid) -> Result<bool, AppError> {
+    let (coming,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS (
+             SELECT 1 FROM jobs
+             WHERE kind = 'refresh_podcasts' AND status IN ('queued', 'running')
+               AND payload->>'episode_id' = $1)",
+    )
+    .bind(id.to_string())
+    .fetch_one(&state.pool)
+    .await
+    .map_err(AppError::from)?;
+    Ok(coming)
+}
+
+pub(crate) async fn queue(
     state: &AppState,
     key: &str,
     value: Uuid,

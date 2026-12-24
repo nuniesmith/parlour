@@ -343,6 +343,22 @@ paths:
         '200':
           description: The files to fetch to keep the book on the device
           content: {application/json: {schema: {$ref: '#/components/schemas/DownloadManifest'}}}
+  /api/v1/items/{id}/download:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      description: The file to fetch to keep a film or an episode (D141). The body is playback-info's. Asking may start a copy, so don't ask only to look for a newer version. Counts no play.
+      parameters:
+        - {name: client, in: query, schema: {type: string, enum: [ios, android]}}
+        - {name: audio, in: query, schema: {type: integer}, description: The stream_index of the sound to keep.}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, properties: {caps: {type: object}}}}}
+      responses:
+        '200':
+          description: One file, or the reason there is none. Ask again after a few seconds while it is converting.
+          content: {application/json: {schema: {$ref: '#/components/schemas/DownloadManifest'}}}
+        '400': {description: Invalid capability report}
+        '404': {description: Item unavailable to this profile}
   /api/v1/podcast-episodes/{id}/download:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
@@ -351,6 +367,11 @@ paths:
         '200':
           description: The file to fetch to keep the episode on the device
           content: {application/json: {schema: {$ref: '#/components/schemas/DownloadManifest'}}}
+    post:
+      description: Has the server download an episode it only streams (D140). Then ask for the manifest until it is downloadable.
+      responses:
+        '202': {description: 'The server has it, or is getting it.'}
+        '409': {description: An admin turned this off for the account.}
   /api/v1/sync/progress:
     post:
       description: Places reached offline. The newer client time wins (API-AUDIO 7.3).
@@ -1154,18 +1175,34 @@ components:
       required: [downloadable, files]
       properties:
         downloadable: {type: boolean}
-        reason: {type: string, nullable: true, description: 'Why not: unavailable, not_downloaded, changing, converting or conversion_failed.'}
+        reason: {type: string, nullable: true, description: 'Why not: unavailable, not_downloaded, downloading, changing, converting or conversion_failed. For a film or an episode also needs_conversion (too large, or a picture the device cannot show) or no_room.'}
         version: {type: string, nullable: true, description: Changes when any file does.}
         files: {type: array, items: {$ref: '#/components/schemas/DownloadFile'}}
+        video: {$ref: '#/components/schemas/OfflineVideo'}
+    OfflineVideo:
+      type: object
+      description: What the player of a kept film or episode needs beside its file, as playback-info has it. With a file only.
+      properties:
+        audio_stream_index: {type: integer, nullable: true, description: The sound to play. The original can hold others; a copy holds only this one.}
+        audio_streams: {type: array, description: 'The sounds in the file, in its order.', items: {$ref: '#/components/schemas/AudioTrack'}}
+        subtitles: {type: array, description: Text tracks only. Addresses last 24 hours., items: {$ref: '#/components/schemas/Caption'}}
+        default_subtitle_id: {type: string, nullable: true}
+        picture_subtitles_left_out: {type: integer}
+        segments: {type: array, items: {$ref: '#/components/schemas/Segment'}}
+        segment_skip: {type: string}
+        next_episode: {$ref: '#/components/schemas/Video'}
+        autoplay_next: {type: boolean}
     DownloadFile:
       type: object
       required: [name, start_ms, size_bytes, sha256, url]
       properties:
+        file_id: {type: string}
         name: {type: string}
+        duration_ms: {type: integer, format: int64, nullable: true}
         start_ms: {type: integer, format: int64}
         size_bytes: {type: integer, format: int64}
         sha256: {type: string}
-        url: {type: string, description: Signed for 6 hours.}
+        url: {type: string, description: 'Signed for 6 hours, or 24 for a film or an episode.'}
     ReplayAnswer:
       type: object
       required: [results]
@@ -1238,6 +1275,7 @@ components:
         downloaded: {type: boolean}
         stream_url: {type: string, description: 'Signed for 6 hours. Redirects to the publisher when delivery is enclosure.'}
         delivery: {type: string, description: 'file, aac (503 until the copy is made) or enclosure.'}
+        can_download: {type: boolean, description: 'Episode detail only: the server has the file, or may download it for this account.'}
         progress: {$ref: '#/components/schemas/BookProgress'}
         transcripts: {type: array, description: Episode detail only., items: {$ref: '#/components/schemas/Transcript'}}
         funding: {type: array, description: "Episode detail only; the show's.", items: {$ref: '#/components/schemas/FundingLink'}}

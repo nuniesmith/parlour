@@ -210,7 +210,11 @@ class BrowsingTest {
         click("Film 7")
         shown("1907 · PG-13 · ★ 8.0 · 1h 42m")
         picture("find-detail")
-        for (text in listOf("Drama, Mystery", "Amélie", "More like this")) ui.onNodeWithText(text).assertExists()
+        for (text in listOf("Drama, Mystery", "Amélie")) ui.onNodeWithText(text).assertExists()
+        ui.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(4)
+        ui.waitForIdle()
+        shown("More like this")
+        picture("find-detail-end")
     }
 
     /** D134: a file that holds several episodes names them all. */

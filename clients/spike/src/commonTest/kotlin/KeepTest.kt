@@ -17,7 +17,12 @@ class KeepTest {
             return true
         }
         override fun has(path: String) = path in held
-        override fun fetch(path: String, url: String, sha256: String) { if (path !in fetching) { fetching[path] = url; fetched.add(sha256) } }
+        var metered = false
+        var free = 1_000_000_000L
+        val wifi = mutableMapOf<String, Boolean>()
+        override fun metered() = metered
+        override fun free() = free
+        override fun fetch(path: String, url: String, sha256: String, wifi: Boolean) { if (path !in fetching) { this.wifi[path] = wifi; fetching[path] = url; fetched.add(sha256) } }
         override fun arrived(path: String) = if (path in fetching) 40L else -1
         override fun cancel(folder: String) { fetching.keys.removeAll { it.startsWith(folder) } }
         override fun whenReady(done: () -> Unit) = done()
@@ -30,8 +35,11 @@ class KeepTest {
         var reachable = true
         var offline = false
         var slow = 0L
+        var refused = false
         var manifest = manifest("v1", "aa", "bb")
         var place = 10_000L
+        var film = film("m1")
+        var watched = 0L to false
         var replies = mutableListOf<String>()
         val sent = mutableListOf<Pair<String, JsonObject>>()
         val owner = Owner("srv", "me", "Jo", false, "https://h")
@@ -39,7 +47,7 @@ class KeepTest {
         var api = phone(null)
         private fun phone(token: String?) = Phone(token = token) { method, path, body, _ -> keep.answer(method, path, if (offline) null else ({ server(method, path, body) })) }
         init { open() }
-        fun open() { keep = Keep(api, folder, owner, "https://h", test.backgroundScope, now = { NOW + test.currentTime }) }
+        fun open() { keep = Keep(api, folder, owner, "https://h", test.backgroundScope, plays = { """{"caps":"PLAYS"}""" }, now = { NOW + test.currentTime }) }
         /** The app starts again without a server, so nobody signs in. */
         fun restartOffline() { offline = true; api = phone("offline"); open() }
         suspend fun signIn() = api.restore("""{"token":"fixture","identity":{"server_id":"srv"}}""")
@@ -50,7 +58,15 @@ class KeepTest {
             if (body != null) sent.add("$method $path" to Json.parseToJsonElement(body).jsonObject)
             return when {
                 path == "profiles" -> "[]"
+                path == "items/f/download?client=ios" || path == "items/g/download?client=ios" -> film
+                path == "items/f" -> """{"id":"f","title":"Harbour","kind":"movie","has_poster":true,"user_state":{"position_ms":${watched.first},"played":${watched.second},"is_favorite":true}}"""
+                path == "items/g" -> """{"id":"g","title":"Night","kind":"episode"}"""
+                path.startsWith("subtitles/") -> "WEBVTT"
+                method == "POST" && "/download" in path -> { if (refused) throw TransportError("Turned off."); manifest = none("downloading"); "" }
                 "/download" in path -> if (manifest == "gone") throw Gone() else manifest
+                path == "podcast-episodes/b?client=ios" -> """{"id":"b","podcast_id":"s","show_title":"Calm","title":"Tides","downloaded":true,
+                    "stream_url":"/api/v1/one","delivery":"file","progress":{"position_ms":0,"finished":false}}"""
+                path.endsWith("/chapters") -> """{"chapters":[]}"""
                 path == "audiobooks/b?client=ios" -> """{"id":"b","title":"Tides","authors":["Ann"],"duration_ms":120000,"has_cover":true,
                     "progress":{"position_ms":$place,"finished":false},"tracks":[{"start_ms":0,"stream_url":"/api/v1/one"}],
                     "chapters":[{"title":"A","start_ms":0,"end_ms":120000}]}"""
@@ -66,6 +82,7 @@ class KeepTest {
         fun bodies(call: String) = sent.filter { it.first == call }.map { it.second }
         fun item() = keep.find("b")!!
         fun downloaded() { keep.download("b", false, "Tides", "Ann"); after(1); folder.arrive("aa"); folder.arrive("bb"); after(1000) }
+        fun keepFilm(id: String = "f") { keep.download(id, false, "Harbour", "", video = true); after(1); folder.arrive("mm"); after(1000) }
         suspend fun play(output: BookPlayerTest.Output): BookPlayer {
             val book = api.book("b")
             return BookPlayer(api, keep.local(book) ?: book, "https://h", output, test.backgroundScope, clock = { test.currentTime }, keep = keep)
@@ -96,6 +113,32 @@ class KeepTest {
         assertTrue(rig.keep.line(rig.item()).startsWith("Could not download"))
         rig.keep.download("b", false, "Tides", "Ann"); rig.after(1); rig.folder.arrive("bb"); rig.after(1000)
         assertNotNull(rig.item().copy)
+    }
+
+    @Test fun theServerFetchesAnEpisodeItOnlyStreams() = runTest {
+        val rig = Rig(this); rig.signIn()
+        rig.manifest = none("not_downloaded")
+        rig.keep.download("b", true, "Tides", "Calm"); rig.after(1)
+        assertEquals("The server is getting this episode first", rig.keep.line(rig.item()))
+        rig.after(20_000)
+        assertEquals(1, rig.bodies("POST podcast-episodes/b/download").size, "asked once, then waited for")
+        rig.manifest = manifest("v1", "aa"); rig.after(5000)
+        rig.folder.arrive("aa"); rig.after(1000)
+        assertNotNull(rig.item().copy)
+    }
+
+    @Test fun anEpisodeTheServerCannotGetStops() = runTest {
+        val rig = Rig(this); rig.signIn()
+        rig.manifest = none("not_downloaded")
+        rig.keep.download("b", true, "Tides", "Calm"); rig.after(1)
+        rig.manifest = none("not_downloaded"); rig.after(5000)
+        assertFalse(rig.item().wanted)
+        assertTrue("could not get this episode" in rig.keep.line(rig.item()))
+        // Trying again asks the server again, which may now refuse.
+        rig.refused = true
+        rig.keep.download("b", true, "Tides", "Calm"); rig.after(1)
+        assertEquals("Turned off.", rig.keep.line(rig.item()))
+        assertEquals(2, rig.bodies("POST podcast-episodes/b/download").size)
     }
 
     @Test fun anUnfinishedDownloadGoesOnAfterARestartAndWithoutAServer() = runTest {
@@ -230,10 +273,120 @@ class KeepTest {
         assertEquals(0, rig.api.book("b").progress!!.positionMs)
     }
 
+    @Test fun aFilmWaitsForWifiUnlessTold() = runTest {
+        val rig = Rig(this); rig.signIn()
+        rig.folder.metered = true
+        rig.keep.download("f", false, "Harbour", "", video = true); rig.after(1)
+        assertEquals("Waiting for Wi-Fi · 1 kB", rig.keep.line(rig.keep.find("f")!!))
+        assertEquals(listOf(true), rig.folder.wifi.values.toList())
+        rig.keep.anyway("f"); rig.after(1)
+        assertEquals(listOf(false), rig.folder.wifi.values.toList())
+        assertFalse(rig.keep.waitsForWifi("f"))
+        rig.folder.arrive("mm"); rig.after(1000)
+        assertNotNull(rig.keep.find("f")!!.copy)
+        // A book uses any connection.
+        rig.keep.download("b", false, "Tides", "Ann"); rig.after(1)
+        assertFalse(rig.folder.wifi.getValue("srv-me/b/aa.mp3"))
+    }
+
+    @Test fun aFilmIsAskedForAgainOnlyWhileItIsMade() = runTest {
+        val rig = Rig(this); rig.signIn()
+        fun asked() = rig.sent.count { "items/f/download" in it.first }
+        val ready = rig.film
+        rig.film = none("converting")
+        rig.keep.download("f", false, "Harbour", "", video = true); rig.after(1)
+        assertEquals("The server is preparing this for this device", rig.keep.line(rig.keep.find("f")!!))
+        assertEquals("PLAYS", rig.sent.first { "items/f/download" in it.first }.second["caps"]!!.jsonPrimitive.content)
+        rig.film = ready; rig.after(5000)
+        rig.folder.arrive("mm"); rig.after(1000)
+        val before = asked()
+        rig.keep.check()
+        assertEquals(before, asked(), "looking for changes would start another copy")
+    }
+
+    @Test fun aFilmThatNeedsConvertingLeavesTheListAndSaysWhy() = runTest {
+        val rig = Rig(this); rig.signIn()
+        rig.film = none("needs_conversion")
+        rig.keep.download("f", false, "Harbour", "", video = true); rig.after(1)
+        assertNull(rig.keep.find("f"))
+        assertTrue("small enough" in rig.keep.note("f")!!)
+    }
+
+    @Test fun aFullDeviceFetchesNothing() = runTest {
+        val rig = Rig(this); rig.signIn()
+        rig.folder.free = 200_000_050
+        rig.keep.download("f", false, "Harbour", "", video = true); rig.after(1)
+        assertTrue(rig.folder.fetched.isEmpty())
+        assertTrue(rig.keep.line(rig.keep.find("f")!!).startsWith("Not enough space"))
+    }
+
+    @Test fun aKeptFilmPlaysWithoutTheServerAndSendsItsPlace() = runTest {
+        val rig = Rig(this); rig.signIn()
+        rig.watched = 20_000L to false
+        rig.keepFilm()
+        rig.restartOffline()
+        val plan = rig.keep.plan("f")!!
+        assertEquals("srv-me/f/mm.mkv", plan.streamUrl)
+        assertEquals(20_000, plan.resumePositionMs)
+        assertEquals(1, plan.audioStreamIndex)
+        assertEquals("WEBVTT", rig.folder.read(plan.subtitles.single().url!!), "the track without a file is left out")
+        assertNull(plan.nextEpisode, "the next episode isn't here")
+        val stopped = PlaybackReports(rig.api, plan, rig.keep)
+        assertFalse(stopped.event(0, stopped = true))
+        assertEquals(20_000, rig.keep.plan("f")!!.resumePositionMs, "leaving before it plays moves nothing")
+        val reports = PlaybackReports(rig.api, plan, rig.keep)
+        reports.event(30_000, false); reports.event(50_000, true)
+        assertEquals(50_000, rig.api.detail("f").userState!!.positionMs)
+        assertTrue(rig.api.detail("f").userState!!.isFavorite)
+        rig.offline = false; rig.open(); rig.sent.clear(); rig.keep.push()
+        val place = rig.bodies("POST sync/progress").single()["progress"]!!.jsonArray.single().jsonObject
+        assertEquals(listOf("f", "50000"), listOf("item_id", "position_ms").map { place[it]!!.jsonPrimitive.content })
+        assertNull(place["finished"])
+    }
+
+    @Test fun aKeptFilmReportsWhileTheServerIsThere() = runTest {
+        val rig = Rig(this); rig.signIn(); rig.keepFilm(); rig.sent.clear()
+        val reports = PlaybackReports(rig.api, rig.keep.plan("f")!!, rig.keep)
+        reports.event(1000, false); reports.event(11_000, false)
+        rig.reachable = false
+        assertFalse(reports.event(90_000, false), "it plays on")
+        rig.reachable = true
+        reports.event(95_000, true)
+        assertEquals(1, rig.bodies("POST playback/start").size, "one play")
+        rig.keep.push()
+        assertTrue(rig.bodies("POST sync/progress").isEmpty(), "the server has the last place")
+        rig.offline = true
+        assertTrue(rig.api.detail("f").userState!!.played, "95 of 100 seconds counts as watched")
+        assertEquals(0, rig.keep.plan("f")!!.resumePositionMs)
+    }
+
+    @Test fun theNextEpisodeFollowsOnlyWhenItIsHere() = runTest {
+        val rig = Rig(this); rig.signIn(); rig.keepFilm()
+        assertNull(rig.keep.plan("f")!!.nextEpisode)
+        rig.keepFilm("g")
+        rig.restartOffline()
+        val reports = PlaybackReports(rig.api, rig.keep.plan("f")!!, rig.keep)
+        reports.event(1000, false)
+        assertEquals("srv-me/g/mm.mkv", reports.next(100_000).streamUrl)
+        reports.event(2000, false)
+        assertEquals(2000, rig.keep.plan("g")!!.resumePositionMs)
+    }
+
+    @Test fun downloadsSavedByAnOlderAppStillOpen() {
+        val folder = Folder()
+        folder.held["srv-me/kept.json"] = """{"owner":{"server":"srv","viewer":"me","name":"Jo","hasPin":false,"address":"https://h"},
+            "kept":[{"id":"b","episode":false,"title":"Tides","by":"Ann","copy":{"version":"v1","files":[{"name":"0.MP3","sha256":"aa","bytes":100,"startMs":0}]},"wanted":false}]}"""
+        assertEquals("Jo", folder.owners().single().name)
+    }
+
     @Test fun sizesReadNaturally() = assertEquals(listOf("1 kB", "312 MB", "1.0 GB", "1.3 GB"), listOf(100L, 312_400_000L, 1_000_000_000L, 1_250_000_000L).map(::size))
 
     private companion object {
         const val NOW = 1_798_000_000_000
+        fun film(version: String) = """{"downloadable":true,"reason":null,"version":"$version","files":[{"file_id":"ff","name":"Harbour.mkv","start_ms":0,"duration_ms":100000,
+            "size_bytes":100,"sha256":"mm","url":"/api/v1/stream/mm"}],"video":{"audio_stream_index":1,"subtitles":[{"id":"s1","language":"en","url":"/api/v1/subtitles/s1?token=x"},{"id":"s2","url":null}],
+            "default_subtitle_id":"s1","picture_subtitles_left_out":1,"segments":[],"segment_skip":"button","next_episode":{"id":"g","title":"Night","kind":"episode"},"autoplay_next":true}}"""
+        fun none(why: String) = """{"downloadable":false,"reason":"$why","version":null,"files":[]}"""
         fun manifest(version: String, vararg shas: String) = """{"downloadable":true,"reason":null,"version":"$version","files":[""" +
             shas.withIndex().joinToString(",") { (i, sha) -> """{"name":"$i.MP3","start_ms":${i * 60_000},"size_bytes":100,"sha256":"$sha","url":"/api/v1/stream/$sha"}""" } + "]}"
     }

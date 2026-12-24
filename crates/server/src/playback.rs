@@ -96,6 +96,9 @@ use crate::http::AppState;
 type HmacSha256 = Hmac<Sha256>;
 
 const TOKEN_TTL_SECS: i64 = 6 * 3600;
+/// A film's download address (D141): a file of several gigabytes can take
+/// longer than a stream token lives, and a new address starts it again.
+pub(crate) const DOWNLOAD_TTL_SECS: i64 = 24 * 3600;
 const TEXT_SUBTITLE_FORMATS: &[&str] = &[
     "srt",
     "subrip",
@@ -418,6 +421,9 @@ pub struct PlaybackState {
     /// T20: the video remuxes that may run at once (`MAX_REMUXES`). A
     /// remux started while all are taken waits for one, `Queued`.
     remux_slots: std::sync::Arc<tokio::sync::Semaphore>,
+    /// The one copy made for a download at a time (D141), beside the
+    /// remuxes, so a download never takes a viewer's slot.
+    download_slot: std::sync::Arc<tokio::sync::Semaphore>,
     /// T30: how long a cache job's ffmpeg may go without progress before
     /// it is stopped (`REMUX_STALL`; tests shorten it).
     remux_stall: std::time::Duration,
@@ -451,6 +457,7 @@ impl PlaybackState {
             revoked: Mutex::new(HashMap::new()),
             remux: std::sync::Arc::new(Mutex::new(HashMap::new())),
             remux_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_REMUXES)),
+            download_slot: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
             remux_stall: REMUX_STALL,
             remux_asked: Mutex::new(HashMap::new()),
             remux_abandoned: Mutex::new(REMUX_ABANDONED),
@@ -505,12 +512,9 @@ impl PlaybackState {
             .get(dir)
             .is_none_or(|t| t.elapsed() >= *self.remux_abandoned.lock().unwrap());
         unasked
-            && self
-                .remux
-                .lock()
-                .unwrap()
-                .values()
-                .any(|(_, status)| *status == RemuxStatus::Queued)
+            && self.remux.lock().unwrap().iter().any(|(dir, (_, status))| {
+                *status == RemuxStatus::Queued && !crate::cache::is_download(dir)
+            })
     }
 
     pub fn set_remux_stall(&mut self, stall: std::time::Duration) {
@@ -570,7 +574,17 @@ pub(crate) fn make_token(
     profile_id: Uuid,
     device: Option<Uuid>,
 ) -> String {
-    sign_token(state, file_id, profile_id, device, None)
+    sign_token(state, file_id, profile_id, device, None, TOKEN_TTL_SECS)
+}
+
+/// [`make_token`], for [`DOWNLOAD_TTL_SECS`].
+pub(crate) fn make_download_token(
+    state: &PlaybackState,
+    file_id: Uuid,
+    profile_id: Uuid,
+    device: Option<Uuid>,
+) -> String {
+    sign_token(state, file_id, profile_id, device, None, DOWNLOAD_TTL_SECS)
 }
 
 /// LTV6: a stream token for a live channel, the same HMAC with the
@@ -587,6 +601,7 @@ pub(crate) fn make_channel_token(
         profile_id,
         device,
         Some(CHANNEL_SCOPE.to_string()),
+        TOKEN_TTL_SECS,
     )
 }
 
@@ -596,11 +611,12 @@ fn sign_token(
     profile_id: Uuid,
     device: Option<Uuid>,
     scope: Option<String>,
+    ttl_secs: i64,
 ) -> String {
     let claims = TokenClaims {
         fid: id,
         pid: profile_id,
-        exp: Utc::now().timestamp() + TOKEN_TTL_SECS,
+        exp: Utc::now().timestamp() + ttl_secs,
         iat: Utc::now().timestamp_millis(),
         dev: device,
         scope,
@@ -653,8 +669,8 @@ fn revoke_tokens(state: &PlaybackState, profile_id: Uuid, file_id: Uuid) {
     let now = Utc::now().timestamp_millis();
     let mut revoked = state.revoked.lock().unwrap();
     // A revocation outlives every token it could apply to after
-    // one token lifetime; drop those.
-    revoked.retain(|_, at| now - *at <= TOKEN_TTL_SECS * 1000);
+    // the longest token lifetime; drop those.
+    revoked.retain(|_, at| now - *at <= DOWNLOAD_TTL_SECS * 1000);
     revoked.insert((profile_id, file_id), now);
 }
 
@@ -843,7 +859,7 @@ struct PlaybackInfoQuery {
 
 /// The most a request with a report may weigh. A real report is a few
 /// hundred bytes.
-const CAPS_REPORT_BYTES: usize = 16 * 1024;
+pub(crate) const CAPS_REPORT_BYTES: usize = 16 * 1024;
 /// The most file formats one report may list under `direct`.
 const MAX_REPORT_FORMATS: usize = 16;
 /// The most names in any one list of a report.
@@ -999,7 +1015,7 @@ struct SubtitleDto {
     burnable: bool,
 }
 
-#[derive(Serialize, FromRow)]
+#[derive(Clone, Serialize, FromRow)]
 struct AudioDto {
     stream_index: i32,
     codec: Option<String>,
@@ -1249,20 +1265,27 @@ async fn playback_info_reported(
     .await
 }
 
-/// Playback-info for either route: `caps` is the client's report, if it
-/// sent one that reads.
-async fn plan_playback(
-    app: AppState,
-    user: AuthUser,
-    ip: Option<std::net::IpAddr>,
-    unreadable: bool,
+/// A video as a plan reads it: the file that plays, the profile's
+/// choices and the sound they pick.
+pub(crate) struct VideoSource {
+    file: FileRow,
+    profile: ProfilePrefs,
+    audio: Vec<AudioDto>,
+    /// The chosen sound's place in `audio`.
+    audio_place: Option<usize>,
+    video_facts: Option<VideoFacts>,
+    pub(crate) facts: FileFacts,
+}
+
+/// Load `item_id` for `profile_id`, with the audio track asked for, if
+/// any. 404 when the profile can't reach it; `None` when it has no
+/// available file.
+pub(crate) async fn load_video(
+    app: &AppState,
+    profile_id: Uuid,
     item_id: Uuid,
-    q: PlaybackInfoQuery,
-    caps: Option<(DeviceCaps, bool)>,
-) -> Result<Json<PlaybackInfo>, AppError> {
-    let Some(profile_id) = user.active_profile_id else {
-        return Err(AppError::BadRequest("select a profile first".into()));
-    };
+    wanted_audio: Option<i32>,
+) -> Result<Option<VideoSource>, AppError> {
     // Access-checked item load (no access = 404).
     let item: Option<(Uuid,)> = sqlx::query_as(
         "SELECT i.library_id FROM media_items i
@@ -1294,20 +1317,11 @@ async fn plan_playback(
     .bind(item_id)
     .fetch_optional(&app.pool)
     .await
-    .map_err(AppError::from)?
-    .ok_or_else(|| AppError::BadRequest("this item has no playable file yet".into()))?;
-
-    let streams = sqlx::query_as::<_, (String, Option<String>)>(
-        "SELECT kind, codec FROM media_streams WHERE file_id = $1 ORDER BY stream_index",
-    )
-    .bind(file.id)
-    .fetch_all(&app.pool)
-    .await
     .map_err(AppError::from)?;
-    let video_codec = streams
-        .iter()
-        .find(|(k, _)| k == "video")
-        .and_then(|(_, c)| c.clone());
+    let Some(file) = file else {
+        return Ok(None);
+    };
+
     let audio = sqlx::query_as::<_, AudioDto>(
         "SELECT stream_index, codec, language, is_default FROM media_streams
          WHERE file_id = $1 AND kind = 'audio' ORDER BY stream_index",
@@ -1328,9 +1342,8 @@ async fn plan_playback(
     // D121: the track the viewer chose. T2 (review M1): else the sound in
     // the profile's language, else the file's default, else the first. Its
     // place among the audio streams is what the remux maps and stamps.
-    let chosen_audio = q
-        .audio
-        .and_then(|wanted| audio.iter().position(|a| a.stream_index == wanted));
+    let chosen_audio =
+        wanted_audio.and_then(|wanted| audio.iter().position(|a| a.stream_index == wanted));
     let audio_place = chosen_audio.or_else(|| {
         pick_audio(
             &audio
@@ -1353,37 +1366,16 @@ async fn plan_playback(
     .fetch_optional(&app.pool)
     .await
     .map_err(AppError::from)?;
-    let audio_facts: Option<AudioFacts> = sqlx::query_as(
-        "SELECT codec, language, channels, is_default FROM media_streams
-         WHERE file_id = $1 AND kind = 'audio' ORDER BY stream_index OFFSET $2 LIMIT 1",
-    )
-    .bind(file.id)
-    .bind(audio_place.unwrap_or(0) as i64)
-    .fetch_optional(&app.pool)
-    .await
-    .map_err(AppError::from)?;
     let bitrate_kbps = match (file.duration_ms, file.size_bytes) {
         (Some(d), s) if d > 0 => Some(s * 8 / d),
         _ => None,
     };
 
-    // Video reads a missing or unknown profile name as the browser's.
-    let client = parse_client(q.client.as_deref()).unwrap_or(ClientKind::Web);
-    // T23 (D60): the plan is made from the client's own report, or from
-    // its kind's table when it sent none.
-    let (caps, hardware_hevc) = caps.unwrap_or_else(|| (DeviceCaps::table(client), false));
-    let decided_from = match caps.source {
-        CapsSource::Report => "report",
-        CapsSource::Table => "table",
-    };
-    // T19: the network is the server's call, from the client's address
-    // (`ClientIp`), never what the client says.
-    let network = crate::client_addr::network_of(ip);
     let facts = FileFacts {
         // T23: a WebM file is planned as `webm`, not as the catalog's
         // `matroska`.
         container: container_for_plan(file.container.as_deref(), &file.path),
-        video_codec,
+        video_codec: file.video_codec.clone(),
         audio_codec,
         bitrate_kbps,
         hdr_format: video_facts.as_ref().and_then(|v| v.hdr_format.clone()),
@@ -1399,6 +1391,117 @@ async fn plan_playback(
         rotation: video_facts.as_ref().and_then(|v| v.rotation),
         duration_ms: file.duration_ms,
     };
+    Ok(Some(VideoSource {
+        file,
+        profile,
+        audio,
+        audio_place,
+        video_facts,
+        facts,
+    }))
+}
+
+/// A file's subtitle tracks, as stored and as listed for a player, with
+/// the one the profile's choices pick.
+async fn load_subtitles(
+    app: &AppState,
+    file_id: Uuid,
+    profile: &ProfilePrefs,
+    token: &str,
+) -> Result<(Vec<SubTrackRow>, Vec<SubtitleDto>, Option<Uuid>), AppError> {
+    // Subtitles for this file + auto-pick.
+    let track_rows = sqlx::query_as::<_, SubTrackRow>(
+        "SELECT id, stream_index, source, format, language, title, is_forced, is_default, is_sdh
+         FROM subtitle_tracks WHERE file_id = $1 ORDER BY source, stream_index",
+    )
+    .bind(file_id)
+    .fetch_all(&app.pool)
+    .await
+    .map_err(AppError::from)?;
+    let choices: Vec<SubtitleChoice> = track_rows
+        .iter()
+        .map(|t| SubtitleChoice {
+            language: t.language.clone(),
+            is_forced: t.is_forced,
+            is_default: t.is_default,
+            is_text: is_text_sub(t.format.as_deref()),
+        })
+        .collect();
+    let default_idx = pick_subtitle(
+        &choices,
+        &profile.subtitle_mode,
+        profile.subtitle_lang.as_deref(),
+        profile.audio_lang.as_deref(),
+    );
+    let default_subtitle_id = default_idx.map(|i| track_rows[i].id);
+    let subtitles: Vec<SubtitleDto> = track_rows
+        .iter()
+        .map(|t| {
+            let text = is_text_sub(t.format.as_deref());
+            SubtitleDto {
+                id: t.id,
+                language: t.language.clone(),
+                title: t.title.clone(),
+                is_forced: t.is_forced,
+                is_default: t.is_default,
+                is_sdh: t.is_sdh,
+                source: t.source.clone(),
+                text,
+                url: text.then(|| format!("/api/v1/subtitles/{}?token={token}", t.id)),
+                burnable: !text && t.source == "embedded" && t.stream_index.is_some(),
+            }
+        })
+        .collect();
+    Ok((track_rows, subtitles, default_subtitle_id))
+}
+
+/// Playback-info for either route: `caps` is the client's report, if it
+/// sent one that reads.
+async fn plan_playback(
+    app: AppState,
+    user: AuthUser,
+    ip: Option<std::net::IpAddr>,
+    unreadable: bool,
+    item_id: Uuid,
+    q: PlaybackInfoQuery,
+    caps: Option<(DeviceCaps, bool)>,
+) -> Result<Json<PlaybackInfo>, AppError> {
+    let Some(profile_id) = user.active_profile_id else {
+        return Err(AppError::BadRequest("select a profile first".into()));
+    };
+    let VideoSource {
+        file,
+        profile,
+        audio,
+        audio_place,
+        video_facts,
+        facts,
+    } = load_video(&app, profile_id, item_id, q.audio)
+        .await?
+        .ok_or_else(|| AppError::BadRequest("this item has no playable file yet".into()))?;
+    let bitrate_kbps = facts.bitrate_kbps;
+    let audio_facts: Option<AudioFacts> = sqlx::query_as(
+        "SELECT codec, language, channels, is_default FROM media_streams
+         WHERE file_id = $1 AND kind = 'audio' ORDER BY stream_index OFFSET $2 LIMIT 1",
+    )
+    .bind(file.id)
+    .bind(audio_place.unwrap_or(0) as i64)
+    .fetch_optional(&app.pool)
+    .await
+    .map_err(AppError::from)?;
+
+    // Video reads a missing or unknown profile name as the browser's.
+    let client = parse_client(q.client.as_deref()).unwrap_or(ClientKind::Web);
+    // T23 (D60): the plan is made from the client's own report, or from
+    // its kind's table when it sent none.
+    let (caps, hardware_hevc) = caps.unwrap_or_else(|| (DeviceCaps::table(client), false));
+    let decided_from = match caps.source {
+        CapsSource::Report => "report",
+        CapsSource::Table => "table",
+    };
+    // T19: the network is the server's call, from the client's address
+    // (`ClientIp`), never what the client says.
+    let network = crate::client_addr::network_of(ip);
     // T26: what a hardware backend decodes from.
     let source = parlour_transcode::SourceFacts {
         codec: video_facts.as_ref().and_then(|v| v.codec.clone()),
@@ -1649,31 +1752,8 @@ async fn plan_playback(
         );
     }
 
-    // Subtitles for this file + auto-pick.
-    let track_rows = sqlx::query_as::<_, SubTrackRow>(
-        "SELECT id, stream_index, source, format, language, title, is_forced, is_default, is_sdh
-         FROM subtitle_tracks WHERE file_id = $1 ORDER BY source, stream_index",
-    )
-    .bind(file.id)
-    .fetch_all(&app.pool)
-    .await
-    .map_err(AppError::from)?;
-    let choices: Vec<SubtitleChoice> = track_rows
-        .iter()
-        .map(|t| SubtitleChoice {
-            language: t.language.clone(),
-            is_forced: t.is_forced,
-            is_default: t.is_default,
-            is_text: is_text_sub(t.format.as_deref()),
-        })
-        .collect();
-    let default_idx = pick_subtitle(
-        &choices,
-        &profile.subtitle_mode,
-        profile.subtitle_lang.as_deref(),
-        profile.audio_lang.as_deref(),
-    );
-    let default_subtitle_id = default_idx.map(|i| track_rows[i].id);
+    let (track_rows, subtitles, default_subtitle_id) =
+        load_subtitles(&app, file.id, &profile, &token).await?;
     // T2: the player says when picture subtitles won't be shown (T5
     // burns them in).
     // Only a picture track inside the file can be drawn in (L5: picture
@@ -1691,25 +1771,6 @@ async fn plan_playback(
             .chain(burn_note)
             .collect(),
     };
-    let subtitles: Vec<SubtitleDto> = track_rows
-        .iter()
-        .map(|t| {
-            let text = is_text_sub(t.format.as_deref());
-            SubtitleDto {
-                id: t.id,
-                language: t.language.clone(),
-                title: t.title.clone(),
-                is_forced: t.is_forced,
-                is_default: t.is_default,
-                is_sdh: t.is_sdh,
-                source: t.source.clone(),
-                text,
-                url: text.then(|| format!("/api/v1/subtitles/{}?token={token}", t.id)),
-                burnable: !text && t.source == "embedded" && t.stream_index.is_some(),
-            }
-        })
-        .collect();
-
     let user_data: Option<(i64, bool)> = sqlx::query_as(
         "SELECT position_ms, played FROM user_data WHERE profile_id = $1 AND item_id = $2",
     )
@@ -2007,7 +2068,9 @@ fn ensure_job(app: &AppState, job: CacheJob) {
             fresh,
             reserve,
         } = job;
-        let slots_shared = slots.is_some();
+        // A phone that is away still wants its download, so its copy
+        // isn't given up like a video nobody watches.
+        let gives_way = slots.is_some() && !crate::cache::is_download(&dir);
         // Held until ffmpeg is done, so the next queued job starts then.
         let _slot = match (permit, slots) {
             (Some(permit), _) => Some(permit),
@@ -2060,7 +2123,7 @@ fn ensure_job(app: &AppState, job: CacheJob) {
         // a queued one. Its FFmpeg is killed as dropped, and its folder
         // deleted: an event playlist can't be resumed.
         let run = ff::run_watched(&ffmpeg, &args, &dir, app.playback.remux_stall, |_| {});
-        let result = if slots_shared {
+        let result = if gives_way {
             tokio::pin!(run);
             let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
             loop {
@@ -2185,10 +2248,14 @@ fn remux_dir(app: &AppState, file_id: Uuid, sound: RemuxSound, audio: usize) -> 
     app.playback
         .cache_dir
         .join(sound.folder())
-        .join(match audio {
-            0 => file_id.to_string(),
-            n => format!("{file_id}-a{n}"),
-        })
+        .join(track_folder(file_id, audio))
+}
+
+fn track_folder(file_id: Uuid, audio: usize) -> String {
+    match audio {
+        0 => file_id.to_string(),
+        n => format!("{file_id}-a{n}"),
+    }
 }
 
 /// T20: how many video remuxes may run at once. Each is a stream copy
@@ -2271,6 +2338,37 @@ pub fn remux_args(
     sound: RemuxSound,
     audio: usize,
 ) -> Vec<String> {
+    let mut args = remux_streams(src, video_codec, sound, audio);
+    args.extend(
+        [
+            "-f",
+            "hls",
+            "-hls_time",
+            "6",
+            "-hls_segment_type",
+            "fmp4",
+            "-hls_fmp4_init_filename",
+            "init.mp4",
+            "-hls_segment_filename",
+            "seg-%05d.m4s",
+            "-hls_playlist_type",
+            "event",
+            "-hls_flags",
+            "temp_file",
+            REMUX_PLAYLIST,
+        ]
+        .map(str::to_string),
+    );
+    args
+}
+
+/// A remux's input and streams: what it reads, copies and converts.
+fn remux_streams(
+    src: &str,
+    video_codec: Option<&str>,
+    sound: RemuxSound,
+    audio: usize,
+) -> Vec<String> {
     let audio_map = match audio {
         0 => "0:a:0?".to_string(),
         n => format!("0:a:{n}"),
@@ -2288,24 +2386,211 @@ pub fn remux_args(
     if video_codec.is_some_and(|c| c.eq_ignore_ascii_case("hevc")) {
         args.extend(["-tag:v", "hvc1"]);
     }
-    args.extend([
-        "-f",
-        "hls",
-        "-hls_time",
-        "6",
-        "-hls_segment_type",
-        "fmp4",
-        "-hls_fmp4_init_filename",
-        "init.mp4",
-        "-hls_segment_filename",
-        "seg-%05d.m4s",
-        "-hls_playlist_type",
-        "event",
-        "-hls_flags",
-        "temp_file",
-        REMUX_PLAYLIST,
-    ]);
     args.into_iter().map(str::to_string).collect()
+}
+
+/// The recipe of a download's copy (D141), as [`REMUX_RECIPE`].
+const DOWNLOAD_RECIPE: &str = "download-1";
+const DOWNLOAD_FILE: &str = "video.mp4";
+const DOWNLOAD_PART: &str = "video.part.mp4";
+
+/// The ffmpeg arguments for a download's copy (D141): a remux's streams
+/// in one MP4 file. Its index stays at the end. It is played from the
+/// phone's own disk, and moving the index makes ffmpeg read and write the
+/// whole file again without reporting progress, which on a large film
+/// looks like a stall ([`REMUX_STALL`]).
+pub fn download_args(
+    src: &str,
+    video_codec: Option<&str>,
+    sound: RemuxSound,
+    audio: usize,
+) -> Vec<String> {
+    let mut args = remux_streams(src, video_codec, sound, audio);
+    // A source's chapters would become a text track of their own.
+    args.extend(["-map_chapters", "-1", "-f", "mp4", DOWNLOAD_PART].map(str::to_string));
+    args
+}
+
+fn download_job(app: &AppState, file: &FileRow, sound: RemuxSound, audio: usize) -> CacheJob {
+    let folder = match sound {
+        RemuxSound::Copy => crate::cache::DOWNLOAD_DIR,
+        RemuxSound::Aac => crate::cache::DOWNLOAD_AAC_DIR,
+    };
+    CacheJob {
+        dir: app
+            .playback
+            .cache_dir
+            .join(folder)
+            .join(track_folder(file.id, audio)),
+        stamp: format!(
+            "{DOWNLOAD_RECIPE}:{}",
+            remux_stamp(sound, file.size_bytes, file.mtime, audio)
+        ),
+        args: download_args(&file.path, file.video_codec.as_deref(), sound, audio),
+        publish: Some((DOWNLOAD_PART, DOWNLOAD_FILE)),
+        slots: Some(app.playback.download_slot.clone()),
+        fresh: true,
+        reserve: u64::try_from(file.size_bytes).unwrap_or(0),
+    }
+}
+
+/// What a phone fetches to keep a video (D141).
+pub(crate) enum VideoFile {
+    /// Where it is, its size, and whether it is a copy.
+    Ready(PathBuf, i64, bool),
+    /// Its copy is being made.
+    Making,
+    Failed,
+    NoRoom,
+}
+
+impl VideoSource {
+    pub(crate) fn file_id(&self) -> Uuid {
+        self.file.id
+    }
+
+    pub(crate) fn path(&self) -> &str {
+        &self.file.path
+    }
+
+    /// The original, or with `sound` the copy, which is started when it
+    /// isn't there.
+    pub(crate) fn download(&self, app: &AppState, sound: Option<RemuxSound>) -> VideoFile {
+        let Some(sound) = sound else {
+            return VideoFile::Ready(self.file.path.clone().into(), self.file.size_bytes, false);
+        };
+        let job = download_job(app, &self.file, sound, self.audio_place.unwrap_or(0));
+        let dir = job.dir.clone();
+        match copy_state(app, &job, DOWNLOAD_FILE) {
+            CopyState::Ready(path) => match std::fs::metadata(&path) {
+                Ok(m) => VideoFile::Ready(path, m.len() as i64, true),
+                Err(_) => VideoFile::Making,
+            },
+            CopyState::Running => VideoFile::Making,
+            CopyState::Failed => VideoFile::Failed,
+            // Said once; asked again, it is tried again.
+            CopyState::NoRoom => {
+                forget_no_room(app, &dir);
+                VideoFile::NoRoom
+            }
+            CopyState::NotStarted => {
+                ensure_job(app, job);
+                VideoFile::Making
+            }
+        }
+    }
+
+    /// The copy's address, without its token.
+    pub(crate) fn download_url(&self, sound: Option<RemuxSound>) -> String {
+        let id = self.file.id;
+        match sound {
+            None => format!("/api/v1/stream/{id}?"),
+            Some(sound) => format!(
+                "/api/v1/stream/{id}/{}?audio={}&",
+                match sound {
+                    RemuxSound::Copy => "download.mp4",
+                    RemuxSound::Aac => "download-aac.mp4",
+                },
+                self.audio_place.unwrap_or(0)
+            ),
+        }
+    }
+
+    /// What the player needs beside the file when the server is out of
+    /// reach.
+    pub(crate) async fn offline(
+        &self,
+        app: &AppState,
+        profile_id: Uuid,
+        token: &str,
+        copy: bool,
+    ) -> Result<OfflineVideo, AppError> {
+        let (_, all, default_subtitle_id) =
+            load_subtitles(app, self.file.id, &self.profile, token).await?;
+        let (subtitles, pictures): (Vec<_>, Vec<_>) = all.into_iter().partition(|t| t.text);
+        Ok(OfflineVideo {
+            audio_stream_index: self.audio_place.map(|i| self.audio[i].stream_index),
+            audio_streams: match self.audio_place {
+                Some(i) if copy => vec![self.audio[i].clone()],
+                _ => self.audio.clone(),
+            },
+            default_subtitle_id: default_subtitle_id
+                .filter(|id| subtitles.iter().any(|t| t.id == *id)),
+            subtitles,
+            picture_subtitles_left_out: pictures.len(),
+            segments: load_segments(app, self.file.item_id).await?,
+            segment_skip: self.profile.segment_skip.clone(),
+            next_episode: crate::discover::next_episode(&app.pool, profile_id, self.file.item_id)
+                .await?,
+            autoplay_next: self.profile.autoplay_next,
+        })
+    }
+}
+
+/// playback-info's answers that a kept video needs too (D141).
+#[derive(Serialize)]
+pub(crate) struct OfflineVideo {
+    /// The sound the original should play. A copy carries only this one.
+    audio_stream_index: Option<i32>,
+    /// The sounds in the file, in its order.
+    audio_streams: Vec<AudioDto>,
+    /// The text tracks. Picture tracks aren't kept, only counted.
+    subtitles: Vec<SubtitleDto>,
+    default_subtitle_id: Option<Uuid>,
+    picture_subtitles_left_out: usize,
+    segments: Vec<SegmentDto>,
+    segment_skip: String,
+    next_episode: Option<crate::discover::NextUpDto>,
+    autoplay_next: bool,
+}
+
+/// `GET /api/v1/stream/{file_id}/download.mp4`: a download's copy, with
+/// Range. Only the manifest starts one, so until it is there this is 404.
+async fn stream_download(
+    State(app): State<AppState>,
+    headers: HeaderMap,
+    user: MaybeUser,
+    Path(file_id): Path<Uuid>,
+    Query(q): Query<TokenQuery>,
+) -> Result<Response, AppError> {
+    serve_download(app, headers, user, file_id, q, RemuxSound::Copy).await
+}
+
+/// `GET /api/v1/stream/{file_id}/download-aac.mp4`: the same, with the
+/// sound converted to AAC.
+async fn stream_download_aac(
+    State(app): State<AppState>,
+    headers: HeaderMap,
+    user: MaybeUser,
+    Path(file_id): Path<Uuid>,
+    Query(q): Query<TokenQuery>,
+) -> Result<Response, AppError> {
+    serve_download(app, headers, user, file_id, q, RemuxSound::Aac).await
+}
+
+async fn serve_download(
+    app: AppState,
+    headers: HeaderMap,
+    user: MaybeUser,
+    file_id: Uuid,
+    q: TokenQuery,
+    sound: RemuxSound,
+) -> Result<Response, AppError> {
+    authorise_media(&app, file_id, q.token.as_deref(), user.0.as_ref()).await?;
+    let file = load_file(&app, file_id).await?;
+    let job = download_job(&app, &file, sound, q.audio.unwrap_or(0));
+    let gone = || AppError::NotFound("file".into());
+    let CopyState::Ready(path) = copy_state(&app, &job, DOWNLOAD_FILE) else {
+        return Err(gone());
+    };
+    let size = tokio::fs::metadata(&path).await.map_err(|_| gone())?.len();
+    serve_range(
+        path.to_str().ok_or_else(gone)?,
+        size as i64,
+        &headers,
+        "video/mp4",
+    )
+    .await
 }
 
 /// The remux's playlist, as ffmpeg writes it and the player asks for it.
@@ -2731,10 +3016,10 @@ pub(crate) fn prepare_audio_fallback_for(app: &AppState, src: &AudioSource) {
     ensure_job(app, job);
 }
 
-/// CL5: where a source's AAC copy stands, asked without starting it
+/// CL5: where a copy stands, asked without starting it
 /// (the download manifests start only a few at a time).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum AudioCopy {
+pub(crate) enum CopyState {
     /// Made from the source as it is now; where the copy is.
     Ready(PathBuf),
     /// An ffmpeg is at work in its folder (perhaps still on a copy of
@@ -2743,28 +3028,32 @@ pub(crate) enum AudioCopy {
     /// Failed for the source as it is now; not retried until the source
     /// changes or the server restarts (AB10).
     Failed,
+    /// It didn't fit on the cache's disk. An audio copy makes no room
+    /// first, so this is a video's.
+    NoRoom,
     NotStarted,
 }
 
-pub(crate) fn audio_copy(app: &AppState, src: &AudioSource) -> AudioCopy {
-    let job = audio_fallback_job(app, src);
+pub(crate) fn audio_copy(app: &AppState, src: &AudioSource) -> CopyState {
+    copy_state(app, &audio_fallback_job(app, src), AUDIO_FALLBACK_FILE)
+}
+
+fn copy_state(app: &AppState, job: &CacheJob, file: &str) -> CopyState {
     if std::fs::read_to_string(job.dir.join(".ready")).is_ok_and(|s| s == job.stamp) {
         // T21: a manifest that offers the copy is about to have it
         // downloaded.
         crate::cache::touch(app, &job.dir);
-        return AudioCopy::Ready(job.dir.join(AUDIO_FALLBACK_FILE));
+        return CopyState::Ready(job.dir.join(file));
     }
     match app.playback.remux.lock().unwrap().get(&job.dir) {
         Some((_, RemuxStatus::Queued | RemuxStatus::Starting | RemuxStatus::Running)) => {
-            AudioCopy::Running
+            CopyState::Running
         }
-        Some((stamp, RemuxStatus::Failed(_))) if *stamp == job.stamp => AudioCopy::Failed,
-        // T21: an audio copy makes no room first, so this doesn't happen;
-        // if it did, it would stay put like a failure.
-        Some((stamp, RemuxStatus::NoRoom)) if *stamp == job.stamp => AudioCopy::Failed,
+        Some((stamp, RemuxStatus::Failed(_))) if *stamp == job.stamp => CopyState::Failed,
+        Some((stamp, RemuxStatus::NoRoom)) if *stamp == job.stamp => CopyState::NoRoom,
         // As `ensure_job` reads it: anything else (nothing in this run,
         // or a record for an older source) means a new copy is due.
-        _ => AudioCopy::NotStarted,
+        _ => CopyState::NotStarted,
     }
 }
 
@@ -2986,6 +3275,11 @@ async fn require_item_access(
         .ok_or_else(|| AppError::NotFound("not found".into()))
 }
 
+/// Whether a video left at `position` counts as watched.
+pub(crate) fn watched(position: i64, duration: Option<i64>) -> bool {
+    duration.is_some_and(|d| d > 0 && position * 100 >= d * 90)
+}
+
 async fn upsert_position(
     app: &AppState,
     profile_id: Uuid,
@@ -2994,20 +3288,18 @@ async fn upsert_position(
 ) -> Result<(), AppError> {
     let position = body.position_ms.unwrap_or(0).max(0);
     let duration = body.duration_ms;
-    let played = match duration {
-        Some(d) if d > 0 => position * 100 >= d * 90,
-        _ => false,
-    };
+    let played = watched(position, duration);
     sqlx::query(
-        "INSERT INTO user_data (profile_id, item_id, position_ms, duration_ms, played, last_played_at, play_count, updated_at)
-         VALUES ($1, $2, $3, $4, $5, now(), $6, now())
+        "INSERT INTO user_data (profile_id, item_id, position_ms, duration_ms, played, last_played_at, play_count, updated_at, position_at)
+         VALUES ($1, $2, $3, $4, $5, now(), $6, now(), now())
          ON CONFLICT (profile_id, item_id) DO UPDATE SET
             position_ms = EXCLUDED.position_ms,
             duration_ms = COALESCE(EXCLUDED.duration_ms, user_data.duration_ms),
             played = user_data.played OR EXCLUDED.played,
             last_played_at = now(),
             play_count = user_data.play_count + $6,
-            updated_at = now()",
+            updated_at = now(),
+            position_at = now()",
     )
     .bind(profile_id)
     .bind(body.item_id)
@@ -3913,12 +4205,13 @@ async fn mark(
     require_item_access(&app, profile_id, item_id).await?;
     if let Some(played) = body.played {
         sqlx::query(
-            "INSERT INTO user_data (profile_id, item_id, played, position_ms, updated_at)
-             VALUES ($1, $2, $3, 0, now())
+            "INSERT INTO user_data (profile_id, item_id, played, position_ms, updated_at, position_at)
+             VALUES ($1, $2, $3, 0, now(), now())
              ON CONFLICT (profile_id, item_id) DO UPDATE SET
                 played = EXCLUDED.played,
                 position_ms = CASE WHEN EXCLUDED.played THEN user_data.position_ms ELSE 0 END,
-                updated_at = now()",
+                updated_at = now(),
+                position_at = now()",
         )
         .bind(profile_id)
         .bind(item_id)
@@ -4144,6 +4437,14 @@ pub fn routes() -> Router<AppState> {
             get(stream_hls_aac),
         )
         .route("/api/v1/stream/{file_id}/aac.m4a", get(stream_aac))
+        .route(
+            "/api/v1/stream/{file_id}/download.mp4",
+            get(stream_download),
+        )
+        .route(
+            "/api/v1/stream/{file_id}/download-aac.mp4",
+            get(stream_download_aac),
+        )
         .route("/api/v1/playback/start", post(report_start))
         .route("/api/v1/playback/progress", post(report_progress))
         .route("/api/v1/playback/stopped", post(report_stopped))

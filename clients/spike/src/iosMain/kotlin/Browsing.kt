@@ -223,7 +223,7 @@ internal fun LazyListScope.search(api: Phone, finder: Finder, columns: Int, enab
 }
 
 internal fun LazyListScope.detail(api: Phone, video: Video, context: String?, related: List<Video>?, signal: String?, enabled: Boolean, watch: (Video) -> Unit, open: (Video) -> Unit,
-                                  mark: (played: Boolean?, favorite: Boolean?) -> Unit, rate: (String?) -> Unit) {
+                                  mark: (played: Boolean?, favorite: Boolean?) -> Unit, rate: (String?) -> Unit, offline: Boolean, download: @Composable () -> Unit) {
     if (video.hasBackdrop) item {
         val image by artwork("backdrop", video.id, load = api::backdrop)
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(10.dp)).background(Color(0xff171921))) {
@@ -246,12 +246,13 @@ internal fun LazyListScope.detail(api: Phone, video: Video, context: String?, re
         }
         val played = video.userState?.played == true
         val favorite = video.userState?.isFavorite == true
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!offline) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton({ mark(!played, null) }, enabled = enabled) { Text(if (played) "Mark unwatched" else "Mark watched") }
             FilterChip(favorite, { mark(null, !favorite) }, { Text(if (favorite) "★ Favourite" else "☆ Favourite") }, Modifier.align(Alignment.CenterVertically), enabled = enabled)
         }
     }
-    if (video.kind == "movie" || video.kind == "series") item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (video.kind in listOf("movie", "episode") && video.available != false) item { download() }
+    if (!offline && (video.kind == "movie" || video.kind == "series")) item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         SIGNALS.forEach { (id, label) -> FilterChip(signal == id, { rate(id.takeIf { signal != id }) }, { Text(label) }, enabled = enabled) }
     } }
     video.overview?.let { overview -> item { Text(overview) } }

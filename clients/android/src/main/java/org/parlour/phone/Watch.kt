@@ -47,7 +47,7 @@ import kotlinx.serialization.json.*
 import parlour.api.AudioTrack
 import parlour.api.Video
 
-private fun capabilities(): Pair<JsonObject, Pair<Int, Int>?> {
+internal fun capabilities(): Pair<JsonObject, Pair<Int, Int>?> {
     val decoders = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filterNot { it.isEncoder }
     val types = decoders.flatMap { it.supportedTypes.toList() }
     val video = mapOf("video/avc" to "h264", "video/hevc" to "hevc", "video/x-vnd.on2.vp9" to "vp9",
@@ -102,7 +102,7 @@ internal class WaitForStream : DefaultLoadErrorHandlingPolicy() {
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-fun Watch(accounts: Accounts, server: String, video: Video, exit: () -> Unit) {
+internal fun Watch(accounts: Accounts, server: String, video: Video, here: Connection?, exit: () -> Unit) {
     val context = LocalContext.current
     val player = remember {
         val buffer = if (isTv) DefaultLoadControl.Builder()
@@ -133,7 +133,7 @@ fun Watch(accounts: Accounts, server: String, video: Video, exit: () -> Unit) {
     }
     val viewing = remember {
         var known: JsonObject? = null
-        Viewing(accounts, server, video, player) {
+        Viewing(accounts, server, video, player, here = here, file = { Downloads.of(context).file(it) }) {
             known ?: withContext(Dispatchers.Default) { capabilities() }.let { (caps, size) ->
                 player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                     .apply { size?.let { setMaxVideoSize(it.first, it.second) } }.build()

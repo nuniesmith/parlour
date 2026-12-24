@@ -88,6 +88,12 @@ reopen the app, open your downloads from the first screen, listen with the phone
 locked, and see the place on the web once you are back online. Downloading needs
 Tailscale to cover every app, which it does unless you left some out.
 
+Films and episodes of shows can be kept too, by the rules under iOS below. Files
+over 200 MB stay in the app's shared-storage folder (D144). On a phone, check a
+film over Wi-Fi with the phone locked; start one on mobile data and see it wait;
+switch its sound; then watch in flight mode and see the place on the web later.
+Remove it and see the space come back.
+
 **Transcript**, **Said in podcasts** and the support links work as on iOS
 (below). Search for something said, open it, and press **Play from**. Check that
 the marked passage keeps up with the voice, that a scroll stops the following,
@@ -246,12 +252,22 @@ rules are in `Transcripts.kt` (D133).
 **Download to this device** on a book's or an episode's page keeps it for
 listening without the server; **Downloads** on Home lists them (D135). iOS
 fetches the files itself, also while the app is closed, though swiping the app
-away in the app switcher stops it. Each file must match the server's SHA-256.
+away in the app switcher stops it. An episode the server only streams is
+downloaded there first (D140); keep the app open until the percentage shows. Each file must match the server's SHA-256.
 Without a server, the sign-in screen opens a profile's downloads, after its PIN
 if it has one. Your place and listening time are kept and sent when the server
 is back; the newest place wins. The rules are in `Keep.kt`. On an iPhone, check
 a large book on mobile data with the phone locked, then turn on flight mode,
 reopen the app, listen, and see the place on the web once you are back online.
+
+Films and episodes of shows have the same button (D141, D143). They wait for
+Wi-Fi unless you choose **Download now anyway**. One that is over 5 Mb/s, or
+whose picture the phone can't show, can't be kept yet, and its page says so. A
+kept one plays from the device with its text captions, Skip buttons and saved
+place. The next episode follows only when it is kept too. On an iPhone, check a
+film over Wi-Fi with the phone locked; start one on mobile data and see it wait;
+play an HEVC one and one with several languages; then watch in flight mode and
+see the place on the web later.
 
 **Series** and **Authors** list and search an audiobooks library too, and the
 names on a book's page open them. An author's page keeps to the library it was
