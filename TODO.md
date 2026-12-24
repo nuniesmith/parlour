@@ -5831,8 +5831,12 @@ them. Those tracked elsewhere:
     folder, D116).
   - *Existing titles, 2026-12-22 (D117):* the next scan moves those films
     to their episodes with their history. Back up the database before
-    starting an image that has this. Still open: editions, parts, dates
-    and several episodes in one file, until the library needs them.
+    starting an image that has this.
+  - *Episode names, 2026-12-23 (D134):* one entry for a file holding
+    several episodes, titles that start with a number, `Specials` folders
+    and four-digit episodes. The next scan corrects existing titles. Still
+    open: editions, parts and dates, until the library needs them, and the
+    "1–2" number in the apps.
 - [x] Review M11 (S): **grants can't be revoked.**
   - **Now:** there is only `POST /api/v1/admin/libraries/{id}/access`
     (`libraries.rs:592`).

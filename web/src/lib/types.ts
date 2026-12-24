@@ -78,6 +78,8 @@ export interface Item {
   year: number | null;
   season_number: number | null;
   episode_number: number | null;
+  /** The last episode, when the file holds several (D134). */
+  episode_number_end: number | null;
   overview: string | null;
   content_rating: string | null;
   genres: string[];
@@ -365,6 +367,8 @@ export interface PlaybackSession {
   series_title: string | null;
   season_number: number | null;
   episode_number: number | null;
+  /** The last episode, when the file holds several (D134). */
+  episode_number_end: number | null;
   poster_item_id: string | null;
   /** POD6: a podcast episode's show, and its cached artwork (LTV6: a
    *  live channel's cached logo). */
@@ -735,14 +739,21 @@ export function formatBytes(n: number): string {
   return `${(n / 1e3).toFixed(0)} KB`;
 }
 
+/** "2", or "1–2" for a file that holds several episodes (D134). */
+export function episodeNumbers(first: number, last?: number | null): string {
+  return last ? `${first}–${last}` : `${first}`;
+}
+
 /** "S1:E2 · Pilot" — the episode line on posters and the Now
  *  Playing card. Null when neither number nor title is known. */
 export function episodeLabel(
   season: number | null,
   episode: number | null,
   title: string | null,
+  lastEpisode?: number | null,
 ): string | null {
-  const where = season !== null && episode !== null ? `S${season}:E${episode}` : null;
+  const where =
+    season !== null && episode !== null ? `S${season}:E${episodeNumbers(episode, lastEpisode)}` : null;
   return [where, title].filter(Boolean).join(' · ') || null;
 }
 

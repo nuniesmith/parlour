@@ -245,6 +245,10 @@ pub const SCHEMA: &[Table] = &[
             ("year", Value("catalog.json items[].year")),
             ("season_number", Value("catalog.json items[].season_number")),
             ("episode_number", Value("catalog.json items[].episode_number")),
+            (
+                "episode_number_end",
+                Left("read from the file's name: the new host's scan sets it (D134)"),
+            ),
             ("overview", Value("catalog.json items[].overview")),
             ("content_rating", Value("catalog.json items[].content_rating")),
             ("tmdb_id", Value("catalog.json items[].tmdb_id")),

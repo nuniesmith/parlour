@@ -382,6 +382,23 @@ async fn home_flow() {
     assert_eq!(next_up[0]["series_title"], "Show A");
     assert_eq!(next_up[0]["poster_item_id"], show_a.to_string());
 
+    // D134: once a file holding episodes 1 to 3 is watched, 4 is next.
+    let show_a_ep4 = item(&pool, shows, Some(season), "episode", "Show A S01E04", 2).await;
+    for (id, number, end) in [(show_a_ep1, 1, Some(3)), (show_a_ep4, 4, None::<i32>)] {
+        sqlx::query(
+            "UPDATE media_items SET season_number = 1, episode_number = $2,
+                 episode_number_end = $3 WHERE id = $1",
+        )
+        .bind(id)
+        .bind(number)
+        .bind(end)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let (_, home, _) = client.req(Method::GET, "/api/v1/home", c, None).await;
+    assert_eq!(titles(&home["next_up"]), ["Show A S01E04"], "{home}");
+
     // The new rails can be hidden and reordered like the others.
     let (status, body, _) = client
         .req(

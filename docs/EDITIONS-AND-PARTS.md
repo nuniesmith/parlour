@@ -1,8 +1,9 @@
 # Editions, parts and episode numbering: design (2026-12-22)
 
-Review M7. **Editions, parts and dates are a proposal.** The parser shapes
-marked "Parser reads it" below and the move of existing films (question 4,
-D117) are built. Questions 1 to 3 wait for the owner. Base: `7a4d649` on main.
+Review M7. **Editions, parts and dates are a proposal.** Build step 1 is
+built: the episode names below, several episodes in one file, titles that
+start with a number, and the correction of existing titles (questions 2 and
+4, D117, D134). Questions 1 and 3 wait for the owner. Base: `7a4d649` on main.
 
 **Recommendation:** keep one title per film or episode and let it hold
 several files. A viewer picks an edition; the server picks between
@@ -27,8 +28,8 @@ Two files hold several episodes. Twelve films name an edition, but no
 film has a second file. Six show titles have two files.
 
 **So the order changes:** the episode shapes above first, then moving
-existing titles to them with their history. Editions, parts, dates and
-four-digit episodes wait until the library has them. Files that name no
+existing titles to them with their history. Editions, parts and dates
+wait until the library has them. Files that name no
 episode stay visible, because leaving them out would hide playable
 files. This replaces question 3's recommendation and the build order
 below.
@@ -40,8 +41,8 @@ below.
    Final Cut and Director's Cut under Play. Watched state, favourites and
    requests then belong to the film. The alternative shows a poster per
    edition, each with its own watched state.
-2. **Is a file holding episodes 1 and 2 one entry or two?**
-   Recommended: one entry, "Episodes 1–2", which marks both watched. Two
+2. **Is a file holding episodes 1 and 2 one entry or two?** Answered
+   2026-12-23: one entry, "Episodes 1–2", which marks both watched. Two
    entries would share a file, a resume position and the skip times, and
    nearly every query that joins files to items would change.
 3. **What happens to a file in a Shows library that names no episode?**
@@ -50,9 +51,10 @@ below.
 4. **May the next scan correct titles that already exist?** Answered
    2026-12-22: yes, moving their history (see "Existing titles").
 
-## What happens today
+## What happened before
 
-A scan of made-up files with these names, on a throwaway database:
+A scan of made-up files with these names, on a throwaway database, before
+D116 and D134. Rows 2, 3, 4 and 8 are fixed since:
 
 | Files | Result |
 |---|---|
@@ -71,13 +73,14 @@ takes the first available file by path and has no way to ask for another
 (`server/src/playback.rs`, `playback_info`). So the second and third
 *Daily Show*, `pt2` and the Final Cut can't be played at all.
 
-The last row has its own cause: `season_from_folder` takes any folder
-that starts with a number for a season, so `24 (2001)` and `1917 (2019)`
-are never used as titles.
+The last row had its own cause: the parser took any folder that started
+with a number for a season, so `24 (2001)` and `1917 (2019)` were never used
+as titles.
 
 ## Storage
 
-One migration adds these columns. No new tables.
+These columns, and no new tables. `parse_version` and
+`episode_number_end` exist; the others come with their build step.
 
 | Column | Holds |
 |---|---|
@@ -104,9 +107,10 @@ bundles, and the next scan reads the new item columns from file names.
   or the episode number. They count only when the same folder has part 1
   and part 2 of the same film or episode. This keeps *Dune Part Two
   (2021)*, and a two-part story spread over episodes 7 and 8, as they are.
-- **Several episodes:** `S01E01E02`, `S01E01-E02` and `S01E01-02`, when
-  the second number is higher. `S01E05-1080p` stays one episode.
-- **Numbers over 999:** episode numbers may have four digits.
+- **Several episodes** (built, D134): `S01E01E02`, `S01E01-E02` and
+  `S01E01-02`, when the second number is higher. `S01E05-1080p` stays one
+  episode.
+- **Numbers over 999** (built, D134): episode numbers may have four digits.
 - **Dates**, in Shows libraries: season is the year and episode is month
   and day, so 5 March 2024 is season 2024, episode 305. That sorts
   correctly in Next Up without new rules. Screens show the date.
@@ -116,8 +120,8 @@ bundles, and the next scan reads the new item columns from file names.
   and `[Group] Show - 101v2`, become episode 101 of the folder's season,
   or of season 1. A year is never read as a running number. When the name
   also has `S01E02`, that wins.
-- **Folders:** only `Season N`, `SN`, `Specials`, and a bare number inside
-  a show's folder are seasons.
+- **Folders** (built, D134): only `Season N`, `SN`, `Specials`, and a bare
+  number inside a show's folder are seasons.
 
 Metadata for dated episodes matches on air date. For running numbers it
 uses the provider's episode with that number, and otherwise keeps the
@@ -156,7 +160,8 @@ two seconds of that file's, and never for parts.
 the segment editor, pre-conversion and sidecars each repeat "first by
 path". They move to one SQL function, so they can't disagree.
 
-**Next Up** compares against `episode_number_end`, so 1–2 leads to 3.
+**Next Up** (built, D134) compares against `episode_number_end`, so 1–2
+leads to 3.
 
 ## Existing titles
 
@@ -178,6 +183,13 @@ file and the film's history, and deletes the film once it has no files:
 - **One film splitting up:** the history goes to the first file, the only
   one that could have played.
 
+**Built (D134), for the other names the parser reads better now.** A film,
+or a show whose folder's year was missed, is renamed in place and keeps
+everything. An unmatched one is looked up again. Shows that ended up
+together under no title are separated file by file, as above; a rating or
+favourite on that untitled show is lost. A file holding several episodes
+keeps its item, and an unmatched one takes the better title.
+
 **Back up the database before starting an image that has this.** The
 nightly scan or the file watcher can run the first such scan unasked. An
 older export restored afterwards still holds the old films: matched ones
@@ -188,10 +200,9 @@ duplicates.
 
 Each step is one PR with tests on a fresh database.
 
-1. **Read names again, and fix the plain errors.** `parse_version` and
-   the move above are built. Left: four-digit episodes, numeric folder names, and several
-   episodes in one file. *Done when* a second scan changes nothing, and
-   progress on a moved title survives.
+1. **Read names again, and fix the plain errors.** Built (D116, D117,
+   D134). The apps show such a file as its first episode's number until
+   step 5; its title names them all.
 2. **Dates and running numbers**, and the list of files left out. *Done
    when* three dated files are three episodes, each plays, and Next Up
    follows the dates.

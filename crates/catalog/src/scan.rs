@@ -13,9 +13,9 @@
 //!    replaced, and the rest stands, since its bytes are the same
 //!    ([`reprobe_unchanged`]). ffprobe has a time limit (R8).
 //!    An unchanged file an older parser read (`parse_version` below
-//!    [`PARSE_VERSION`]) has its name read again, once. A film whose
-//!    name turns out to be an episode's moves there with its history
-//!    (D117, [`move_film_to_episode`]).
+//!    [`PARSE_VERSION`]) has its name read again, once. When its name
+//!    now gives another item, that item is renamed ([`rekey_item`]) or
+//!    the file moves there with its history ([`move_file`], D117, D134).
 //! 3. Items are upserted by `stable_key` (parsed series/season/
 //!    episode structure, or the movie grouping), so re-scanning
 //!    the same tree changes nothing: the scan is idempotent.
@@ -44,7 +44,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::parse::{normalize_key, parse_file_name, sort_title, PARSE_VERSION};
+use crate::parse::{normalize_key, parse_file_name, sort_title, ParsedName, PARSE_VERSION};
 use crate::probe::{probe_file, StreamProbe, SubtitleProbe, PROBE_LIMIT, PROBE_VERSION};
 use crate::walk::{walk_library, DiscoveredVideo, SidecarSubtitle};
 
@@ -58,8 +58,8 @@ pub struct ScanReport {
     /// (T29). They count as unchanged too.
     pub reprobed_files: i32,
     pub created_items: i32,
-    /// Files that moved from a film to the episode their name gives
-    /// (D117).
+    /// Files that moved to the item their name gives now, from a film or
+    /// a wrongly named show (D117, D134).
     pub moved_files: i32,
     pub missing_files: i32,
     pub skipped_samples: i32,
@@ -92,7 +92,7 @@ struct KnownFile {
     probe_failed: bool,
     parse_version: i32,
     item_id: Uuid,
-    item_kind: String,
+    stable_key: String,
 }
 
 struct ItemSpec<'a> {
@@ -103,6 +103,34 @@ struct ItemSpec<'a> {
     year: Option<i32>,
     season: Option<i32>,
     episode: Option<i32>,
+    episode_end: Option<i32>,
+}
+
+/// The `stable_key`s an episode's name gives: its series, season and own.
+/// `None` for a film.
+fn episode_keys(parsed: &ParsedName) -> Option<[String; 3]> {
+    let (season, episode) = (parsed.season?, parsed.episode?);
+    let show = parsed.series_title.as_deref().unwrap_or(&parsed.title);
+    let series = format!(
+        "series:{}:{}",
+        normalize_key(show),
+        parsed.year.unwrap_or(0)
+    );
+    let season = format!("{series}:s{season:02}");
+    let episode = format!("{season}:e{episode:03}");
+    Some([series, season, episode])
+}
+
+/// A film's `stable_key`: folder + parsed title + year (multi-part files
+/// in one folder are one item; root files group by title).
+fn film_key(parsed: &ParsedName, rel_path: &str) -> String {
+    let dir = rel_path.rsplit_once('/').map_or("", |(d, _)| d);
+    format!(
+        "movie:{}:{}:{}",
+        normalize_key(dir),
+        normalize_key(&parsed.title),
+        parsed.year.unwrap_or(0)
+    )
 }
 
 async fn upsert_item(
@@ -120,13 +148,14 @@ async fn upsert_item(
     let row: (Uuid, bool) = sqlx::query_as(
         "INSERT INTO media_items
              (library_id, parent_id, kind, stable_key, title, sort_title, year,
-              season_number, episode_number)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+              season_number, episode_number, episode_number_end)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          ON CONFLICT (library_id, stable_key) DO UPDATE
              SET title = EXCLUDED.title, sort_title = EXCLUDED.sort_title,
                  year = EXCLUDED.year, parent_id = EXCLUDED.parent_id,
                  season_number = EXCLUDED.season_number,
-                 episode_number = EXCLUDED.episode_number, updated_at = now()
+                 episode_number = EXCLUDED.episode_number,
+                 episode_number_end = EXCLUDED.episode_number_end, updated_at = now()
          RETURNING id, (xmax = 0) AS inserted",
     )
     .bind(library_id)
@@ -138,6 +167,7 @@ async fn upsert_item(
     .bind(year)
     .bind(season)
     .bind(episode)
+    .bind(spec.episode_end)
     .fetch_one(pool)
     .await?;
     Ok(row)
@@ -153,21 +183,18 @@ async fn upsert_item(
 async fn resolve_item(
     pool: &parlour_db::PgPool,
     library_id: Uuid,
-    video: &crate::walk::DiscoveredVideo,
+    rel_path: &str,
+    parsed: &ParsedName,
     touched: &mut HashSet<Uuid>,
 ) -> Result<(Uuid, i32), sqlx::Error> {
-    let parsed = parse_file_name(&video.rel_path);
     let mut created = 0;
-    if let (Some(season), Some(episode)) = (parsed.season, parsed.episode) {
+    if let (Some(season), Some([series_key, season_key, episode_key])) =
+        (parsed.season, episode_keys(parsed))
+    {
         let series_title = parsed
             .series_title
             .clone()
             .unwrap_or_else(|| parsed.title.clone());
-        let series_key = format!(
-            "series:{}:{}",
-            normalize_key(&series_title),
-            parsed.year.unwrap_or(0)
-        );
         let (series_id, ins) = upsert_item(
             pool,
             library_id,
@@ -179,12 +206,12 @@ async fn resolve_item(
                 year: parsed.year,
                 season: None,
                 episode: None,
+                episode_end: None,
             },
         )
         .await?;
         created += ins as i32;
         touched.insert(series_id);
-        let season_key = format!("{series_key}:s{season:02}");
         let season_title = format!("Season {season}");
         let (season_id, ins) = upsert_item(
             pool,
@@ -197,12 +224,12 @@ async fn resolve_item(
                 year: parsed.year,
                 season: Some(season),
                 episode: None,
+                episode_end: None,
             },
         )
         .await?;
         created += ins as i32;
         touched.insert(season_id);
-        let episode_key = format!("{season_key}:e{episode:03}");
         let (episode_id, ins) = upsert_item(
             pool,
             library_id,
@@ -213,7 +240,8 @@ async fn resolve_item(
                 title: &parsed.title,
                 year: parsed.year,
                 season: Some(season),
-                episode: Some(episode),
+                episode: parsed.episode,
+                episode_end: parsed.episode_end,
             },
         )
         .await?;
@@ -222,19 +250,7 @@ async fn resolve_item(
         return Ok((episode_id, created));
     }
 
-    // Movie: group by folder + parsed title + year (multi-part
-    // files in one folder are one item; root files group by title).
-    let dir = video
-        .rel_path
-        .rsplit_once('/')
-        .map(|(d, _)| d.to_string())
-        .unwrap_or_default();
-    let key = format!(
-        "movie:{}:{}:{}",
-        normalize_key(&dir),
-        normalize_key(&parsed.title),
-        parsed.year.unwrap_or(0)
-    );
+    let key = film_key(parsed, rel_path);
     let (id, ins) = upsert_item(
         pool,
         library_id,
@@ -246,6 +262,7 @@ async fn resolve_item(
             year: parsed.year,
             season: None,
             episode: None,
+            episode_end: None,
         },
     )
     .await?;
@@ -254,18 +271,88 @@ async fn resolve_item(
     Ok((id, created))
 }
 
-/// Move a file from its film to `episode`, which its name now gives
-/// (D117). The film's history goes with the file that played: the first
-/// available one by path. The film is deleted once it has no files.
+/// Give an item the key its file's name gives now, in place, so everything
+/// about it stays (D134): a film whose title was read wrongly, or a whole
+/// show whose folder's year was missed (`24 (2001)/24 - S01E02.mkv`).
+/// Returns whether it did: not when an item has the new key already, or
+/// when only some of a show's files may belong to the new one.
 ///
-/// Where the episode has history too, the later position wins, a watched
+/// A provider's match keeps its title. An unmatched item takes the new
+/// title and is looked up again.
+async fn rekey_item(
+    pool: &parlour_db::PgPool,
+    library_id: Uuid,
+    file: &KnownFile,
+    parsed: &ParsedName,
+    key: &str,
+) -> Result<bool, sqlx::Error> {
+    let done = if let Some([series_key, ..]) = episode_keys(parsed) {
+        let Some((show, year)) = series_key.rsplit_once(':') else {
+            return Ok(false);
+        };
+        let old_key = format!("{show}:0");
+        if year == "0" || !file.stable_key.starts_with(&format!("{old_key}:s")) {
+            return Ok(false);
+        }
+        sqlx::query(
+            "UPDATE media_items SET
+                 stable_key = $3 || substr(stable_key, length($2) + 1),
+                 year = COALESCE(year, $4),
+                 last_metadata_at = CASE WHEN metadata_status = 'matched'
+                                         THEN last_metadata_at END,
+                 updated_at = now()
+             WHERE library_id = $1
+               AND (stable_key = $2 OR starts_with(stable_key, $2 || ':s'))
+               AND NOT EXISTS (SELECT 1 FROM media_items n
+                               WHERE n.library_id = $1 AND n.stable_key = $3)",
+        )
+        .bind(library_id)
+        .bind(&old_key)
+        .bind(&series_key)
+        .bind(parsed.year)
+        .execute(pool)
+        .await?
+    } else if file.stable_key.starts_with("movie:") {
+        sqlx::query(
+            "UPDATE media_items SET
+                 stable_key = $3,
+                 title = CASE WHEN metadata_status = 'matched' THEN title ELSE $4 END,
+                 sort_title = CASE WHEN metadata_status = 'matched' THEN sort_title ELSE $5 END,
+                 year = CASE WHEN metadata_status = 'matched' THEN COALESCE(year, $6) ELSE $6 END,
+                 last_metadata_at = CASE WHEN metadata_status = 'matched'
+                                         THEN last_metadata_at END,
+                 updated_at = now()
+             WHERE id = $2
+               AND NOT EXISTS (SELECT 1 FROM media_items n
+                               WHERE n.library_id = $1 AND n.stable_key = $3)",
+        )
+        .bind(library_id)
+        .bind(file.item_id)
+        .bind(key)
+        .bind(&parsed.title)
+        .bind(sort_title(&parsed.title))
+        .bind(parsed.year)
+        .execute(pool)
+        .await?
+    } else {
+        return Ok(false);
+    };
+    Ok(done.rows_affected() > 0)
+}
+
+/// Move a file from the item it is under to the one its name gives now
+/// (D117, D134). The old item's history goes with the file that played:
+/// the first available one by path. The old item is deleted once it has no
+/// files, and so are its season and show once they are empty.
+///
+/// Where the new item has history too, the later position wins, a watched
 /// mark or favourite on either stays, and plays are added. Ratings and
 /// recommendations stay behind: only films and shows have them.
-async fn move_film_to_episode(
+async fn move_file(
     conn: &mut sqlx::PgConnection,
     file_id: Uuid,
-    film: Uuid,
-    episode: Uuid,
+    from: Uuid,
+    to: Uuid,
 ) -> Result<(), sqlx::Error> {
     let (played,): (bool,) = sqlx::query_as(
         "SELECT NOT EXISTS (
@@ -274,12 +361,12 @@ async fn move_film_to_episode(
                AND (o.relative_path, o.path) < (f.relative_path, f.path))",
     )
     .bind(file_id)
-    .bind(film)
+    .bind(from)
     .fetch_one(&mut *conn)
     .await?;
     sqlx::query("UPDATE media_files SET item_id = $2, updated_at = now() WHERE id = $1")
         .bind(file_id)
-        .bind(episode)
+        .bind(to)
         .execute(&mut *conn)
         .await?;
     // It was in the library already, so it isn't newly added.
@@ -291,8 +378,8 @@ async fn move_film_to_episode(
            AND i.id IN (e.id, season.id, season.parent_id)
            AND i.created_at > film.created_at",
     )
-    .bind(film)
-    .bind(episode)
+    .bind(from)
+    .bind(to)
     .execute(&mut *conn)
     .await?;
     if played {
@@ -319,22 +406,22 @@ async fn move_film_to_episode(
                  created_at = LEAST(user_data.created_at, EXCLUDED.created_at),
                  updated_at = GREATEST(user_data.updated_at, EXCLUDED.updated_at)",
         )
-        .bind(film)
-        .bind(episode)
+        .bind(from)
+        .bind(to)
         .execute(&mut *conn)
         .await?;
         sqlx::query("DELETE FROM user_data WHERE item_id = $1")
-            .bind(film)
+            .bind(from)
             .execute(&mut *conn)
             .await?;
         sqlx::query("UPDATE activity SET item_id = $2 WHERE item_id = $1")
-            .bind(film)
-            .bind(episode)
+            .bind(from)
+            .bind(to)
             .execute(&mut *conn)
             .await?;
         sqlx::query("UPDATE playback_qoe SET item_id = $2 WHERE item_id = $1")
-            .bind(film)
-            .bind(episode)
+            .bind(from)
+            .bind(to)
             .execute(&mut *conn)
             .await?;
         sqlx::query(
@@ -343,18 +430,24 @@ async fn move_film_to_episode(
                  SELECT 1 FROM media_segments h
                  WHERE h.item_id = $2 AND h.kind = s.kind AND h.source = 'manual')",
         )
-        .bind(film)
-        .bind(episode)
+        .bind(from)
+        .bind(to)
         .execute(&mut *conn)
         .await?;
     }
-    sqlx::query(
-        "DELETE FROM media_items i WHERE i.id = $1
-           AND NOT EXISTS (SELECT 1 FROM media_files f WHERE f.item_id = i.id)",
-    )
-    .bind(film)
-    .execute(&mut *conn)
-    .await?;
+    let mut empty = Some(from);
+    while let Some(id) = empty {
+        let deleted: Option<(Option<Uuid>,)> = sqlx::query_as(
+            "DELETE FROM media_items i WHERE i.id = $1
+               AND NOT EXISTS (SELECT 1 FROM media_files f WHERE f.item_id = i.id)
+               AND NOT EXISTS (SELECT 1 FROM media_items c WHERE c.parent_id = i.id)
+             RETURNING i.parent_id",
+        )
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        empty = deleted.and_then(|(parent,)| parent);
+    }
     Ok(())
 }
 
@@ -664,10 +757,10 @@ pub async fn scan_library_with(
 
         // Fingerprint check (C3): unchanged -> no probe, just seen. One
         // an older probe read is probed again, once (T29).
-        let existing: Option<KnownFile> = sqlx::query_as(
+        let mut existing: Option<KnownFile> = sqlx::query_as(
             "SELECT f.id, f.size_bytes, f.mtime, f.probe_version,
                     f.probe_error IS NOT NULL AS probe_failed, f.parse_version,
-                    f.item_id, i.kind AS item_kind
+                    f.item_id, i.stable_key
              FROM media_files f JOIN media_items i ON i.id = f.item_id
              WHERE f.library_id = $1 AND f.path = $2",
         )
@@ -675,15 +768,34 @@ pub async fn scan_library_with(
         .bind(&video.abs_path)
         .fetch_optional(pool)
         .await?;
-        // The film this file is under, when its name gives an episode.
-        let misfiled = existing
-            .as_ref()
-            .filter(|f| f.item_kind == "movie")
-            .filter(|_| parse_file_name(&video.rel_path).episode.is_some())
-            .map(|f| (f.id, f.item_id));
+        let unchanged = |f: &KnownFile| f.size_bytes == size && f.mtime == mtime;
+        let parsed = parse_file_name(&video.rel_path);
+        // The item this file is under, when its name now gives another.
+        let mut misfiled = None;
+        if let Some(known) = existing
+            .as_mut()
+            .filter(|f| !unchanged(f) || f.parse_version < PARSE_VERSION)
+        {
+            let key = match episode_keys(&parsed) {
+                Some([.., episode]) => episode,
+                None => film_key(&parsed, &video.rel_path),
+            };
+            if known.stable_key != key {
+                if rekey_item(pool, library_id, known, &parsed, &key).await? {
+                    touched.insert(known.item_id);
+                    let (now,): (String,) =
+                        sqlx::query_as("SELECT stable_key FROM media_items WHERE id = $1")
+                            .bind(known.item_id)
+                            .fetch_one(pool)
+                            .await?;
+                    known.stable_key = now;
+                }
+                misfiled = (known.stable_key != key).then_some((known.id, known.item_id));
+            }
+        }
         if let Some(known) = existing {
             let file_id = known.id;
-            if known.size_bytes == size && known.mtime == mtime {
+            if unchanged(&known) {
                 report.unchanged_files += 1;
                 sqlx::query(
                     "UPDATE media_files SET available = true, last_seen_at = now() WHERE id = $1",
@@ -692,15 +804,38 @@ pub async fn scan_library_with(
                 .execute(pool)
                 .await?;
                 if known.parse_version < PARSE_VERSION {
-                    let episode = match misfiled {
-                        Some(_) => Some(resolve_item(pool, library_id, video, &mut touched).await?),
+                    let to = match misfiled {
+                        Some(_) => Some(
+                            resolve_item(pool, library_id, &video.rel_path, &parsed, &mut touched)
+                                .await?,
+                        ),
                         None => None,
                     };
                     let mut tx = pool.begin().await?;
-                    if let Some((episode, created)) = episode {
-                        move_film_to_episode(&mut tx, file_id, known.item_id, episode).await?;
+                    if let Some((to, created)) = to {
+                        move_file(&mut tx, file_id, known.item_id, to).await?;
                         report.created_items += created;
                         report.moved_files += 1;
+                    } else if let Some(last) = parsed.episode_end {
+                        // The same episode, now known to hold more (D134).
+                        // Its title was read wrongly, unless a provider gave it.
+                        sqlx::query(
+                            "UPDATE media_items e SET episode_number_end = $2,
+                                 title = CASE WHEN sr.metadata_status = 'matched'
+                                              THEN e.title ELSE $3 END,
+                                 sort_title = CASE WHEN sr.metadata_status = 'matched'
+                                                   THEN e.sort_title ELSE $4 END,
+                                 updated_at = now()
+                             FROM media_items se JOIN media_items sr ON sr.id = se.parent_id
+                             WHERE e.id = $1 AND se.id = e.parent_id",
+                        )
+                        .bind(known.item_id)
+                        .bind(last)
+                        .bind(&parsed.title)
+                        .bind(sort_title(&parsed.title))
+                        .execute(&mut *tx)
+                        .await?;
+                        touched.insert(known.item_id);
                     }
                     sqlx::query("UPDATE media_files SET parse_version = $2 WHERE id = $1")
                         .bind(file_id)
@@ -736,7 +871,8 @@ pub async fn scan_library_with(
             }
         }
 
-        let (item_id, created) = resolve_item(pool, library_id, video, &mut touched).await?;
+        let (item_id, created) =
+            resolve_item(pool, library_id, &video.rel_path, &parsed, &mut touched).await?;
         report.created_items += created;
 
         // Probe (C4). A probe failure still catalogues the file —
@@ -770,8 +906,8 @@ pub async fn scan_library_with(
         // scan took it for unchanged. Now it keeps its old state and is
         // probed again.
         let mut tx = pool.begin().await?;
-        if let Some((file_id, film)) = misfiled {
-            move_film_to_episode(&mut tx, file_id, film, item_id).await?;
+        if let Some((file_id, from)) = misfiled {
+            move_file(&mut tx, file_id, from, item_id).await?;
             report.moved_files += 1;
         }
         let (file_id,): (Uuid,) = sqlx::query_as(

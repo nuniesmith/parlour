@@ -3333,3 +3333,15 @@ with a word.
   episodes are fetched too, since finding what was said years ago is the
   point of the search. Search matches words by their beginnings in every
   language instead of guessing each show's grammar.
+- **D134. A file holding several episodes is one entry.** Decided by the
+  owner 2026-12-23: `S01E01-E02` is "Episodes 1–2", and watching it marks
+  both. Two entries would share a file, a resume position and skip times.
+  The item stays episode 1 and `episode_number_end` holds the last, so its
+  key, sidecars and NFOs are unchanged, and Next Up goes on from the last.
+  A provider's titles and overviews for all of them are joined; without
+  every title the file's own stays. The same change reads a folder that
+  starts with a number as a title (`24 (2001)`), unless it is a bare number
+  inside a show's folder. Existing titles are renamed in place where the
+  item is certain, which keeps matches and ratings; files are only moved
+  (D117) where several shows had been mixed. Series that are already matched
+  aren't looked up again for this, because that could undo a manual match.

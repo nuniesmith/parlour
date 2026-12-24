@@ -53,6 +53,8 @@ pub struct ItemDto {
     pub year: Option<i32>,
     pub season_number: Option<i32>,
     pub episode_number: Option<i32>,
+    /// The last episode, when the file holds several (D134).
+    pub episode_number_end: Option<i32>,
     pub overview: Option<String>,
     pub content_rating: Option<String>,
     pub genres: Vec<String>,
@@ -140,7 +142,7 @@ async fn list_items(
              WHERE m.library_id = $1 AND m.parent_id IS NULL
          )
          SELECT i.id, i.library_id, i.parent_id, i.kind, i.title, i.sort_title,
-                i.year, i.season_number, i.episode_number, i.overview, i.content_rating,
+                i.year, i.season_number, i.episode_number, i.episode_number_end, i.overview, i.content_rating,
                 i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider, EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id AND im.kind = 'poster' AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_poster, i.created_at, i.updated_at
          FROM keyed i
          JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $2
@@ -300,7 +302,7 @@ async fn get_item(
     let item_id = parse_id(&id)?;
     let item = sqlx::query_as::<_, ItemDto>(
         "SELECT i.id, i.library_id, i.parent_id, i.kind, i.title, i.sort_title,
-                i.year, i.season_number, i.episode_number, i.overview, i.content_rating,
+                i.year, i.season_number, i.episode_number, i.episode_number_end, i.overview, i.content_rating,
                 i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider, EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id AND im.kind = 'poster' AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_poster, i.created_at, i.updated_at
          FROM media_items i
          JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $2
@@ -316,7 +318,7 @@ async fn get_item(
 
     let children = sqlx::query_as::<_, ItemDto>(
         "SELECT i.id, i.library_id, i.parent_id, i.kind, i.title, i.sort_title,
-                i.year, i.season_number, i.episode_number, i.overview, i.content_rating,
+                i.year, i.season_number, i.episode_number, i.episode_number_end, i.overview, i.content_rating,
                 i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider, EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id AND im.kind = 'poster' AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_poster, i.created_at, i.updated_at
          FROM media_items i
          WHERE i.parent_id = $1
@@ -379,7 +381,7 @@ async fn get_item(
 
     let similar = sqlx::query_as::<_, ItemDto>(
         "SELECT i.id, i.library_id, i.parent_id, i.kind, i.title, i.sort_title,
-                i.year, i.season_number, i.episode_number, i.overview, i.content_rating,
+                i.year, i.season_number, i.episode_number, i.episode_number_end, i.overview, i.content_rating,
                 i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider, EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id AND im.kind = 'poster' AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_poster, i.created_at, i.updated_at
          FROM media_items i
          JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $3

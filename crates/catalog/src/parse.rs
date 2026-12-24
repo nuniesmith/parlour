@@ -6,6 +6,7 @@
 //! - `Some Show/Season 2024/Some Show - S2024E05.mkv`, `Some Show S01 E05.mkv`,
 //!   and `Some Show/Some Show Season 1/Episode 5.mkv` (M7);
 //! - `Some Show - Season 1/Some Show - 101 - The Episode.mkv` (D116);
+//! - `Some Show - S01E01-E02.mkv`, one item for both episodes (D134);
 //! - `Some Show 1x02.mkv`, and samples and extras folders (skipped by
 //!   rule, never catalogued).
 //!
@@ -19,11 +20,13 @@
 /// The parser's version, kept on each video file whose name it read
 /// (`media_files.parse_version`). A scan reads the name of an unchanged
 /// file again, once, while its version is below this one (D117). Bump it
-/// when a name that made a film now makes an episode.
+/// when a name now gives another item, or more about the same one.
 ///
 /// - 1: M7's `S2024E05`, `S01 E05`, `Show Season 1/Episode 5` and
 ///   `Show - 101 - Title`.
-pub const PARSE_VERSION: i32 = 1;
+/// - 2: titles that start with a number (`24 (2001)`), several episodes in
+///   one file, `Specials` folders and four-digit episodes (D134).
+pub const PARSE_VERSION: i32 = 2;
 
 /// What a file name says about the item it belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +35,8 @@ pub struct ParsedName {
     pub year: Option<i32>,
     pub season: Option<i32>,
     pub episode: Option<i32>,
+    /// The last episode, when the file holds several (D134).
+    pub episode_end: Option<i32>,
     pub episode_title: Option<String>,
     /// For episodes: the series title (from the file name when
     /// present, else the folder). For movies: same as `title`.
@@ -111,6 +116,15 @@ fn clean_title(raw: &str) -> (String, Option<i32>) {
     (out.join(" ").trim().to_string(), year)
 }
 
+/// [`clean_title`] for a name that must give a title: one that is only a
+/// year (`1923`) is the title, not a year.
+fn name_title(raw: &str) -> (String, Option<i32>) {
+    match clean_title(raw) {
+        (title, Some(year)) if title.is_empty() && !raw.contains('(') => (year.to_string(), None),
+        read => read,
+    }
+}
+
 /// The number at `from` in `b`, of at most `max` digits, and where it ends.
 fn digits(b: &[u8], from: usize, max: usize) -> Option<(i32, usize)> {
     let len = b[from.min(b.len())..]
@@ -130,7 +144,7 @@ fn skip_separator(b: &[u8], i: usize) -> usize {
     i + usize::from(matches!(b.get(i), Some(b' ' | b'.' | b'_')))
 }
 
-/// Find an `SxxExx` (or `SxxExxExx`) pattern in a file stem. The season
+/// Find an `SxxExx` pattern in a file stem. The season
 /// may be a year (`S2024E05`), and one separator may stand on either
 /// side of the `E` (`S01 E05`, `S01E 05`).
 /// Returns (season, episode, byte range of the match).
@@ -146,9 +160,35 @@ fn find_episode_pattern(stem: &str) -> Option<(i32, i32, usize, usize)> {
         if !b.get(e)?.eq_ignore_ascii_case(&b'e') {
             return None;
         }
-        let (episode, end) = digits(b, skip_separator(b, e + 1), 3)?;
+        let (episode, end) = digits(b, skip_separator(b, e + 1), 4)?;
         Some((season, episode, i, end))
     })
+}
+
+/// The last episode a file holds, read from `end`, where its `SxxExx`
+/// stops: `S01E01E02`, `S01E01-E02` or `S01E01-02`, each number higher than
+/// the one before. A number run into letters (`S01E05-1080p`) isn't one.
+/// Returns (last episode, where it ends).
+fn find_last_episode(stem: &str, first: i32, end: usize) -> Option<(i32, usize)> {
+    let b = stem.as_bytes();
+    let (mut last, mut at) = (first, end);
+    loop {
+        let dash = usize::from(b.get(at) == Some(&b'-'));
+        let e = usize::from(
+            b.get(at + dash)
+                .is_some_and(|c| c.eq_ignore_ascii_case(&b'e')),
+        );
+        let next = digits(b, at + dash + e, 4).filter(|&(n, to)| {
+            dash + e > 0
+                && n > last
+                && !b.get(to).is_some_and(|c| c.is_ascii_digit())
+                && (e > 0 || !b.get(to).is_some_and(|c| c.is_ascii_alphabetic()))
+        });
+        match next {
+            Some((n, to)) => (last, at) = (n, to),
+            None => return (last > first).then_some((last, at)),
+        }
+    }
 }
 
 /// Find a stem that starts with `Episode N`. It names no season, so it
@@ -160,7 +200,7 @@ fn find_bare_episode(stem: &str, season: Option<i32>) -> Option<(i32, i32, usize
         return None;
     }
     let b = stem.as_bytes();
-    let (episode, end) = digits(b, skip_separator(b, WORD.len()), 3)?;
+    let (episode, end) = digits(b, skip_separator(b, WORD.len()), 4)?;
     Some((season, episode, 0, end))
 }
 
@@ -207,20 +247,35 @@ fn find_x_pattern(stem: &str) -> Option<(i32, i32, usize, usize)> {
 }
 
 /// Parse a "Season 01" / "Season 1" / "S01" folder name.
-pub fn season_from_folder(name: &str) -> Option<i32> {
+fn season_from_folder(name: &str) -> Option<i32> {
     let lower = name.to_lowercase();
-    let num: String = lower
-        .trim_start_matches("season")
-        .trim_start_matches('s')
-        .trim()
-        .chars()
-        .take_while(|c| c.is_ascii_digit())
-        .collect();
-    if num.is_empty() {
-        None
-    } else {
-        num.parse().ok()
+    let number = lower
+        .strip_prefix("season")
+        .or_else(|| lower.strip_prefix('s'))?
+        .trim_start();
+    Some(digits(number.as_bytes(), 0, 4)?.0)
+}
+
+/// The season `dirs[i]` stands for, if it is a season folder. `dirs` are
+/// the folders above a file, outermost first. `Specials` and a bare number
+/// count only inside another folder, and a bare number only with no
+/// `Season N` below it: otherwise it is a show's name (`24/Season 1`).
+pub(crate) fn season_folder(dirs: &[&str], i: usize) -> Option<i32> {
+    let name = dirs[i].trim();
+    if let Some(season) = season_from_folder(name) {
+        return Some(season);
     }
+    if i == 0 {
+        return None;
+    }
+    if name.eq_ignore_ascii_case("specials") {
+        return Some(0);
+    }
+    let bare = name.len() <= 4 && name.bytes().all(|c| c.is_ascii_digit());
+    let named_below = dirs[i + 1..]
+        .iter()
+        .any(|d| season_from_folder(d).is_some());
+    (bare && !named_below).then(|| name.parse().ok())?
 }
 
 /// Split a `Some Show Season 1` or `Some Show - Season 1` folder into the
@@ -293,18 +348,17 @@ pub fn parse_file_name(rel_path: &str) -> ParsedName {
     // looking for a title folder. With no folder above it, the name in
     // front of its "Season N" is the title.
     let season_of =
-        |d: &str| season_from_folder(d).or_else(|| split_season_suffix(d).map(|(_, n)| n));
-    let title_dir = dirs
-        .iter()
+        |i: usize| season_folder(&dirs, i).or_else(|| split_season_suffix(dirs[i]).map(|s| s.1));
+    let title_dir = (0..dirs.len())
         .rev()
-        .find(|d| season_of(d).is_none())
-        .copied()
+        .find(|&i| season_of(i).is_none())
+        .map(|i| dirs[i])
         .or_else(|| {
             dirs.iter()
                 .rev()
                 .find_map(|d| split_season_suffix(d).map(|(show, _)| show))
         });
-    let season_dir = dirs.iter().rev().find_map(|d| season_of(d));
+    let season_dir = (0..dirs.len()).rev().find_map(season_of);
 
     if let Some((season, episode, start, end)) = find_episode_pattern(stem)
         .or_else(|| find_x_pattern(stem))
@@ -312,30 +366,32 @@ pub fn parse_file_name(rel_path: &str) -> ParsedName {
         .or_else(|| find_numbered_episode(stem, dirs.last()?))
     {
         let before = &stem[..start];
-        let after = &stem[end..];
-        let (mut series_title, mut year) = clean_title(before);
+        let last = find_last_episode(stem, episode, end);
+        let after = &stem[last.map_or(end, |(_, to)| to)..];
+        let (mut series_title, mut year) = name_title(before);
         if series_title.is_empty() {
             if let Some(dir) = title_dir {
-                let (t, y) = clean_title(dir);
+                let (t, y) = name_title(dir);
                 series_title = t;
                 year = year.or(y);
             }
         } else if year.is_none() {
             if let Some(dir) = title_dir {
-                let (_, y) = clean_title(dir);
+                let (_, y) = name_title(dir);
                 year = year.or(y);
             }
         }
         let (ep_title, _) = clean_title(after.trim_start_matches([' ', '-', '.', '_']));
         return ParsedName {
-            title: if ep_title.is_empty() {
-                format!("Episode {episode}")
-            } else {
-                ep_title.clone()
+            title: match last {
+                _ if !ep_title.is_empty() => ep_title.clone(),
+                Some((last, _)) => format!("Episodes {episode}–{last}"),
+                None => format!("Episode {episode}"),
             },
             year,
             season: Some(season),
             episode: Some(episode),
+            episode_end: last.map(|(n, _)| n),
             episode_title: if ep_title.is_empty() {
                 None
             } else {
@@ -347,9 +403,9 @@ pub fn parse_file_name(rel_path: &str) -> ParsedName {
 
     // Movie (or an episode file with no pattern — treat as a
     // standalone item under its folder title).
-    let (mut title, mut year) = clean_title(stem);
+    let (mut title, mut year) = name_title(stem);
     if let Some(dir) = title_dir {
-        let (dir_title, dir_year) = clean_title(dir);
+        let (dir_title, dir_year) = name_title(dir);
         // TRaSH folders carry the canonical title; prefer the folder
         // when the file stem is a scene-style name or the folder has
         // a year the stem lacks.
@@ -366,6 +422,7 @@ pub fn parse_file_name(rel_path: &str) -> ParsedName {
         year,
         season: None,
         episode: None,
+        episode_end: None,
         episode_title: None,
         series_title: None,
     }
@@ -529,10 +586,68 @@ mod tests {
         assert_eq!(sort_title("Movie"), "movie");
     }
 
+    /// D134: a folder that starts with a number is a title, unless it is a
+    /// bare number inside a show's folder.
     #[test]
-    fn season_folder_parsing() {
-        assert_eq!(season_from_folder("Season 01"), Some(1));
-        assert_eq!(season_from_folder("Season 12"), Some(12));
-        assert_eq!(season_from_folder("Specials"), None);
+    fn numbers_are_titles_or_seasons_by_where_they_stand() {
+        let show = |path: &str| {
+            let p = parse_file_name(path);
+            (p.series_title.unwrap(), p.year, p.season.unwrap())
+        };
+        for (path, title, year, season) in [
+            ("24 (2001)/Season 01/S01E02.mkv", "24", Some(2001), 1),
+            ("24/Season 1/S01E02.mkv", "24", None, 1),
+            ("TV/24/Season 1/S01E02.mkv", "24", None, 1),
+            ("1923/Season 1/S01E02.mkv", "1923", None, 1),
+            ("1923 (2022)/Season 1/S01E02.mkv", "1923", Some(2022), 1),
+            ("9-1-1 (2018)/S02/S02E01.mkv", "9-1-1", Some(2018), 2),
+            ("Show/1/S01E02.mkv", "Show", None, 1),
+            ("Show/2/Episode 3.mkv", "Show", None, 2),
+            ("Show/Specials/S00E01.mkv", "Show", None, 0),
+            ("Show/Specials/Episode 1.mkv", "Show", None, 0),
+            ("Specials/S00E01.mkv", "Specials", None, 0),
+        ] {
+            assert_eq!(show(path), (title.to_string(), year, season), "{path}");
+        }
+        for (path, title, year) in [
+            ("1917 (2019)/1917.1080p.mkv", "1917", Some(2019)),
+            ("1917 (2019)/1917 (2019).mkv", "1917", Some(2019)),
+            (
+                "2012 (2009)/2012 (2009) [Bluray-1080p].mkv",
+                "2012",
+                Some(2009),
+            ),
+            ("2019/Some Film.mkv", "Some Film", None),
+        ] {
+            let p = parse_file_name(path);
+            assert_eq!((p.title.as_str(), p.year), (title, year), "{path}");
+            assert_eq!(p.episode, None, "{path}");
+        }
+    }
+
+    /// D134: one file, several episodes.
+    #[test]
+    fn several_episodes_in_one_file() {
+        for (name, first, last, title) in [
+            ("Show - S01E01E02 - Double.mkv", 1, Some(2), "Double"),
+            ("Show - S01E03-E04.mkv", 3, Some(4), "Episodes 3–4"),
+            ("Show - S01E05-06 - Pair.mkv", 5, Some(6), "Pair"),
+            ("Show.S01E01E02E03.1080p.mkv", 1, Some(3), "Episodes 1–3"),
+            ("Show - S01E09-10.mkv", 9, Some(10), "Episodes 9–10"),
+            // One episode: a resolution, a lower or equal number, a title.
+            ("Show - S01E05-1080p.mkv", 5, None, "Episode 5"),
+            ("Show - S01E05-05.mkv", 5, None, "05"),
+            ("Show - S01E05-E04.mkv", 5, None, "E04"),
+            ("Show - S01E05 - 06 Things.mkv", 5, None, "06 Things"),
+            ("Show - S01E05-Eleven.mkv", 5, None, "Eleven"),
+            ("Show - S21E1001 - Far.mkv", 1001, None, "Far"),
+        ] {
+            let p = parse_file_name(name);
+            assert_eq!(
+                (p.episode, p.episode_end, p.title.as_str()),
+                (Some(first), last, title),
+                "{name}"
+            );
+        }
     }
 }
