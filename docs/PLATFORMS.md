@@ -34,7 +34,7 @@ menu anywhere (D46). [UI-API.md](UI-API.md) maps each action to its route.
 - **G1. The web had no speed, sleep timer or media keys**, though the README
   promised the first two. Fixed with this review.
 - **G4. The apps didn't play music.** Fixed on 2026-12-24 ([how](MUSIC.md)).
-  Songs go into playlists on the web only.
+  Songs go into playlists on the web and in every app.
 - **G2. The apps didn't show thumbnails while scrubbing.** Fixed on Android and
   Fire TV on 2026-12-24. An iPhone already moves the video itself (D148).
 - **G3. The apps didn't offer recent searches.** Fixed on 2026-12-24. A

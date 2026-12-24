@@ -2356,7 +2356,7 @@ the shared screens. The S tasks below stay as the iOS checklist.
     - [ ] Check music on an Android phone and a Fire TV: the steps are in
       `clients/README.md`.
     - [x] Songs in playlists, on the server and the web.
-    - [ ] Songs in playlists, in the apps.
+    - [x] Songs in playlists, in the apps.
     - [ ] Scan the household's own music on Oryx and look through the albums.
   - [ ] G5: suggestions on Fire TV's own home screen. Needs a real Fire TV.
 

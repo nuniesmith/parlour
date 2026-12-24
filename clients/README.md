@@ -295,12 +295,13 @@ opened from. **Your listening** on Home shows the profile's totals, last 14
 days, books, shows and sessions from every device, with days counted in the
 phone's time zone.
 
-Playlists sit above a podcasts library's shows, and under **Playlists and
-collections** in an audiobooks library. A playlist belongs to one profile and
-one library. **Add to playlist** is on every book and episode page; the ⋯
+Playlists sit above a podcasts library's shows, and have a view of their own in
+audiobooks (with collections) and music libraries. A playlist belongs to one profile and
+one library. **Add to playlist** is on every book, episode and album page
+and in a song's ⋯ menu; the ⋯
 button beside an entry moves or removes it, and removing the last one deletes
-the playlist. An entry opens its own page: as on the web, nothing plays a
-playlist through. Collections are read only here; change them in Server admin.
+the playlist. A song plays on through the list. A book or an episode opens its
+own page: as on the web, nothing plays those through. Collections are read only here; change them in Server admin.
 
 A film's or episode's page marks it watched or favourite, and films and shows
 take a thumbs up, thumbs down or **Not interested**; tapping a rating again
@@ -326,8 +327,8 @@ can't decode, such as MPEG-2 or HEVC, says so. The rules are in `Live.kt`;
 `App.swift` plays the streams (D126).
 
 A music library lists its albums, artists and songs (D147). Tap a song to play
-the list from there; its ⋯ button plays it next, adds it to the queue, likes it
-or opens its artist. The bar at the bottom opens the player, with the queue,
+the list from there; its ⋯ button plays it next, adds it to the queue, likes it,
+puts it in a playlist or opens its artist. The bar at the bottom opens the player, with the queue,
 shuffle and repeat. Search finds music too. On an iPhone, check an album with
 the phone locked for several songs, the lock screen's next, previous and
 scrubber, a phone call in the middle of a song, and unplugged headphones; then

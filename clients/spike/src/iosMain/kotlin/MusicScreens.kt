@@ -50,12 +50,15 @@ private fun LazyListScope.artistGrid(acts: MusicActs, artists: List<MusicArtist>
         MusicTile(acts.api, artist.coverItemId, artist.name, artist.albumCount?.let(::albumCount).orEmpty(), enabled, modifier) { acts.openArtist(artist.id) }
     }
 
-/** One song: a tap plays [songs] from it on. [album]: on its album's page, with numbers in place of covers. */
+/** One song: a tap plays [songs] from it on. [album]: on its album's page, with numbers in place of covers.
+ *  [changes]: what its playlist can do with it. */
 @Composable
-private fun SongLine(acts: MusicActs, songs: List<Song>, index: Int, enabled: Boolean, album: Album? = null) {
+internal fun SongLine(acts: MusicActs, songs: List<Song>, index: Int, enabled: Boolean, album: Album? = null, changes: List<Pair<String, () -> Unit>> = emptyList()) {
     val song = songs[index]
     val on = acts.player?.song?.id == song.id
     val liked = acts.likes.has(song)
+    var adding by remember { mutableStateOf(false) }
+    song.libraryId?.takeIf { adding }?.let { AddDialog(acts.api, it, song.id) { adding = false } }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).clickable(enabled = enabled) { acts.play(songs, index, false) }.padding(vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -75,12 +78,14 @@ private fun SongLine(acts: MusicActs, songs: List<Song>, index: Int, enabled: Bo
             "Play next" to { acts.add(listOf(song), true) },
             "Add to queue" to { acts.add(listOf(song), false) },
             (if (liked) "Unlike" else "Like") to { acts.like(song.id, !liked) },
+            if (song.libraryId != null) "Add to playlist" to { adding = true } else null,
             if (album == null) "Go to album" to { acts.openAlbum(song.albumId) } else null,
-        ) + song.artists.map { "Go to ${it.name}" to { acts.openArtist(it.id) } }, "More for ${song.title}", enabled)
+        ) + song.artists.map { "Go to ${it.name}" to { acts.openArtist(it.id) } } + changes, "More for ${song.title}", enabled)
     }
 }
 
-internal fun LazyListScope.musicLibrary(library: MusicLibrary, acts: MusicActs, columns: Int, enabled: Boolean) {
+@OptIn(ExperimentalLayoutApi::class)
+internal fun LazyListScope.musicLibrary(library: MusicLibrary, acts: MusicActs, columns: Int, enabled: Boolean, showLists: () -> Unit) {
     val filter = library.filter
     item(key = "music") {
         LaunchedEffect(library) {
@@ -89,12 +94,12 @@ internal fun LazyListScope.musicLibrary(library: MusicLibrary, acts: MusicActs, 
             catch (_: Exception) { /* Only the genre menu is missing. */ }
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MusicView.entries.forEach { view -> FilterChip(filter.view == view, { library.show(filter.copy(view = view)) }, { Text(view.label) }) }
             }
-            OutlinedTextField(filter.query, { library.show(filter.copy(query = it)) }, Modifier.fillMaxWidth(), label = { Text(filter.view.find) }, singleLine = true,
-                trailingIcon = { if (filter.query.isNotEmpty()) TextButton({ library.show(filter.copy(query = "")) }) { Text("Clear") } })
-            if (filter.view != MusicView.Artists) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            filter.view.find?.let { find -> OutlinedTextField(filter.query, { library.show(filter.copy(query = it)) }, Modifier.fillMaxWidth(), label = { Text(find) }, singleLine = true,
+                trailingIcon = { if (filter.query.isNotEmpty()) TextButton({ library.show(filter.copy(query = "")) }) { Text("Clear") } }) }
+            if (filter.view == MusicView.Albums || filter.view == MusicView.Songs) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Button({ acts.change { acts.play(library.shuffled(), 0, false) } }, enabled = enabled && (library.albums.isNotEmpty() || library.songs.isNotEmpty())) { Text("Shuffle") }
                 val albums = filter.view == MusicView.Albums
                 val sorts = if (albums) ALBUM_SORTS else SONG_SORTS
@@ -109,9 +114,10 @@ internal fun LazyListScope.musicLibrary(library: MusicLibrary, acts: MusicActs, 
     when (filter.view) {
         MusicView.Albums -> albumGrid(acts, library.albums, columns, enabled)
         MusicView.Artists -> artistGrid(acts, library.artists, columns, enabled)
+        MusicView.Playlists -> showLists()
         MusicView.Songs -> itemsIndexed(library.songs, key = { _, song -> song.id }) { index, _ -> SongLine(acts, library.songs, index, enabled) }
     }
-    if (library.done) { if (library.albums.isEmpty() && library.artists.isEmpty() && library.songs.isEmpty()) item { Text(filter.nothing) } }
+    if (library.done) { if (filter.view != MusicView.Playlists && library.albums.isEmpty() && library.artists.isEmpty() && library.songs.isEmpty()) item { Text(filter.nothing) } }
     else item(key = "more") {
         // Composed only near the end of the list, so scrolling asks for the next page.
         var tries by remember { mutableStateOf(0) }
@@ -147,6 +153,7 @@ internal fun LazyListScope.album(page: AlbumPage, acts: MusicActs, enabled: Bool
             Button({ player?.toggle() ?: acts.play(songs, 0, false) }, enabled = enabled && songs.isNotEmpty()) { Text(if (player?.on == true) "Pause" else "Play") }
             OutlinedButton({ acts.play(songs, null, true) }, enabled = enabled && songs.isNotEmpty()) { Text("Shuffle") }
             OutlinedButton({ acts.add(songs, false) }, enabled = enabled && songs.isNotEmpty()) { Text("Add to queue") }
+            AddToPlaylist(acts.api, album.libraryId, album = album.id, enabled = enabled && songs.isNotEmpty())
             OutlinedButton({ acts.like(album.id, !liked) }, enabled = enabled) { Text(if (liked) "♥ Liked" else "♡ Like") }
             album.genres.orEmpty().forEach { genre -> AssistChip({ acts.openGenre(album.libraryId, genre) }, { Text(genre) }, enabled = enabled) }
         }

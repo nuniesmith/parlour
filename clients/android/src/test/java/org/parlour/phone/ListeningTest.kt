@@ -49,7 +49,7 @@ class ListeningTest {
     /** How long the server takes to save a place. */
     private var slow = 0L
 
-    /** The server's playlists: entry id to the book or episode it holds. */
+    /** The server's playlists: entry id to the book, episode or song it holds. */
     private class Kept(val id: String, val library: String, var name: String, var description: String = "", val entries: MutableList<Pair<String, String>> = mutableListOf())
     private val kept = CopyOnWriteArrayList<Kept>()
     private var collections = "[]"
@@ -79,7 +79,7 @@ class ListeningTest {
     private val unknown = episode("e2", "No length given", """"delivery":"enclosure","progress":{"position_ms":0,"finished":false}""")
     private val calm = """{"id":"c","title":"Calm Show","author":"Ann Field","artwork_url":"/api/v1/podcasts/c/artwork","episode_count":2,"finished_count":0,"in_progress_count":1,"description":"Long talks."}"""
 
-    private fun song(id: String, title: String, disc: Int, number: Int, artists: String = """{"id":"a","name":"Mara Finch"}""") = """{"id":"$id","album_id":"al","album":"Tidewater Songs","title":"$title","artists":[$artists],
+    private fun song(id: String, title: String, disc: Int, number: Int, artists: String = """{"id":"a","name":"Mara Finch"}""") = """{"id":"$id","library_id":"m","album_id":"al","album":"Tidewater Songs","title":"$title","artists":[$artists],
         "disc":$disc,"number":$number,"has_cover":true,"is_favorite":false,"file_id":"f$id","duration_ms":60000,"stream_url":"/api/v1/stream/$id","plan":{"action":"DirectPlay"}}"""
     private val songs = listOf(song("w", "Low Water", 1, 1), song("k", "Kelp", 1, 2, """{"id":"a","name":"Mara Finch"},{"id":"i","name":"Ivo Kerr"}"""), song("u", "Undertow", 2, 1))
     private fun album(more: String = "") = """{"id":"al","library_id":"m","title":"Tidewater Songs","artists":[{"id":"a","name":"Mara Finch"}],"year":2021,"genres":["Folk"],"has_cover":true,"track_count":3,"duration_ms":180000,"is_favorite":false$more}"""
@@ -97,25 +97,28 @@ class ListeningTest {
         "shows":[{"podcast_id":"c","title":"Calm Show","listened_ms":60000,"episodes":1,"last_listened_at":"2026-12-20T12:00:00Z"}]}"""
     private fun session(id: String, more: String) = """{"id":"$id","started_at":"2026-12-23T03:30:00.123456Z","start_position_ms":0,"position_ms":60000,"duration_ms":120000,"listened_ms":55900,"client_name":"Parlour Web",$more}"""
 
+    private val kinds = mapOf("b" to ("audiobooks" to "book"), "o" to ("podcasts" to "episode"), "m" to ("music" to "track"))
+
     private fun Kept.json(detail: Boolean, asked: String?) = buildJsonObject {
-        put("id", id); put("library_id", library); put("library_kind", if (library == "o") "podcasts" else "audiobooks")
+        put("id", id); put("library_id", library); put("library_kind", kinds.getValue(library).first)
         put("name", name); if (description.isNotEmpty()) put("description", description)
         put("item_count", entries.size); put("duration_ms", entries.size * 120_000L); putJsonArray("covers") { }
         asked?.let { put("contains", entries.any { (_, title) -> title == it }) }
         if (detail) putJsonArray("items") { entries.forEach { (entry, title) -> addJsonObject {
-            put("id", entry); put(if (library == "o") "episode" else "book", Json.parseToJsonElement(mapOf("t" to tidewater, "h" to harbour, "e1" to cut, "e2" to unknown).getValue(title)))
+            put("id", entry); put(kinds.getValue(library).second, Json.parseToJsonElement(mapOf("t" to tidewater, "h" to harbour, "e1" to cut, "e2" to unknown, "w" to songs[0], "k" to songs[1], "u" to songs[2]).getValue(title)))
         } } }
     }
 
     private fun playlists(request: Request, path: String, sent: JsonObject?): String {
         val parts = path.split("/")
         val one = parts.getOrNull(1)?.let { id -> kept.single { it.id == id } }
-        val title = sent?.let { it["item_id"] ?: it["episode_id"] }?.jsonPrimitive?.content
+        val title = sent?.let { it["item_id"] ?: it["episode_id"] ?: it["album_id"] }?.jsonPrimitive?.content
         when {
             one == null && request.method == "POST" -> return Kept("l${kept.size + 1}", sent!!["library_id"]!!.jsonPrimitive.content, sent["name"]!!.jsonPrimitive.content).also { kept += it }.json(false, null).toString()
             one == null -> return buildJsonArray { kept.filter { it.library == request.url.queryParameter("library_id") }
                 .forEach { add(it.json(false, request.url.queryParameter("item_id") ?: request.url.queryParameter("episode_id"))) } }.toString()
             request.method == "PATCH" -> { one.name = sent!!["name"]!!.jsonPrimitive.content; one.description = sent["description"]!!.jsonPrimitive.content }
+            request.method == "POST" && title == "al" -> listOf("w", "k", "u").filter { id -> one.entries.none { it.second == id } }.forEach { one.entries += "n${one.entries.size}" to it }
             request.method == "POST" -> one.entries += "n${one.entries.size}" to title!!
             request.method == "PUT" -> { val order = sent!!["items"]!!.jsonArray.map { it.jsonPrimitive.content }; one.entries.sortBy { order.indexOf(it.first) } }
             request.method == "DELETE" && parts.size == 4 -> { one.entries.removeIf { it.first == parts[3] }; if (one.entries.isEmpty()) kept -= one
@@ -131,7 +134,7 @@ class ListeningTest {
         if (request.method != "GET") {
             if (path == "audiobooks/t/progress") Thread.sleep(slow)
             writes += listOfNotNull(request.method, path, sent?.get("position_ms"), sent?.get("finished"), sent?.get("title"), sent?.get("client_name"),
-                sent?.get("name"), sent?.get("description"), sent?.get("item_id"), sent?.get("episode_id"), sent?.get("items")).joinToString(" ")
+                sent?.get("name"), sent?.get("description"), sent?.get("item_id"), sent?.get("episode_id"), sent?.get("album_id"), sent?.get("items")).joinToString(" ")
         } else reads += path + request.url.encodedQuery?.let { "?$it" }.orEmpty()
         return when {
             path == "server/identity" -> """{"server_id":"test"}"""
@@ -1034,6 +1037,78 @@ class ListeningTest {
         until("still on") { ui.runOnIdle { !listening.music!!.on && !remote.isPlaying } }
         click("Play")
         loaded("/api/v1/stream/u", 0)
+    }
+
+    @Test @Config(qualifiers = "w320dp-h820dp-xhdpi") fun songsGoIntoPlaylistsAndPlayOnThroughThem() {
+        assumeFalse(isTv)
+        musical = true
+        kept += Kept("l", "m", "Evening")
+        start()
+        click("Music"); click("Songs")
+        more("Kelp", "Add to playlist")
+        click("Evening")
+        wrote("""POST playlists/l/items "k"""")
+        shown("✓ Evening")
+        assertTrue("$reads", "playlists?library_id=m&item_id=k" in reads)
+        click("Done")
+        click("Albums"); click("Tidewater Songs"); click("Add to playlist")
+        refusal = "POST playlists/l/items" to 409
+        click("Evening")
+        shown("Could not add it. Its songs may all be in there already.")
+        refusal = null
+        click("Evening")
+        wrote("""POST playlists/l/items "al"""")
+        shown("✓ Evening")
+        dialogPicture("music-lists-add")
+        click("Done")
+        back()
+        click("Playlists")
+        picture("music-lists")
+        click("Evening")
+        shown("3 songs · 6 min")
+        picture("music-playlist")
+        // Kelp was added first, so it starts, and what follows is the list's order.
+        click("Play")
+        loaded("/api/v1/stream/k", 0)
+        ui.runOnIdle { decoder.move(60_000, ended = true) }
+        loaded("/api/v1/stream/w", 0)
+        more("Undertow", "Move up")
+        wrote("""PUT playlists/l/items ["n0","n2","n1"]""")
+        more("Kelp", "Remove")
+        wrote("DELETE playlists/l/items/n0")
+        shown("2 songs · 4 min")
+        ui.onAllNodesWithText("Undertow").onFirst().performSemanticsAction(SemanticsActions.OnClick)
+        loaded("/api/v1/stream/u", 0)
+        ui.runOnIdle { assertEquals(listOf("u", "w"), listening.music!!.queue.songs.map { it.song.id }) }
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun theRemotePlaysAPlaylistAndTakesASongOut() {
+        assumeTrue(isTv)
+        musical = true
+        kept += Kept("l", "m", "Evening", entries = mutableListOf("x" to "k", "y" to "w", "z" to "u"))
+        start()
+        focused("Music")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Albums")
+        click("Playlists")
+        picture("music-lists")
+        shown("Evening")
+        ui.onAllNodesWithText("Evening", useUnmergedTree = false).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Play")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        loaded("/api/v1/stream/k", 0)
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("Kelp")
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("Low Water")
+        picture("music-playlist")
+        more("Low Water", "Remove")
+        wrote("DELETE playlists/l/items/y")
+        until("the remote isn't on Undertow") { ui.onAllNodes(isFocused() and hasContentDescription("More for Undertow")).fetchSemanticsNodes().isNotEmpty() }
+        back()
+        focused("Evening")
     }
 
     @Test fun aBookTakesThePlaceOfMusicAndAProfileLeavesIt() {

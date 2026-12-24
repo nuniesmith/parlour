@@ -202,11 +202,11 @@ class Phone(private val client: String = "ios", private var token: String? = nul
     suspend fun said(query: String) = phoneWire.decodeFromString<List<TranscriptHit>>(
         send("podcasts/transcript-search?q=${queryValue(query)}", null, checkNotNull(token)))
 
-    /** The profile's playlists, marking those that hold [book] or [episode]. */
-    suspend fun playlists(library: String, book: String? = null, episode: String? = null) = phoneWire.decodeFromString<List<Playlist>>(
-        send("playlists?library_id=$library" + (book?.let { "&item_id=$it" } ?: "") + (episode?.let { "&episode_id=$it" } ?: ""), null, checkNotNull(token)))
+    /** The profile's playlists, marking those that hold [item] or [episode]. */
+    suspend fun playlists(library: String, item: String? = null, episode: String? = null) = phoneWire.decodeFromString<List<Playlist>>(
+        send("playlists?library_id=$library" + (item?.let { "&item_id=$it" } ?: "") + (episode?.let { "&episode_id=$it" } ?: ""), null, checkNotNull(token)))
 
-    suspend fun playlist(id: String) = phoneWire.decodeFromString<Playlist>(send("playlists/$id?client=$client", null, checkNotNull(token)))
+    suspend fun playlist(id: String) = phoneWire.decodeFromString<Playlist>(send("playlists/$id?$musician", null, checkNotNull(token)))
 
     suspend fun createPlaylist(library: String, name: String) = phoneWire.decodeFromString<Playlist>(
         send("playlists", buildJsonObject { put("library_id", library); put("name", name) }.toString(), checkNotNull(token)))
@@ -218,8 +218,9 @@ class Phone(private val client: String = "ios", private var token: String? = nul
 
     suspend fun deletePlaylist(id: String) { request("DELETE", "playlists/$id", null, checkNotNull(token)) }
 
-    suspend fun addToPlaylist(id: String, book: String?, episode: String?) {
-        send("playlists/$id/items", buildJsonObject { book?.let { put("item_id", it) }; episode?.let { put("episode_id", it) } }.toString(), checkNotNull(token))
+    /** [item]: a book or a song. An [album] adds those of its songs that aren't in it yet. */
+    suspend fun addToPlaylist(id: String, item: String?, episode: String?, album: String? = null) {
+        send("playlists/$id/items", buildJsonObject { item?.let { put("item_id", it) }; episode?.let { put("episode_id", it) }; album?.let { put("album_id", it) } }.toString(), checkNotNull(token))
     }
 
     /** [entries]: every entry's id, in the new order. */

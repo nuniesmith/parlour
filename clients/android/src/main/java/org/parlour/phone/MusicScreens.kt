@@ -54,19 +54,23 @@ private fun LazyListScope.artistGrid(acts: MusicActs, artists: List<MusicArtist>
         Tile(artist.name, artist.albumCount?.let(::albumCount).orEmpty(), modifier, click) { PosterCover(acts.api, artist.coverItemId, artist.name, Modifier.fillMaxWidth()) }
     }
 
-/** One song: a press plays [songs] from it on. [album]: on its album's page, with numbers in place of covers. */
+/** One song: a press plays [songs] from it on. [album]: on its album's page, with numbers in place of covers.
+ *  [changes]: what its playlist can do with it. [next]: the remote moves to its menu. */
 @Composable
-private fun SongLine(acts: MusicActs, songs: List<Song>, index: Int, album: Album? = null) {
+internal fun SongLine(acts: MusicActs, songs: List<Song>, index: Int, album: Album? = null, changes: List<Pair<String, () -> Unit>> = emptyList(), next: Boolean = false) {
     val song = songs[index]
     val on = acts.player?.song?.id == song.id
     val liked = acts.likes.has(song)
     var menu by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
+    song.libraryId?.takeIf { adding }?.let { AddDialog(acts.api, it, song.id) { adding = false } }
     if (menu) Menu(song.title, listOfNotNull(
         "Play next" to { acts.add(listOf(song), true) },
         "Add to queue" to { acts.add(listOf(song), false) },
         (if (liked) "Unlike" else "Like") to { acts.like(song.id, !liked) },
+        if (song.libraryId != null) "Add to playlist" to { adding = true } else null,
         if (album == null) "Go to album" to { acts.page.left = song.id; acts.openAlbum(song.albumId) } else null,
-    ) + song.artists.map { "Go to ${it.name}" to { acts.page.left = song.id; acts.openArtist(it.id) } }) { menu = false }
+    ) + song.artists.map { "Go to ${it.name}" to { acts.page.left = song.id; acts.openArtist(it.id) } } + changes) { menu = false }
     Row(verticalAlignment = Alignment.CenterVertically) {
         val back = remember { acts.page.left == song.id }
         Row(Modifier.weight(1f).remoteFocus(back).clickable { acts.page.left = song.id; acts.play(songs, index, false) }.padding(horizontal = if (isTv) 6.dp else 0.dp, vertical = 6.dp),
@@ -82,7 +86,7 @@ private fun SongLine(acts: MusicActs, songs: List<Song>, index: Int, album: Albu
             if (liked) Text("♥", Modifier.semantics { contentDescription = "Liked" }, color = MaterialTheme.colorScheme.primary)
             song.durationMs?.let { Quiet(clockTime(it)) }
         }
-        TextButton({ menu = true }, Modifier.remoteFocus().semantics { contentDescription = "More for ${song.title}" }) { Text("⋯") }
+        TextButton({ menu = true }, Modifier.remoteFocus(next).semantics { contentDescription = "More for ${song.title}" }) { Text("⋯") }
     }
 }
 
@@ -91,14 +95,14 @@ internal const val STARTED = "started"
 
 /** Once: coming up again from a long list shouldn't pull the remote here. */
 @Composable
-private fun startHere(page: Page): Boolean {
+internal fun startHere(page: Page): Boolean {
     val start = remember { page.left == null }
     if (start) LaunchedEffect(Unit) { page.left = STARTED }
     return start
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-internal fun LazyListScope.musicLibrary(library: MusicLibrary, acts: MusicActs, columns: Int, loading: Pair<Boolean, () -> Unit>, enabled: Boolean) {
+internal fun LazyListScope.musicLibrary(library: MusicLibrary, acts: MusicActs, columns: Int, loading: Pair<Boolean, () -> Unit>, enabled: Boolean, showLists: () -> Unit) {
     val filter = library.filter
     item(key = "music") {
         LaunchedEffect(library) {
@@ -108,14 +112,14 @@ internal fun LazyListScope.musicLibrary(library: MusicLibrary, acts: MusicActs, 
         }
         val start = startHere(acts.page)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MusicView.entries.forEach { view ->
                     FilterChip(filter.view == view, { library.show(filter.copy(view = view)) }, { Text(view.label) }, Modifier.remoteFocus(start && view == MusicView.Albums))
                 }
             }
-            OutlinedTextField(filter.query, { library.show(filter.copy(query = it)) }, Modifier.fillMaxWidth().remoteField().remoteFocus(), label = { Text(filter.view.find) }, singleLine = true,
-                trailingIcon = if (isTv || filter.query.isEmpty()) null else ({ TextButton({ library.show(filter.copy(query = "")) }) { Text("Clear") } }))
-            if (filter.view != MusicView.Artists) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            filter.view.find?.let { find -> OutlinedTextField(filter.query, { library.show(filter.copy(query = it)) }, Modifier.fillMaxWidth().remoteField().remoteFocus(), label = { Text(find) }, singleLine = true,
+                trailingIcon = if (isTv || filter.query.isEmpty()) null else ({ TextButton({ library.show(filter.copy(query = "")) }) { Text("Clear") } })) }
+            if (filter.view == MusicView.Albums || filter.view == MusicView.Songs) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val albums = filter.view == MusicView.Albums
                 Button({ acts.change { acts.play(library.shuffled(), 0, false) } }, Modifier.remoteFocus(), enabled = enabled && (library.albums.isNotEmpty() || library.songs.isNotEmpty())) { Text("Shuffle") }
                 val sorts = if (albums) ALBUM_SORTS else SONG_SORTS
@@ -133,13 +137,14 @@ internal fun LazyListScope.musicLibrary(library: MusicLibrary, acts: MusicActs, 
     when (filter.view) {
         MusicView.Albums -> albumGrid(acts, library.albums, columns)
         MusicView.Artists -> artistGrid(acts, library.artists, columns)
+        MusicView.Playlists -> showLists()
         MusicView.Songs -> itemsIndexed(library.songs, key = { _, song -> song.id }) { index, _ -> SongLine(acts, library.songs, index) }
     }
     if (!library.done) item(key = "more") {
         Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
             if (loading.first) Retry("Could not load the music.", loading.second) else LinearProgressIndicator(Modifier.fillMaxWidth())
         }
-    } else if (library.albums.isEmpty() && library.artists.isEmpty() && library.songs.isEmpty()) item { Text(filter.nothing) }
+    } else if (filter.view != MusicView.Playlists && library.albums.isEmpty() && library.artists.isEmpty() && library.songs.isEmpty()) item { Text(filter.nothing) }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -161,6 +166,7 @@ internal fun LazyListScope.album(album: Album, acts: MusicActs, enabled: Boolean
             Button({ player?.toggle() ?: acts.play(songs, 0, false) }, Modifier.remoteFocus(start), enabled = songs.isNotEmpty()) { Text(if (player?.on == true) "Pause" else "Play") }
             OutlinedButton({ acts.play(songs, null, true) }, Modifier.remoteFocus(), enabled = songs.isNotEmpty()) { Text("Shuffle") }
             OutlinedButton({ acts.add(songs, false) }, Modifier.remoteFocus(), enabled = songs.isNotEmpty()) { Text("Add to queue") }
+            if (songs.isNotEmpty()) AddToPlaylist(acts.api, album.libraryId, album = album.id)
             OutlinedButton({ acts.like(album.id, !liked) }, Modifier.remoteFocus()) { Text(if (liked) "♥ Liked" else "♡ Like") }
             album.genres.orEmpty().forEach { genre ->
                 AssistChip({ acts.page.left = genre; acts.openGenre(album.libraryId, genre) }, { Text(genre) }, Modifier.align(Alignment.CenterVertically).remoteFocus(acts.page.left == genre), enabled = enabled)

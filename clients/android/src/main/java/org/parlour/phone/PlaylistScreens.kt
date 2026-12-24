@@ -14,25 +14,16 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import Lists
 import bookCount
 import counts
 import facts
+import held
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import moved
+import oneHeld
 import parlour.api.*
-
-/** The profile's playlists in one library, and an audiobooks library's shared collections. */
-@Stable
-internal class Lists(val library: String, val books: Boolean) {
-    var playlists by mutableStateOf<List<Playlist>?>(null)
-    var collections by mutableStateOf<List<BookCollection>>(emptyList())
-
-    suspend fun load(api: Connection) {
-        if (books) collections = api.phone.collections(library)
-        playlists = api.phone.playlists(library)
-    }
-}
 
 @Stable
 internal class PlaylistPage(playlist: Playlist) {
@@ -70,7 +61,7 @@ internal fun LazyListScope.lists(api: Connection, page: Page, lists: Lists, open
         var naming by remember { mutableStateOf(false) }
         LaunchedEffect(lists, tries) {
             failed = false
-            try { lists.load(api) }
+            try { lists.load(api.phone) }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { failed = true }
         }
@@ -84,7 +75,7 @@ internal fun LazyListScope.lists(api: Connection, page: Page, lists: Lists, open
                 TextButton({ naming = true }, Modifier.remoteFocus()) { Text("New playlist") }
             }
             if (failed) Retry("Could not load the playlists.") { tries++ }
-            if (lists.playlists?.isEmpty() == true) Quiet("None yet. Make one here, or from ${if (lists.books) "a book" else "an episode"}. Only this profile sees them.")
+            if (lists.playlists?.isEmpty() == true) Quiet("None yet. Make one here, or from ${oneHeld(lists.kind)}. Only this profile sees them.")
         }
     }
     tileShelf(page, title, lists.playlists, Playlist::id, { openPlaylist(it.id) }, titled = false) { list, modifier, click ->
@@ -126,11 +117,12 @@ internal fun Menu(title: String, acts: List<Pair<String, () -> Unit>>, close: ()
         }
     } })
 
-internal fun LazyListScope.playlist(api: Connection, page: Page, open: PlaylistPage, openBook: (String) -> Unit, openEpisode: (String) -> Unit,
+@OptIn(ExperimentalLayoutApi::class)
+internal fun LazyListScope.playlist(api: Connection, page: Page, open: PlaylistPage, openBook: (String) -> Unit, openEpisode: (String) -> Unit, acts: MusicActs?,
                                     gone: () -> Unit, change: (suspend () -> Unit) -> Unit) {
     val playlist = open.playlist
     val entries = playlist.items.orEmpty()
-    val podcasts = playlist.libraryKind == "podcasts"
+    val songs = entries.mapNotNull { it.track }
     // After a failure too: it may have changed somewhere else.
     fun edit(write: suspend () -> Unit) = change { try { write() } finally { open.playlist = api.phone.playlist(playlist.id) } }
     item(key = "playlist") {
@@ -140,24 +132,29 @@ internal fun LazyListScope.playlist(api: Connection, page: Page, open: PlaylistP
         if (renaming) NameDialog("Rename playlist", "Save", playlist.name, playlist.description.orEmpty(), { renaming = false }) { name, about ->
             edit { api.phone.renamePlaylist(playlist.id, name, about) }
         }
-        if (deleting) Sure("Delete “${playlist.name}”?", "Its ${if (podcasts) "episodes" else "books"} stay in the library.", "Delete", { deleting = false }) {
+        if (deleting) Sure("Delete “${playlist.name}”?", "Its ${held(playlist.libraryKind)}s stay in the library.", "Delete", { deleting = false }) {
             change { api.phone.deletePlaylist(playlist.id); gone() }
         }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(playlist.name, style = MaterialTheme.typography.headlineSmall)
             playlist.description?.let { Text(it, Modifier.remoteStop()) }
             Quiet(playlist.counts)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton({ renaming = true }, Modifier.remoteFocus(page.left == null)) { Text("Rename") }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (acts != null && songs.isNotEmpty()) {
+                    Button({ acts.play(songs, 0, false) }, Modifier.remoteFocus(startHere(page))) { Text("Play") }
+                    OutlinedButton({ acts.play(songs, null, true) }, Modifier.remoteFocus()) { Text("Shuffle") }
+                }
+                OutlinedButton({ renaming = true }, Modifier.remoteFocus(page.left == null && songs.isEmpty())) { Text("Rename") }
                 OutlinedButton({ deleting = true }, Modifier.remoteFocus()) { Text("Delete") }
             }
         }
     }
-    if (entries.isEmpty()) item { Text("Nothing here yet. Use Add to playlist on ${if (podcasts) "an episode" else "a book"}.") }
+    if (entries.isEmpty()) item { Text("Nothing here yet. Use Add to playlist on ${oneHeld(playlist.libraryKind)}.") }
     itemsIndexed(entries, key = { _, entry -> entry.id }) { index, entry ->
         val book = entry.book
         val episode = entry.episode
-        val title = book?.title ?: episode?.title.orEmpty()
+        val song = entry.track
+        val title = book?.title ?: episode?.title ?: song?.title.orEmpty()
         var changing by remember { mutableStateOf(false) }
         var removing by remember { mutableStateOf(false) }
         fun remove() {
@@ -165,15 +162,17 @@ internal fun LazyListScope.playlist(api: Connection, page: Page, open: PlaylistP
             change { if (api.phone.removeFromPlaylist(playlist.id, entry.id)) gone() else open.playlist = api.phone.playlist(playlist.id) }
         }
         if (removing) Sure("Remove the last one?", "The playlist goes with it.", "Remove", { removing = false }, ::remove)
-        if (changing) Menu(title, listOfNotNull(
+        val changes = listOfNotNull(
             if (index > 0) "Move up" to { edit { api.phone.orderPlaylist(playlist.id, entries.moved(index, -1)) } } else null,
             if (index < entries.lastIndex) "Move down" to { edit { api.phone.orderPlaylist(playlist.id, entries.moved(index, 1)) } } else null,
             "Remove" to { if (entries.size == 1) removing = true else remove() },
-        )) { changing = false }
+        )
+        if (changing) Menu(title, changes) { changing = false }
         // Once, so moving entries doesn't pull the remote along.
         val back = remember { page.left == entry.id }
         val next = open.next == entry.id
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (song != null && acts != null) SongLine(acts, songs, songs.indexOf(song), changes = changes, next = next)
+        else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).remoteFocus(back).clickable { page.left = entry.id; if (book != null) openBook(book.id) else episode?.let { openEpisode(it.id) } }
                 .padding(if (isTv) 6.dp else 0.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                 if (book != null) BookCover(api, book, Modifier.width(52.dp)) else ShowCover(api, episode?.artworkUrl, episode?.showTitle.orEmpty(), Modifier.width(52.dp))
@@ -204,15 +203,21 @@ internal fun LazyListScope.collection(api: Connection, page: Page, open: Collect
     tileGrid(page, books, columns, Book::id, openBook) { book, modifier, click -> BookTile(api, book, book.byline, modifier, click) }
 }
 
-/** Puts a book or an episode in one of the profile's playlists of its library. */
 @Composable
-internal fun AddToPlaylist(api: Connection, library: String?, book: String? = null, episode: String? = null) {
+internal fun AddToPlaylist(api: Connection, library: String?, book: String? = null, episode: String? = null, album: String? = null) {
     if (library == null) return
     var open by remember { mutableStateOf(false) }
     OutlinedButton({ open = true }, Modifier.remoteFocus()) { Text("Add to playlist") }
-    if (!open) return
+    if (open) AddDialog(api, library, book, episode, album) { open = false }
+}
+
+/** Puts a book, a song, an episode or an album's songs in one of the profile's playlists of its library. */
+@Composable
+internal fun AddDialog(api: Connection, library: String, item: String? = null, episode: String? = null, album: String? = null, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     var playlists by remember { mutableStateOf<List<Playlist>?>(null) }
+    /** Where it went from here: the server doesn't mark the playlists that hold an album. */
+    var added by remember { mutableStateOf(emptySet<String>()) }
     var name by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -227,15 +232,16 @@ internal fun AddToPlaylist(api: Connection, library: String?, book: String? = nu
             finally { busy = false }
         }
     }
-    suspend fun load() { playlists = api.phone.playlists(library, book, episode) }
+    suspend fun load() { playlists = api.phone.playlists(library, item, episode) }
+    suspend fun add(to: String) = try { api.phone.addToPlaylist(to, item, episode, album); added += to } finally { load() }
     LaunchedEffect(Unit) { attempt("Could not load your playlists.") { load() } }
-    AlertDialog({ open = false }, { TextButton({ open = false }, Modifier.remoteFocus()) { Text("Done") } }, title = { Text("Add to playlist") }, text = {
+    AlertDialog(close, { TextButton(close, Modifier.remoteFocus()) { Text("Done") } }, title = { Text("Add to playlist") }, text = {
         // On a TV nothing turns itself off, or the remote would lose its place.
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (playlists?.isEmpty() == true) Text("You have no playlists in this library yet.")
             playlists.orEmpty().forEachIndexed { i, playlist -> key(playlist.id) {
-                val has = playlist.contains == true
-                TextButton({ if (!has) attempt("Could not add it.") { api.phone.addToPlaylist(playlist.id, book, episode); load() } },
+                val has = playlist.contains == true || playlist.id in added
+                TextButton({ if (!has) attempt(if (album == null) "Could not add it." else "Could not add it. Its songs may all be in there already.") { add(playlist.id) } },
                     Modifier.fillMaxWidth().remoteFocus(remember { i == 0 }), enabled = isTv || !has) {
                     Text((if (has) "✓ " else "") + playlist.name, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(playlist.itemCount.toString())
@@ -246,7 +252,7 @@ internal fun AddToPlaylist(api: Connection, library: String?, book: String? = nu
                 TextButton({ if (name.isNotBlank()) attempt("Could not make the playlist.") {
                     val made = api.phone.createPlaylist(library, name.trim())
                     name = ""
-                    try { api.phone.addToPlaylist(made.id, book, episode) } finally { load() }
+                    add(made.id)
                 } }, Modifier.remoteFocus(), enabled = isTv || name.isNotBlank()) { Text("Create") }
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }

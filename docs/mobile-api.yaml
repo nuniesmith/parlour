@@ -241,7 +241,7 @@ paths:
     get:
       parameters:
         - {name: library_id, in: query, schema: {type: string, format: uuid}}
-        - {name: item_id, in: query, description: Marks the playlists that hold this book, schema: {type: string, format: uuid}}
+        - {name: item_id, in: query, description: Marks the playlists that hold this book or song, schema: {type: string, format: uuid}}
         - {name: episode_id, in: query, description: Marks the playlists that hold this episode, schema: {type: string, format: uuid}}
       responses:
         '200':
@@ -258,7 +258,9 @@ paths:
   /api/v1/playlists/{id}:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
-      parameters: [{name: client, in: query, schema: {type: string, enum: [ios, android]}}]
+      parameters:
+        - {name: client, in: query, schema: {type: string, enum: [ios, android]}}
+        - {name: plays, in: query, description: As for songs, schema: {type: string}}
       responses:
         '200':
           description: The playlist and its entries in order
@@ -279,10 +281,10 @@ paths:
     post:
       requestBody:
         required: true
-        content: {application/json: {schema: {type: object, properties: {item_id: {type: string, format: uuid}, episode_id: {type: string, format: uuid}}}}}
+        content: {application/json: {schema: {type: object, description: One of the three. item_id is a book or a song., properties: {item_id: {type: string, format: uuid}, episode_id: {type: string, format: uuid}, album_id: {type: string, format: uuid}}}}}
       responses:
         '201':
-          description: Added at the end
+          description: Added at the end. An album adds those of its songs that aren't in it.
           content: {application/json: {schema: {$ref: '#/components/schemas/Playlist'}}}
         '409': {description: Already in it}
     put:
@@ -1074,6 +1076,7 @@ components:
       required: [id, album_id, album, title, artists, has_cover, is_favorite, file_id, stream_url]
       properties:
         id: {type: string}
+        library_id: {type: string}
         album_id: {type: string, description: Its cover is this item's poster}
         album: {type: string}
         title: {type: string}
@@ -1520,12 +1523,12 @@ components:
       properties:
         id: {type: string}
         library_id: {type: string}
-        library_kind: {type: string, description: 'audiobooks or podcasts. It holds only that kind.'}
+        library_kind: {type: string, description: 'audiobooks, podcasts or music. It holds only that kind.'}
         name: {type: string}
         description: {type: string, nullable: true}
         item_count: {type: integer}
         duration_ms: {type: integer, format: int64}
-        contains: {type: boolean, description: Whether it holds the book or episode asked about.}
+        contains: {type: boolean, description: 'Whether it holds the book, song or episode asked about.'}
         covers: {type: array, items: {type: string}}
         items: {type: array, description: Playlist detail only, items: {$ref: '#/components/schemas/PlaylistEntry'}}
     PlaylistEntry:
@@ -1535,6 +1538,7 @@ components:
         id: {type: string, description: "The entry's own id, for moving and removing it."}
         book: {$ref: '#/components/schemas/Book'}
         episode: {$ref: '#/components/schemas/Episode'}
+        track: {$ref: '#/components/schemas/Song'}
     EntryRemoved:
       type: object
       required: [playlist_deleted]

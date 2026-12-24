@@ -379,10 +379,10 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                 pages.add(Page("Transcript", transcript = TranscriptPage(under, hit.transcriptId, hit.passage)))
             }
             fun listen(open: EpisodePage, from: Long?) = listening.play(active, address, viewer, open.episode.asBook(open.chapters.orEmpty()), from, open.episode)
-            // The remote starts on the first thing in it.
+            // The remote starts on the first thing in it, or on Play for songs.
             fun openPlaylist(id: String) = request {
                 val playlist = active.phone.playlist(id)
-                pages.add(Page(playlist.name, playlist = PlaylistPage(playlist)).apply { left = playlist.items?.firstOrNull()?.id })
+                pages.add(Page(playlist.name, playlist = PlaylistPage(playlist)).apply { left = playlist.items?.firstOrNull()?.takeIf { it.track == null }?.id })
             }
             fun openCollection(id: String) = request {
                 val collection = active.phone.collection(id)
@@ -484,7 +484,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                     lists(active, page, it.lists, ::openPlaylist, ::openCollection) { change -> request { change() } }
                 } }
                 // The tile that led here is gone, so the remote starts afresh.
-                page.playlist?.let { playlist(active, page, it, ::openBook, ::openEpisode, { pages.remove(page); pages.last().left = null }) { change -> request { change() } } }
+                page.playlist?.let { playlist(active, page, it, ::openBook, ::openEpisode, acts, { pages.remove(page); pages.last().left = null }) { change -> request { change() } } }
                 page.collection?.let { collection(active, page, it, columns) { book -> openBook(book.id) } }
                 page.show?.let { show(active, page, it, !busy, { episode -> openEpisode(episode.id) }) { change -> request { change() } } }
                 page.episode?.let { open -> episode(active, page, open, listening, !busy, ::openShow,
@@ -495,7 +495,9 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                 page.listened?.let { heard(active, page, it, ::openBook, ::openEpisode, ::openShow) { change -> request { change() } } }
                 page.finder?.let { search(active, page, it, columns, { show -> openShow(show.id) }, ::openSaid, ::watch, ::listen, acts, recent, { change -> request { change() } }, ::open) }
                 if (acts != null) {
-                    page.music?.let { musicLibrary(it, acts, columns, loading!!, !busy) }
+                    page.music?.let { musicLibrary(it, acts, columns, loading!!, !busy) {
+                        lists(active, page, it.lists, ::openPlaylist, ::openCollection) { change -> request { change() } }
+                    } }
                     page.album?.let { album(it, acts, !busy) }
                     page.artist?.let { artist(it, acts, columns, !busy) }
                     if (page.nowPlaying) listening.music?.let { nowPlaying(it, acts) }

@@ -1,5 +1,6 @@
 package org.parlour.phone
 
+import Lists
 import DownloadLine
 import keepable
 import android.content.SharedPreferences
@@ -29,7 +30,7 @@ import resumePosition
 /** A podcasts library. Current leaves out shows with nothing left to hear. */
 @Stable
 internal class ShowLibrary(private val id: String, private val settings: SharedPreferences) {
-    val lists = Lists(id, books = false)
+    val lists = Lists(id, "podcasts")
     var shows by mutableStateOf<List<Show>?>(null)
     var query by mutableStateOf("")
     var current by mutableStateOf(settings.getBoolean("podcasts.current", false))

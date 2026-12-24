@@ -41,7 +41,7 @@ internal enum class BookView(val label: String, val find: String? = null) {
 
 /** An audiobooks library: its shelves, or its books once someone looks for one. */
 internal class BookLibrary(val id: String) {
-    val lists = Lists(id, books = true)
+    val lists = Lists(id, "audiobooks")
     var view by mutableStateOf(BookView.Shelves)
     var shelves by mutableStateOf<Shelves?>(null)
     var books by mutableStateOf<List<Book>?>(null)

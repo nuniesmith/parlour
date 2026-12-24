@@ -22,7 +22,7 @@ private val GAP = 14.dp
 
 /** A podcasts library. Current leaves out shows with nothing left to hear. */
 internal class ShowLibrary(private val id: String) {
-    val lists = Lists(id, books = false)
+    val lists = Lists(id, "podcasts")
     var shows by mutableStateOf<List<Show>?>(null)
     var query by mutableStateOf("")
     var current by mutableStateOf(NSUserDefaults.standardUserDefaults.boolForKey("podcasts.current"))

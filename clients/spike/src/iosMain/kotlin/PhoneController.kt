@@ -464,7 +464,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                                 keep?.let { DownloadLine(it, book.id, false, book.title, book.byline, ::removeDownload) }
                             }) { change -> run(change) } }
                         page.shows?.let { showLibrary(api, it, columns, !busy, ::openShow) { lists(api, it.lists, !busy, ::openPlaylist, ::openCollection) { change -> run(change) } } }
-                        page.playlist?.let { playlist(api, it, !busy, ::openBook, ::openEpisode, { pages.remove(page) }) { change -> run(change) } }
+                        page.playlist?.let { playlist(api, it, !busy, ::openBook, ::openEpisode, acts, { pages.remove(page) }) { change -> run(change) } }
                         page.collection?.let { collection(api, it, columns, !busy) { book -> openBook(book.id) } }
                         page.series?.let { series(api, it, columns, !busy, { book -> openBook(book.id) }) { author -> openAuthor(author, it.series.libraryId) } }
                         page.author?.let { author(api, it, columns, !busy, { book -> openBook(book.id) }, ::openSeries) }
@@ -495,7 +495,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                         page.live?.let { live(api, it, !busy, ::watch) { channel, programme -> pages.add(Page(programme.title, programme = ProgrammePage(channel, programme))) } }
                         page.programme?.let { programme(api, it, !busy, ::watch) }
                         if (acts != null) {
-                            page.music?.let { musicLibrary(it, acts, columns, !busy) }
+                            page.music?.let { musicLibrary(it, acts, columns, !busy) { lists(api, it.lists, !busy, ::openPlaylist, ::openCollection) { change -> run(change) } } }
                             page.album?.let { album(it, acts, !busy) }
                             page.artist?.let { artist(it, acts, columns, !busy) }
                             if (page.nowPlaying) music?.let { nowPlaying(it, acts, !busy) }

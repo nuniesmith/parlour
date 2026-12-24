@@ -3,8 +3,8 @@ import kotlinx.coroutines.delay
 import parlour.api.*
 
 /** The ways to look at a music library. [find]: what its search box looks for. */
-enum class MusicView(val label: String, val find: String) {
-    Albums("Albums", "Album title"), Artists("Artists", "Artist name"), Songs("Songs", "Song title"),
+enum class MusicView(val label: String, val find: String? = null) {
+    Albums("Albums", "Album title"), Artists("Artists", "Artist name"), Songs("Songs", "Song title"), Playlists("Playlists"),
 }
 
 internal val ALBUM_SORTS = listOf("title" to "Title", "artist" to "Artist", "year" to "Newest", "added" to "Recently added", "played" to "Recently played")
@@ -26,6 +26,8 @@ data class MusicFilter(val view: MusicView = MusicView.Albums, val query: String
 class MusicLibrary(private val api: Phone, val id: String, filter: MusicFilter = MusicFilter()) {
     var filter by mutableStateOf(filter)
         private set
+    /** They load themselves. */
+    internal val lists = Lists(id, "music")
     var genres by mutableStateOf<List<String>>(emptyList())
         private set
     var done by mutableStateOf(false)
@@ -42,7 +44,7 @@ class MusicLibrary(private val api: Phone, val id: String, filter: MusicFilter =
         this.filter = filter
         albums.clear(); artists.clear(); songs.clear()
         pages = 0
-        done = false
+        done = filter.view == MusicView.Playlists
     }
 
     suspend fun loadGenres() { if (genres.isEmpty()) genres = api.musicGenres(id).map { it.name } }
@@ -63,6 +65,7 @@ class MusicLibrary(private val api: Phone, val id: String, filter: MusicFilter =
         when (asked.view) {
             MusicView.Albums -> albums.join(api.albums(id, asked.query, asked.albumSort, asked.genre, offset)) { it.id }
             MusicView.Artists -> artists.join(api.artists(id, asked.query)) { it.id }
+            MusicView.Playlists -> done = true
             MusicView.Songs -> songs.join(api.songs(id, asked.query, asked.songSort, asked.liked, offset = offset)) { it.id }
         }
     }

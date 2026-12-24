@@ -78,8 +78,10 @@ library. A playlist holds a song once. Adding an album appends its songs in
 album order and skips those already there. A song whose file is missing isn't
 shown or counted, and returns to its place when the file does.
 
-On the web, a library's **Playlists** view lists them. Add one song from its ⋯
-menu, or a whole album from its page. Playing a song goes on through the list.
+On the web and in the apps, a library's **Playlists** view lists them. Add one
+song from its ⋯ menu, or a whole album from its page. Playing a song goes on
+through the list, and **Play** and **Shuffle** start all of it. In the apps, a
+song's ⋯ menu on the playlist's page also moves and removes it.
 
 ## What music leaves out
 
@@ -88,4 +90,3 @@ menu, or a whole album from its page. Playing a song goes on through the list.
   has been given the library, and none otherwise.
 - **Home and the older search lists have no albums**, because an app from before
   music couldn't open one. Search answers them in a `music` list of its own.
-- **The apps can't add songs to playlists yet.** The web can (below).
