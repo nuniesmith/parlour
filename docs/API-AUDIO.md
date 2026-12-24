@@ -445,7 +445,7 @@ cut.
 - **Upsert each entry by its id.** Each list holds the whole current
   state of every thing of its kind that changed. Progress has no id of
   its own: a book's is keyed by `item_id`, an episode's by `episode_id`.
-- **Playlist items** (books or episodes) carry `item_id` for a book or
+- **Playlist items** (books, episodes or songs) carry `item_id` for a book or song, or
   `episode_id` for an episode. The other key is left out. An entry the
   profile can't reach is left out of `items`.
 - **`deleted`** names what is gone since the cursor, by `kind` and `id`.
@@ -1285,18 +1285,21 @@ offline device adds it again.
 
 ### 8.3 Playlists and collections
 
-**Playlists** are the profile's own, one library each (books or
-episodes, never mixed):
+**Playlists** are the profile's own, one library each (books,
+episodes or songs, never mixed):
 - `GET /api/v1/playlists?library_id=` lists them.
 - `POST /api/v1/playlists` `{library_id, name, description?}` makes one
   (`201`).
-- `GET /api/v1/playlists/{id}?client=` gives the entries in order. A
+- `GET /api/v1/playlists/{id}?client=&plays=` gives the entries in order. A
   book entry carries `book` (the list's shape, no tracks). An episode
-  entry carries `episode`, decided for the profile.
+  entry carries `episode`, decided for the profile. A song's `kind` is
+  `track`, and it carries `track` as `GET /music/tracks` does.
 - `PATCH /api/v1/playlists/{id}` `{name?, description?}` changes it;
   `DELETE` removes it.
-- `POST /api/v1/playlists/{id}/items` `{item_id}` or `{episode_id}`
-  appends an entry (`201`; a duplicate is a 409).
+- `POST /api/v1/playlists/{id}/items` `{item_id}` (a book or a song) or
+  `{episode_id}` appends an entry (`201`; a duplicate is a 409).
+  `{album_id}` appends the album's songs that aren't in it yet, and is a
+  409 when they all are.
 - `PUT /api/v1/playlists/{id}/items` `{items: [entry ids]}` sets the new
   order, naming every visible entry (a mismatch is a 409).
 - `DELETE /api/v1/playlists/{id}/items/{entry}` removes one, answering

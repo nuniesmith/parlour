@@ -1,5 +1,6 @@
 <script lang="ts">
   // Songs to play (D147): a click plays the list from that song on.
+  import AddToPlaylist from './AddToPlaylist.svelte';
   import { artistNames, type Track } from './music';
   import { music } from './musicPlayer.svelte';
   import { formatDurationMs, posterUrl } from './types';
@@ -17,6 +18,8 @@
   } = $props();
 
   let menu = $state<string | null>(null);
+  /** The menu shows the playlists instead. */
+  let listing = $state(false);
   const discs = $derived(album && new Set(tracks.map((t) => t.disc ?? 1)).size > 1);
 
   function subtitle(t: Track): string {
@@ -29,6 +32,9 @@
     music.add([t], where);
     menu = null;
   }
+
+  /** After this click, which would otherwise find its button gone and close the menu. */
+  const list = () => setTimeout(() => (listing = true));
 
   function closeMenu(e: Event) {
     if (menu && !(e.target instanceof Element && e.target.closest('.more'))) menu = null;
@@ -82,14 +88,22 @@
           class="icon"
           aria-label={`More for ${t.title}`}
           aria-expanded={menu === t.id}
-          onclick={() => (menu = menu === t.id ? null : t.id)}>⋯</button
+          onclick={() => {
+            menu = menu === t.id ? null : t.id;
+            listing = false;
+          }}>⋯</button
         >
         {#if menu === t.id}
           <div class="menu">
-            <button type="button" onclick={() => add(t, 'next')}>Play next</button>
-            <button type="button" onclick={() => add(t, 'last')}>Add to queue</button>
-            {#if !album}<a href={`/album/${t.album_id}`}>Go to album</a>{/if}
-            {#each t.artists as a (a.id)}<a href={`/artist/${a.id}`}>Go to {a.name}</a>{/each}
+            {#if listing}
+              <AddToPlaylist libraryId={t.library_id} itemId={t.id} inline />
+            {:else}
+              <button type="button" onclick={() => add(t, 'next')}>Play next</button>
+              <button type="button" onclick={() => add(t, 'last')}>Add to queue</button>
+              <button type="button" onclick={list}>Add to playlist…</button>
+              {#if !album}<a href={`/album/${t.album_id}`}>Go to album</a>{/if}
+              {#each t.artists as a (a.id)}<a href={`/artist/${a.id}`}>Go to {a.name}</a>{/each}
+            {/if}
           </div>
         {/if}
       </div>
@@ -210,6 +224,7 @@
     min-width: 12rem;
     max-width: 18rem;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     padding: 0.3rem;
     background: var(--bg-raise);
     border: 1px solid var(--line);

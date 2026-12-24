@@ -7,12 +7,14 @@
 //!   with its entry count, length and a few covers; with an item or an
 //!   episode named, whether each playlist already holds it
 //! - `POST /api/v1/playlists` `{library_id, name, description?}` — a new,
-//!   empty playlist in an audiobooks or podcasts library the profile can
-//!   reach
+//!   empty playlist in an audiobooks, podcasts or music library the
+//!   profile can reach
 //! - `GET|PATCH|DELETE /api/v1/playlists/{id}` — one playlist with its
-//!   entries in order; rename / describe it; delete it
-//! - `POST /api/v1/playlists/{id}/items` `{item_id}` or `{episode_id}` —
-//!   append a book or an episode of the playlist's library
+//!   entries in order (`?client=&plays=` as for `/music/tracks`); rename /
+//!   describe it; delete it
+//! - `POST /api/v1/playlists/{id}/items` `{item_id}`, `{episode_id}` or
+//!   `{album_id}` — append a book, a song or an episode of the playlist's
+//!   library, or an album's songs that aren't in it yet
 //! - `PUT /api/v1/playlists/{id}/items` `{items: [entry ids]}` — the new
 //!   order, naming every entry the profile can see
 //! - `DELETE /api/v1/playlists/{id}/items/{entry_id}` — remove an entry;
@@ -26,13 +28,14 @@
 //!
 //! **What it shows.** An entry is shown only while the profile can reach
 //! its book or episode: the library grant, and for an episode D41's
-//! explicit flag (as POD5). An entry it can't reach is kept, unseen and
+//! explicit flag (as POD5). A song also needs its file, as everywhere in
+//! music (D147). An entry it can't reach is kept, unseen and
 //! uncounted, and returns when the profile can reach it again. An entry
 //! goes for good with its book or episode (the database's cascade).
 //!
 //! **One kind per playlist.** A playlist lives in one library, and an
-//! audiobooks library holds books while a podcasts library holds
-//! episodes, so a playlist never mixes the two.
+//! audiobooks library holds books, a podcasts library episodes and a
+//! music library songs, so a playlist never mixes them.
 
 use std::collections::{HashMap, HashSet};
 
@@ -47,9 +50,10 @@ use sqlx::FromRow;
 use uuid::Uuid;
 
 use crate::audiobooks::{active_profile, BookDto, BookRow, BOOKS_SQL};
-use crate::auth::AuthUser;
+use crate::auth::{AuthUser, ClientIp};
 use crate::error::AppError;
 use crate::http::AppState;
+use crate::music::{Player, PlayerQuery, TrackDto};
 use crate::podcast_api::EpisodeDto;
 
 /// The longest name, and description, a playlist or a collection takes.
@@ -149,7 +153,7 @@ pub(crate) async fn books_by_ids(
         .collect())
 }
 
-/// One cover as the summaries carry it: a book's poster, or a show's
+/// One cover as the summaries carry it: a book's or an album's poster, or a show's
 /// cached artwork (never a publisher's address).
 #[derive(Debug, Deserialize)]
 pub(crate) struct CoverRef {
@@ -208,7 +212,8 @@ pub struct PlaylistDto {
     pub id: Uuid,
     pub library_id: Uuid,
     pub library_name: String,
-    /// `audiobooks` (a playlist of books) or `podcasts` (of episodes).
+    /// `audiobooks` (a playlist of books), `podcasts` (of episodes) or
+    /// `music` (of songs).
     pub library_kind: String,
     pub name: String,
     pub description: Option<String>,
@@ -252,10 +257,13 @@ impl From<PlaylistRow> for PlaylistDto {
 const PLAYLISTS_SQL: &str = "
     WITH visible AS (
         SELECT pi.playlist_id, pi.position, pi.item_id, pi.episode_id,
-               COALESCE((SELECT sum(f.duration_ms) FROM media_files f
+               -- A book's files are its parts, a song's the same song again.
+               COALESCE((SELECT CASE WHEN i.kind = 'track' THEN max(f.duration_ms)
+                                     ELSE sum(f.duration_ms) END FROM media_files f
                          WHERE f.item_id = pi.item_id AND f.available),
                         e.file_duration_ms, e.duration_ms, 0)::bigint AS length_ms,
-               EXISTS (SELECT 1 FROM images im WHERE im.item_id = pi.item_id
+               art.id AS cover_id,
+               EXISTS (SELECT 1 FROM images im WHERE im.item_id = art.id
                        AND im.kind = 'poster' AND im.path <> ''
                        AND im.path NOT LIKE 'pending:%') AS has_cover,
                p.id AS podcast_id, p.image_path
@@ -264,9 +272,13 @@ const PLAYLISTS_SQL: &str = "
         LEFT JOIN media_items i ON i.id = pi.item_id
         LEFT JOIN podcast_episodes e ON e.id = pi.episode_id
         LEFT JOIN podcasts p ON p.id = e.podcast_id
+        CROSS JOIN LATERAL (SELECT CASE WHEN i.kind = 'track' THEN i.parent_id ELSE i.id END AS id) art
         JOIN profiles pr ON pr.id = $1
         WHERE ($2::uuid IS NULL OR pi.playlist_id = $2)
-          AND ((i.id IS NOT NULL AND i.kind = 'audiobook'
+          AND (((i.kind = 'audiobook'
+                 OR (i.kind = 'track' AND i.available
+                     AND EXISTS (SELECT 1 FROM media_files f
+                                 WHERE f.item_id = i.id AND f.available)))
                 AND EXISTS (SELECT 1 FROM library_access a
                             WHERE a.library_id = i.library_id AND a.profile_id = $1))
                OR (e.id IS NOT NULL AND (NOT p.explicit OR pr.allow_explicit)
@@ -282,7 +294,7 @@ const PLAYLISTS_SQL: &str = "
                SELECT 1 FROM visible v WHERE v.playlist_id = pl.id
                AND (v.item_id = $4 OR v.episode_id = $4))) AS contains,
            COALESCE((SELECT json_agg(json_build_object(
-                         'item_id', c.item_id, 'has_cover', c.has_cover,
+                         'item_id', c.cover_id, 'has_cover', c.has_cover,
                          'podcast_id', c.podcast_id, 'image_path', c.image_path)
                          ORDER BY c.position)
                      FROM (SELECT * FROM visible v WHERE v.playlist_id = pl.id
@@ -358,7 +370,7 @@ struct EntryRow {
 struct EntryDto {
     /// The entry's own id: what reorder and remove name.
     id: Uuid,
-    /// `book` or `episode`.
+    /// `book`, `episode` or `track`.
     kind: &'static str,
     added_at: DateTime<Utc>,
     /// The book, as `GET /api/v1/audiobooks/{id}` lists it (with this
@@ -369,6 +381,9 @@ struct EntryDto {
     /// a tokenised `stream_url`).
     #[serde(skip_serializing_if = "Option::is_none")]
     episode: Option<EpisodeDto>,
+    /// The song, as `GET /api/v1/music/tracks` serves it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    track: Option<TrackDto>,
 }
 
 #[derive(Serialize)]
@@ -394,63 +409,58 @@ async fn resolved(
     app: &AppState,
     profile_id: Uuid,
     playlist_id: Uuid,
-    client: Option<parlour_core::ClientKind>,
-    device: Option<Uuid>,
-) -> Result<Vec<(EntryRow, Option<BookDto>, Option<EpisodeDto>)>, AppError> {
+    player: &Player,
+) -> Result<Vec<(EntryRow, Option<EntryDto>)>, AppError> {
     let rows = entries(app, playlist_id).await?;
-    let book_ids: Vec<Uuid> = rows.iter().filter_map(|r| r.item_id).collect();
+    let item_ids: Vec<Uuid> = rows.iter().filter_map(|r| r.item_id).collect();
     let episode_ids: Vec<Uuid> = rows.iter().filter_map(|r| r.episode_id).collect();
-    let mut books = books_by_ids(app, profile_id, book_ids).await?;
-    let mut episodes =
-        crate::podcast_api::episodes_by_ids(app, profile_id, episode_ids, client, device).await?;
+    let mut books = books_by_ids(app, profile_id, item_ids.clone()).await?;
+    let mut tracks = crate::music::tracks_by_ids(app, profile_id, player, item_ids).await?;
+    let mut episodes = crate::podcast_api::episodes_by_ids(
+        app,
+        profile_id,
+        episode_ids,
+        player.client,
+        player.device,
+    )
+    .await?;
     Ok(rows
         .into_iter()
         .map(|r| {
             let book = r.item_id.and_then(|id| books.remove(&id));
+            let track = r.item_id.and_then(|id| tracks.remove(&id));
             let episode = r.episode_id.and_then(|id| episodes.remove(&id));
-            (r, book, episode)
+            let kind = match (&book, &track, &episode) {
+                (Some(_), _, _) => Some("book"),
+                (_, Some(_), _) => Some("track"),
+                (_, _, Some(_)) => Some("episode"),
+                // Out of this profile's reach (its grant, D41): kept, unseen.
+                _ => None,
+            };
+            let entry = kind.map(|kind| EntryDto {
+                id: r.id,
+                kind,
+                added_at: r.added_at,
+                book,
+                episode,
+                track,
+            });
+            (r, entry)
         })
         .collect())
-}
-
-#[derive(Deserialize, Default)]
-struct ClientQuery {
-    client: Option<String>,
-}
-
-fn parse_client(q: &ClientQuery) -> Result<Option<parlour_core::ClientKind>, AppError> {
-    crate::playback::audio_client(q.client.as_deref())
 }
 
 async fn detail(
     app: &AppState,
     profile_id: Uuid,
     playlist_id: Uuid,
-    client: Option<parlour_core::ClientKind>,
-    device: Option<Uuid>,
+    player: &Player,
 ) -> Result<PlaylistDetailDto, AppError> {
     let playlist = load_summary(app, profile_id, playlist_id).await?;
-    let items = resolved(app, profile_id, playlist_id, client, device)
+    let items = resolved(app, profile_id, playlist_id, player)
         .await?
         .into_iter()
-        .filter_map(|(r, book, episode)| match (book, episode) {
-            (Some(b), _) => Some(EntryDto {
-                id: r.id,
-                kind: "book",
-                added_at: r.added_at,
-                book: Some(b),
-                episode: None,
-            }),
-            (None, Some(e)) => Some(EntryDto {
-                id: r.id,
-                kind: "episode",
-                added_at: r.added_at,
-                book: None,
-                episode: Some(e),
-            }),
-            // Out of this profile's reach (its grant, D41): kept, unseen.
-            (None, None) => None,
-        })
+        .filter_map(|(_, entry)| entry)
         .collect();
     Ok(PlaylistDetailDto { playlist, items })
 }
@@ -458,20 +468,14 @@ async fn detail(
 async fn get_playlist(
     State(app): State<AppState>,
     user: AuthUser,
+    ClientIp(ip): ClientIp,
     Path(id): Path<String>,
-    Query(q): Query<ClientQuery>,
+    Query(q): Query<PlayerQuery>,
 ) -> Result<Json<PlaylistDetailDto>, AppError> {
     let profile_id = active_profile(&user)?;
-    let client = parse_client(&q)?;
+    let player = Player::new(&q, &user, ip)?;
     Ok(Json(
-        detail(
-            &app,
-            profile_id,
-            parse_id(&id, "playlist")?,
-            client,
-            user.device_id(),
-        )
-        .await?,
+        detail(&app, profile_id, parse_id(&id, "playlist")?, &player).await?,
     ))
 }
 
@@ -505,9 +509,9 @@ pub(crate) async fn reachable_audio_library(
     .map_err(AppError::from)?;
     match kind {
         None => Err(AppError::NotFound("no such library".into())),
-        Some((k,)) if k == "audiobooks" || k == "podcasts" => Ok(k),
+        Some((k,)) if ["audiobooks", "podcasts", "music"].contains(&k.as_str()) => Ok(k),
         Some(_) => Err(AppError::BadRequest(
-            "playlists are for audiobooks and podcasts libraries".into(),
+            "playlists are for audiobooks, podcasts and music libraries".into(),
         )),
     }
 }
@@ -534,7 +538,7 @@ async fn create_playlist(
     .map_err(AppError::from)?;
     Ok((
         StatusCode::CREATED,
-        Json(detail(&app, profile_id, id, None, user.device_id()).await?),
+        Json(detail(&app, profile_id, id, &Player::unnamed(&user)).await?),
     ))
 }
 
@@ -574,7 +578,7 @@ async fn patch_playlist(
     .await
     .map_err(AppError::from)?;
     Ok(Json(
-        detail(&app, profile_id, playlist_id, None, user.device_id()).await?,
+        detail(&app, profile_id, playlist_id, &Player::unnamed(&user)).await?,
     ))
 }
 
@@ -600,28 +604,33 @@ async fn delete_playlist(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AddBody {
+    /// A book or a song.
     item_id: Option<Uuid>,
     episode_id: Option<Uuid>,
+    album_id: Option<Uuid>,
 }
 
-/// The library of a book `profile_id` can reach; 404 otherwise.
-pub(crate) async fn reachable_book_library(
+/// The library and kind of a book, a song or an album `profile_id` can
+/// reach; 404 otherwise.
+async fn reachable_item(
     app: &AppState,
     profile_id: Uuid,
     item_id: Uuid,
-) -> Result<Uuid, AppError> {
-    let row: Option<(Uuid,)> = sqlx::query_as(
-        "SELECT i.library_id FROM media_items i
+    kinds: &[&str],
+) -> Result<(Uuid, String), AppError> {
+    sqlx::query_as(
+        "SELECT i.library_id, i.kind FROM media_items i
          JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $1
-         WHERE i.id = $2 AND i.kind = 'audiobook'",
+         WHERE i.id = $2 AND i.kind = ANY($3)
+           AND (i.kind = 'audiobook' OR i.available)",
     )
     .bind(profile_id)
     .bind(item_id)
+    .bind(kinds)
     .fetch_optional(&app.pool)
     .await
-    .map_err(AppError::from)?;
-    row.map(|r| r.0)
-        .ok_or_else(|| AppError::NotFound("no such book".into()))
+    .map_err(AppError::from)?
+    .ok_or_else(|| AppError::NotFound("no such title".into()))
 }
 
 /// The library of an episode `profile_id` can reach (grant and D41's
@@ -656,18 +665,34 @@ async fn add_item(
     let profile_id = active_profile(&user)?;
     let playlist_id = parse_id(&id, "playlist")?;
     let playlist = load_summary(&app, profile_id, playlist_id).await?;
-    let (target_library, what) = match (body.item_id, body.episode_id) {
-        (Some(item), None) => (
-            reachable_book_library(&app, profile_id, item).await?,
-            "book",
-        ),
-        (None, Some(episode)) => (
+    // What to append: an episode's place in the list of items is empty.
+    let (target_library, what, items) = match (body.item_id, body.episode_id, body.album_id) {
+        (Some(item), None, None) => {
+            let (library, kind) =
+                reachable_item(&app, profile_id, item, &["audiobook", "track"]).await?;
+            let what = if kind == "track" { "song" } else { "book" };
+            (library, what, vec![Some(item)])
+        }
+        (None, Some(episode), None) => (
             reachable_episode_library(&app, profile_id, episode).await?,
             "episode",
+            vec![None],
         ),
+        (None, None, Some(album)) => {
+            let (library, _) = reachable_item(&app, profile_id, album, &["album"]).await?;
+            let songs: Vec<(Option<Uuid>,)> = sqlx::query_as(
+                "SELECT id FROM media_items WHERE parent_id = $1 AND kind = 'track' AND available
+                 ORDER BY COALESCE(season_number, 1), episode_number NULLS LAST, sort_title, id",
+            )
+            .bind(album)
+            .fetch_all(&app.pool)
+            .await
+            .map_err(AppError::from)?;
+            (library, "album", songs.into_iter().map(|s| s.0).collect())
+        }
         _ => {
             return Err(AppError::BadRequest(
-                "send exactly one of item_id and episode_id".into(),
+                "send exactly one of item_id, episode_id and album_id".into(),
             ))
         }
     };
@@ -683,34 +708,27 @@ async fn add_item(
         .execute(&mut *tx)
         .await
         .map_err(AppError::from)?;
-    // Under the lock, so the check and the insert can't be split. (No
-    // ON CONFLICT: the position key is deferrable, which can't arbitrate.)
-    let (already,): (bool,) = sqlx::query_as(
-        "SELECT EXISTS (SELECT 1 FROM playlist_items WHERE playlist_id = $1
-                        AND (item_id = $2 OR episode_id = $3))",
-    )
-    .bind(playlist_id)
-    .bind(body.item_id)
-    .bind(body.episode_id)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(AppError::from)?;
-    if already {
-        return Err(AppError::Conflict(format!(
-            "that {what} is already in this playlist"
-        )));
-    }
-    sqlx::query(
+    // (No ON CONFLICT: the position key is deferrable, which can't arbitrate.)
+    let added = sqlx::query(
         "INSERT INTO playlist_items (playlist_id, item_id, episode_id, position)
-         SELECT $1, $2, $3, COALESCE(max(position) + 1, 0)
-         FROM playlist_items WHERE playlist_id = $1",
+         SELECT $1, t.item_id, $3,
+                (SELECT COALESCE(max(position), -1) FROM playlist_items WHERE playlist_id = $1)
+                    + (row_number() OVER (ORDER BY t.n))::int
+         FROM unnest($2::uuid[]) WITH ORDINALITY AS t(item_id, n)
+         WHERE NOT EXISTS (SELECT 1 FROM playlist_items p WHERE p.playlist_id = $1
+                           AND (p.item_id = t.item_id OR p.episode_id = $3))",
     )
     .bind(playlist_id)
-    .bind(body.item_id)
+    .bind(&items)
     .bind(body.episode_id)
     .execute(&mut *tx)
     .await
     .map_err(AppError::from)?;
+    if added.rows_affected() == 0 {
+        return Err(AppError::Conflict(format!(
+            "that {what} is already in this playlist"
+        )));
+    }
     sqlx::query("UPDATE playlists SET updated_at = now() WHERE id = $1")
         .bind(playlist_id)
         .execute(&mut *tx)
@@ -719,7 +737,7 @@ async fn add_item(
     tx.commit().await.map_err(AppError::from)?;
     Ok((
         StatusCode::CREATED,
-        Json(detail(&app, profile_id, playlist_id, None, user.device_id()).await?),
+        Json(detail(&app, profile_id, playlist_id, &Player::unnamed(&user)).await?),
     ))
 }
 
@@ -744,12 +762,12 @@ async fn reorder_items(
         .execute(&mut *tx)
         .await
         .map_err(AppError::from)?;
-    let all = resolved(&app, profile_id, playlist_id, None, user.device_id()).await?;
-    let current: Vec<(Uuid, i32)> = all.iter().map(|(r, _, _)| (r.id, r.position)).collect();
+    let all = resolved(&app, profile_id, playlist_id, &Player::unnamed(&user)).await?;
+    let current: Vec<(Uuid, i32)> = all.iter().map(|(r, _)| (r.id, r.position)).collect();
     let visible: HashSet<Uuid> = all
         .iter()
-        .filter(|(_, b, e)| b.is_some() || e.is_some())
-        .map(|(r, _, _)| r.id)
+        .filter(|(_, entry)| entry.is_some())
+        .map(|(r, _)| r.id)
         .collect();
     let Some(order) = reorder_slots(&current, &visible, &body.items) else {
         return Err(AppError::Conflict(
@@ -776,7 +794,7 @@ async fn reorder_items(
         .map_err(AppError::from)?;
     tx.commit().await.map_err(AppError::from)?;
     Ok(Json(
-        detail(&app, profile_id, playlist_id, None, user.device_id()).await?,
+        detail(&app, profile_id, playlist_id, &Player::unnamed(&user)).await?,
     ))
 }
 
@@ -797,10 +815,10 @@ async fn remove_item(
     let entry_id = parse_id(&entry, "playlist entry")?;
     load_summary(&app, profile_id, playlist_id).await?;
     // Only an entry this profile can see can be removed.
-    let seen = resolved(&app, profile_id, playlist_id, None, user.device_id())
+    let seen = resolved(&app, profile_id, playlist_id, &Player::unnamed(&user))
         .await?
         .into_iter()
-        .any(|(r, b, e)| r.id == entry_id && (b.is_some() || e.is_some()));
+        .any(|(r, entry)| r.id == entry_id && entry.is_some());
     if !seen {
         return Err(AppError::NotFound("no such playlist entry".into()));
     }

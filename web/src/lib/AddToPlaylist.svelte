@@ -1,9 +1,11 @@
 <script lang="ts">
-  // POD8 (D35): "Add to playlist" for a book or an episode. The menu lists
+  // POD8 (D35): "Add to playlist" for a book, an episode, a song or a whole
+  // album. The menu lists
   // this profile's playlists in the item's library (a playlist lives in
   // one library, so a book only ever goes into a book playlist and an
   // episode into an episode one), marks the ones already holding it, and
   // can start a new playlist with it. Playlists are the profile's own.
+  import { onMount } from 'svelte';
   import { api } from './api';
   import type { PlaylistDetail, PlaylistSummary } from './types';
 
@@ -11,9 +13,18 @@
     libraryId,
     itemId = null,
     episodeId = null,
+    albumId = null,
     small = false,
-  }: { libraryId: string; itemId?: string | null; episodeId?: string | null; small?: boolean } =
-    $props();
+    inline = false,
+  }: {
+    libraryId: string;
+    itemId?: string | null;
+    episodeId?: string | null;
+    albumId?: string | null;
+    small?: boolean;
+    /** Only the list, inside a menu that is open already. */
+    inline?: boolean;
+  } = $props();
 
   let open = $state(false);
   let playlists = $state<PlaylistSummary[] | null>(null);
@@ -22,7 +33,13 @@
   let newName = $state('');
   let busy = $state(false);
 
-  const target = $derived(itemId ? { item_id: itemId } : { episode_id: episodeId });
+  const target = $derived(
+    itemId ? { item_id: itemId } : albumId ? { album_id: albumId } : { episode_id: episodeId },
+  );
+
+  onMount(() => {
+    if (inline) toggle();
+  });
 
   async function load() {
     const params = new URLSearchParams({ library_id: libraryId });
@@ -74,15 +91,15 @@
   }
 </script>
 
-<div class="add-to">
-  <button
+<div class="add-to" class:inline>
+  {#if !inline}<button
     class="btn"
     class:small
     type="button"
     aria-expanded={open}
     onclick={toggle}
     data-add-to-playlist>Add to playlist</button
-  >
+  >{/if}
   {#if open}
     <div class="menu" role="group" aria-label="Your playlists">
       {#if playlists === null && !error}
@@ -125,6 +142,18 @@
   .add-to {
     position: relative;
     display: inline-block;
+  }
+  .inline {
+    display: block;
+    white-space: normal;
+  }
+  .inline .menu {
+    position: static;
+    min-width: 0;
+    padding: 0.3rem;
+    border: 0;
+    box-shadow: none;
+    background: none;
   }
   .menu {
     position: absolute;

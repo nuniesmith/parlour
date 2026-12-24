@@ -1,6 +1,7 @@
 <script lang="ts">
   // An album (D147): its songs, disc by disc.
   import { page } from '$app/state';
+  import AddToPlaylist from '$lib/AddToPlaylist.svelte';
   import { api } from '$lib/api';
   import { artistNames, type AlbumDetail } from '$lib/music';
   import { music, playerQuery } from '$lib/musicPlayer.svelte';
@@ -70,6 +71,7 @@
         <button type="button" class="btn" onclick={() => music.add(a.tracks, 'last')}
           >Add to queue</button
         >
+        <AddToPlaylist libraryId={a.library_id} albumId={a.id} />
         <button
           type="button"
           class="btn"

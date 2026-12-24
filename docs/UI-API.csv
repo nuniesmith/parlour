@@ -27,6 +27,7 @@ Web,accept invite,POST,/api/v1/invites/accept,public + invite token,none,no,Cons
 Web,add book,POST,/api/v1/admin/collections/{id}/items,admin,none,no,add book,every_route_is_guarded: guard only; success gap,lib/AddToCollection.svelte:35 → add_book collections.rs:492
 Web,add dispatcharr,POST,/api/v1/admin/livetv/libraries/{id}/dispatcharr,admin,none,no,add dispatcharr,every_route_is_guarded: guard only; success gap,routes/admin/livetv:108 → add_dispatcharr livetv_inputs.rs:271
 Web,add item,POST,/api/v1/playlists/{id}/items,profile,own playlist; visible entries,yes,add item,every_route_is_guarded: guard only; success gap,lib/AddToPlaylist.svelte:46 → add_item playlists.rs:856
+Web,add a song or an album,POST,/api/v1/playlists/{id}/items,profile,own playlist; visible entries,yes,add item,"music_flow: a song, an album without repeats, refusals; page checked by hand",lib/AddToPlaylist.svelte → add_item playlists.rs
 Web,add recent,POST,/api/v1/search/recent,profile,none,yes,add recent,search_flow: separate histories; newest first; clear 204,lib/recentSearches.svelte.ts:22 → add_recent discover.rs:834
 Web,add show,POST,/api/v1/admin/libraries/{id}/podcasts,admin,none,no,add show,every_route_is_guarded: guard only; success gap,routes/admin/podcasts:144 → add_show podcast_admin.rs:757
 Web,add show,POST,/api/v1/admin/libraries/{id}/podcasts,admin,none,no,add show,every_route_is_guarded: guard only; success gap,routes/admin/podcasts:181 → add_show podcast_admin.rs:757

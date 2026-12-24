@@ -314,7 +314,7 @@ struct BookmarkEntry {
 struct PlaylistEntryRef {
     /// The entry's own id (what reorder and remove name).
     id: Uuid,
-    /// `book` or `episode`.
+    /// `book`, `episode` or `track`.
     kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     item_id: Option<Uuid>,
@@ -492,7 +492,8 @@ const PLAYLISTS_SQL: &str = "
            COALESCE((
                SELECT json_agg(json_build_object(
                           'id', pi.id,
-                          'kind', CASE WHEN pi.item_id IS NOT NULL THEN 'book' ELSE 'episode' END,
+                          'kind', CASE WHEN i.kind = 'track' THEN 'track'
+                                       WHEN pi.item_id IS NOT NULL THEN 'book' ELSE 'episode' END,
                           'item_id', pi.item_id, 'episode_id', pi.episode_id,
                           'added_at', pi.added_at)
                       ORDER BY pi.position, pi.added_at, pi.id)
@@ -501,7 +502,10 @@ const PLAYLISTS_SQL: &str = "
                LEFT JOIN podcast_episodes e ON e.id = pi.episode_id
                LEFT JOIN podcasts p ON p.id = e.podcast_id
                WHERE pi.playlist_id = pl.id
-                 AND ((i.id IS NOT NULL AND i.kind = 'audiobook'
+                 AND (((i.kind = 'audiobook'
+                        OR (i.kind = 'track' AND i.available
+                            AND EXISTS (SELECT 1 FROM media_files f
+                                        WHERE f.item_id = i.id AND f.available)))
                        AND EXISTS (SELECT 1 FROM library_access a2
                                    WHERE a2.library_id = i.library_id AND a2.profile_id = $1))
                       OR (e.id IS NOT NULL AND (NOT p.explicit OR pr.allow_explicit)

@@ -71,6 +71,16 @@ lasts until the app is closed.
 There is a short gap between two songs, so albums that run together aren't
 seamless.
 
+## Playlists
+
+Songs go into playlists as books and episodes do: each is one profile's, in one
+library. A playlist holds a song once. Adding an album appends its songs in
+album order and skips those already there. A song whose file is missing isn't
+shown or counted, and returns to its place when the file does.
+
+On the web, a library's **Playlists** view lists them. Add one song from its ⋯
+menu, or a whole album from its page. Playing a song goes on through the list.
+
 ## What music leaves out
 
 - **No online lookups.** Titles, artists and covers come from your files only.
@@ -78,4 +88,4 @@ seamless.
   has been given the library, and none otherwise.
 - **Home and the older search lists have no albums**, because an app from before
   music couldn't open one. Search answers them in a `music` list of its own.
-- **Songs can't be added to playlists yet.**
+- **The apps can't add songs to playlists yet.** The web can (below).

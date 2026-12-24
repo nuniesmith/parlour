@@ -464,6 +464,75 @@ async fn music_flow() {
     let queue = app.get(&format!("/music/tracks?ids={two},{id}")).await;
     assert_eq!(names(&queue), ["Two", "Sexy Boy"]);
 
+    // ---------------------------------------------------------- playlists
+    let list = app
+        .post(
+            "/playlists",
+            json!({"library_id": app.library, "name": "Evening"}),
+        )
+        .await;
+    assert_eq!(list["library_kind"], "music");
+    let evening = format!("/playlists/{}", list["id"].as_str().unwrap());
+    let items = format!("{evening}/items");
+    for song in [id, two] {
+        app.post(&items, json!({"item_id": song})).await;
+    }
+    // An album's songs join in its order, without the one already here.
+    let list = app.post(&items, json!({"album_id": moon_id})).await;
+    let songs = |list: &Value| -> Vec<String> {
+        let all = list["items"].as_array().unwrap();
+        all.iter()
+            .map(|e| e["track"]["title"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(songs(&list), ["Sexy Boy", "Two", "La Femme", "Remix"]);
+    for again in [json!({"album_id": moon_id}), json!({"item_id": id})] {
+        assert_eq!(app.req(Method::POST, &items, again).await.0, 409);
+    }
+    for (what, body, status) in [
+        ("an album isn't an entry", json!({"item_id": moon_id}), 404),
+        ("a song isn't an album", json!({"album_id": id}), 404),
+        (
+            "two at once",
+            json!({"item_id": id, "album_id": moon_id}),
+            400,
+        ),
+    ] {
+        assert_eq!(
+            app.req(Method::POST, &items, body).await.0,
+            status,
+            "{what}"
+        );
+    }
+    // The song in two formats counts once: 4 + 2 + 3 + 2 s.
+    let length = list["duration_ms"].as_i64().unwrap();
+    assert!((10_900..11_500).contains(&length), "{length}");
+    assert_eq!(
+        list["covers"],
+        json!([format!("/api/v1/items/{moon_id}/artwork/poster?v=w300")])
+    );
+    let ios = app.get(&format!("{evening}?client=ios")).await;
+    assert_eq!(ios["items"][0]["kind"], "track");
+    assert_eq!(ios["items"][0]["track"]["codec"], "flac");
+    let web = app.get(&format!("{evening}?client=web")).await;
+    assert_eq!(web["items"][0]["track"]["codec"], "mp3");
+    let entries: Vec<_> = web["items"].as_array().unwrap().iter().rev().collect();
+    let order: Vec<_> = entries.iter().map(|e| &e["id"]).collect();
+    let (status, turned) = app.req(Method::PUT, &items, json!({"items": order})).await;
+    assert_eq!(status, 200, "{turned}");
+    assert_eq!(songs(&turned), ["Remix", "La Femme", "Two", "Sexy Boy"]);
+    let holding = app.get(&format!("/playlists?item_id={two}")).await;
+    assert_eq!(
+        (&holding[0]["contains"], &holding[0]["item_count"]),
+        (&json!(true), &json!(4))
+    );
+    // Sync trails the clock, so that it never misses a write under way.
+    let settled = parlour_server::sync::SETTLE_MS as u64 + 200;
+    tokio::time::sleep(Duration::from_millis(settled)).await;
+    let synced = app.get("/sync").await;
+    assert_eq!(synced["playlists"][0]["items"][3]["kind"], "track");
+    assert_eq!(synced["playlists"][0]["items"][3]["item_id"], id);
+
     // ------------------------------------------------------------- search
     let found = app.get("/search?q=moon%20saf").await;
     assert_eq!(names(&found["music"]["albums"]), ["Moon Safari"]);
@@ -532,9 +601,19 @@ async fn music_flow() {
     app.scan().await;
     assert_eq!(app.get("/music/tracks?liked=true").await, json!([]));
     assert_eq!(app.get("/music/albums?q=moon").await, json!([]));
+    let list = app.get(&evening).await;
+    assert_eq!(
+        (songs(&list), &list["item_count"]),
+        (vec!["Two".into()], &json!(1))
+    );
     std::fs::rename(&away, &moon).unwrap();
     app.scan().await;
     assert_eq!(liked("back").await["id"], id);
+    assert_eq!(
+        songs(&app.get(&evening).await).len(),
+        4,
+        "in its place again"
+    );
 
     // An album split in two by a retag of one song leaves the other alone.
     let tags = [("album", "Elsewhere"), ("artist", "Beck"), ("title", "One")];

@@ -1,6 +1,7 @@
 // Shared API types (mirror the server DTOs).
 
 import type { ListedTranscript } from './transcripts';
+import type { Track } from './music';
 import type { Trickplay } from './trickplay';
 
 export interface User {
@@ -1599,13 +1600,22 @@ export function chapterIndexAt(chapters: { start_ms: number }[], positionMs: num
 
 // ---------------------------------------------------------------- POD8
 
+export type PlaylistKind = 'audiobooks' | 'podcasts' | 'music';
+
+/** What a playlist of each kind holds, one and many of them. */
+export const PLAYLIST_HOLDS: Record<PlaylistKind, { one: string; many: string; a: string }> = {
+  audiobooks: { one: 'book', many: 'books', a: 'a book' },
+  podcasts: { one: 'episode', many: 'episodes', a: 'an episode' },
+  music: { one: 'song', many: 'songs', a: 'a song' },
+};
+
 /** POD8 (D35): one of this profile's playlists, as `GET /api/v1/playlists` lists it. */
 export interface PlaylistSummary {
   id: string;
   library_id: string;
   library_name: string;
-  /** `audiobooks` (a playlist of books) or `podcasts` (of episodes). */
-  library_kind: 'audiobooks' | 'podcasts';
+  /** `audiobooks` (a playlist of books), `podcasts` (of episodes) or `music` (of songs). */
+  library_kind: PlaylistKind;
   name: string;
   description: string | null;
   created_at: string;
@@ -1619,14 +1629,15 @@ export interface PlaylistSummary {
   covers: string[];
 }
 
-/** One entry of a playlist: a book or an episode, never both. */
+/** One entry of a playlist: a book, an episode or a song. */
 export interface PlaylistEntry {
   /** The entry's own id: what reorder and remove name. */
   id: string;
-  kind: 'book' | 'episode';
+  kind: 'book' | 'episode' | 'track';
   added_at: string;
   book?: Book;
   episode?: ListenerEpisode;
+  track?: Track;
 }
 
 export interface PlaylistDetail extends PlaylistSummary {

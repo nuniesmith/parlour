@@ -3771,7 +3771,8 @@ database.
 Positions may have gaps. Their unique key is deferrable, so a reorder
 rewrites every position in one statement.
 
-**Playlists (D35: per profile, per library, ordered).**
+**Playlists (D35: per profile, per library, ordered).** Music libraries
+have them too since 2026-12-24 ([how](MUSIC.md#playlists)).
 
 | Route | What |
 |---|---|

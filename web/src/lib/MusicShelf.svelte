@@ -1,10 +1,11 @@
 <script lang="ts">
-  // A music library's page (D147): its albums, artists and songs, picked
+  // A music library's page (D147): its albums, artists, songs and playlists, picked
   // with `?view=`; `&genre=` narrows the albums.
   import { page } from '$app/state';
   import { api } from './api';
   import AlbumGrid from './AlbumGrid.svelte';
   import ListTile from './ListTile.svelte';
+  import PlaylistsRow from './PlaylistsRow.svelte';
   import TrackList from './TrackList.svelte';
   import type { Album, Artist, Track } from './music';
   import { music, playerQuery } from './musicPlayer.svelte';
@@ -12,11 +13,12 @@
 
   let { libraryId }: { libraryId: string } = $props();
 
-  type View = 'albums' | 'artists' | 'songs';
+  type View = 'albums' | 'artists' | 'songs' | 'playlists';
   const VIEWS: { id: View; label: string }[] = [
     { id: 'albums', label: 'Albums' },
     { id: 'artists', label: 'Artists' },
     { id: 'songs', label: 'Songs' },
+    { id: 'playlists', label: 'Playlists' },
   ];
   const PAGE = 100;
 
@@ -52,6 +54,8 @@
   async function load(from = 0) {
     const mine = ++asked;
     const showing = view;
+    more = false;
+    if (showing === 'playlists') return;
     loading = true;
     const params = filters();
     if (showing !== 'artists') {
@@ -152,6 +156,9 @@
   {/each}
 </nav>
 
+{#if view === 'playlists'}
+  <PlaylistsRow {libraryId} kind="music" />
+{:else}
 <div class="toolbar">
   <input
     type="search"
@@ -225,6 +232,7 @@
 {/if}
 {#if more && !error}
   <div bind:this={sentinel} class="sentinel" aria-hidden="true"></div>
+{/if}
 {/if}
 
 <style>

@@ -26,6 +26,8 @@
 //! position: it counts as played once, when it stops after half its length
 //! or 4 minutes (`playback.rs`). Likes are `POST /items/{id}/mark`.
 
+use std::collections::HashMap;
+
 use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -358,21 +360,31 @@ const TRACKS_SQL: &str = "
 /// The player asking: its profile, the formats it tested beyond it, and
 /// where it is.
 pub(crate) struct Player {
-    client: Option<ClientKind>,
+    pub(crate) client: Option<ClientKind>,
     plays: Vec<String>,
     ip: Option<std::net::IpAddr>,
-    device: Option<Uuid>,
+    pub(crate) device: Option<Uuid>,
 }
 
 #[derive(Deserialize, Default)]
-struct PlayerQuery {
+pub(crate) struct PlayerQuery {
     client: Option<String>,
     /// Comma-separated codecs: `flac`, `opus`, `vorbis`.
     plays: Option<String>,
 }
 
 impl Player {
-    fn new(
+    /// One that doesn't say what it is, and gets no plan.
+    pub(crate) fn unnamed(user: &AuthUser) -> Self {
+        Player {
+            client: None,
+            plays: Vec::new(),
+            ip: None,
+            device: user.device_id(),
+        }
+    }
+
+    pub(crate) fn new(
         q: &PlayerQuery,
         user: &AuthUser,
         ip: Option<std::net::IpAddr>,
@@ -512,6 +524,25 @@ async fn tracks(
         .into_iter()
         .filter_map(|r| ready(app, profile_id, player, r))
         .collect())
+}
+
+/// Songs among `ids` that `profile_id` can reach, by id.
+pub(crate) async fn tracks_by_ids(
+    app: &AppState,
+    profile_id: Uuid,
+    player: &Player,
+    ids: Vec<Uuid>,
+) -> Result<HashMap<Uuid, TrackDto>, AppError> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let wish = TrackWish {
+        limit: Some(ids.len() as i64),
+        ids: Some(ids),
+        ..TrackWish::default()
+    };
+    let found = tracks(app, profile_id, player, wish).await?;
+    Ok(found.into_iter().map(|t| (t.id, t)).collect())
 }
 
 #[derive(Serialize)]
@@ -786,7 +817,7 @@ pub(crate) async fn search(
     let albums = albums(app, profile_id, wish).await?;
     // Search doesn't know the player, so these play through their album or
     // `GET /music/tracks?ids=`.
-    let player = Player::new(&PlayerQuery::default(), user, None)?;
+    let player = Player::unnamed(user);
     let wish = TrackWish {
         text: text.as_deref(),
         limit: Some(30),

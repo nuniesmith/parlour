@@ -631,7 +631,7 @@ pub const SCHEMA: &[Table] = &[
     },
     Table::LeftOut {
         name: "playlist_items",
-        why: "a playlist's books or podcast episodes in order (POD8); they go with \
+        why: "a playlist's books, podcast episodes or songs in order (POD8); they go with \
               playlists, and episodes stay behind with podcast_episodes",
     },
     Table::LeftOut {
