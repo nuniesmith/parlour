@@ -21,6 +21,8 @@ class BookPlayerTest {
         var gapless = false; var next: String? = null
         override fun next(url: String?): Boolean { if (gapless) next = url; return gapless }
         fun goOn() { loads.add("${checkNotNull(next)} by itself"); next = null; from = 0; since = time(); events?.moved() }
+        var volume = 1.0
+        override fun volume(share: Double) { volume = share }
         override fun play(speed: Double) { from = place(); this.speed = speed; since = time(); events?.playing(true) }
         override fun pause() { from = place(); since = null; events?.playing(false) }
         // Like the phone's: a seek goes on playing unless it was paused.

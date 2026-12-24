@@ -26,7 +26,17 @@
   <section class="music" aria-label="Music player" bind:offsetHeight={height}>
     {#if queueOpen}
       <div class="queue" id="music-queue">
-        <h2>Queue</h2>
+        <div class="head">
+          <h2>Queue</h2>
+          <label class="level">
+            <input
+              type="checkbox"
+              checked={music.level}
+              onchange={(e) => music.setLevel(e.currentTarget.checked)}
+            />
+            Even volume for all songs
+          </label>
+        </div>
         <ol>
           {#each music.queue.entries as e, i (e.key)}
             <li class:on={i === music.queue.index} class:heard={i < music.queue.index}>
@@ -320,6 +330,21 @@
     display: flex;
     align-items: center;
     border-bottom: 1px solid var(--line);
+  }
+  .head,
+  .level {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .head {
+    justify-content: space-between;
+  }
+  .level {
+    padding: 0.4rem 0.5rem;
+    accent-color: var(--accent);
+    cursor: pointer;
   }
   .jump {
     flex: 1;

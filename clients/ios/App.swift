@@ -365,7 +365,13 @@ private final class Narration: NSObject, Speaker {
         events?.playing(now: playing)
     }
 
-    func listen(events: SpeakerEvents?, back: Int32) { self.events = events; self.back = Int(back) }
+    func listen(events: SpeakerEvents?, back: Int32) {
+        self.events = events
+        self.back = Int(back)
+        player.volume = 1
+    }
+
+    func volume(share: Double) { player.volume = Float(share) }
 
     func load(url: String, position: Int64, play: Bool, speed: Double) {
         // Without a scheme, it is a file in the download folder.

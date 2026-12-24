@@ -2364,6 +2364,10 @@ the shared screens. The S tasks below stay as the iOS checklist.
     - [ ] Listen for it on real phones and a Fire TV: the steps are in
       `clients/README.md`.
     - [ ] Scan the household's own music on Oryx and look through the albums.
+    - [x] Songs play equally loud, everywhere (D152).
+    - [ ] Listen for it on Oryx once the **Song loudness** job is done: shuffle
+      old and new albums together.
+    - [ ] Lyrics.
   - [ ] G5: suggestions on Fire TV's own home screen. Needs a real Fire TV.
   - [x] G6: live channels a player can't decode are converted (D151).
     - [ ] Watch an MPEG-2, an HEVC and a Dolby channel on Oryx, where the
@@ -2371,6 +2375,7 @@ the shared screens. The S tasks below stay as the iOS checklist.
   - [x] G7: radio stations that send Opus, Vorbis or FLAC (D151).
   - [x] G8: buttons in the phone apps that open the web's page for changing a
     collection (D120).
+  - [ ] Later: an Apple TV app. The owner has no Apple TV to check it on yet.
 
 ---
 

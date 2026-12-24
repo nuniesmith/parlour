@@ -31,6 +31,9 @@ private val SPEEDS = listOf(0.8, 1.0, 1.2, 1.5, 1.75, 2.0, 2.5, 3.0)
 
 /** Speed is kept per book, on this phone (D35). */
 internal fun savedSpeed(book: String) = NSUserDefaults.standardUserDefaults.doubleForKey("speed.$book").takeIf { it > 0 } ?: 1.0
+/** Whether songs are played equally loud, on this device (D152). */
+internal fun savedEven() = !NSUserDefaults.standardUserDefaults.boolForKey("music.uneven")
+internal fun saveEven(on: Boolean) = NSUserDefaults.standardUserDefaults.setBool(!on, "music.uneven")
 private fun saveSpeed(book: String, speed: Double) = NSUserDefaults.standardUserDefaults.setDouble(speed, "speed.$book")
 
 /** The ways to look at an audiobooks library. [find]: what its search box looks for. */

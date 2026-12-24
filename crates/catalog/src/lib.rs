@@ -76,6 +76,7 @@ pub mod livetv_hdhomerun;
 pub mod livetv_m3u;
 pub mod livetv_refresh;
 pub mod livetv_xmltv;
+pub mod loudness;
 pub mod metadata_sync;
 pub mod music;
 pub mod opml;

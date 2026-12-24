@@ -383,7 +383,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     /** The player that is open, or a new one in place of whatever else plays. */
     fun songs(): MusicPlayer {
         chosen()
-        if (music == null) { closePlayer(); music = MusicPlayer(phone!!, origin, transport.speaker(), scope, local = { keep?.song(it) }) }
+        if (music == null) { closePlayer(); music = MusicPlayer(phone!!, origin, transport.speaker(), scope, local = { keep?.song(it) }, even = savedEven()) }
         return music!!
     }
     fun openAlbum(id: String) {

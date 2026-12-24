@@ -43,6 +43,7 @@ import parlour.api.Station
 internal class Listening(context: Context, private val files: KeptFiles? = if (isTv) null else Downloads.of(context), open: () -> Player = { narrator(context) }) {
     private val narration = Narration(context, { (files as Downloads).file(it) }, open)
     private val speeds = context.getSharedPreferences("speeds", Context.MODE_PRIVATE)
+    private val habits = context.getSharedPreferences("music", Context.MODE_PRIVATE)
     private var work = SupervisorJob()
 
     var player by mutableStateOf<BookPlayer?>(null)
@@ -83,7 +84,15 @@ internal class Listening(context: Context, private val files: KeptFiles? = if (i
     /** The queue that is open, or a new one in place of whatever else plays. */
     fun songs(api: Connection, server: String, viewer: String): MusicPlayer = music ?: run {
         begin(api, server, viewer)
-        MusicPlayer(api.phone, api.base, narration, CoroutineScope(Dispatchers.Main + work), local = { api.keep?.song(it) }).also { music = it }
+        MusicPlayer(api.phone, api.base, narration, CoroutineScope(Dispatchers.Main + work), local = { api.keep?.song(it) }, even = habits.getBoolean("even", true))
+            .also { music = it }
+    }
+
+    /** Whether songs are played equally loud, on this device (D152). */
+    fun evenOut() {
+        val player = music ?: return
+        player.evenOut(!player.even)
+        habits.edit().putBoolean("even", player.even).apply()
     }
 
     private fun begin(api: Connection, server: String, viewer: String) {
@@ -191,6 +200,7 @@ private class Narration(private val context: Context, private val file: (String)
     /** A radio station: no place, no speed, and nothing to skip. */
     private var live = false
     private var held = false
+    private var share = 1f
     private val stall = Stall { stayAwake(); events?.failed() }
     private val controls = Controls()
     private val awake = context.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "parlour:listening")
@@ -199,7 +209,9 @@ private class Narration(private val context: Context, private val file: (String)
     /** Time to save the place, open the next file or tune in again, with no sound to keep the device up. */
     private fun stayAwake() = awake.acquire(if (live) 60_000 else 30_000)
 
-    override fun listen(events: SpeakerEvents?, back: Int) { this.events = events; this.back = back }
+    override fun listen(events: SpeakerEvents?, back: Int) { this.events = events; this.back = back; volume(1.0) }
+
+    override fun volume(share: Double) { this.share = share.toFloat(); player?.volume = this.share }
 
     override fun load(url: String, position: Long, play: Boolean, speed: Double) {
         val player = opened()
@@ -230,7 +242,7 @@ private class Narration(private val context: Context, private val file: (String)
 
     private fun Player.sings() = setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
 
-    private fun opened() = player ?: open().also { it.addListener(this); player = it }
+    private fun opened() = player ?: open().also { it.addListener(this); it.volume = share; player = it }
 
     override fun play(speed: Double) {
         val player = player ?: return

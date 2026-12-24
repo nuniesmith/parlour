@@ -212,6 +212,7 @@ internal fun LazyListScope.nowPlaying(player: MusicPlayer, acts: MusicActs, enab
             FilterChip(liked, { acts.like(song.id, !liked) }, { Text(if (liked) "♥ Liked" else "♡ Like") }, enabled = enabled)
             FilterChip(player.shuffled, player::shuffle, { Text("Shuffle") })
             FilterChip(player.repeat != Repeat.Off, player::repeatNext, { Text(when (player.repeat) { Repeat.Off -> "Repeat"; Repeat.All -> "Repeat all"; Repeat.One -> "Repeat song" }) })
+            FilterChip(player.even, { player.evenOut(!player.even); saveEven(player.even) }, { Text("Even volume") })
         }
     } }
     item { Text("Queue", style = MaterialTheme.typography.titleLarge) }

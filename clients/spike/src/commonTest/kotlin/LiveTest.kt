@@ -174,6 +174,7 @@ class LiveTest {
         override fun close() { heard.add("close") }
         override fun load(url: String, position: Long, play: Boolean, speed: Double) = error("not a book")
         override fun next(url: String?) = false
+        override fun volume(share: Double) = error("not a song")
         override fun play(speed: Double) = error("not a book")
         override fun seek(position: Long) = error("not a book")
         override fun place() = 0L

@@ -451,6 +451,72 @@ async fn music_flow() {
     let missing = format!("/music/albums/{song_id}/download");
     assert_eq!(app.req(Method::GET, &missing, Value::Null).await.0, 404);
 
+    // ------------------------------------------------------------ loudness
+    // FFmpeg's test tone is at about -18.8 LUFS, below the level all songs
+    // are played at. Two songs are louder, by 12 dB and by 4 dB.
+    let loud = root.join("Loud");
+    for (file, secs, louder, title) in [("1.flac", 6, 12, "Shouted"), ("2.flac", 2, 4, "Spoken")] {
+        ffmpeg(&[
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            &format!("sine=frequency=440:duration={secs},volume={louder}dB"),
+            "-metadata",
+            "album=Loud",
+            "-metadata",
+            "artist=Loud",
+            "-metadata",
+            &format!("title={title}"),
+            &{
+                std::fs::create_dir_all(&loud).unwrap();
+                loud.join(file).to_str().unwrap().to_string()
+            },
+        ]);
+    }
+    app.scan().await;
+    let loud_id = named(&app.get("/music/albums").await, "Loud")["id"].clone();
+    let loud_path = format!("/music/albums/{}?client=ios", loud_id.as_str().unwrap());
+    let gains = |album: &Value| -> Vec<(Option<f64>, Option<f64>)> {
+        let tracks = album["tracks"].as_array().unwrap().iter();
+        tracks
+            .map(|t| (t["gain_db"].as_f64(), t["album_gain_db"].as_f64()))
+            .collect()
+    };
+    assert_eq!(gains(&app.get(&loud_path).await), [(None, None); 2]);
+    let report = measure(&pool).await.expect("a job");
+    // The broken file; the others are Air's 4, Beck's mix and two Openers.
+    assert_eq!(report, json!({"measured": 12, "failed": 1}));
+    assert!(measure(&pool).await.is_none(), "not again within a day");
+    let about = |got: Option<f64>, want: f64| {
+        let got = got.expect("a gain");
+        assert!((got - want).abs() < 0.4, "{got} dB, not {want}");
+    };
+    let measured = gains(&app.get(&loud_path).await);
+    about(measured[0].0, -11.2);
+    about(measured[1].0, -3.2);
+    // The album's own level counts its 6 seconds at -6.8 LUFS for three
+    // times its 2 seconds at -14.8: -7.8 LUFS, the same for both songs.
+    about(measured[0].1, -10.2);
+    assert_eq!(measured[0].1, measured[1].1);
+    // A song below the level isn't turned up.
+    let quiet = app.get(&format!("/music/albums/{moon_id}")).await;
+    assert_eq!(gains(&quiet), [(Some(0.0), Some(0.0)); 3]);
+    // Another file in the folder changes: only that one is measured again.
+    let tags = [("album", "Loud"), ("artist", "Loud"), ("title", "Spoken")];
+    song(&loud.join("2.flac"), 3, &tags);
+    app.scan().await;
+    let half = gains(&app.get(&loud_path).await);
+    about(half[0].0, -11.2);
+    assert_eq!((half[0].1, half[1]), (None, (None, None)));
+    let report = measure(&pool).await.expect("a job");
+    assert_eq!(report, json!({"measured": 1, "failed": 0}));
+    assert_eq!(gains(&app.get(&loud_path).await)[1].0, Some(0.0));
+    std::fs::remove_dir_all(&loud).unwrap();
+    app.scan().await;
+
     // ----------------------------------------------------- plays and likes
     let track = sexy("ios").await;
     app.play(&track, 1_000, 4_000).await;
@@ -686,6 +752,24 @@ async fn music_flow() {
     assert_eq!(empty, 0, "nothing is left behind");
 
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Queue and run a `measure_loudness` job as the server does each minute.
+async fn measure(pool: &parlour_db::PgPool) -> Option<Value> {
+    let id = parlour_server::music::tick_loudness(pool).await.unwrap()?;
+    let job = parlour_jobs::claim_next(pool, parlour_jobs::JobKind::MeasureLoudness)
+        .await
+        .unwrap()
+        .expect("a queued job");
+    parlour_server::music::run_loudness_job_claimed(pool, job).await;
+    let (status, result): (String, Value) =
+        sqlx::query_as("SELECT status, result FROM jobs WHERE id = $1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "succeeded");
+    Some(result)
 }
 
 fn sexy_tags(

@@ -20,6 +20,8 @@ interface Speaker {
     /** What follows the loaded song without a gap, in place of what was to follow. False: too
      *  late, because the one before has begun, and [SpeakerEvents.moved] is on its way. */
     fun next(url: String?): Boolean
+    /** Plays at this [share] of the device's volume, from 0 to 1, until the next [listen]. */
+    fun volume(share: Double)
     fun play(speed: Double)
     fun pause()
     fun seek(position: Long)

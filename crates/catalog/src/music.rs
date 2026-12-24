@@ -700,6 +700,12 @@ async fn write_file(
                  size_bytes = EXCLUDED.size_bytes, mtime = EXCLUDED.mtime,
                  container = EXCLUDED.container, duration_ms = EXCLUDED.duration_ms,
                  probe_error = EXCLUDED.probe_error,
+                 loudness = CASE WHEN media_files.size_bytes = EXCLUDED.size_bytes
+                                  AND media_files.mtime = EXCLUDED.mtime
+                                 THEN media_files.loudness END,
+                 loudness_tried_at = CASE WHEN media_files.size_bytes = EXCLUDED.size_bytes
+                                           AND media_files.mtime = EXCLUDED.mtime
+                                          THEN media_files.loudness_tried_at END,
                  available = true, last_seen_at = now(), updated_at = now()
          RETURNING id",
     )

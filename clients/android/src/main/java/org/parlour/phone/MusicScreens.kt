@@ -38,7 +38,7 @@ internal class MusicActs(
     val api: Connection, val page: Page, val likes: Likes, val player: MusicPlayer?,
     val play: (songs: List<Song>, index: Int?, shuffle: Boolean) -> Unit, val add: (songs: List<Song>, next: Boolean) -> Unit,
     val openAlbum: (String) -> Unit, val openArtist: (String) -> Unit, val openGenre: (library: String, genre: String) -> Unit,
-    val keep: Keep?, val remove: (String) -> Unit, val change: (suspend () -> Unit) -> Unit,
+    val keep: Keep?, val remove: (String) -> Unit, val evenOut: () -> Unit, val change: (suspend () -> Unit) -> Unit,
 ) {
     fun like(id: String, liked: Boolean) = change { likes.set(id, liked) }
 }
@@ -233,6 +233,7 @@ internal fun LazyListScope.nowPlaying(player: MusicPlayer, acts: MusicActs) {
             FilterChip(liked, { acts.like(song.id, !liked) }, { Text(if (liked) "♥ Liked" else "♡ Like") }, Modifier.remoteFocus())
             FilterChip(player.shuffled, player::shuffle, { Text("Shuffle") }, Modifier.remoteFocus())
             FilterChip(player.repeat != Repeat.Off, player::repeatNext, { Text(when (player.repeat) { Repeat.Off -> "Repeat"; Repeat.All -> "Repeat all"; Repeat.One -> "Repeat song" }) }, Modifier.remoteFocus())
+            FilterChip(player.even, acts.evenOut, { Text("Even volume") }, Modifier.remoteFocus())
         }
     } }
     item { Text("Queue", style = MaterialTheme.typography.titleLarge) }

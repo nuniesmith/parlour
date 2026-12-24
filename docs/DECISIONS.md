@@ -3535,3 +3535,15 @@ with a word.
     channel, and then ask for it converted, once.
   - Vorbis and FLAC radio is made AAC for everyone, since the server's stream
     can't hold it.
+- **D152. Songs play equally loud.** Decided 2026-12-24.
+  - The server measures every song itself (EBU R 128). It doesn't read loudness
+    tags: ReplayGain has two scales that a file doesn't tell apart, and a
+    library where some albums have tags and others don't would still be uneven.
+  - Players turn songs down to −18 LUFS and never up. A browser can't go above
+    full volume, and turning a song up can distort it. −18 is ReplayGain 2's
+    level, below almost all modern music.
+  - Songs of one album in a row share the album's gain, so an album sounds as it
+    was made. The player decides this when a song starts, not when the queue
+    changes, so the volume never moves in the middle of a song.
+  - It is on by default, with a switch on each device, as speed is (D35).
+  - Music only. Books, podcasts, radio and video keep their own level.

@@ -130,7 +130,8 @@ previous and next. On a phone, check an album with the screen off for several
 songs, a FLAC one among them, and those buttons; on a Fire TV, play an album with
 the remote, open the player from the bar at the bottom, take a song out of the
 queue, and come Back to the song you pressed. Then play a live album or a mix
-whose songs run together: there should be no gap (D150).
+whose songs run together: there should be no gap (D150). Shuffle old and new
+albums: they should sound equally loud, until you turn **Even volume** off (D152).
 
 Live TV, the guide and radio work as on iOS (D126). `LiveWatch.kt` plays a
 channel and `LiveScreens.kt` draws the rest. The unit tests use a stand-in
@@ -344,7 +345,9 @@ shuffle and repeat. Search finds music too. On an iPhone, check an album with
 the phone locked for several songs, the lock screen's next, previous and
 scrubber, a phone call in the middle of a song, and unplugged headphones; then
 switch between music, a book and a radio station. Play a live album or a mix
-whose songs run together, also with the phone locked: there should be no gap (D150)
+whose songs run together, also with the phone locked: there should be no gap (D150).
+Shuffle old and new albums: they should sound equally loud, until you turn
+**Even volume** off (D152)
 ([how it works](../docs/MUSIC.md)).
 
 Admin accounts see **Server admin** on Home (D120). It opens the server's web

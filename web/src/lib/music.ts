@@ -35,6 +35,11 @@ export interface Track {
   duration_ms: number | null;
   content_type: string;
   stream_url: string;
+  /** How far to turn the song down, in dB, so that songs sound equally
+   *  loud (D152): among other albums' songs, and along with its album.
+   *  Null until the server has measured it. */
+  gain_db: number | null;
+  album_gain_db: number | null;
   /** Null in search, which doesn't know the player: such a song is asked
    *  for again before it plays. */
   plan: { action: string } | null;
@@ -160,6 +165,18 @@ export function following(q: Queue, repeat: Repeat, ended: boolean): number | nu
   if (repeat === 'one' && ended) return q.index;
   if (q.index + 1 < q.entries.length) return q.index + 1;
   return repeat === 'off' ? null : 0;
+}
+
+/** How far to turn the current song down, in dB. A song next to another of
+ *  its album takes the album's gain, so the album keeps its own balance. */
+export function gainOf(q: Queue): number {
+  const album = (at: number) => q.entries[at]?.track.album_id;
+  const track = q.entries[q.index]?.track;
+  if (!track) return 0;
+  const along =
+    q.unshuffled === null &&
+    (album(q.index - 1) === track.album_id || album(q.index + 1) === track.album_id);
+  return (along ? track.album_gain_db : null) ?? track.gain_db ?? 0;
 }
 
 /** The formats this browser plays beyond the web profile's, as the API's

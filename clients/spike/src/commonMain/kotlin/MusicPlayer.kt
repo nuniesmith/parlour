@@ -4,6 +4,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import parlour.api.ArtistRef
 import parlour.api.Song
+import kotlin.math.pow
 import kotlin.random.Random
 
 /** A song in the queue. The same song can be in it twice, so each place has
@@ -37,6 +38,15 @@ data class SongQueue(val songs: List<Queued> = emptyList(), val index: Int = 0, 
         return SongQueue(songs.filter { it.key != key }, if (place < index) index - 1 else index, unshuffled?.filter { it.key != key })
     }
 
+    /** How far to turn the current song down, in dB (D152). A song next to another of its album
+     *  takes the album's gain, so the album keeps its own balance. */
+    val gain: Double get() {
+        val song = current?.song ?: return 0.0
+        fun beside(at: Int) = songs.getOrNull(at)?.song?.albumId == song.albumId
+        val along = unshuffled == null && (beside(index - 1) || beside(index + 1))
+        return (if (along) song.albumGainDb else null) ?: song.gainDb ?: 0.0
+    }
+
     /** Where to go when a song [ended], or on Next; null at the end. Repeating
      *  one song is about its end: Next still moves on. */
     fun after(repeat: Repeat, ended: Boolean): Int? = when {
@@ -49,14 +59,18 @@ data class SongQueue(val songs: List<Queued> = emptyList(), val index: Int = 0, 
 }
 
 /** Plays songs one after another, also while the phone is locked. [local]: where a song is in the
- *  download folder, when its album is kept on this device (D149). */
+ *  download folder, when its album is kept on this device (D149). [even]: songs are turned down to
+ *  sound equally loud (D152). */
 class MusicPlayer(private val api: Phone, private val origin: String, private val speaker: Speaker, private val scope: CoroutineScope,
-                  private val random: Random = Random.Default, private val clock: () -> Long = monotonic(), private val local: (Song) -> String? = { null }) : SpeakerEvents {
+                  private val random: Random = Random.Default, private val clock: () -> Long = monotonic(), private val local: (Song) -> String? = { null },
+                  even: Boolean = true) : SpeakerEvents {
     var queue by mutableStateOf(SongQueue())
         private set
     var repeat by mutableStateOf(Repeat.Off)
         private set
     var playing by mutableStateOf(false)
+        private set
+    var even by mutableStateOf(even)
         private set
     /** Waiting for the server to make this song's AAC copy. */
     var preparing by mutableStateOf(false)
@@ -72,6 +86,8 @@ class MusicPlayer(private val api: Phone, private val origin: String, private va
     private var keys = 0
     private var wanted by mutableStateOf(false)
     private var loaded = false
+    /** The song's gain in dB, settled when it starts. */
+    private var gain = 0.0
     /** The song that is loaded plays from this device. */
     private var here = false
     private var retried = false
@@ -123,6 +139,9 @@ class MusicPlayer(private val api: Phone, private val origin: String, private va
 
     fun shuffle() { queue = queue.shuffled(!shuffled, random); lineUp() }
     fun repeatNext() { repeat = Repeat.entries[(repeat.ordinal + 1) % Repeat.entries.size]; lineUp() }
+
+    fun evenOut(on: Boolean) { even = on; level() }
+    private fun level() = speaker.volume(if (even) 10.0.pow(gain / 20) else 1.0)
 
     fun toggle() = if (on) pause() else resume()
 
@@ -178,6 +197,7 @@ class MusicPlayer(private val api: Phone, private val origin: String, private va
 
     private fun load(song: Song) {
         loaded = true
+        gain = queue.gain; level()
         speaker.load(address(song), position, wanted, 1.0)
         present(song)
     }
@@ -277,6 +297,7 @@ class MusicPlayer(private val api: Phone, private val origin: String, private va
         // Taken out of the queue at the last moment.
         if (index < 0) { queue.after(repeat, ended = true)?.let(::go) ?: pause(); return }
         queue = queue.copy(index = index)
+        gain = queue.gain; level()
         retried = false; loaded = true; position = 0
         present(queue.songs[index].song)
         if (playing) begin()

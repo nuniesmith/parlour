@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import {
   added,
   following,
+  gainOf,
   queueOf,
   removed,
   setShuffle,
@@ -56,6 +57,16 @@ test('repeating one song holds it at its end, not when Next is pressed', () => {
   assert.equal(following(q, 'one', true), 1);
   assert.equal(following(q, 'one', false), 0);
   assert.equal(following({ ...q, index: 0 }, 'one', false), 1);
+});
+
+test('an album keeps its balance, and other songs get their own gain', () => {
+  const song = (album_id, gain_db, album_gain_db) => ({ album_id, gain_db, album_gain_db });
+  const tracks = [song('x', -9, -4), song('x', -1, -4), song('y', -7, -2), song('z', null, null)];
+  const at = (index, q = queueOf(tracks, 0, false, 0)) => gainOf({ ...q, index });
+  assert.deepEqual([at(0), at(1), at(2), at(3)], [-4, -4, -7, 0]);
+  const shuffled = queueOf(tracks.slice(0, 2), 0, true, 0, low);
+  assert.deepEqual([at(0, shuffled), at(1, shuffled)], [-9, -1]);
+  assert.equal(gainOf(queueOf([song('x', -9, null), song('x', -3, null)], 0, false, 0)), -9);
 });
 
 test('a browser names the formats it can play', () => {

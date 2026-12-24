@@ -247,6 +247,7 @@ struct FileRow {
     duration_ms: Option<i64>,
     codec: Option<String>,
     channels: Option<i32>,
+    loudness: Option<f64>,
 }
 
 #[derive(FromRow)]
@@ -263,6 +264,7 @@ struct TrackRow {
     has_cover: bool,
     is_favorite: bool,
     play_count: i32,
+    album_loudness: Option<f64>,
     #[sqlx(json)]
     files: Vec<FileRow>,
 }
@@ -291,8 +293,34 @@ pub struct TrackDto {
     /// `Retry-After` until it is made.
     content_type: &'static str,
     stream_url: String,
+    #[serde(flatten)]
+    level: Level,
     /// Null when no `client` was named.
     plan: Option<AudioPlanDto>,
+}
+
+/// How loud players make songs, in LUFS. Most music is mastered above it.
+const LEVEL: f64 = -18.0;
+
+/// How far a player turns the song down so that songs sound equally loud
+/// (D152), in dB: 0 or less. Null until measured.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub(crate) struct Level {
+    /// Among other albums' songs.
+    gain_db: Option<f64>,
+    /// Played along with its album, whose songs keep their differences.
+    album_gain_db: Option<f64>,
+}
+
+impl Level {
+    /// A quieter song is left alone, because turning it up could distort it.
+    fn of(song: Option<f64>, album: Option<f64>) -> Self {
+        let gain = |loudness: f64| ((LEVEL - loudness) * 10.0).round().min(0.0) / 10.0;
+        Level {
+            gain_db: song.map(gain),
+            album_gain_db: album.map(gain),
+        }
+    }
 }
 
 /// `$1` profile, `$2` track ids, `$3` album, `$4` library, `$5` text, `$6`
@@ -343,10 +371,17 @@ const TRACKS_SQL: &str = "
                    AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_cover,
            COALESCE(g.is_favorite, false) AS is_favorite,
            COALESCE(g.play_count, 0) AS play_count,
+           (SELECT CASE WHEN bool_and(f.loudness IS NOT NULL)
+                        THEN 10 * log(sum(f.duration_ms * power(10, f.loudness::float8 / 10))::float8
+                                      / NULLIF(sum(f.duration_ms), 0)::float8) END
+            FROM media_items s JOIN media_files f ON f.item_id = s.id
+            WHERE s.parent_id = t.parent_id AND s.available AND f.available
+              AND f.duration_ms > 0) AS album_loudness,
            (SELECT json_agg(json_build_object(
                        'id', f.id, 'path', f.path, 'size_bytes', f.size_bytes,
                        'container', f.container, 'duration_ms', f.duration_ms,
-                       'codec', s.codec, 'channels', s.channels)
+                       'codec', s.codec, 'channels', s.channels,
+                       'loudness', f.loudness)
                     ORDER BY f.size_bytes DESC, f.id)
             FROM media_files f
             LEFT JOIN LATERAL (SELECT codec, channels FROM media_streams
@@ -489,6 +524,7 @@ fn ready(app: &AppState, profile_id: Uuid, player: &Player, row: TrackRow) -> Op
         codec: file.codec,
         content_type,
         stream_url,
+        level: Level::of(file.loudness, row.album_loudness),
         plan: decision.map(|(plan, client)| AudioPlanDto::new(plan, client)),
     })
 }
@@ -879,6 +915,71 @@ pub(crate) async fn search(
         albums,
         tracks,
     })
+}
+
+// ------------------------------------------------------------ loudness
+
+/// How many songs one job measures. The next minute queues another job
+/// while there are more.
+const SONGS_PER_JOB: i64 = 500;
+
+/// Queue a `measure_loudness` job when there is a song to measure and no
+/// such job is waiting or running. Returns the new job's id.
+pub async fn tick_loudness(pool: &parlour_db::PgPool) -> Result<Option<Uuid>, sqlx::Error> {
+    let (busy,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS (
+             SELECT 1 FROM jobs
+             WHERE kind = 'measure_loudness' AND status IN ('queued', 'running')
+         )",
+    )
+    .fetch_one(pool)
+    .await?;
+    if busy || !parlour_catalog::loudness::any_pending(pool).await? {
+        return Ok(None);
+    }
+    parlour_jobs::enqueue(
+        pool,
+        parlour_jobs::JobKind::MeasureLoudness,
+        None,
+        serde_json::json!({ "trigger": "schedule" }),
+    )
+    .await
+    .map(Some)
+}
+
+/// Run one claimed `measure_loudness` job.
+pub async fn run_loudness_job_claimed(pool: &parlour_db::PgPool, job: parlour_jobs::Job) {
+    match parlour_catalog::loudness::measure_songs(pool, SONGS_PER_JOB, Some(job.id)).await {
+        Ok(report) => {
+            tracing::info!(job_id = %job.id, measured = report.measured, failed = report.failed,
+                "song loudness measured");
+            let summary = serde_json::to_value(&report).unwrap_or(serde_json::Value::Null);
+            let _ = parlour_jobs::set_result(pool, job.id, summary).await;
+            let _ = parlour_jobs::complete(pool, job.id).await;
+        }
+        Err(e) => {
+            tracing::warn!(job_id = %job.id, error = %e, "song loudness job failed");
+            let _ = parlour_jobs::fail(pool, job.id, &e.to_string()).await;
+        }
+    }
+}
+
+/// Look for songs to measure once a minute, and measure them. Called once
+/// from `main`; tests drive both by hand.
+pub fn spawn(pool: parlour_db::PgPool) {
+    tokio::spawn(async move {
+        loop {
+            if let Err(e) = tick_loudness(&pool).await {
+                tracing::warn!(error = %e, "song loudness tick failed");
+            }
+            match parlour_jobs::claim_next(&pool, parlour_jobs::JobKind::MeasureLoudness).await {
+                Ok(Some(job)) => run_loudness_job_claimed(&pool, job).await,
+                Ok(None) => {}
+                Err(e) => tracing::warn!(error = %e, "song loudness job claim failed"),
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        }
+    });
 }
 
 pub fn routes() -> Router<AppState> {

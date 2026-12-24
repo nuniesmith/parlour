@@ -780,6 +780,7 @@ export const JOB_KIND_LABELS: Record<string, string> = {
   import_bundle: 'Server import',
   refresh_podcasts: 'Podcast check and download',
   fetch_transcripts: 'Podcast transcripts',
+  measure_loudness: 'Song loudness',
   refresh_livetv: 'Live TV refresh',
   refresh_livetv_guide: 'Live TV guide refresh',
   pretranscode: 'Off-peak video conversion',

@@ -86,6 +86,24 @@ class MusicPlayerTest {
         assertFalse(player.on)
     }
 
+    @Test fun songsSoundEquallyLoudAndAnAlbumKeepsItsBalance() = runTest {
+        val rig = Rig(this); val player = rig.open(); val out = rig.output; out.gapless = true
+        // -20 dB is a tenth of the volume, -6 dB half of it.
+        val a = rig.song("a").copy(albumId = "one", gainDb = -20.0, albumGainDb = -6.0)
+        val b = rig.song("b").copy(albumId = "one", gainDb = 0.0, albumGainDb = -6.0)
+        val c = rig.song("c").copy(albumId = "two", gainDb = -20.0, albumGainDb = -40.0)
+        val new = rig.song("d").copy(albumId = "three")
+        fun heard(share: Double) = assertEquals(share, out.volume, 0.002)
+        player.play(listOf(a, b, c, new)); rig.after(100)
+        heard(0.501)
+        out.goOn(); rig.after(100); heard(0.501)
+        out.goOn(); rig.after(100); heard(0.1)
+        player.evenOut(false); heard(1.0)
+        out.goOn(); rig.after(100); heard(1.0)
+        player.evenOut(true); heard(1.0)
+        player.play(listOf(a, b), 0, shuffle = true); rig.after(100); heard(0.1)
+    }
+
     @Test fun whatFollowsChangesWithTheQueue() = runTest {
         val rig = Rig(this); val player = rig.open(); val out = rig.output; out.gapless = true
         fun next() = rig.after(100).let { out.next?.substringAfter("v1/")?.substringBefore("?") }

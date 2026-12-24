@@ -80,7 +80,7 @@ class ListeningTest {
     private val calm = """{"id":"c","title":"Calm Show","author":"Ann Field","artwork_url":"/api/v1/podcasts/c/artwork","episode_count":2,"finished_count":0,"in_progress_count":1,"description":"Long talks."}"""
 
     private fun song(id: String, title: String, disc: Int, number: Int, artists: String = """{"id":"a","name":"Mara Finch"}""") = """{"id":"$id","library_id":"m","album_id":"al","album":"Tidewater Songs","title":"$title","artists":[$artists],
-        "disc":$disc,"number":$number,"has_cover":true,"is_favorite":false,"file_id":"f$id","duration_ms":60000,"stream_url":"/api/v1/stream/$id","plan":{"action":"DirectPlay"}}"""
+        "disc":$disc,"number":$number,"has_cover":true,"is_favorite":false,"file_id":"f$id","duration_ms":60000,"stream_url":"/api/v1/stream/$id","gain_db":-20.0,"album_gain_db":-6.0,"plan":{"action":"DirectPlay"}}"""
     private val songs = listOf(song("w", "Low Water", 1, 1), song("k", "Kelp", 1, 2, """{"id":"a","name":"Mara Finch"},{"id":"i","name":"Ivo Kerr"}"""), song("u", "Undertow", 2, 1))
     private fun album(more: String = "") = """{"id":"al","library_id":"m","title":"Tidewater Songs","artists":[{"id":"a","name":"Mara Finch"}],"year":2021,"genres":["Folk"],"has_cover":true,"track_count":3,"duration_ms":180000,"is_favorite":false$more}"""
 
@@ -1156,11 +1156,12 @@ class ListeningTest {
         until("no music") { ui.runOnIdle { listening.music?.playing == true } }
         assertTrue("$reads", "music/tracks?library_id=m&sort=random&limit=100&offset=0&client=android" in reads)
         ui.onAllNodesWithText("Pause").onFirst().assertExists()
+        ui.runOnIdle { assertEquals("songs of one album in a row", 0.5f, decoder.volume, 0.01f) }
         back()
         click("Tidewater")
         click("Resume at 1:10")
         loaded("/api/v1/t/two", 10_000)
-        ui.runOnIdle { assertNull(listening.music) }
+        ui.runOnIdle { assertNull(listening.music); assertEquals("a book isn't turned down", 1f, decoder.volume) }
         back()
         click("Music"); click("Songs"); click("Low Water")
         loaded("/api/v1/stream/w", 0)

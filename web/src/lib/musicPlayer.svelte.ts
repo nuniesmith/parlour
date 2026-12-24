@@ -15,6 +15,7 @@ import {
   added,
   artistNames,
   following,
+  gainOf,
   NO_QUEUE,
   queueOf,
   removed,
@@ -31,6 +32,7 @@ const REPORT_EVERY_MS = 15_000;
 /** Ask for a new address this long after the last one. */
 const FRESH_FOR_MS = 5 * 60 * 60_000;
 const VOLUME_KEY = 'parlour.music.volume';
+const LEVEL_KEY = 'parlour.music.level';
 
 interface Playback {
   track: Track;
@@ -57,6 +59,14 @@ function savedVolume(): number {
   }
 }
 
+function savedLevel(): boolean {
+  try {
+    return localStorage.getItem(LEVEL_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
 class MusicPlayer {
   queue = $state.raw<Queue>(NO_QUEUE);
   repeat = $state<Repeat>('off');
@@ -65,6 +75,8 @@ class MusicPlayer {
   position = $state(0);
   duration = $state(0);
   volume = $state(savedVolume());
+  /** Songs are turned down to sound equally loud (D152). */
+  level = $state(savedLevel());
   /** Waiting for the server's copy of the song. */
   preparing = $state(false);
   problem = $state<string | null>(null);
@@ -77,6 +89,8 @@ class MusicPlayer {
   #audio: HTMLAudioElement | null = null;
   #seq = 0;
   #retried = false;
+  /** The song's gain in dB, settled when it starts. */
+  #gain = 0;
   #session: Playback | null = null;
   #timer: ReturnType<typeof setInterval> | null = null;
 
@@ -145,12 +159,26 @@ class MusicPlayer {
 
   setVolume(value: number): void {
     this.volume = value;
-    if (this.#audio) this.#audio.volume = value;
+    this.#setLoudness();
     try {
       localStorage.setItem(VOLUME_KEY, String(value));
     } catch {
       // Private windows may refuse; it still holds for this visit.
     }
+  }
+
+  setLevel(on: boolean): void {
+    this.level = on;
+    this.#setLoudness();
+    try {
+      localStorage.setItem(LEVEL_KEY, on ? 'on' : 'off');
+    } catch {
+      // As for the volume.
+    }
+  }
+
+  #setLoudness(): void {
+    if (this.#audio) this.#audio.volume = this.volume * (this.level ? 10 ** (this.#gain / 20) : 1);
   }
 
   /** Stop, and take the bar away. */
@@ -192,7 +220,6 @@ class MusicPlayer {
   #element(): HTMLAudioElement {
     if (this.#audio) return this.#audio;
     const audio = new Audio();
-    audio.volume = this.volume;
     audio.addEventListener('timeupdate', () => {
       if (audio.ended || !audio.src) return;
       this.position = Math.round(audio.currentTime * 1000);
@@ -284,6 +311,8 @@ class MusicPlayer {
 
   #open(track: Track, from: number): void {
     const audio = this.#element();
+    this.#gain = gainOf(this.queue);
+    this.#setLoudness();
     audio.src = track.stream_url;
     if (from > 0) audio.currentTime = from / 1000;
     if (this.playing) this.#start();

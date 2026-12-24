@@ -188,6 +188,7 @@ fn failed_job_summary(kind: &str, library: Option<&str>, trigger: Option<&str>) 
         ("detect_segments", None) => "Segment detection failed".to_string(),
         ("refresh_podcasts", _) => "Podcast check and download failed".to_string(),
         ("fetch_transcripts", _) => "Podcast transcript fetch failed".to_string(),
+        ("measure_loudness", _) => "Song loudness check failed".to_string(),
         ("refresh_livetv", _) => "Live TV refresh failed".to_string(),
         ("refresh_livetv_guide", _) => "Live TV guide refresh failed".to_string(),
         (other, _) => format!("A {} job failed", other.replace('_', " ")),

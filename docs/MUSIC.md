@@ -44,6 +44,27 @@ A song counts as played once, when it stops after half its length or after
 doesn't write a line in Activity for each song. An admin sees what is playing in
 Now Playing.
 
+## Even volume
+
+Songs from different albums play equally loud (D152). The server measures each
+song's loudness in the background after a scan, and players turn loud songs down
+to −18 LUFS. They never turn a song up, because that could distort it, so a very
+quiet recording stays quieter than the rest.
+
+Songs of one album that play one after another are turned down together. The
+album's quiet and loud songs keep their difference, and no volume changes between
+them. Shuffled, or among other songs, each song has its own level.
+
+**Even volume** is on by default. It is on the web's queue panel and on the
+player's page in the apps, and each device remembers its own choice. The volume
+buttons and slider work as before.
+
+A song plays at full volume until it has been measured. A few hundred songs take
+minutes, and thousands an hour or more. The job is **Song loudness** under
+Server → Jobs. A file that can't be read is tried again a day later. An album
+that was downloaded before it was measured plays at full volume while the phone
+is away from the server, until it is downloaded again.
+
 ## On the web
 
 One player serves the whole site, so music plays on from page to page. It stops

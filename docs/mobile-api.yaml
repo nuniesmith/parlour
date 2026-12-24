@@ -1100,6 +1100,8 @@ components:
         file_id: {type: string}
         duration_ms: {type: integer, format: int64, nullable: true}
         stream_url: {type: string, description: 'Signed for 6 hours. An AAC copy answers 503 until it is made.'}
+        gain_db: {type: number, format: double, nullable: true, description: 'How far to turn the song down among other albums'' songs, 0 or less. Null until measured.'}
+        album_gain_db: {type: number, format: double, nullable: true, description: The same for a song played along with its album}
         plan: {$ref: '#/components/schemas/TrackPlan'}
     Channel:
       type: object
