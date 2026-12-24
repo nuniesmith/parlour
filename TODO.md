@@ -2324,9 +2324,15 @@ the shared screens. The S tasks below stay as the iOS checklist.
   - [x] Any podcast episode can be kept: the server downloads it first. Admins
     can turn that off per account under Server → Users (D140).
 - [ ] S4 (L) Offline downloads of films and shows, on phones only.
-  - *Design proposed 2026-12-24:* `docs/OFFLINE-VIDEO.md`, with four
-    questions for the owner. It recommends one MP4 file fetched like an
-    audiobook, in place of `AVAssetDownloadTask`.
+  - Design accepted 2026-12-24 (D141): `docs/OFFLINE-VIDEO.md`. One MP4 file
+    fetched like an audiobook, in place of `AVAssetDownloadTask`.
+  - [x] Server: the manifest, originals and quick copies.
+  - [ ] Server: places reached offline in films and episodes.
+  - [ ] iPhone: Download on films and episodes.
+  - [ ] Measure real conversions on the server that runs Parlour.
+  - [ ] Server: conversions, one at a time, giving way to viewers.
+  - [ ] Android: Download on films and episodes.
+  - [ ] "Download next 3 episodes".
 
 ---
 

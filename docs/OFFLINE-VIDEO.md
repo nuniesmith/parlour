@@ -1,6 +1,7 @@
 # Films and episodes offline: design (2026-12-24)
 
-**This is a proposal. Nothing here is built.** Base: `a26a0a2` on main.
+**Accepted by the owner on 2026-12-24 (D141). Step 1 of the build order is
+built; no app uses it yet.** Counts and code were read at `a26a0a2`.
 It covers TODO's S4 (iOS) and N6 (Android). Fire TV has no downloads
 (D136).
 
@@ -26,7 +27,7 @@ two hours and those episodes 3.5 GB for 44 minutes. So the build starts
 with the 2,860 episodes and 31 films that need none, and conversion speed is
 measured before the rest is promised.
 
-## Questions for the owner
+## Questions for the owner (answered: all as recommended)
 
 1. **How big may a download be?** Recommended: about 4.5 GB for a two-hour
    film at most, which is 720p when Parlour has to convert it. You ruled out
@@ -61,7 +62,7 @@ One MP4 plays from disk in both apps' players and reuses the shared code.
 
 ## What the server does
 
-**A manifest**, `GET /api/v1/items/{id}/download`, in the shape of the
+**A manifest**, `POST /api/v1/items/{id}/download`, in the shape of the
 audiobook one (`API-AUDIO.md` §7.2): size, SHA-256, address, version, and
 `converting` while the file is being made. It lists one file, picked in this
 order:
@@ -123,7 +124,7 @@ need care:
 
 ## Build order
 
-1. **Server:** the manifest, originals and quick copies, and the longer
+1. *Built.* **Server:** the manifest, originals and quick copies, and the longer
    addresses. A title that needs a conversion says it can't be downloaded
    yet. A flow test covers each row of the table above.
 2. **Server:** offline positions for films and episodes.

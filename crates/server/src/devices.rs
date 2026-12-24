@@ -163,6 +163,7 @@ pub const BEARER_ROUTES: &[(&str, &[&str])] = &[
     // recorded offline.
     ("/api/v1/audiobooks/{id}/download", &["GET"]),
     ("/api/v1/podcast-episodes/{id}/download", &["GET", "POST"]),
+    ("/api/v1/items/{id}/download", &["POST"]),
     ("/api/v1/sync/progress", &["POST"]),
 ];
 

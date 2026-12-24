@@ -343,6 +343,22 @@ paths:
         '200':
           description: The files to fetch to keep the book on the device
           content: {application/json: {schema: {$ref: '#/components/schemas/DownloadManifest'}}}
+  /api/v1/items/{id}/download:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      description: The file to fetch to keep a film or an episode (D141). The body is playback-info's. Asking may start a copy, so don't ask only to look for a newer version. Counts no play.
+      parameters:
+        - {name: client, in: query, schema: {type: string, enum: [ios, android]}}
+        - {name: audio, in: query, schema: {type: integer}, description: The stream_index of the sound to keep.}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, properties: {caps: {type: object}}}}}
+      responses:
+        '200':
+          description: One file, or the reason there is none. Ask again after a few seconds while it is converting.
+          content: {application/json: {schema: {$ref: '#/components/schemas/VideoManifest'}}}
+        '400': {description: Invalid capability report}
+        '404': {description: Item unavailable to this profile}
   /api/v1/podcast-episodes/{id}/download:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
@@ -1162,6 +1178,15 @@ components:
         reason: {type: string, nullable: true, description: 'Why not: unavailable, not_downloaded, downloading, changing, converting or conversion_failed.'}
         version: {type: string, nullable: true, description: Changes when any file does.}
         files: {type: array, items: {$ref: '#/components/schemas/DownloadFile'}}
+    VideoManifest:
+      type: object
+      required: [downloadable, files]
+      properties:
+        downloadable: {type: boolean}
+        reason: {type: string, nullable: true, description: 'Why not: unavailable, changing, converting, conversion_failed, needs_conversion (too large, or a picture the device cannot show) or no_room.'}
+        version: {type: string, nullable: true}
+        files: {type: array, items: {$ref: '#/components/schemas/DownloadFile'}}
+        video: {type: object, description: 'With a file: audio_stream_index, subtitles (text only), default_subtitle_id, picture_subtitles_left_out, segments, segment_skip, next_episode and autoplay_next, as playback-info has them. Addresses last 24 hours.'}
     DownloadFile:
       type: object
       required: [name, start_ms, size_bytes, sha256, url]

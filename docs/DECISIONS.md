@@ -3392,3 +3392,18 @@ with a word.
   to look for newer versions, and that must not bring back a file retention
   removed. A show's "episodes to keep" still applies to these files. The bundle
   leaves the setting out, so an imported account starts with it on.
+- **D141 — DECIDED 2026-12-24 (owner): how films and episodes are kept on a
+  phone.** The owner accepted `docs/OFFLINE-VIDEO.md`: about 4.5 GB for two
+  hours at most (5 Mb/s) and 720p when converted, one rule for everyone (D46);
+  Wi-Fi only, with "Download now anyway"; single titles first, then "Download
+  next 3 episodes"; iPhone first. On the server:
+  - The app asks with `POST`, because it sends what it can play and because
+    asking may start a copy. It must not ask only to look for a newer version.
+  - One copy is made at a time, beside the viewers' own limit, so a download
+    never takes a viewer's place. It goes on while the phone is away.
+  - A copy stays 24 hours after its last use, whatever the cache's size limit.
+    The free-space floor still wins (D62).
+  - Its address lasts 24 hours, and still stops with the device or the grant.
+  - The copy's index stays at the end of the file. Moving it would make FFmpeg
+    rewrite the whole file without reporting progress, which looks like a
+    stall, and a file on the phone's own disk doesn't need it.

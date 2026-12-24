@@ -263,7 +263,7 @@ only. All paths are under `/api/v1`.
 | playlists | `GET`/`POST /playlists`; `GET`/`PATCH`/`DELETE /playlists/{id}`; `POST`/`PUT /playlists/{id}/items`; `DELETE /playlists/{id}/items/{entry}` |
 | collections | `GET /collections`, `/collections/{id}` (read only) |
 | sync | `GET /sync`, `POST /sync/progress` |
-| offline | `GET /audiobooks/{id}/download`; `GET`/`POST /podcast-episodes/{id}/download` |
+| offline | `GET /audiobooks/{id}/download`; `GET`/`POST /podcast-episodes/{id}/download`; `POST /items/{id}/download` (films and episodes, D141) |
 
 On **every other route**, a request with a bearer header is a **401**
 `device tokens aren't accepted here`, as if it carried no credential.

@@ -6,6 +6,8 @@
 //!   `remux-aac/<media_files.id>/`: one whose sound is converted to AAC
 //!   (T22). One carrying another audio track than the first has
 //!   `-a<place>` after the id (D121);
+//! - `download/<media_files.id>/` and `download-aac/<media_files.id>/`: the
+//!   same as one MP4 file, for a phone to keep (D141). Counted as remuxes;
 //! - `audio-aac/<id>/`: an AAC copy (AB10) of a book track (a
 //!   `media_files.id`) or of a downloaded podcast episode (a
 //!   `podcast_episodes.id`, POD5);
@@ -41,7 +43,8 @@
 //!    pinning, by the rules of the Continue watching and Continue
 //!    listening rows). The exception is a disk still under 10% free
 //!    once everything else is gone: then they go too, least recently
-//!    used first, and Activity says so (D62);
+//!    used first, and Activity says so (D62). A download's copy is kept
+//!    the same way for a day after its last use;
 //! 4. never deletes a copy in use: one claimed, or one served in the
 //!    last 15 minutes;
 //! 5. deletes a ladder nobody finished converting once it has gone
@@ -92,6 +95,10 @@ pub const GB: u64 = 1_000_000_000;
 pub const FLOOR_PERCENT: u64 = 10;
 /// A copy served this recently is in use, and no sweep deletes it.
 pub const IN_USE: Duration = Duration::from_secs(15 * 60);
+/// A phone that asked for a copy may fetch it much later, so the copy is
+/// kept this long after its last use, like a title someone is partway
+/// through (D141).
+pub const DOWNLOAD_KEPT: Duration = Duration::from_secs(24 * 60 * 60);
 /// A remux starts only if the disk would keep this much free beside
 /// its copy: D16's error threshold.
 pub const HEADROOM: u64 = crate::notices::DISK_ERROR_BYTES;
@@ -125,6 +132,10 @@ const REMUX_DIR: &str = "remux";
 /// T22: remuxes whose sound is converted to AAC, kept apart from the
 /// plain ones (`playback::RemuxSound`).
 const REMUX_AAC_DIR: &str = "remux-aac";
+/// Copies made for a phone to keep (D141), one MP4 file each: with the
+/// sound copied, or converted to AAC.
+pub const DOWNLOAD_DIR: &str = "download";
+pub const DOWNLOAD_AAC_DIR: &str = "download-aac";
 const AUDIO_DIR: &str = "audio-aac";
 const SUBTITLE_DIR: &str = "subtitles";
 /// T13: converted ladders, `hls/<file id>/<ladder key>/`.
@@ -184,7 +195,9 @@ impl Kind {
 pub fn parse_key(key: &str) -> Option<(Kind, Uuid)> {
     let (folder, name) = key.split_once('/')?;
     let (kind, id) = match folder {
-        REMUX_DIR | REMUX_AAC_DIR => (Kind::Remux, remux_file(name)?),
+        REMUX_DIR | REMUX_AAC_DIR | DOWNLOAD_DIR | DOWNLOAD_AAC_DIR => {
+            (Kind::Remux, remux_file(name)?)
+        }
         AUDIO_DIR => (Kind::Audio, name),
         SUBTITLE_DIR => (Kind::Subtitle, name.strip_suffix(".vtt")?),
         SEGMENTS_DIR => {
@@ -199,6 +212,14 @@ pub fn parse_key(key: &str) -> Option<(Kind, Uuid)> {
     };
     let parsed = Uuid::parse_str(id).ok()?;
     (parsed.to_string() == id).then_some((kind, parsed))
+}
+
+/// Whether the copy at `path`, whole or under the cache folder, was made
+/// for a phone to keep.
+pub(crate) fn is_download(path: &Path) -> bool {
+    path.parent()
+        .and_then(Path::file_name)
+        .is_some_and(|f| f == DOWNLOAD_DIR || f == DOWNLOAD_AAC_DIR)
 }
 
 /// The file id in a remux folder's name: `<id>`, or `<id>-a<place>` for
@@ -255,6 +276,8 @@ pub fn scan(root: &Path) -> Vec<Found> {
     for folder in [
         REMUX_DIR,
         REMUX_AAC_DIR,
+        DOWNLOAD_DIR,
+        DOWNLOAD_AAC_DIR,
         AUDIO_DIR,
         SUBTITLE_DIR,
         SEGMENTS_DIR,
@@ -893,6 +916,7 @@ async fn run(
     let disk = cache.disk(&root);
     let now = Utc::now();
     let window = chrono::Duration::from_std(IN_USE).unwrap_or(chrono::Duration::MAX);
+    let download_kept = chrono::Duration::from_std(DOWNLOAD_KEPT).unwrap_or(chrono::Duration::MAX);
     let unfinished = chrono::Duration::from_std(UNFINISHED_TTL).unwrap_or(chrono::Duration::MAX);
     let making_key = making.and_then(|(dir, _, _)| key_of(&root, dir));
     // The folder a job is about to fill is never a candidate. A remux's
@@ -913,8 +937,10 @@ async fn run(
         let in_use = cache.claimed(&root.join(&row.path))
             || cache.recently_used(&row.path)
             || now - row.last_used_at < window;
+        let pinned = row.pinned
+            || (is_download(Path::new(&row.path)) && now - row.last_used_at < download_kept);
         let expired = kind == Kind::Segments
-            && !row.pinned
+            && !pinned
             && now - row.last_used_at > unfinished
             && !root.join(&row.path).join(LADDER_COMPLETE).exists();
         entries.push((
@@ -923,7 +949,7 @@ async fn run(
             Candidate {
                 bytes,
                 last_used: row.last_used_at,
-                pinned: row.pinned,
+                pinned,
                 orphan: !row.owned,
                 in_use,
                 expired,
@@ -1056,11 +1082,11 @@ async fn run(
     }
     if evicted_pinned > 0 {
         let summary = if evicted_pinned == 1 {
-            "Deleted the cached copy of 1 partly watched title to keep 10% of the cache's disk free"
+            "Deleted the cached copy of 1 partly watched or downloading title to keep 10% of the cache's disk free"
                 .to_string()
         } else {
             format!(
-                "Deleted the cached copies of {evicted_pinned} partly watched titles to keep 10% of the cache's disk free"
+                "Deleted the cached copies of {evicted_pinned} partly watched or downloading titles to keep 10% of the cache's disk free"
             )
         };
         crate::activity::record(
@@ -1258,8 +1284,9 @@ mod tests {
             parse_key(&format!("remux-aac/{id}")),
             Some((Kind::Remux, id))
         );
-        // D121: and so is one carrying another audio track.
-        for folder in ["remux", "remux-aac"] {
+        // D121: and so is one carrying another audio track; D141: and one
+        // for a phone to keep.
+        for folder in ["remux", "remux-aac", "download", "download-aac"] {
             assert_eq!(
                 parse_key(&format!("{folder}/{id}-a12")),
                 Some((Kind::Remux, id))

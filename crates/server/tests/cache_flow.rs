@@ -568,6 +568,18 @@ async fn cache_flow() {
     assert!(!remux_dir(&charlie).exists());
     assert!(remux_dir(&bravo).exists(), "in use");
 
+    // --- D141: a copy made for a phone to keep stays for a day.
+    let [kept, old] =
+        ["download", "download-aac"].map(|f| cache.join(f).join(alpha.id.to_string()));
+    for (dir, hours) in [(&kept, 23), (&old, 25)] {
+        seed_file(&dir.join("video.mp4"), 400 * MB, hours_ago(hours));
+        set_mtime(dir, hours_ago(hours));
+    }
+    let s = app.sweep().await;
+    assert_eq!(s["evicted_entries"], 1, "{s}");
+    assert!(kept.exists() && !old.exists());
+    std::fs::remove_dir_all(&kept).unwrap();
+
     // --- An extracted subtitle is a copy too.
     let (track_id,): (Uuid,) = sqlx::query_as("SELECT id FROM subtitle_tracks WHERE file_id = $1")
         .bind(alpha.id)
@@ -609,7 +621,7 @@ async fn cache_flow() {
         app.activity_kinds()
             .await
             .iter()
-            .any(|(k, s)| k == "playback.cache_cleared" && s.contains("1 partly watched title")),
+            .any(|(k, s)| k == "playback.cache_cleared" && s.contains("1 partly watched")),
         "pinned copies deleted are audited"
     );
     playback.cache.fake_disk(Some((500 * GB, 1000 * GB)));
