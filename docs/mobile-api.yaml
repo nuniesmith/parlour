@@ -1170,6 +1170,21 @@ components:
         segment_skip: {type: string, description: 'button, auto or off: the profile preference.'}
         next_episode: {$ref: '#/components/schemas/Video'}
         autoplay_next: {type: boolean}
+        trickplay: {$ref: '#/components/schemas/Thumbnails'}
+    Thumbnails:
+      type: object
+      description: >-
+        Pictures for the time bar, once made (D90). One every interval_ms, the first at 0,
+        tiled columns by rows to a JPEG sheet, left to right then down.
+      required: [interval_ms, width, height, columns, rows, count, sheets]
+      properties:
+        interval_ms: {type: integer, format: int64}
+        width: {type: integer}
+        height: {type: integer}
+        columns: {type: integer}
+        rows: {type: integer}
+        count: {type: integer}
+        sheets: {type: array, items: {type: string}, description: 'The address of each sheet, in order, with its own token.'}
     AudioTrack:
       type: object
       required: [stream_index]

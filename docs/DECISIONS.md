@@ -3487,3 +3487,13 @@ with a word.
     else there.
   - Albums stay out of Home and the older search lists, because the apps
     already on phones can't open them.
+- **D148. Scrub pictures in the apps.** Decided 2026-12-24, after the platform
+  review ([gap G2](PLATFORMS.md)).
+  - Android and Fire TV show D90's sheets above the player's own time bar.
+    A sheet is unpacked whole, at two bytes a pixel (11 MB). Cutting out one
+    tile would read the JPEG again on every move.
+  - The iPhone gets none. Apple's player moves the video itself while the bar is
+    dragged, and doesn't tell the app that it is being dragged. Showing sheets
+    would take a player of our own, losing its picture-in-picture, AirPlay and
+    accessibility. On a slow connection the video can lag behind the finger.
+  - A download has no pictures: its manifest doesn't name them.

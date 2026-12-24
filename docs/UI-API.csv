@@ -285,6 +285,7 @@ Web,seasons,GET,/api/v1/requests/seasons/{id},profile,uncapped matching library,
 Web,seek,local,—,current screen,none,—,device/UI only,gap: interaction not verified here,—
 Web,select profile,POST,/api/v1/profiles/{id}/select,account + own profile; PIN if locked,none,yes,Rebind current credential,home_flow: selected profile receives Home; gap: cookie PIN lockout,lib/session.svelte.ts:57 → select_profile profiles.rs:608
 Web,selection,POST,/api/v1/admin/livetv/sources/{id}/selection,admin,none,no,selection,every_route_is_guarded: guard only; success gap,routes/admin/livetv/sources/[id]:171 → selection livetv_admin.rs:2049
+Android + Fire TV,time bar pictures,GET,/api/v1/trickplay/{file_id}/{key}/{name},media authorization,source access; see media notes,no,Fetch media,WatchTest: the tile for a time; loaded once; asked for without the sign-in,Returned URL → serve trickplay.rs
 Web,serve,GET,/api/v1/trickplay/{file_id}/{key}/{name},media authorization,source access; see media notes,no,Fetch media; may start processing or fill cache,every_route_is_guarded: guard only; success gap,Returned URL → serve trickplay.rs:285
 Web,serve artwork,GET,/api/v1/items/{id}/artwork/{kind},profile,visible library + content policy,yes,Read,every_route_is_guarded: guard only; success gap,lib/LibraryTiles.svelte:39 → serve_artwork metadata.rs:784
 Web,serve artwork,GET,/api/v1/items/{id}/artwork/{kind},profile,visible library + content policy,yes,Read,every_route_is_guarded: guard only; success gap,lib/types.ts:494 → serve_artwork metadata.rs:784

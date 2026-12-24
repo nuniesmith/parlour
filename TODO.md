@@ -2342,7 +2342,10 @@ the shared screens. The S tasks below stay as the iOS checklist.
   ([review](docs/PLATFORMS.md)).
   - [x] G1: speed, sleep timer and media keys on the web's book and episode
     pages.
-  - [ ] G2: thumbnails while scrubbing, in the apps.
+  - [x] G2: thumbnails while scrubbing, on Android and Fire TV. An iPhone moves
+    the video itself (D148).
+  - [ ] Check them on an Android phone and a Fire TV: the steps are in
+    `clients/README.md`.
   - [x] G3: recent searches in the apps.
   - [ ] G4: music ([how it works](docs/MUSIC.md), D147).
     - [x] Server: scan, albums, artists, genres, tracks, plays, likes, search.

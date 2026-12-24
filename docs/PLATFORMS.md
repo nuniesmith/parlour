@@ -9,7 +9,7 @@ unit tests.** Android and Fire TV have not run on a real device yet
 |---|---|---|---|---|
 | Films and shows: browse, filter, search, details | Yes | Yes | Yes | Yes |
 | Player: resume, audio, captions, skip intro, next episode, "Still watching?" | Yes | Yes | Yes | Yes |
-| Thumbnails while scrubbing | Yes | No (G2) | No (G2) | No (G2) |
+| Thumbnails while scrubbing | Yes | The video itself moves (D148) | Yes | Yes |
 | Picture-in-picture | Yes | Yes | Yes | No, by design (D128) |
 | Audiobooks: shelves, chapters, bookmarks, series, authors | Yes | Yes | Yes | Yes |
 | Podcasts: episodes, chapters, transcripts, support links | Yes | Yes | Yes | Yes |
@@ -35,8 +35,8 @@ menu anywhere (D46). [UI-API.md](UI-API.md) maps each action to its route.
   promised the first two. Fixed with this review.
 - **G4. The apps didn't play music.** Fixed on 2026-12-24 ([how](MUSIC.md)).
   Songs still can't go into playlists, on any platform.
-- **G2. The apps don't show thumbnails while scrubbing.** The server already
-  makes them and names them in playback-info, so only the apps change.
+- **G2. The apps didn't show thumbnails while scrubbing.** Fixed on Android and
+  Fire TV on 2026-12-24. An iPhone already moves the video itself (D148).
 - **G3. The apps didn't offer recent searches.** Fixed on 2026-12-24. A
   profile's list is the same on the web and in every app.
 - **G5. Fire TV shows nothing on its home screen**, such as the next episode.

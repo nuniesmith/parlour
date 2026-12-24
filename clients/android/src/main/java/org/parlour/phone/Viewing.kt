@@ -93,6 +93,7 @@ internal class Viewing(
     private var refused: String? = null
     private var noticeUntil = 0L
     private var over = false
+    private val sheets = mutableMapOf<String, ByteArray>()
 
     init { player.addListener(this) }
 
@@ -125,6 +126,9 @@ internal class Viewing(
             if (stoppedByAdmin) player.stop()
         } finally { withContext(NonCancellable) { finish() } }
     }
+
+    /** A sheet of time bar pictures. Its address carries its own token. */
+    suspend fun sheet(path: String) = sheets[path] ?: api?.let { it.picture(it.base + path) }?.also { sheets[path] = it }
 
     // Streams
 
@@ -160,6 +164,7 @@ internal class Viewing(
 
     private fun show(next: Plan, link: Connection?, at: Long?, play: Boolean) {
         val same = plan?.itemId == next.itemId
+        if (!same) sheets.clear()
         // Captions chosen during this title stay; a new one starts with the profile's.
         val media = next.media(link?.base, (if (same) caption() else null) ?: next.defaultSubtitleId, file)
         val start = at ?: next.resumePositionMs
