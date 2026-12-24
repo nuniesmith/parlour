@@ -18,7 +18,9 @@ internal fun Quiet(text: String) = Text(text, style = MaterialTheme.typography.b
 @Composable
 private fun Progress(keep: Keep, item: Kept) {
     Quiet(keep.line(item))
-    keep.part(item)?.let { part -> LinearProgressIndicator({ part }, Modifier.fillMaxWidth().height(3.dp)) }
+    if (item.copy != null && item.copy.pictures > 0) Quiet("Some of its subtitles are pictures, which can’t be kept.")
+    if (item.wanted && keep.waitsForWifi(item.id)) TextButton({ keep.anyway(item.id) }) { Text("Download now anyway") }
+    else keep.part(item)?.let { part -> LinearProgressIndicator({ part }, Modifier.fillMaxWidth().height(3.dp)) }
 }
 
 @Composable
@@ -33,11 +35,14 @@ private fun Actions(keep: Keep, item: Kept, remove: (String) -> Unit) {
     }
 }
 
-/** On a book's or an episode's page. */
+/** On a title's page. [episode]: a podcast's. [video]: a film, or an episode of a show. */
 @Composable
-internal fun DownloadLine(keep: Keep, id: String, episode: Boolean, title: String, by: String, remove: (String) -> Unit) {
+internal fun DownloadLine(keep: Keep, id: String, episode: Boolean, title: String, by: String, remove: (String) -> Unit, video: Boolean = false) {
     val item = keep.find(id)
-    if (item == null) OutlinedButton({ keep.download(id, episode, title, by) }, Modifier.fillMaxWidth()) { Text("Download to this device") }
+    if (item == null) Column {
+        OutlinedButton({ keep.download(id, episode, title, by, video) }, Modifier.fillMaxWidth()) { Text("Download to this device") }
+        keep.note(id)?.let { Quiet(it) }
+    }
     else Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) { Progress(keep, item) }
         Actions(keep, item, remove)
@@ -46,8 +51,8 @@ internal fun DownloadLine(keep: Keep, id: String, episode: Boolean, title: Strin
 
 /** [offline]: opened without the server, from the sign-in screen. */
 internal fun LazyListScope.downloads(keep: Keep, offline: Boolean, enabled: Boolean, open: (Kept) -> Unit, remove: (String) -> Unit) {
-    if (offline) item { Quiet("You are listening without the server. Your place is kept on this device and sent when you next sign in.") }
-    if (keep.kept.isEmpty()) item { Text("Nothing downloaded. Open an audiobook or a podcast episode and choose Download.") }
+    if (offline) item { Quiet("You are using Parlour without the server. Your place is kept on this device and sent when you next sign in.") }
+    if (keep.kept.isEmpty()) item { Text("Nothing downloaded. Open a title and choose Download.") }
     items(keep.kept, key = { it.id }) { item ->
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).clickable(enabled = enabled && (item.copy != null || !offline)) { open(item) }.padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

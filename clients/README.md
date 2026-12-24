@@ -254,6 +254,15 @@ is back; the newest place wins. The rules are in `Keep.kt`. On an iPhone, check
 a large book on mobile data with the phone locked, then turn on flight mode,
 reopen the app, listen, and see the place on the web once you are back online.
 
+Films and episodes of shows have the same button (D141, D143). They wait for
+Wi-Fi unless you choose **Download now anyway**. One that is over 5 Mb/s, or
+whose picture the phone can't show, can't be kept yet, and its page says so. A
+kept one plays from the device with its text captions, Skip buttons and saved
+place. The next episode follows only when it is kept too. On an iPhone, check a
+film over Wi-Fi with the phone locked; start one on mobile data and see it wait;
+play an HEVC one and one with several languages; then watch in flight mode and
+see the place on the web later.
+
 **Series** and **Authors** list and search an audiobooks library too, and the
 names on a book's page open them. An author's page keeps to the library it was
 opened from. **Your listening** on Home shows the profile's totals, last 14

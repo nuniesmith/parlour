@@ -3,6 +3,7 @@ package org.parlour.phone
 import KeptFiles
 import android.app.DownloadManager
 import android.content.Context
+import android.net.ConnectivityManager
 import android.net.Uri
 import kotlinx.coroutines.*
 import java.io.File
@@ -49,17 +50,21 @@ internal class Downloads(context: Context, private val pause: Long = 500) : Kept
         } catch (_: IOException) { false }
     }
 
-    @Synchronized override fun fetch(path: String, url: String, sha256: String) {
+    @Synchronized override fun fetch(path: String, url: String, sha256: String, wifi: Boolean) {
         if (path in running) return
         val name = UUID.randomUUID().toString()
         val id = try {
-            manager.enqueue(DownloadManager.Request(Uri.parse(url)).setTitle("Parlour").setDescription("Downloading for offline listening")
+            manager.enqueue(DownloadManager.Request(Uri.parse(url)).setTitle("Parlour").setDescription("Downloading for offline listening").setAllowedOverMetered(!wifi)
                 .setDestinationInExternalFilesDir(context, null, name))
         } catch (_: IllegalStateException) { return } // The shared storage is away. It is tried again.
         running[path] = Transfer(id, sha256, name)
         notes.edit().putString(path, "$id\n$sha256\n$name").apply()
         follow()
     }
+
+    override fun metered() = context.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered
+
+    override fun free() = root.usableSpace
 
     override fun arrived(path: String) = running[path]?.bytes ?: -1
 

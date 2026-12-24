@@ -2328,7 +2328,9 @@ the shared screens. The S tasks below stay as the iOS checklist.
     fetched like an audiobook, in place of `AVAssetDownloadTask`.
   - [x] Server: the manifest, originals and quick copies.
   - [x] Server: places reached offline in films and episodes (D142).
-  - [ ] iPhone: Download on films and episodes.
+  - [x] iPhone: Download on films and episodes (D143).
+  - [ ] Check film downloads on an iPhone: the steps are in
+    `clients/README.md`.
   - [ ] Measure real conversions on the server that runs Parlour.
   - [ ] Server: conversions, one at a time, giving way to viewers.
   - [ ] Android: Download on films and episodes.

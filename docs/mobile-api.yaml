@@ -356,7 +356,7 @@ paths:
       responses:
         '200':
           description: One file, or the reason there is none. Ask again after a few seconds while it is converting.
-          content: {application/json: {schema: {$ref: '#/components/schemas/VideoManifest'}}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/DownloadManifest'}}}
         '400': {description: Invalid capability report}
         '404': {description: Item unavailable to this profile}
   /api/v1/podcast-episodes/{id}/download:
@@ -1175,27 +1175,33 @@ components:
       required: [downloadable, files]
       properties:
         downloadable: {type: boolean}
-        reason: {type: string, nullable: true, description: 'Why not: unavailable, not_downloaded, downloading, changing, converting or conversion_failed.'}
+        reason: {type: string, nullable: true, description: 'Why not: unavailable, not_downloaded, downloading, changing, converting or conversion_failed. For a film or an episode also needs_conversion (too large, or a picture the device cannot show) or no_room.'}
         version: {type: string, nullable: true, description: Changes when any file does.}
         files: {type: array, items: {$ref: '#/components/schemas/DownloadFile'}}
-    VideoManifest:
+        video: {$ref: '#/components/schemas/OfflineVideo'}
+    OfflineVideo:
       type: object
-      required: [downloadable, files]
+      description: What the player of a kept film or episode needs beside its file, as playback-info has it. With a file only.
       properties:
-        downloadable: {type: boolean}
-        reason: {type: string, nullable: true, description: 'Why not: unavailable, changing, converting, conversion_failed, needs_conversion (too large, or a picture the device cannot show) or no_room.'}
-        version: {type: string, nullable: true}
-        files: {type: array, items: {$ref: '#/components/schemas/DownloadFile'}}
-        video: {type: object, description: 'With a file: audio_stream_index, subtitles (text only), default_subtitle_id, picture_subtitles_left_out, segments, segment_skip, next_episode and autoplay_next, as playback-info has them. Addresses last 24 hours.'}
+        audio_stream_index: {type: integer, nullable: true, description: The sound to play. The original can hold others; a copy holds only this one.}
+        subtitles: {type: array, description: Text tracks only. Addresses last 24 hours., items: {$ref: '#/components/schemas/Caption'}}
+        default_subtitle_id: {type: string, nullable: true}
+        picture_subtitles_left_out: {type: integer}
+        segments: {type: array, items: {$ref: '#/components/schemas/Segment'}}
+        segment_skip: {type: string}
+        next_episode: {$ref: '#/components/schemas/Video'}
+        autoplay_next: {type: boolean}
     DownloadFile:
       type: object
       required: [name, start_ms, size_bytes, sha256, url]
       properties:
+        file_id: {type: string}
         name: {type: string}
+        duration_ms: {type: integer, format: int64, nullable: true}
         start_ms: {type: integer, format: int64}
         size_bytes: {type: integer, format: int64}
         sha256: {type: string}
-        url: {type: string, description: Signed for 6 hours.}
+        url: {type: string, description: 'Signed for 6 hours, or 24 for a film or an episode.'}
     ReplayAnswer:
       type: object
       required: [results]

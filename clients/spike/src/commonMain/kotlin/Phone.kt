@@ -1,3 +1,4 @@
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.*
 import parlour.api.*
 
@@ -294,6 +295,11 @@ class Phone(private val client: String = "ios", private var token: String? = nul
     suspend fun manifest(id: String, episode: Boolean) = phoneWire.decodeFromString<DownloadManifest>(
         send("${heard(id, episode)}/download?client=$client", null, checkNotNull(token)))
 
+    /** The same for a film or an episode of a show (D141). [plays] is the device's report of the
+     *  files it plays. Asking can have the server start a copy. */
+    internal suspend fun videoManifest(id: String, plays: String) = phoneWire.decodeFromString<DownloadManifest>(
+        send("items/$id/download?client=$client", plays, checkNotNull(token)))
+
     /** Has the server download an episode it only streams, so there is a file to keep (D140). */
     internal suspend fun fetch(episode: String) { send("podcast-episodes/$episode/download", "{}", checkNotNull(token)) }
 
@@ -375,11 +381,13 @@ class Phone(private val client: String = "ios", private var token: String? = nul
 /** R21-03: one title's reports, in order. The session starts with the
  *  player's first report that isn't a stop, so leaving before playback
  *  (the caption picker's Cancel, a failed open) reports nothing and
- *  counts no play. */
-class PlaybackReports(private val phone: Phone, plan: Plan) {
+ *  counts no play. What [keep] has plays from the device, also without
+ *  the server. */
+class PlaybackReports(private val phone: Phone, plan: Plan, private val keep: Keep? = null) {
     var plan = plan
         private set
     private var session: String? = null
+    private var begun = false
     private var stoppedByAdmin = false
 
     /** Reports one player event. Returns true once an admin has stopped
@@ -387,6 +395,23 @@ class PlaybackReports(private val phone: Phone, plan: Plan) {
      *  nothing more is reported. A failed player asks the server first,
      *  because a stop revokes the stream and looks like a media error. */
     suspend fun event(position: Long, stopped: Boolean, failed: Boolean = false): Boolean {
+        val keep = keep?.takeIf { plan.kept } ?: return tell(position, stopped, failed)
+        if (stoppedByAdmin) return true
+        if (!begun && stopped) return false
+        begun = true
+        // On the device first. The server hears it now, or from Keep.push() later.
+        keep.at(plan, position)
+        try {
+            val admin = withTimeoutOrNull(5000) { tell(position, stopped, failed) } ?: return false
+            if (session != null) keep.told(plan.itemId, position)
+            return admin
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Gone) { session = null }
+        catch (_: Exception) { /* It plays on without the server. */ }
+        return false
+    }
+
+    private suspend fun tell(position: Long, stopped: Boolean, failed: Boolean): Boolean {
         if (stoppedByAdmin) return true
         val current = session
         if (current == null) {
@@ -426,10 +451,13 @@ class PlaybackReports(private val phone: Phone, plan: Plan) {
         try { event(position, stopped = true) }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (_: Exception) {}
-        session = null
-        return phone.plan(next.id).also { plan = it }
+        session = null; begun = false
+        return (keep?.plan(next.id) ?: phone.plan(next.id)).also { plan = it }
     }
 }
+
+/** Plays from a file on this device. */
+internal val Plan.kept get() = streamKind == "file"
 
 /** A progress report answered 409: an administrator stopped this
  *  playback session and revoked its stream (R21-04). */

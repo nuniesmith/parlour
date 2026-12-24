@@ -1,7 +1,7 @@
 # Films and episodes offline: design (2026-12-24)
 
-**Accepted by the owner on 2026-12-24 (D141). Steps 1 and 2 of the build order
-are built; no app uses them yet.** Counts and code were read at `a26a0a2`.
+**Accepted by the owner on 2026-12-24 (D141). Steps 1 to 3 of the build order
+are built, so iPhones can keep what needs no conversion.** Counts and code were read at `a26a0a2`.
 It covers TODO's S4 (iOS) and N6 (Android). Fire TV has no downloads
 (D136).
 
@@ -78,9 +78,9 @@ A one-minute 1080p test file on an 8-core orb took 1.5 s to copy and 4.5 s
 to convert to 720p. The picture was artificial, so real films will be slower.
 Sullivan and Oryx haven't been measured.
 
-- **The iPhone must say it plays HEVC.** The app now reports H.264 only
-  (`Phone.kt`, `plan`), so each HEVC film would be converted. For downloads
-  the app asks iOS and reports the answer. Streaming keeps its own report.
+- **The iPhone says whether it plays HEVC.** For downloads the app asks iOS and
+  reports the answer. Streaming keeps its own report, which is H.264 only
+  (`Phone.kt`, `plan`).
 - **Watching comes first.** One download conversion runs at a time. It waits
   while a viewer needs the encoder, and stops for one who arrives.
 - **The copy waits for the phone.** Today's cache may delete a copy 15
@@ -128,7 +128,7 @@ things needed care:
    addresses. A title that needs a conversion says it can't be downloaded
    yet. A flow test covers each row of the table above.
 2. *Built (D142).* **Server:** offline positions for films and episodes.
-3. **iPhone:** Download on films and episodes, and playing from Downloads.
+3. *Built (D143).* **iPhone:** Download on films and episodes, and playing from Downloads.
 4. **Measure** a few real films' conversion on the server that will run
    Parlour, on its card and on its CPU.
 5. **Server:** conversions, one at a time, giving way to viewers. If they

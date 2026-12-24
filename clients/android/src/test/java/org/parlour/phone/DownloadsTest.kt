@@ -197,7 +197,7 @@ class DownloadsTest {
     @Test fun onlyAFileWithTheRightHashCounts() {
         val sha = hash(sounds[0])
         files.write("srv-p/kept.json", "{}"); files.write("srv-p/t/0", "page")
-        fun ask() = files.fetch("srv-p/t/$sha.mp3", "https://home.example.com/stream/0", sha)
+        fun ask() = files.fetch("srv-p/t/$sha.mp3", "https://home.example.com/stream/0", sha, false)
         fun ended() { val until = System.currentTimeMillis() + 5000; while (files.arrived("srv-p/t/$sha.mp3") >= 0) { check(System.currentTimeMillis() < until); Thread.sleep(10) } }
         ask(); ask()
         assertEquals("asked for once", 1, manager.requestCount)
@@ -214,7 +214,7 @@ class DownloadsTest {
         assertTrue(next.has("srv-p/t/$sha.mp3"))
         assertEquals(setOf("0", "$sha.mp3"), File(next.root, "srv-p/t").list()!!.toSet())
         // Removed before it arrived: it doesn't come back.
-        next.fetch("srv-p/u/$sha.mp3", "https://home.example.com/stream/0", sha)
+        next.fetch("srv-p/u/$sha.mp3", "https://home.example.com/stream/0", sha, false)
         next.cancel("srv-p/u")
         assertEquals(-1L, next.arrived("srv-p/u/$sha.mp3"))
         assertEquals(0, manager.requestCount)

@@ -3423,3 +3423,14 @@ with a word.
   watched stays watched. An offline viewing adds no play count and no Activity
   line. Existing rows start with their `updated_at`. An import does the same, so
   the bundle format doesn't change; an Emby import uses Emby's last-played time.
+- **D143. How the iPhone keeps films and episodes.** Decided 2026-12-24, under
+  D141.
+  - HEVC is reported as playable only in the server's copy, never as an
+    original. iOS refuses HEVC tagged `hev1`, the manifest doesn't say which tag
+    a file has, and the quick copy always writes `hvc1`.
+  - The player never draws captions stored inside a kept file. iOS turns them on
+    by itself, even after the app deselects them. Parlour's own are drawn.
+  - A title that needs a conversion leaves the Downloads list, and its page says
+    why. There is nothing to try again until the server can convert.
+  - A kept title plays from the device even when the server is there, and still
+    reports to it.
