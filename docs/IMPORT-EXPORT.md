@@ -784,6 +784,22 @@ route):
   - **Shared files:** cached files with the same bytes share one name.
     Each name is added once.
 
+**Size (review M12, D138).** The job holds every carried row in
+memory. Measured 2026-12-24 with a release build and invented,
+fully matched titles, artwork off:
+
+| Titles | Export took | Memory before → peak | `catalog.json` | Zip | Import's check |
+|---|---|---|---|---|---|
+| 8,130 (Sullivan's size) | 0.5 s | 18 → 72 MB | 16 MiB | 1.1 MB | 2.4 s |
+| 81,300 | 3.3 s | 18 → 536 MB | 157 MiB | 11 MB | 29 s |
+| 338,000 | 15 s | 18 → 1,980 MB | 724 MiB | 47 MB | refused |
+
+The import reads at most 512 MiB per document (§12), so the writer
+refuses to write more: the export fails, names the document, and
+leaves no file. By these numbers that is somewhere above 200,000
+titles. While the largest export ran, one other request waited 2.7 s;
+at Sullivan's size the longest wait was 64 ms.
+
 **Readings made in XFER2 — for the owner's veto.** None is a new
 decision. Each is how this build read D14/D25, the TODO or these
 notes where they don't say:
@@ -834,7 +850,8 @@ library the bundle doesn't have, or a path that isn't absolute is a
 **Bounds.** The upload is capped at 4 GiB, which leaves room for
 artwork. Each JSON document is also capped at 512 MiB unpacked
 (`MAX_DOCUMENT_BYTES`, checked by `BundleReader`), because the
-reader parses each one whole in memory. The reader also never reads
+reader parses each one whole in memory. The export refuses to write a
+larger one (§11, "Size"). The reader also never reads
 past that bound, even when a zip header understates the size.
 
 **One walk, two endings.** The dry run and the job run the same

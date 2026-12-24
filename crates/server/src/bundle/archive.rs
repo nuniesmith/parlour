@@ -82,6 +82,24 @@ impl<W: Write + ?Sized> Write for HashingWriter<'_, W> {
     }
 }
 
+/// Counts the bytes on their way to `inner`.
+struct CountingWriter<W: Write> {
+    inner: W,
+    written: u64,
+}
+
+impl<W: Write> Write for CountingWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let n = self.inner.write(buf)?;
+        self.written += n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
 fn artwork_error(name: &str, reason: impl Into<String>) -> BundleError {
     BundleError::Artwork {
         name: name.to_string(),
@@ -94,13 +112,23 @@ fn put_json<W: Write + Seek, T: Serialize>(
     options: SimpleFileOptions,
     name: &'static str,
     value: &T,
+    max_bytes: u64,
 ) -> Result<(), BundleError> {
     zip.start_file(name, options)?;
-    let mut out = BufWriter::new(&mut *zip);
+    let mut out = CountingWriter {
+        inner: BufWriter::new(&mut *zip),
+        written: 0,
+    };
     serde_json::to_writer_pretty(&mut out, value)
         .map_err(|source| BundleError::Json { file: name, source })?;
     out.write_all(b"\n")?;
     out.flush()?;
+    if out.written > max_bytes {
+        return Err(BundleError::TooLarge {
+            file: name,
+            limit: max_bytes,
+        });
+    }
     Ok(())
 }
 
@@ -115,8 +143,17 @@ pub struct BundleWriter<W: Write + Seek> {
 
 impl<W: Write + Seek> BundleWriter<W> {
     /// Check the bundle and write its documents. An inconsistent
-    /// bundle is refused before anything is written.
+    /// bundle is refused before anything is written. A document larger
+    /// than [`BundleReader::open`] reads is refused too: a backup that
+    /// can't be imported must not look like a good one. On an error the
+    /// zip is unusable — discard it.
     pub fn new(writer: W, bundle: &Bundle) -> Result<Self, BundleError> {
+        Self::new_with_limit(writer, bundle, MAX_DOCUMENT_BYTES)
+    }
+
+    /// [`BundleWriter::new`] with an explicit bound on each document's
+    /// unpacked size, in bytes.
+    pub fn new_with_limit(writer: W, bundle: &Bundle, max: u64) -> Result<Self, BundleError> {
         let problems = bundle.problems();
         if !problems.is_empty() {
             return Err(BundleError::Invalid(problems));
@@ -126,12 +163,12 @@ impl<W: Write + Seek> BundleWriter<W> {
             .compression_method(CompressionMethod::Deflated)
             .last_modified_time(time);
         let mut zip = ZipWriter::new(writer);
-        put_json(&mut zip, options, MANIFEST_JSON, &bundle.manifest)?;
-        put_json(&mut zip, options, USERS_JSON, &bundle.users)?;
-        put_json(&mut zip, options, PROFILES_JSON, &bundle.profiles)?;
-        put_json(&mut zip, options, LIBRARIES_JSON, &bundle.libraries)?;
-        put_json(&mut zip, options, CATALOG_JSON, &bundle.catalog)?;
-        put_json(&mut zip, options, USER_DATA_JSON, &bundle.user_data)?;
+        put_json(&mut zip, options, MANIFEST_JSON, &bundle.manifest, max)?;
+        put_json(&mut zip, options, USERS_JSON, &bundle.users, max)?;
+        put_json(&mut zip, options, PROFILES_JSON, &bundle.profiles, max)?;
+        put_json(&mut zip, options, LIBRARIES_JSON, &bundle.libraries, max)?;
+        put_json(&mut zip, options, CATALOG_JSON, &bundle.catalog, max)?;
+        put_json(&mut zip, options, USER_DATA_JSON, &bundle.user_data, max)?;
         Ok(Self {
             zip,
             time,
@@ -198,8 +235,8 @@ struct FormatProbe {
     format_version: u32,
 }
 
-/// The default bound on one document's unpacked size
-/// ([`BundleReader::open`]). Each document is parsed whole in memory,
+/// The default bound on one document's unpacked size, for writing
+/// ([`BundleWriter::new`]) and reading ([`BundleReader::open`]). Each document is parsed whole in memory,
 /// so a zip whose entry inflates far beyond any real server's catalog
 /// is refused before it is read.
 pub const MAX_DOCUMENT_BYTES: u64 = 512 * 1024 * 1024;
