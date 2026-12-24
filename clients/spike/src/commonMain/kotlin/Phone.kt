@@ -23,6 +23,10 @@ class Phone(private val client: String = "ios", private var token: String? = nul
     var admin = false
         private set
 
+    /** The server's identity, once known. */
+    var server: String? = null
+        private set
+
     suspend fun signIn(username: String, password: String, viewer: Viewer? = null, pin: String = ""): List<Viewer> {
         val body = buildJsonObject {
             put("username", username.trim())
@@ -52,7 +56,7 @@ class Phone(private val client: String = "ios", private var token: String? = nul
     suspend fun backdrop(id: String) = send("items/$id/artwork/backdrop", null, checkNotNull(token))
 
     suspend fun save(): String = buildJsonObject {
-        put("identity", Json.parseToJsonElement(send("server/identity", null, null)))
+        put("identity", Json.parseToJsonElement(send("server/identity", null, null)).also { server = serverId(it) })
         put("addresses", Json.parseToJsonElement(send("server/addresses", null, checkNotNull(token))))
         put("token", token)
         put("admin", admin)
@@ -61,6 +65,7 @@ class Phone(private val client: String = "ios", private var token: String? = nul
     suspend fun restore(record: String): List<Viewer> {
         val saved = Json.parseToJsonElement(record).jsonObject
         token = saved.getValue("token").jsonPrimitive.content
+        server = saved["identity"]?.let(::serverId)
         // Sign-ins saved before D120 don't say, so they get the button too.
         admin = saved["admin"]?.jsonPrimitive?.booleanOrNull ?: true
         return phoneWire.decodeFromString(send("profiles", null, token))
@@ -282,6 +287,33 @@ class Phone(private val client: String = "ios", private var token: String? = nul
         true
     } catch (_: NotReady) { false }
 
+    /** An answer as the server gave it. */
+    internal suspend fun text(path: String) = send(path, null, checkNotNull(token))
+
+    /** What to fetch to keep a book or an episode on this device (API-AUDIO §7.2). */
+    suspend fun manifest(id: String, episode: Boolean) = phoneWire.decodeFromString<DownloadManifest>(
+        send("${heard(id, episode)}/download?client=$client", null, checkNotNull(token)))
+
+    /** Places reached without the server; the newer one wins there (§7.3). */
+    internal suspend fun replay(places: List<Place>) = phoneWire.decodeFromString<ReplayAnswer>(send("sync/progress", buildJsonObject {
+        putJsonArray("progress") { places.forEach { place -> addJsonObject {
+            put(if (place.episode) "episode_id" else "item_id", place.id); put("position_ms", place.position)
+            if (place.finished) put("finished", true)
+            put("client_updated_at", isoTime(place.at))
+        } } }
+    }.toString(), checkNotNull(token))).results
+
+    /** Listens recorded without the server (§7.4). Sending one again is safe. */
+    internal suspend fun upload(listens: List<Listen>) { send("listening/sessions", buildJsonObject {
+        putJsonArray("sessions") { listens.forEach { listen -> addJsonObject {
+            put("id", listen.id); put(if (listen.episode) "episode_id" else "item_id", listen.item)
+            put("started_at", isoTime(listen.started)); put("ended_at", isoTime(listen.ended))
+            put("start_position_ms", listen.from); put("position_ms", listen.to)
+            if (listen.length > 0) put("duration_ms", listen.length)
+            put("listened_ms", listen.listened); put("client_name", app)
+        } } }
+    }.toString(), checkNotNull(token)) }
+
     private fun heard(id: String, episode: Boolean) = (if (episode) "podcast-episodes/" else "audiobooks/") + id
 
     /** Writes only what is given. [episode]: [id] is a podcast episode's. */
@@ -401,7 +433,15 @@ class PlaybackReports(private val phone: Phone, plan: Plan) {
 class StoppedByAdmin : Exception("Playback was stopped by an administrator.")
 
 /** A request that failed, in words to show. */
-class TransportError(message: String) : Exception(message)
+open class TransportError(message: String) : Exception(message)
+
+/** The server didn't answer. */
+class Unreachable : TransportError("Could not reach Parlour. Check the address and connection.")
+
+/** The server no longer has it, or not for this profile. */
+class Gone : TransportError("That is no longer on the server.")
+
+internal fun serverId(identity: JsonElement) = identity.jsonObject["server_id"]?.jsonPrimitive?.contentOrNull
 
 /** A 503 to [Phone.ready]: the server is still making the copy. */
 class NotReady : Exception("Not ready yet.")

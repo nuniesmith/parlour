@@ -262,6 +262,7 @@ internal fun Controls(player: BookPlayer) = Column(Modifier.fillMaxWidth().clip(
         Button(player::toggle) { Text(if (player.preparing) "Preparing…" else if (player.playing) "Pause" else "Play") }
         OutlinedButton({ player.skip(30) }, Modifier.semantics { contentDescription = "Forward 30 seconds" }) { Text("+30 s") }
     }
+    if (player.away) Quiet("Parlour can't be reached. Your place is kept on this device and sent later.")
     if (player.preparing) Text("The server is converting this ${if (player.episode == null) "part of the book" else "episode"} for iPhone. It is kept once made.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -277,7 +278,7 @@ internal fun Controls(player: BookPlayer) = Column(Modifier.fillMaxWidth().clip(
 /** [change] runs a request and shows its error; [play] opens the player from a
  *  place in the book, or where it was left. */
 internal fun LazyListScope.book(api: Phone, page: BookPage, player: BookPlayer?, enabled: Boolean,
-                                openSeries: (String) -> Unit, openAuthor: (String) -> Unit, play: (Long?) -> Unit, change: (suspend () -> Unit) -> Unit) {
+                                openSeries: (String) -> Unit, openAuthor: (String) -> Unit, play: (Long?) -> Unit, download: @Composable (Book) -> Unit, change: (suspend () -> Unit) -> Unit) {
     val book = player?.book ?: page.book
     val here = player?.position ?: book.resumePosition
     item { Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
@@ -300,6 +301,7 @@ internal fun LazyListScope.book(api: Phone, page: BookPage, player: BookPlayer?,
     else item(key = "play") { Button({ play(null) }, Modifier.fillMaxWidth(), enabled = enabled) {
         Text(if (here > 0) "Resume at ${clockTime(here)}" else "Play")
     } }
+    if (playable) item(key = "download") { download(book) }
     item(key = "manage") {
         fun manage(restart: Boolean = false, write: suspend () -> BookProgress) = change {
             val changed = book.copy(progress = write())

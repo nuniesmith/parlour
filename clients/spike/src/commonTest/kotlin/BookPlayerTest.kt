@@ -6,7 +6,7 @@ import kotlin.test.*
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class BookPlayerTest {
     /** Plays in the test's time, one file at a time. */
-    private class Output(val time: () -> Long) : Speaker {
+    internal class Output(val time: () -> Long) : Speaker {
         var events: SpeakerEvents? = null
         val loads = mutableListOf<String>()
         var from = 0L; var since: Long? = null; var speed = 1.0; var closed = false; var shown = ""

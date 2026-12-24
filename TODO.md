@@ -2311,7 +2311,13 @@ the shared screens. The S tasks below stay as the iOS checklist.
     addresses, because it has no browser to open them in.
   - [ ] Check transcripts on an Android phone and a Fire TV: the steps are in
     `clients/README.md`.
-- [ ] S4 (M) Optional later: offline downloads via
+- [ ] S6 (M) **Offline listening in the phone apps (D135).**
+  - [x] iOS: download audiobooks and podcast episodes, a Downloads page,
+    playing without the server, and sending the place and the listens later.
+  - [ ] Check on the owner's iPhone: download on mobile data and with the
+    phone locked, then listen in flight mode. Steps in `clients/README.md`.
+  - [ ] The same on Android phones. Fire TV leaves it out.
+- [ ] S4 (M) Optional later: offline downloads of films and shows via
   `AVAssetDownloadTask` — clean for Parlour's **unencrypted**
   HLS (no FairPlay complexity — don't import it); downloads
   are sandbox assets, rendition chosen from the T10 ladder.

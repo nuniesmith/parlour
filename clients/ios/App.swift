@@ -3,6 +3,7 @@ import AVKit
 import Security
 import WebKit
 import MediaPlayer
+import CryptoKit
 import ParlourSpike
 
 private final class NoRedirect: NSObject, URLSessionTaskDelegate {
@@ -82,6 +83,7 @@ final class Connection: NSObject, Transport {
     }
 
     func speaker() -> Speaker { narration }
+    func files() -> KeptFiles { Downloads.shared }
 
     /// D120: the web UI's own pages for admins, signed in separately.
     func admin(origin: String, page: String) {
@@ -147,11 +149,124 @@ final class Connection: NSObject, Transport {
             // Before signing in, these more likely mean the wrong address.
             case 400 where token != nil: done(nil, "The server did not accept that.")
             case 409 where path.hasPrefix("profiles/"): done(nil, "You already have a profile with that name.")
-            case 404 where token != nil: done(nil, "That is no longer on the server.")
+            // Both in words by PhoneController.kt. 502 to 504: a proxy answers, the server doesn't.
+            case 404 where token != nil: done(nil, "gone")
+            case 0, 502, 503, 504: done(nil, "unreachable")
             case 409 where token != nil: done(nil, "That changed somewhere else. Check it and try again.")
             default: done(nil, "Could not reach Parlour. Check the address and connection.")
             }
         }.resume()
+    }
+}
+
+/// The download folder, and the transfers into it. iOS runs those by itself, so
+/// they go on while the phone is locked or the app is gone.
+private final class Downloads: NSObject, KeptFiles, URLSessionDownloadDelegate {
+    static let shared = Downloads()
+    let root: URL
+    /// Set when iOS starts the app only to hear that transfers are done.
+    var finished: (() -> Void)?
+    private var session: URLSession!
+    private var running = [String: Int64]()
+    private var waiting: [() -> Void]? = []
+
+    override init() {
+        root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("downloads", isDirectory: true)
+        super.init()
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var folder = root
+        try? folder.setResourceValues(values)
+        let setup = URLSessionConfiguration.background(withIdentifier: "com.nuniesmith.parlour.downloads")
+        // The addresses work for six hours.
+        setup.timeoutIntervalForResource = 6 * 3600
+        // Its own queue: checking a large file takes seconds.
+        session = URLSession(configuration: setup, delegate: self, delegateQueue: nil)
+        session.getAllTasks { tasks in DispatchQueue.main.async {
+            for task in tasks { if let path = self.target(task)?.path { self.running[path] = task.countOfBytesReceived } }
+            let calls = self.waiting ?? []
+            self.waiting = nil
+            calls.forEach { $0() }
+        } }
+    }
+
+    /// Where a transfer goes, and the SHA-256 it must have.
+    private func target(_ task: URLSessionTask) -> (path: String, sha256: String)? {
+        let parts = task.taskDescription?.split(separator: "\n").map(String.init) ?? []
+        return parts.count == 2 ? (parts[0], parts[1]) : nil
+    }
+
+    func folders() -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []).sorted() }
+
+    func read(path: String) -> String? { try? String(contentsOf: root.appendingPathComponent(path), encoding: .utf8) }
+
+    func write(path: String, text: String?) -> Bool {
+        let file = root.appendingPathComponent(path)
+        do {
+            guard let text else { try FileManager.default.removeItem(at: file); return true }
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file, options: .atomic)
+            return true
+        } catch { return false }
+    }
+
+    func has(path: String) -> Bool { FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path) }
+
+    func fetch(path: String, url: String, sha256: String) {
+        guard running[path] == nil, let url = URL(string: url), url.scheme == "https" else { return }
+        let task = session.downloadTask(with: url)
+        task.taskDescription = path + "\n" + sha256
+        running[path] = 0
+        task.resume()
+    }
+
+    func arrived(path: String) -> Int64 { running[path] ?? -1 }
+
+    func cancel(folder: String) {
+        session.getAllTasks { tasks in
+            for task in tasks where self.target(task)?.path.hasPrefix(folder + "/") == true { task.cancel() }
+        }
+    }
+
+    func whenReady(done: @escaping () -> Void) {
+        if waiting == nil { done() } else { waiting?.append(done) }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
+                    totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        guard let path = target(downloadTask)?.path else { return }
+        DispatchQueue.main.async { if self.running[path] != nil { self.running[path] = totalBytesWritten } }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        guard let (path, sha256) = target(downloadTask), (downloadTask.response as? HTTPURLResponse)?.statusCode == 200,
+              digest(location) == sha256 else { return }
+        // Fails when the download was removed meanwhile, with its folder.
+        try? FileManager.default.moveItem(at: location, to: root.appendingPathComponent(path))
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let path = target(task)?.path else { return }
+        DispatchQueue.main.async { self.running[path] = nil }
+    }
+
+    func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+        DispatchQueue.main.async { self.finished?(); self.finished = nil }
+    }
+
+    private func digest(_ file: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        var hash = SHA256()
+        do {
+            while try autoreleasepool(invoking: {
+                guard let part = try handle.read(upToCount: 1 << 20), !part.isEmpty else { return false }
+                hash.update(data: part)
+                return true
+            }) {}
+        } catch { return nil }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 }
 
@@ -230,7 +345,8 @@ private final class Narration: NSObject, Speaker {
     func listen(events: SpeakerEvents?, back: Int32) { self.events = events; self.back = Int(back) }
 
     func load(url: String, position: Int64, play: Bool, speed: Double) {
-        guard let url = URL(string: url) else { events?.failed(); return }
+        // Without a scheme, it is a file in the download folder.
+        guard let url = url.contains("://") ? URL(string: url) : Downloads.shared.root.appendingPathComponent(url) else { events?.failed(); return }
         live = false
         opening?.cancel()
         opening = nil
@@ -240,7 +356,7 @@ private final class Narration: NSObject, Speaker {
         target = position
         player.replaceCurrentItem(with: nil)
         if play { self.play(speed: speed) }
-        guard url.path.contains("/podcast-episodes/"), url.lastPathComponent == "stream" else { open(url, at: position); return }
+        guard !url.isFileURL, url.path.contains("/podcast-episodes/"), url.lastPathComponent == "stream" else { open(url, at: position); return }
         // An episode the server doesn't have redirects to its publisher. iOS refuses
         // plain HTTP, so ask for the same address over HTTPS, as browsers do.
         var request = URLRequest(url: url, timeoutInterval: 20)
@@ -1239,4 +1355,9 @@ private final class Admin: UIViewController, WKNavigationDelegate, WKUIDelegate,
 }
 
 @main
-final class App: UIResponder, UIApplicationDelegate {}
+final class App: UIResponder, UIApplicationDelegate {
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        Downloads.shared.finished = completionHandler
+    }
+}

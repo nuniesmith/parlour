@@ -3345,3 +3345,17 @@ with a word.
   item is certain, which keeps matches and ratings; files are only moved
   (D117) where several shows had been mixed. Series that are already matched
   aren't looked up again for this, because that could undo a manual match.
+- **D135. A download is played from the device even when the server is there,
+  and offline listening needs no sign-in.** Decided 2026-12-24, for the iOS
+  app; follows the contract in `docs/API-AUDIO.md` §7. The kept files and the
+  server's own answers for the page are stored together, so the page opens the
+  same way with or without the server. A new version replaces the old one only
+  once it is whole, and only when the listener asks. The sign-in screen opens a
+  profile's downloads directly, because signing in needs the server. A profile
+  with a PIN still asks for it, so the app keeps that PIN in the Keychain; the
+  alternative was to leave a protected profile's downloads open or unusable
+  offline. Places reached offline go through the replay, where the newer time
+  wins, and never through the online write. Downloads use any connection,
+  mobile data included. An episode the server hasn't downloaded can't be kept,
+  because its publisher gives no hash to check it by. Forget removes the
+  server's downloads.
