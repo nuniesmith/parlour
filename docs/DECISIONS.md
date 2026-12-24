@@ -3381,6 +3381,13 @@ with a word.
   succeeded and the import then refused it. The writer now applies the
   reader's limit, so such an export or nightly backup fails and says why.
   Raising the limit is left until a server gets near it.
+- **D139. Parlour runs on Oryx.** The owner decided on 2026-12-24 to move it
+  from Sullivan for the RTX 3080 (Sullivan's GeForce GT 710 can't convert
+  video, D109). This replaces D4's choice of host. The media stays on Sullivan and is
+  mounted read-only over Samba; the database, artwork and cache are on Oryx's
+  own disk. D118 still holds, with Oryx in Sullivan's place: the publish job
+  starts `media-deploy.yml` in `nuniesmith/oryx`, which dumps the database
+  before it recreates Parlour.
 - **D140 — DECIDED 2026-12-24 (owner): any listener can keep any podcast
   episode, and an admin can turn that off per account.** Until now a phone
   could keep only what the server had already downloaded, and only an admin
