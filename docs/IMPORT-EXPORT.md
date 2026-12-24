@@ -46,13 +46,13 @@ them beside the sidecars, is XFER6 (§13.13–§13.14).
 - **D36(a) (decided 2026-12-07, owner): format version 3.** Each
   profile's audiobook and podcast-episode progress (`book_progress`,
   AB11's `hidden` and `client_updated_at` included) travels in
-  `user_data.json` (§3, §5.6, §9). The server writes version 4 and
-  reads 1 to 4. Listening sessions, chapters and the Live TV / radio
+  `user_data.json` (§3, §5.6, §9). The server writes version 5 and
+  reads 1 to 5. Listening sessions, chapters and the Live TV / radio
   tables (§17) are still not carried.
 - **D36(b) (decided 2026-12-07, owner; built 2026-12-24):** a sign-in's
   client IP stays on the server that recorded it. Exports and nightly
   backups leave it out of the Activity feed (§5.6). The format version
-  stays at 4. Bundles written before this still hold the IPs.
+  stayed at 4. Bundles written before this still hold the IPs.
 - **Readings this spec made inside D14/D25:** listed in §10 for the
   owner to veto.
 
@@ -108,6 +108,7 @@ Rules for the zip itself:
   - library `kind`: `movies` `shows` `audiobooks` `ebooks` `music`
     `podcasts` `livetv` (`livetv` added by LTV1, §17)
   - item `kind`: `movie` `series` `season` `episode` `audiobook`
+    `album` `track` (the last two from version 5, D147)
   - `metadata_status`: `unmatched` `matched` `needs_review` `failed`
   - segment `kind`: `intro` `credits` `recap`
   - segment `source`: `chapters` `fingerprint` `manual` `heuristic`
@@ -156,8 +157,12 @@ with `-` between words.
 ## 3. Versioning
 
 - **Identity:** `manifest.json` says `"format": "parlour-export"` and
-  `"format_version": 4`. That is the version this server writes.
-- **Versions read: 1 to 4** (D40, D36(a), D82).
+  `"format_version": 5`. That is the version this server writes.
+- **Versions read: 1 to 5** (D40, D36(a), D82, D147).
+  - **Version 5** adds two item kinds, `album` and `track`, nothing
+    else. A track's `season_number` and `episode_number` are its disc
+    and number, and its parent is its album. An older bundle that
+    holds either kind is inconsistent (§4).
   - **Version 4** drops `preferences.remote_bitrate_cap_kbps`.
     Older bundles still import. The reader ignores the cap and notes
     any set value. Version 4 rejects the field even when null.
@@ -180,7 +185,7 @@ with `-` between words.
     even empty, is inconsistent (§4), as for D40's fields.
 - **Version check first:** the reader checks those two before it
   parses anything else. So a newer bundle gets "the bundle is format
-  version 5; this server reads versions 1 to 4", not an error about
+  version 6; this server reads versions 1 to 5", not an error about
   some field.
 - **Strict:** an unknown field in any document is an error. This
   version never drops data it doesn't understand: an older server

@@ -2344,7 +2344,13 @@ the shared screens. The S tasks below stay as the iOS checklist.
     pages.
   - [ ] G2: thumbnails while scrubbing, in the apps.
   - [ ] G3: recent searches in the apps.
-  - [ ] G4: music, on the server, the web and the apps.
+  - [ ] G4: music ([how it works](docs/MUSIC.md), D147).
+    - [x] Server: scan, albums, artists, genres, tracks, plays, likes, search.
+    - [ ] Web.
+    - [ ] iPhone and iPad.
+    - [ ] Android phones and Fire TV.
+    - [ ] Songs in playlists.
+    - [ ] Scan the household's own music on Oryx and look through the albums.
   - [ ] G5: suggestions on Fire TV's own home screen. Needs a real Fire TV.
 
 ---

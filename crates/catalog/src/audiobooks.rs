@@ -54,9 +54,10 @@ use crate::parse::sort_title;
 use crate::probe::run_tool;
 use crate::scan::{mark_missing, ScanReport};
 
-/// Audio file extensions an audiobooks library picks up.
+/// Audio file extensions an audiobooks or a music library picks up.
 pub const AUDIO_EXTENSIONS: &[&str] = &[
-    "m4b", "m4a", "mp3", "flac", "ogg", "oga", "opus", "aac", "wav", "wma",
+    "m4b", "m4a", "mp3", "flac", "ogg", "oga", "opus", "aac", "wav", "wma", "aif", "aiff", "ape",
+    "wv",
 ];
 
 /// Folder images used as a book's cover, in order of preference.
@@ -574,7 +575,7 @@ pub fn split_genres(value: &str) -> Vec<String> {
         .collect()
 }
 
-fn file_stem(rel_path: &str) -> String {
+pub(crate) fn file_stem(rel_path: &str) -> String {
     let name = rel_path.rsplit('/').next().unwrap_or(rel_path);
     name.rsplit_once('.')
         .map(|(s, _)| s)
@@ -646,7 +647,7 @@ pub fn build_chapters(tracks: &[ChapterTrack<'_>]) -> Vec<BookChapter> {
 
 // ---------------------------------------------------------------- scan
 
-fn mtime_utc(t: SystemTime) -> DateTime<Utc> {
+pub(crate) fn mtime_utc(t: SystemTime) -> DateTime<Utc> {
     let dt: DateTime<Utc> = t.into();
     DateTime::from_timestamp_micros(dt.timestamp_micros()).unwrap_or(dt)
 }
@@ -1149,26 +1150,7 @@ async fn rebuild_book(
         .bind(index as i32)
         .fetch_one(pool)
         .await?;
-        sqlx::query("DELETE FROM media_streams WHERE file_id = $1")
-            .bind(file_id)
-            .execute(pool)
-            .await?;
-        for s in &probe.streams {
-            sqlx::query(
-                "INSERT INTO media_streams
-                     (file_id, stream_index, kind, codec, language, channels, bit_rate, is_default)
-                 VALUES ($1, $2, 'audio', $3, $4, $5, $6, $7)",
-            )
-            .bind(file_id)
-            .bind(s.index)
-            .bind(&s.codec)
-            .bind(&s.language)
-            .bind(s.channels)
-            .bind(s.bit_rate)
-            .bind(s.is_default)
-            .execute(pool)
-            .await?;
-        }
+        write_audio_streams(pool, file_id, &probe.streams).await?;
     }
     // Earlier rows of this book that are not among its files now
     // (renamed or deleted tracks) stop counting at once, so the
@@ -1226,6 +1208,35 @@ async fn rebuild_book(
         })
     });
     Ok((item_id, embedded))
+}
+
+/// Replace a file's streams with what its probe found.
+pub(crate) async fn write_audio_streams(
+    pool: &parlour_db::PgPool,
+    file_id: Uuid,
+    streams: &[AudioStream],
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM media_streams WHERE file_id = $1")
+        .bind(file_id)
+        .execute(pool)
+        .await?;
+    for s in streams {
+        sqlx::query(
+            "INSERT INTO media_streams
+                 (file_id, stream_index, kind, codec, language, channels, bit_rate, is_default)
+             VALUES ($1, $2, 'audio', $3, $4, $5, $6, $7)",
+        )
+        .bind(file_id)
+        .bind(s.index)
+        .bind(&s.codec)
+        .bind(&s.language)
+        .bind(s.channels)
+        .bind(s.bit_rate)
+        .bind(s.is_default)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
 }
 
 /// Extract an embedded cover into `dest_dir` as
@@ -1301,7 +1312,7 @@ pub async fn extract_embedded_cover(
     Ok(dest)
 }
 
-/// Keep a book's one poster in `images` (kind `poster`), in this
+/// Keep a book's or an album's one poster in `images` (kind `poster`), in this
 /// order (AB6, D30):
 ///
 /// 1. a cover an admin's match applied (variant `match`, in the
@@ -1315,7 +1326,7 @@ pub async fn extract_embedded_cover(
 /// `Some(None)` means "probed, no embedded cover", `None` means "not
 /// probed this scan", and an existing extracted cover is kept. Writes
 /// only when something changed. Returns errors to report.
-async fn sync_cover(
+pub(crate) async fn sync_cover(
     pool: &parlour_db::PgPool,
     item_id: Uuid,
     folder_cover: Option<&str>,

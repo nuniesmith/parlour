@@ -253,7 +253,8 @@ fn the_fixtures_cover_every_value_of_every_closed_set() {
         .iter()
         .map(|p| p.preferences.segment_skip)
         .collect();
-    assert_eq!(kinds.len(), ItemKind::ALL.len());
+    // The fixture is version 1, from before albums and tracks.
+    assert_eq!(kinds.len(), ItemKind::ALL.len() - 2);
     assert_eq!(
         statuses.len(),
         MetadataStatus::ALL.len() - 1,
@@ -446,13 +447,13 @@ fn a_newer_version_is_named_before_its_fields_are_read() {
     let newer = replace(
         fixture_documents(),
         MANIFEST_JSON,
-        br#"{"format": "parlour-export", "format_version": 5, "something_new": true}"#,
+        br#"{"format": "parlour-export", "format_version": 6, "something_new": true}"#,
     );
     let err = refusal(zip_of(&newer));
-    assert!(matches!(err, BundleError::UnsupportedVersion(5)), "{err}");
+    assert!(matches!(err, BundleError::UnsupportedVersion(6)), "{err}");
     assert_eq!(
         err.to_string(),
-        "the bundle is format version 5; this server reads versions 1 to 4"
+        "the bundle is format version 6; this server reads versions 1 to 5"
     );
     let older = replace(
         fixture_documents(),
@@ -463,6 +464,22 @@ fn a_newer_version_is_named_before_its_fields_are_read() {
         refusal(zip_of(&older)),
         BundleError::UnsupportedVersion(0)
     ));
+}
+
+/// D147: an album in a bundle from before version 5 is refused.
+#[test]
+fn albums_are_from_version_5() {
+    let mut bundle = fixture();
+    bundle.catalog.items[0].kind = ItemKind::Album;
+    let named = |b: &Bundle| {
+        b.problems().iter().any(|p| {
+            p.to_string()
+                .contains("the kind album is from format version 5")
+        })
+    };
+    assert!(named(&bundle));
+    bundle.manifest.format_version = 5;
+    assert!(!named(&bundle));
 }
 
 /// D40, D36(a): the version-1 fixtures (a bundle an older server
@@ -493,7 +510,8 @@ fn a_version_1_bundle_still_reads() {
             && reads_version(2)
             && reads_version(3)
             && reads_version(4)
-            && !reads_version(5)
+            && reads_version(5)
+            && !reads_version(6)
             && !reads_version(0)
     );
 }
@@ -1266,9 +1284,9 @@ fn the_coverage_list_names_each_table_and_column_once() {
 // ------------------------------------------------------------ format v4 (D82)
 
 #[test]
-fn the_v4_fixture_is_the_current_format_and_carries_no_cap() {
+fn the_v4_fixture_reads_back_and_carries_no_cap() {
     let bundle = fixture_v4();
-    assert_eq!(bundle.manifest.format_version, FORMAT_VERSION);
+    assert_eq!(bundle.manifest.format_version, 4);
     assert_eq!(bundle.problems(), Vec::<Problem>::new());
     let (_, read) = open(write(&bundle)).expect("a v4 bundle opens");
     assert_eq!(read, bundle);

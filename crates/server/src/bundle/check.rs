@@ -56,7 +56,30 @@ pub(super) fn problems(bundle: &Bundle) -> Vec<Problem> {
     version_two(bundle, &mut p);
     version_three(bundle, &items, &mut p);
     version_four(bundle, &mut p);
+    version_five(bundle, &mut p);
     p.0
+}
+
+/// D147: albums and tracks came with version 5.
+fn version_five(bundle: &Bundle, p: &mut Problems) {
+    let version = bundle.manifest.format_version;
+    if version >= 5 {
+        return;
+    }
+    for item in &bundle.catalog.items {
+        if matches!(item.kind, ItemKind::Album | ItemKind::Track) {
+            p.add(
+                CATALOG_JSON,
+                format!(
+                    "item '{}' in '{}': the kind {} is from format version 5, but the \
+                     manifest says version {version}",
+                    item.stable_key,
+                    item.library,
+                    item.kind.as_str(),
+                ),
+            );
+        }
+    }
 }
 
 /// D82: version 4 retired the remote bitrate cap. A version-4 bundle

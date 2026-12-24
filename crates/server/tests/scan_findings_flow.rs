@@ -2,12 +2,12 @@
 //! reproduced and pinned on a private loopback instance with synthetic
 //! fixtures (never the real library):
 //!
-//! - **A — ebooks and music "ingest 0 files".** Parlour has no catalogue
-//!   for either (no item kind holds them; ROADMAP "Growth after that"):
-//!   a scan of one used to walk it as videos and find nothing. Now the
-//!   scan route answers 409 with a plain sentence, a queued scan walks
-//!   nothing and says why, and no file in them is ever catalogued as a
-//!   video (a music video included).
+//! - **A — ebooks "ingest 0 files".** Parlour has no catalogue for them
+//!   (no item kind holds them; ROADMAP "Growth after that"): a scan
+//!   used to walk one as videos and find nothing. Now the scan route
+//!   answers 409 with a plain sentence, a queued scan walks nothing and
+//!   says why, and no file in it is ever catalogued as a video. Music
+//!   was the same until D147 (`music_flow`).
 //! - **B — audiobook tracks end `available=false`.** The ABS layout
 //!   (Author/Title/numbered MP3s with embedded pictures, `cover.jpg`,
 //!   `metadata.json`) ingests and stays available over re-scans with
@@ -435,27 +435,18 @@ async fn scan_findings_flow() {
     );
     let app = Client::login(&base).await;
 
-    // ------------------------------------------------ A: ebooks, music
+    // ------------------------------------------------------- A: ebooks
     let ebooks = root.join("ebooks");
     std::fs::create_dir_all(&ebooks).unwrap();
     for name in ["One.epub", "Two.pdf", "Three.mobi"] {
         std::fs::write(ebooks.join(name), b"not really a book").unwrap();
     }
     make_video(&ebooks.join("Trailer (2020).mp4"));
-    let music = root.join("music");
     let picture = root.join("picture.jpg");
     make_picture(&picture);
-    make_track(
-        &music.join("Artist/Album/01 - Song.mp3"),
-        "Album",
-        "Artist",
-        1,
-        1,
-        &picture,
-    );
-    make_video(&music.join("Artist/Music Video (2019).mkv"));
-    for (name, kind, dir) in [("Ebooks", "ebooks", &ebooks), ("Music", "music", &music)] {
-        let id = app.library(name, kind, dir).await;
+    {
+        let kind = "ebooks";
+        let id = app.library("Ebooks", kind, &ebooks).await;
         let (s, v) = app
             .req(
                 Method::POST,

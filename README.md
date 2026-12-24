@@ -59,7 +59,8 @@ image, for 64-bit Intel and AMD machines (`linux/amd64`) only.
   services such as TMDB, podcast feeds and guide sources only for the features
   that use them.
 
-Not here: music and ebook libraries, DVR, plugins, and clustering.
+Not here: screens for music (the server already reads it), ebook libraries, DVR,
+plugins, and clustering.
 [What works where](docs/PLATFORMS.md) compares the web, phone and TV apps.
 
 ## Try it
@@ -165,7 +166,7 @@ behaves; none of their code, artwork or wording is in it.
 
 - [Architecture](docs/ARCHITECTURE.md): the code layout and how each part works
 - [Decisions](docs/DECISIONS.md): what was settled, and why
-- [Live TV and radio](docs/LIVE-TV.md), [Requests](docs/REQUESTS.md),
+- [Live TV and radio](docs/LIVE-TV.md), [Music](docs/MUSIC.md), [Requests](docs/REQUESTS.md),
   [Import, export and backups](docs/IMPORT-EXPORT.md)
 
 ## Licence

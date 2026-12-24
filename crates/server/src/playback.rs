@@ -3032,6 +3032,8 @@ const AUDIO_FALLBACK_PART: &str = "audio.part.m4a";
 /// AAC bit rate per channel; mono books stay mono, more than two
 /// channels are folded to stereo.
 const AUDIO_FALLBACK_KBPS_PER_CHANNEL: i32 = 64;
+/// ...and for a song (D147).
+const MUSIC_KBPS_PER_CHANNEL: i32 = 128;
 
 /// The ffmpeg arguments that turn `src`'s first audio stream into an
 /// AAC-in-MP4 file with its index at the front (`+faststart`), so a
@@ -3039,7 +3041,12 @@ const AUDIO_FALLBACK_KBPS_PER_CHANNEL: i32 = 64;
 /// AAC as it is (only the container was the problem). Pictures, tags
 /// and chapters are dropped: the book's chapters and cover come from
 /// the catalog, not the stream.
-pub fn audio_fallback_args(src: &str, copy: bool, channels: Option<i32>) -> Vec<String> {
+pub fn audio_fallback_args(
+    src: &str,
+    copy: bool,
+    channels: Option<i32>,
+    music: bool,
+) -> Vec<String> {
     let mut args: Vec<String> = [
         "-y",
         "-v",
@@ -3064,16 +3071,18 @@ pub fn audio_fallback_args(src: &str, copy: bool, channels: Option<i32>) -> Vec<
     } else {
         let channels = channels.filter(|c| *c > 0).unwrap_or(2);
         let out_channels = channels.min(2);
-        args.extend([
-            "-c:a".into(),
-            "aac".into(),
+        args.extend(["-c:a".into(), "aac".into()]);
+        if !music {
             // ffmpeg's faster AAC coder: ~1.5x the default's speed for
             // speech that doesn't need the slower search.
-            "-aac_coder".into(),
-            "fast".into(),
-            "-b:a".into(),
-            format!("{}k", AUDIO_FALLBACK_KBPS_PER_CHANNEL * out_channels),
-        ]);
+            args.extend(["-aac_coder".into(), "fast".into()]);
+        }
+        let per_channel = if music {
+            MUSIC_KBPS_PER_CHANNEL
+        } else {
+            AUDIO_FALLBACK_KBPS_PER_CHANNEL
+        };
+        args.extend(["-b:a".into(), format!("{}k", per_channel * out_channels)]);
         if channels > 2 {
             args.extend(["-ac".into(), "2".into()]);
         }
@@ -3105,9 +3114,10 @@ pub(crate) struct AudioSource {
     mtime: DateTime<Utc>,
     codec: Option<String>,
     channels: Option<i32>,
+    music: bool,
 }
 
-/// An available book track (the fallback is for audio items only: a
+/// An available book track or song (the fallback is for audio items only: a
 /// video file's sound is never converted this way).
 pub(crate) async fn load_audio_source(
     app: &AppState,
@@ -3115,7 +3125,7 @@ pub(crate) async fn load_audio_source(
 ) -> Result<AudioSource, AppError> {
     sqlx::query_as::<_, AudioSource>(
         "SELECT f.id, f.path, f.size_bytes, f.mtime,
-                s.codec, s.channels
+                s.codec, s.channels, i.kind = 'track' AS music
          FROM media_files f
          JOIN media_items i ON i.id = f.item_id
          LEFT JOIN LATERAL (
@@ -3123,7 +3133,7 @@ pub(crate) async fn load_audio_source(
              WHERE file_id = f.id AND kind = 'audio'
              ORDER BY is_default DESC, stream_index LIMIT 1
          ) s ON true
-         WHERE f.id = $1 AND f.available AND i.kind = 'audiobook'",
+         WHERE f.id = $1 AND f.available AND i.kind IN ('audiobook', 'track')",
     )
     .bind(file_id)
     .fetch_optional(&app.pool)
@@ -3147,7 +3157,7 @@ fn audio_fallback_job(app: &AppState, src: &AudioSource) -> CacheJob {
     CacheJob {
         dir: audio_fallback_dir(app, src.id),
         stamp: audio_fallback_stamp(src.size_bytes, src.mtime),
-        args: audio_fallback_args(&src.path, copy, src.channels),
+        args: audio_fallback_args(&src.path, copy, src.channels, src.music),
         publish: Some((AUDIO_FALLBACK_PART, AUDIO_FALLBACK_FILE)),
         slots: None,
         fresh: false,
@@ -3168,7 +3178,8 @@ pub(crate) async fn load_episode_audio_source(
 ) -> Result<Option<AudioSource>, AppError> {
     sqlx::query_as::<_, AudioSource>(
         "SELECT id, file_path AS path, COALESCE(file_size_bytes, 0) AS size_bytes,
-                downloaded_at AS mtime, file_codec AS codec, NULL::integer AS channels
+                downloaded_at AS mtime, file_codec AS codec, NULL::integer AS channels,
+                false AS music
          FROM podcast_episodes
          WHERE id = $1 AND file_path IS NOT NULL AND downloaded_at IS NOT NULL",
     )
@@ -3410,11 +3421,17 @@ enum ReportTarget {
     Listen(crate::listening::Target),
     /// A live channel: the registry and Activity only. No watch state.
     Live,
+    /// A song (D147): the registry, and a play counted when it stops. No
+    /// position, and no Activity line for each song.
+    Song,
 }
 
 fn report_target(kind: &str, id: Uuid) -> ReportTarget {
     if kind == LIVETV_CHANNEL {
         return ReportTarget::Live;
+    }
+    if kind == "track" {
+        return ReportTarget::Song;
     }
     match listen_target(kind, id) {
         Some(t) => ReportTarget::Listen(t),
@@ -3456,6 +3473,29 @@ async fn require_item_access(
 /// Whether a video left at `position` counts as watched.
 pub(crate) fn watched(position: i64, duration: Option<i64>) -> bool {
     duration.is_some_and(|d| d > 0 && position * 100 >= d * 90)
+}
+
+/// Whether a song that stopped here was played (D147): half of it, or 4
+/// minutes, whichever comes first.
+fn song_played(body: &ReportBody) -> bool {
+    let at = body.position_ms.unwrap_or(0);
+    at >= 240_000 || body.duration_ms.is_some_and(|d| d > 0 && at * 2 >= d)
+}
+
+async fn count_play(app: &AppState, profile_id: Uuid, item_id: Uuid) -> Result<(), AppError> {
+    sqlx::query(
+        "INSERT INTO user_data (profile_id, item_id, played, last_played_at, play_count, updated_at)
+         VALUES ($1, $2, true, now(), 1, now())
+         ON CONFLICT (profile_id, item_id) DO UPDATE SET
+            played = true, last_played_at = now(),
+            play_count = user_data.play_count + 1, updated_at = now()",
+    )
+    .bind(profile_id)
+    .bind(item_id)
+    .execute(&app.pool)
+    .await
+    .map_err(AppError::from)?;
+    Ok(())
 }
 
 async fn upsert_position(
@@ -3560,9 +3600,10 @@ async fn report_start(
         ReportTarget::Live => {
             return live_start(&app, &user, profile_id, body, client, remote).await
         }
-        ReportTarget::Video => {}
+        ReportTarget::Video => upsert_position(&app, profile_id, &body, true).await?,
+        ReportTarget::Song => {}
     }
-    upsert_position(&app, profile_id, &body, true).await?;
+    let song = kind == "track";
     let plan = body.file_id.and_then(|file_id| {
         app.playback
             .plans
@@ -3582,7 +3623,8 @@ async fn report_start(
         sessions.insert(
             session_id,
             SessionInfo {
-                copy_route: body.transcode_id.is_none().then_some(crate::uplink::Route(
+                // A song takes too little of the uplink to share it out.
+                copy_route: (body.transcode_id.is_none() && !song).then_some(crate::uplink::Route(
                     crate::client_addr::network_of(ip),
                     unreadable,
                 )),
@@ -3602,6 +3644,9 @@ async fn report_start(
                 channel: false,
             },
         );
+    }
+    if song {
+        return Ok(Json(serde_json::json!({"session_id": session_id})));
     }
     let title = crate::activity::item_label(&app.pool, body.item_id).await;
     crate::activity::record(
@@ -3637,7 +3682,7 @@ async fn report_progress(
         }
         // LTV6: a live session keeps its place in Now Playing; nothing
         // is written.
-        ReportTarget::Live => {}
+        ReportTarget::Live | ReportTarget::Song => {}
         ReportTarget::Video => upsert_position(&app, profile_id, &body, false).await?,
     }
     let live = kind == LIVETV_CHANNEL;
@@ -3716,6 +3761,12 @@ async fn report_stopped(
             return listen_stopped(&app, profile_id, target, body).await
         }
         ReportTarget::Live => return live_stopped(&app, &user, profile_id, body).await,
+        ReportTarget::Song => {
+            if end_registry_sessions(&app, profile_id, &body) && song_played(&body) {
+                count_play(&app, profile_id, body.item_id).await?;
+            }
+            return Ok(StatusCode::NO_CONTENT);
+        }
         ReportTarget::Video => {}
     }
     upsert_position(&app, profile_id, &body, false).await?;
@@ -4048,6 +4099,8 @@ struct SessionDto {
     episode_number_end: Option<i32>,
     /// The item whose poster to show (the series for an episode),
     /// or null when neither has one.
+    /// A song's album (D147).
+    album_id: Option<Uuid>,
     poster_item_id: Option<Uuid>,
     /// POD6: a podcast episode's show, for its page
     /// (`/podcast/{podcast_id}`), and the show's cached artwork.
@@ -4083,6 +4136,8 @@ struct SessionRow {
     episode_number: Option<i32>,
     episode_number_end: Option<i32>,
     series_title: Option<String>,
+    #[sqlx(default)]
+    album_id: Option<Uuid>,
     poster_item_id: Option<Uuid>,
     file_duration_ms: Option<i64>,
     podcast_id: Option<Uuid>,
@@ -4163,17 +4218,25 @@ async fn list_sessions(
             }
             continue;
         }
-        // Episode -> season -> series; a movie has neither parent.
+        // Episode -> season -> series; a movie has neither parent. A song
+        // shows its artists where the series goes, and its album's cover.
         let row = sqlx::query_as::<_, SessionRow>(
             "SELECT u.username, p.name AS profile_name, i.title AS item_title,
-                    i.kind AS item_kind, i.season_number, i.episode_number,
-                    i.episode_number_end, sr.title AS series_title,
+                    i.kind AS item_kind,
+                    CASE WHEN i.kind <> 'track' THEN i.season_number END AS season_number,
+                    CASE WHEN i.kind <> 'track' THEN i.episode_number END AS episode_number,
+                    i.episode_number_end,
+                    COALESCE(sr.title, (SELECT string_agg(ar.name, ', ' ORDER BY ip.sort_order)
+                                        FROM item_people ip JOIN people ar ON ar.id = ip.person_id
+                                        WHERE ip.item_id = i.id AND ip.role = 'artist'))
+                        AS series_title,
                     (SELECT c.id FROM media_items c
-                      WHERE c.id IN (sr.id, i.id)
+                      WHERE c.id IN (sr.id, i.id, al.id)
                         AND EXISTS (SELECT 1 FROM images im
                                      WHERE im.item_id = c.id AND im.kind = 'poster'
                                        AND im.path <> '' AND im.path NOT LIKE 'pending:%')
                       ORDER BY (c.id = sr.id) DESC LIMIT 1) AS poster_item_id,
+                    al.id AS album_id,
                     (SELECT f.duration_ms FROM media_files f WHERE f.id = $3) AS file_duration_ms,
                     NULL::uuid AS podcast_id, NULL::text AS show_image_path,
                     NULL::text AS channel_number, NULL::text AS logo_path,
@@ -4183,6 +4246,7 @@ async fn list_sessions(
              JOIN media_items i ON i.id = $2
              LEFT JOIN media_items se ON se.id = i.parent_id AND i.kind = 'episode'
              LEFT JOIN media_items sr ON sr.id = se.parent_id
+             LEFT JOIN media_items al ON al.id = i.parent_id AND i.kind = 'track'
              WHERE p.id = $1",
         )
         .bind(s.profile_id)
@@ -4215,6 +4279,7 @@ fn session_dto(session_id: Uuid, s: SessionInfo, row: SessionRow) -> SessionDto 
         season_number: row.season_number,
         episode_number: row.episode_number,
         episode_number_end: row.episode_number_end,
+        album_id: row.album_id,
         poster_item_id: row.poster_item_id,
         artwork_url: row
             .podcast_id
@@ -4887,7 +4952,7 @@ mod tests {
     fn the_aac_fallback_recipe() {
         // Stereo (or unknown): 128 kb/s AAC, first audio stream only,
         // index at the front, written under the part name.
-        let args = audio_fallback_args("/media/b/01.opus", false, Some(2));
+        let args = audio_fallback_args("/media/b/01.opus", false, Some(2), false);
         assert_eq!(after(&args, "-i"), Some("/media/b/01.opus"));
         assert_eq!(after(&args, "-map"), Some("0:a:0"));
         assert_eq!(after(&args, "-c:a"), Some("aac"));
@@ -4897,20 +4962,24 @@ mod tests {
         assert_eq!(args.last().map(|s| s.as_str()), Some(AUDIO_FALLBACK_PART));
         assert!(!args.iter().any(|a| a == "-ac"));
         assert_eq!(
-            after(&audio_fallback_args("x", false, None), "-b:a"),
+            after(&audio_fallback_args("x", false, None, false), "-b:a"),
             Some("128k")
         );
         // Mono stays mono, at half the rate; surround folds to stereo.
-        let mono = audio_fallback_args("x", false, Some(1));
+        let mono = audio_fallback_args("x", false, Some(1), false);
         assert_eq!(after(&mono, "-b:a"), Some("64k"));
         assert!(!mono.iter().any(|a| a == "-ac"));
-        let surround = audio_fallback_args("x", false, Some(6));
+        let surround = audio_fallback_args("x", false, Some(6), false);
         assert_eq!(after(&surround, "-b:a"), Some("128k"));
         assert_eq!(after(&surround, "-ac"), Some("2"));
         // AAC in the wrong container is copied, not re-encoded.
-        let copy = audio_fallback_args("x.aac", true, Some(2));
+        let copy = audio_fallback_args("x.aac", true, Some(2), false);
         assert_eq!(after(&copy, "-c:a"), Some("copy"));
         assert!(!copy.iter().any(|a| a == "-b:a"));
+        // A song is made at twice the rate, with the careful coder.
+        let song = audio_fallback_args("x.flac", false, Some(2), true);
+        assert_eq!(after(&song, "-b:a"), Some("256k"));
+        assert!(!song.iter().any(|a| a == "-aac_coder"));
     }
 
     #[test]

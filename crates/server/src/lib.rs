@@ -36,6 +36,7 @@ pub mod livetv_inputs;
 pub mod livetv_play;
 pub mod livetv_viewer;
 pub mod metadata;
+pub mod music;
 pub mod notices;
 pub mod offline;
 pub mod playback;

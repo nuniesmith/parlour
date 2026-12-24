@@ -17,7 +17,7 @@ export const LIBRARY_KIND_OPTIONS: LibraryKindOption[] = [
   { value: 'audiobooks', label: 'Audiobooks', noFolders: false },
   // Sullivan finding A: accepted, but not catalogued yet; a scan says so.
   { value: 'ebooks', label: 'Ebooks (not catalogued yet)', noFolders: false },
-  { value: 'music', label: 'Music (not catalogued yet)', noFolders: false },
+  { value: 'music', label: 'Music', noFolders: false },
   { value: 'podcasts', label: 'Podcasts', noFolders: false },
   { value: 'livetv', label: 'Live TV (no folders)', noFolders: true },
   { value: 'radio', label: 'Radio (no folders)', noFolders: true },

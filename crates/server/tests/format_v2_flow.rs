@@ -4,7 +4,7 @@
 //! 1. **Export on v2.** A profile with explicit shows off (D41), an
 //!    audiobooks library with its own metadata order, and a matched
 //!    book: the bundle carries all three (the match without its file
-//!    fingerprint). It says `format_version: 4` since D82
+//!    fingerprint). It says `format_version: 5` since D147
 //!    (2026-12-16): versions 3 and 4 keep all of version 2.
 //! 2. **Import on the same server.** With the library and the profile
 //!    removed, importing the bundle brings them back with their
@@ -333,8 +333,8 @@ async fn format_v2_flow() {
     // ------------------------------------------------ 1. export on v2
     let bytes = admin.export().await;
     let (_, bundle) = BundleReader::open(Cursor::new(bytes.clone())).expect("reads back");
-    // Version 4 since D82, which keeps version 2's fields.
-    assert_eq!(bundle.manifest.format_version, 4);
+    // Version 5 since D147, which keeps version 2's fields.
+    assert_eq!(bundle.manifest.format_version, 5);
     let kid_profile = bundle
         .profiles
         .profiles

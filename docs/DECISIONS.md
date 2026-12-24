@@ -3469,3 +3469,21 @@ with a word.
   - The manifest says `converting` for all of this, so the apps already on
     phones work with it. `needs_conversion` now means this server can't: no
     working encoder, or HDR without a tone mapper.
+- **D147. How music is catalogued and played.** Decided 2026-12-24, after the
+  owner asked for full music support. `docs/MUSIC.md` describes it.
+  - Albums and songs are `media_items`, as films and books are, so grants,
+    likes, artwork, search and exports work the same way. Exports need format
+    version 5 for the two new kinds.
+  - Tags identify an album and a song, not the path. People rename and re-sort
+    music folders far more often than films, and likes must survive that. The
+    cost: retagging and moving a file between two scans makes it a new song.
+  - Artists are split only at `;` and "feat.". Splitting at commas, slashes or
+    "&" would break up more real names than it would separate.
+  - The player says which of FLAC, Opus and Vorbis it can play, so a song is
+    converted only when it must be. A copy has 128 kb/s per channel, twice a
+    book's.
+  - A song counts as played after half its length or 4 minutes. It has no resume
+    position and no Activity line: an evening of music would bury everything
+    else there.
+  - Albums stay out of Home and the older search lists, because the apps
+    already on phones can't open them.

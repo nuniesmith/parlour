@@ -33,8 +33,8 @@ menu anywhere (D46). [UI-API.md](UI-API.md) maps each action to its route.
 
 - **G1. The web had no speed, sleep timer or media keys**, though the README
   promised the first two. Fixed with this review.
-- **G4. Music isn't there at all.** A music library can be added, but its scan
-  reads nothing. This is the largest gap: catalogue, API and four screens.
+- **G4. Music has no screens yet.** The server scans and serves it
+  ([how](MUSIC.md)). This is the largest gap.
 - **G2. The apps don't show thumbnails while scrubbing.** The server already
   makes them and names them in playback-info, so only the apps change.
 - **G3. The apps don't offer recent searches.** The server keeps them per

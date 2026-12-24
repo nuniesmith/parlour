@@ -283,7 +283,7 @@ async fn home(State(state): State<AppState>, user: AuthUser) -> Result<Json<Home
          FROM media_items i
          JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $1
            AND parlour_rating_allows(a.max_rating, i.id)
-         WHERE i.parent_id IS NULL
+         WHERE i.parent_id IS NULL AND i.kind <> 'album'
          ORDER BY i.created_at DESC
          LIMIT 24",
     )
@@ -411,7 +411,7 @@ async fn home(State(state): State<AppState>, user: AuthUser) -> Result<Json<Home
              LEFT JOIN media_items gc ON gc.parent_id = c.id
              WHERE c.parent_id = i.id
            ) d ON true
-           WHERE i.parent_id IS NULL
+           WHERE i.parent_id IS NULL AND i.kind <> 'album'
          ) r
          WHERE r.rn <= $2
          ORDER BY r.library_name, r.library_id, r.rn",
@@ -485,6 +485,9 @@ struct SearchDto {
     podcasts: Vec<PodcastHit>,
     channels: Vec<ChannelHit>,
     stations: Vec<ChannelHit>,
+    /// D147. The lists above and Home leave music out: an app from before
+    /// it can't open an album.
+    music: crate::music::MusicHits,
 }
 
 async fn search(
@@ -510,7 +513,7 @@ async fn search(
          FROM media_items i
          JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $1
            AND parlour_rating_allows(a.max_rating, i.id)
-         WHERE i.parent_id IS NULL
+         WHERE i.parent_id IS NULL AND i.kind <> 'album'
            AND (to_tsvector('english', i.title) @@ plainto_tsquery('english', $2)
                 OR i.title ILIKE $3)
          ORDER BY i.sort_title
@@ -524,7 +527,13 @@ async fn search(
     .map_err(AppError::from)?;
 
     let mut people = sqlx::query_as::<_, PersonHit>(
-        "SELECT p.id, p.name FROM people p WHERE p.name ILIKE $1 ORDER BY p.name LIMIT 20",
+        "SELECT p.id, p.name FROM people p
+         WHERE p.name ILIKE $1
+           AND (NOT EXISTS (SELECT 1 FROM item_people ip WHERE ip.person_id = p.id
+                            AND ip.role IN ('album_artist', 'artist'))
+                OR EXISTS (SELECT 1 FROM item_people ip WHERE ip.person_id = p.id
+                           AND ip.role NOT IN ('album_artist', 'artist')))
+         ORDER BY p.name LIMIT 20",
     )
     .bind(&like)
     .fetch_all(&state.pool)
@@ -542,7 +551,7 @@ async fn search(
              JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $1
            AND parlour_rating_allows(a.max_rating, i.id)
              JOIN item_people ip ON ip.item_id = i.id AND ip.person_id = $2
-             WHERE i.parent_id IS NULL
+             WHERE i.parent_id IS NULL AND i.kind <> 'album'
              ORDER BY i.sort_title
              LIMIT 24",
         )
@@ -630,7 +639,10 @@ async fn search(
     }
     let (stations, channels) = found.into_iter().partition(|c| c.kind == "radio");
 
+    let music = crate::music::search(&state, &user, profile_id, &query).await?;
+
     Ok(Json(SearchDto {
+        music,
         items,
         people,
         episodes,

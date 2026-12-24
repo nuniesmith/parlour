@@ -1,0 +1,54 @@
+# Music
+
+How Parlour catalogues and plays music (D147). The code is
+`crates/catalog/src/music.rs` (the scan) and `crates/server/src/music.rs`
+(the API, whose routes and parameters are listed at its top).
+
+## What a scan makes of your files
+
+Parlour reads the tags. The names of files and folders fill in what the tags
+leave out.
+
+- **An album** is its album artist, title and year. The year is the one most of
+  its songs have.
+- **A song** is its album, disc, track number and title. The same song as FLAC
+  and as MP3 is one song with two files.
+- **Without an album artist tag**, the files of one folder that name the same
+  album belong together. The album is by the artist all of them start with, or
+  by "Various Artists".
+- **Disc folders** such as `CD 1` and `CD 2` belong to the album above them.
+- **Several artists** are split only at `;` and at "feat.", "ft." or
+  "featuring". "AC/DC" and "Earth, Wind & Fire" stay one artist each.
+- **Covers** come from a picture in the folder, or else from inside a song.
+
+Because songs are known by their tags, renaming or moving files keeps likes and
+play counts. So does changing the tags of a file where it is. Changing the tags
+and moving the file between two scans makes it a new song.
+
+When one file in a folder is new or changed, the scan reads that whole folder
+again, because an album is worked out from all its files together. Folders
+without changes are not read.
+
+## Playing
+
+The app says which player it is (`client`), and may add the formats it tested
+itself (`plays=flac,opus,vorbis`). Of a song's files it gets the largest one it
+can play as it is. If it can play none of them, the server makes an AAC copy at
+256 kb/s in stereo, and answers 503 with `Retry-After` until that is ready.
+
+A song's address works for 6 hours. A queue that lasts longer asks for its songs
+again with `GET /music/tracks?ids=`.
+
+A song counts as played once, when it stops after half its length or after
+4 minutes. Music keeps no position, doesn't show in Continue Watching, and
+doesn't write a line in Activity for each song. An admin sees what is playing in
+Now Playing.
+
+## What music leaves out
+
+- **No online lookups.** Titles, artists and covers come from your files only.
+- **No parental ratings.** Music files carry none. A profile hears music when it
+  has been given the library, and none otherwise.
+- **Home and the older search lists have no albums**, because an app from before
+  music couldn't open one. Search answers them in a `music` list of its own.
+- **Songs can't be added to playlists yet.**
