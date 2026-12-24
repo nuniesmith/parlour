@@ -42,6 +42,7 @@ class PlayerGuideTest {
     @Test fun theCardCountsOnlyWhilePlayingAndStartsOverAfterSeekingOut() {
         val guide = PlayerGuide(plan(credits, skip = "auto", next = next))
         assertEquals("S1:E2 · Low Tide", guide.nextLine)
+        assertEquals("S1:E2–3 · Low Tide", PlayerGuide(plan(credits, next = next.copy(episodeNumberEnd = 3))).nextLine)
         assertEquals(Step(countdown = 10), guide.at(80_000, now = 1_000))
         assertEquals(6, guide.at(84_000, now = 5_000, playing = false).countdown)
         assertEquals(6, guide.at(84_000, now = 60_000).countdown, "paused time doesn't count")

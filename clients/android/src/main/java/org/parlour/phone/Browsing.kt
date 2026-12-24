@@ -35,6 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import episodeLabel
+import episodeNumbers
 import facts
 import foundNothing
 import hasBackdrop
@@ -332,7 +333,7 @@ internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, sig
     itemsIndexed(video.children.orEmpty()) { i, child ->
         val back = if (page.left == null) !plays && i == 0 else page.left == child.id
         OutlinedButton({ page.left = child.id; open(child) }, Modifier.fillMaxWidth().remoteFocus(back), shape = RoundedCornerShape(10.dp)) {
-            Text(listOfNotNull(child.episodeNumber?.toString(), child.title).joinToString(". "), Modifier.weight(1f))
+            Text(listOfNotNull(child.episodeNumbers, child.title).joinToString(". "), Modifier.weight(1f))
             if (child.available == false) Text("Unavailable", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
     }

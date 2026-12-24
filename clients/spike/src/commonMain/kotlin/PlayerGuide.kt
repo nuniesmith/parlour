@@ -40,7 +40,7 @@ class PlayerGuide(plan: Plan) {
     /** "S1:E3 · Title", or the title alone. */
     val nextLine: String get() = plan.nextEpisode?.let { next ->
         val season = next.seasonNumber
-        val episode = next.episodeNumber
+        val episode = next.episodeNumbers
         if (season == null || episode == null) next.title else "S$season:E$episode · ${next.title}"
     }.orEmpty()
 

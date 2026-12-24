@@ -5835,8 +5835,8 @@ them. Those tracked elsewhere:
   - *Episode names, 2026-12-23 (D134):* one entry for a file holding
     several episodes, titles that start with a number, `Specials` folders
     and four-digit episodes. The next scan corrects existing titles. Still
-    open: editions, parts and dates, until the library needs them, and the
-    "1–2" number in the apps.
+    open: editions, parts and dates, until the library needs them.
+  - *Apps, 2026-12-24:* iOS, Android and Fire TV show "1–2" too.
 - [x] Review M11 (S): **grants can't be revoked.**
   - **Now:** there is only `POST /api/v1/admin/libraries/{id}/access`
     (`libraries.rs:592`).

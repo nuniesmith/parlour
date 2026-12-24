@@ -257,7 +257,7 @@ internal fun LazyListScope.detail(api: Phone, video: Video, context: String?, re
     video.overview?.let { overview -> item { Text(overview) } }
     items(video.children.orEmpty()) { child ->
         OutlinedButton({ open(child) }, Modifier.fillMaxWidth(), enabled = enabled, shape = RoundedCornerShape(10.dp)) {
-            Text(listOfNotNull(child.episodeNumber?.toString(), child.title).joinToString(". "), Modifier.weight(1f))
+            Text(listOfNotNull(child.episodeNumbers, child.title).joinToString(". "), Modifier.weight(1f))
             if (child.available == false) Text("Unavailable", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
     }

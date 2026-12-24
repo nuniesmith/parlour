@@ -811,6 +811,7 @@ components:
         has_poster: {type: boolean}
         season_number: {type: integer, nullable: true}
         episode_number: {type: integer, nullable: true}
+        episode_number_end: {type: integer, nullable: true, description: 'The last episode, when the file holds several (D134).'}
         content_rating: {type: string, nullable: true}
         vote_average: {type: number, format: double, nullable: true}
         genres: {type: array, items: {type: string}}

@@ -101,7 +101,10 @@ internal val Video.posterId get() = posterItemId ?: id.takeIf { hasPoster == tru
 internal val Video.hasBackdrop get() =
     images.orEmpty().any { it.kind == "backdrop" && it.path.isNotEmpty() && !it.path.startsWith("pending:") }
 
-internal val Video.episodeLabel get() = episodeNumber?.takeIf { kind == "episode" }?.let { episode ->
+/** "2", or "1–2" for a file that holds several episodes (D134). */
+internal val Video.episodeNumbers get() = episodeNumber?.let { first -> episodeNumberEnd?.let { "$first–$it" } ?: "$first" }
+
+internal val Video.episodeLabel get() = episodeNumbers?.takeIf { kind == "episode" }?.let { episode ->
     listOfNotNull(seasonNumber?.let { "S$it" }, "E$episode").joinToString(":")
 }
 
