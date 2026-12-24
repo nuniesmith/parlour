@@ -64,7 +64,7 @@ internal class AdminPages(private val base: String, private val start: String, p
 
     override fun onPageFinished(view: WebView, url: String) {
         // Back then closes the screen instead of returning to the sign-in.
-        if (signedIn && url.toHttpUrlOrNull()?.encodedPath?.startsWith(start) == true) { signedIn = false; view.clearHistory() }
+        if (signedIn && url.toHttpUrlOrNull()?.encodedPath?.startsWith(start.substringBefore('?')) == true) { signedIn = false; view.clearHistory() }
     }
 
     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {

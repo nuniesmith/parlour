@@ -276,9 +276,9 @@ internal fun Controls(player: BookPlayer) = Column(Modifier.fillMaxWidth().clip(
 }
 
 /** [change] runs a request and shows its error; [play] opens the player from a
- *  place in the book, or where it was left. */
+ *  place in the book, or where it was left. [manage]: for admins. */
 internal fun LazyListScope.book(api: Phone, page: BookPage, player: BookPlayer?, enabled: Boolean,
-                                openSeries: (String) -> Unit, openAuthor: (String) -> Unit, play: (Long?) -> Unit, download: @Composable (Book) -> Unit, change: (suspend () -> Unit) -> Unit) {
+                                openSeries: (String) -> Unit, openAuthor: (String) -> Unit, play: (Long?) -> Unit, download: @Composable (Book) -> Unit, manage: WebAdmin?, change: (suspend () -> Unit) -> Unit) {
     val book = player?.book ?: page.book
     val here = player?.position ?: book.resumePosition
     item { Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
@@ -303,7 +303,7 @@ internal fun LazyListScope.book(api: Phone, page: BookPage, player: BookPlayer?,
     } }
     if (playable) item(key = "download") { download(book) }
     item(key = "manage") {
-        fun manage(restart: Boolean = false, write: suspend () -> BookProgress) = change {
+        fun progress(restart: Boolean = false, write: suspend () -> BookProgress) = change {
             val changed = book.copy(progress = write())
             page.book = changed
             player?.changed(changed, restart)
@@ -313,9 +313,10 @@ internal fun LazyListScope.book(api: Phone, page: BookPage, player: BookPlayer?,
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Picker("More", listOfNotNull(
                 // Un-finishing puts the place back to the start, as on the web.
-                (if (finished) "Mark as not finished" else "Mark as finished") to { manage(finished) { api.progress(book.id, finished = !finished) } },
-                "Start over" to { manage(true) { api.startOver(book.id); BookProgress(positionMs = 0, finished = false) } },
-                if (finished || here == 0L) null else (if (hidden) "Show in Continue listening" else "Hide from Continue listening") to { manage { api.progress(book.id, hidden = !hidden) } },
+                (if (finished) "Mark as not finished" else "Mark as finished") to { progress(finished) { api.progress(book.id, finished = !finished) } },
+                "Start over" to { progress(true) { api.startOver(book.id); BookProgress(positionMs = 0, finished = false) } },
+                if (finished || here == 0L) null else (if (hidden) "Show in Continue listening" else "Hide from Continue listening") to { progress { api.progress(book.id, hidden = !hidden) } },
+                manage?.let { "Add to collection" to { it.open("book/${book.id}") } },
             ))
             AddToPlaylist(api, book.libraryId, book = book.id, enabled = enabled)
         }

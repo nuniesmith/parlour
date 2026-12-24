@@ -87,9 +87,9 @@ final class Connection: NSObject, Transport {
     func files() -> KeptFiles { Downloads.shared }
 
     /// D120: the web UI's own pages for admins, signed in separately.
-    func admin(origin: String, page: String) {
+    func admin(origin: String, page: String, closed: @escaping () -> Void) {
         guard let root, let url = URL(string: origin) else { return }
-        let screen = UINavigationController(rootViewController: Admin(origin: url, page: page))
+        let screen = UINavigationController(rootViewController: Admin(origin: url, page: page, closed: closed))
         screen.modalPresentationStyle = .fullScreen
         screen.overrideUserInterfaceStyle = .dark
         root.present(screen, animated: true)
@@ -1361,14 +1361,16 @@ private final class LiveWatch: UIViewController, LiveScreen, AVPlayerViewControl
 private final class Admin: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     private let origin: URL
     private let page: String
+    private let closed: () -> Void
     private let web = WKWebView()
     private var address: NSKeyValueObservation?
     private var signingIn = false
     private var saved = [ObjectIdentifier: URL]()
 
-    init(origin: URL, page: String) {
+    init(origin: URL, page: String, closed: @escaping () -> Void) {
         self.origin = origin
         self.page = page
+        self.closed = closed
         super.init(nibName: nil, bundle: nil)
     }
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -1379,6 +1381,7 @@ private final class Admin: UIViewController, WKNavigationDelegate, WKUIDelegate,
         view.backgroundColor = .black
         navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
             self?.dismiss(animated: true)
+            self?.closed()
         })
         navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .refresh, primaryAction: UIAction { [weak self] _ in
             guard let self else { return }
@@ -1402,7 +1405,10 @@ private final class Admin: UIViewController, WKNavigationDelegate, WKUIDelegate,
         open()
     }
 
-    private func open() { web.load(URLRequest(url: origin.appendingPathComponent(page))) }
+    private func open() {
+        // As a whole address: a page may carry a query.
+        if let url = URL(string: "/" + page, relativeTo: origin) { web.load(URLRequest(url: url)) }
+    }
 
     private func tell(_ message: String) {
         let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)

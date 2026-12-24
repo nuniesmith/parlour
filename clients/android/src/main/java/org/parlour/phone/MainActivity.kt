@@ -215,6 +215,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
         return
     }
 
+    val manage: ((String) -> Unit)? = { start: String -> managing = start }.takeIf { admin && !isTv }
     managing?.let { start ->
         Admin(api!!.base, start) { managing = null }
         return
@@ -477,15 +478,15 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                 }
                 page.library?.let { library(active, page, it, columns, loading!!, ::open) }
                 page.books?.let { bookLibrary(active, page, it, personal.rails, columns, { book -> openBook(book.id) }, ::openSeries, { author -> openAuthor(author, it.id) }) {
-                    lists(active, page, it.lists, ::openPlaylist, ::openCollection) { change -> request { change() } }
+                    lists(active, page, it.lists, ::openPlaylist, ::openCollection, manage) { change -> request { change() } }
                 } }
-                page.book?.let { open -> book(active, page, open, listening, !busy, ::openSeries, { openAuthor(it, open.book.libraryId) }, { from -> listening.play(active, address, viewer, open.book, from) }) { change -> request { change() } } }
+                page.book?.let { open -> book(active, page, open, listening, !busy, ::openSeries, { openAuthor(it, open.book.libraryId) }, { from -> listening.play(active, address, viewer, open.book, from) }, manage) { change -> request { change() } } }
                 page.shows?.let { showLibrary(active, page, it, columns, { show -> openShow(show.id) }) {
                     lists(active, page, it.lists, ::openPlaylist, ::openCollection) { change -> request { change() } }
                 } }
                 // The tile that led here is gone, so the remote starts afresh.
                 page.playlist?.let { playlist(active, page, it, ::openBook, ::openEpisode, acts, { pages.remove(page); pages.last().left = null }) { change -> request { change() } } }
-                page.collection?.let { collection(active, page, it, columns) { book -> openBook(book.id) } }
+                page.collection?.let { collection(active, page, it, columns, manage, { pages.remove(page) }) { book -> openBook(book.id) } }
                 page.show?.let { show(active, page, it, !busy, { episode -> openEpisode(episode.id) }) { change -> request { change() } } }
                 page.episode?.let { open -> episode(active, page, open, listening, !busy, ::openShow,
                     { pages.add(Page("Transcript", transcript = TranscriptPage(open))) }, { from -> listen(open, from) }) { change -> request { change() } } }
@@ -511,7 +512,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                 asking?.let { asking ->
                     if (page.discover) discover(active, page, asking, ::openWish)
                     // The web's page needs a touch screen, as the admin ones do.
-                    if (page.requests) requests(page, asking, { managing = "/requests" }.takeIf { admin && !isTv }, ::openWish) { change -> request { change() } }
+                    if (page.requests) requests(page, asking, manage?.let { { it("/requests") } }, ::openWish) { change -> request { change() } }
                     page.wish?.let { wish(active, it, asking, ::openRequests) { change -> request { change() } } }
                 }
                 if (page.downloads) listening.keep?.let { downloads(it, active.offline, !busy, ::openKept, listening::remove) }

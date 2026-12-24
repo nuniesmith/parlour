@@ -2369,6 +2369,8 @@ the shared screens. The S tasks below stay as the iOS checklist.
     - [ ] Watch an MPEG-2, an HEVC and a Dolby channel on Oryx, where the
       graphics card converts them, on the web and on a phone.
   - [x] G7: radio stations that send Opus, Vorbis or FLAC (D151).
+  - [x] G8: buttons in the phone apps that open the web's page for changing a
+    collection (D120).
 
 ---
 

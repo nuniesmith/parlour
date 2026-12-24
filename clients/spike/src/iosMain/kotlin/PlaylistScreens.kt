@@ -39,14 +39,14 @@ private fun ListTile(api: Phone, name: String, line: String, covers: List<String
         Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
     }
 
-/** [change] runs a request and shows its error. */
+/** [change] runs a request and shows its error. [manage]: for admins. */
 internal fun LazyListScope.lists(api: Phone, lists: Lists, enabled: Boolean, openPlaylist: (String) -> Unit, openCollection: (String) -> Unit,
-                                 change: (suspend () -> Unit) -> Unit) {
+                                 manage: WebAdmin? = null, change: (suspend () -> Unit) -> Unit) {
     item(key = "lists") {
         var tries by remember { mutableStateOf(0) }
         var failed by remember { mutableStateOf(false) }
         var naming by remember { mutableStateOf(false) }
-        LaunchedEffect(lists, tries) {
+        LaunchedEffect(lists, tries, manage?.visits) {
             failed = false
             try { lists.load(api) }
             catch (e: CancellationException) { throw e }
@@ -72,11 +72,12 @@ internal fun LazyListScope.lists(api: Phone, lists: Lists, enabled: Boolean, ope
     }
     if (lists.books && lists.playlists != null) item(key = "collections") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Collections", style = MaterialTheme.typography.titleLarge)
-        if (lists.collections.isEmpty()) Text("None yet. Admins make them on the web, for everyone with this library.",
+        if (lists.collections.isEmpty()) Text(if (manage == null) "None yet. Admins make them, for everyone with this library." else "None yet. Everyone with this library sees the ones you make.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         else LazyRow(horizontalArrangement = Arrangement.spacedBy(GAP)) {
             items(lists.collections, key = { it.id }) { ListTile(api, it.name, bookCount(it.bookCount), it.covers, enabled) { openCollection(it.id) } }
         }
+        manage?.let { OutlinedButton({ it.open("library/${lists.library}?view=collections") }, enabled = enabled) { Text("New collection") } }
     } }
 }
 
@@ -161,15 +162,17 @@ internal fun LazyListScope.playlist(api: Phone, page: PlaylistPage, enabled: Boo
 private fun Sure(title: String, text: String, action: String, close: () -> Unit, act: () -> Unit) = AlertDialog(close,
     { TextButton({ close(); act() }) { Text(action) } }, dismissButton = { TextButton(close) { Text("Cancel") } }, title = { Text(title) }, text = { Text(text) })
 
-internal fun LazyListScope.collection(api: Phone, page: CollectionPage, columns: Int, enabled: Boolean, open: (Book) -> Unit) {
+/** [manage]: for admins. [gone]: the collection was deleted. */
+internal fun LazyListScope.collection(api: Phone, page: CollectionPage, columns: Int, enabled: Boolean, manage: WebAdmin?, gone: () -> Unit, open: (Book) -> Unit) {
     val collection = page.collection
     item(key = "collection") {
-        Refresh(page) { page.collection = api.collection(collection.id) }
+        Refresh(page to manage?.visits) { try { page.collection = api.collection(collection.id) } catch (_: Gone) { gone() } }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(collection.name, style = MaterialTheme.typography.headlineMedium)
             collection.description?.let { Text(it) }
             Text(bookCount(collection.bookCount) + " · shared with everyone who has this library", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+            manage?.let { OutlinedButton({ it.open("collection/${collection.id}") }, enabled = enabled) { Text("Edit collection") } }
         }
     }
     if (collection.books.isNullOrEmpty()) item { Text("No books in it yet.") }

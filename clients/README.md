@@ -105,7 +105,8 @@ the marked passage keeps up with the voice, that a scroll stops the following,
 and that a support link opens the browser.
 
 Playlists and collections are where iOS has them, with the same rules (below).
-Check that the keyboard leaves the name fields in sight. Move an entry twice,
+As an admin, make a collection, add a book to it and delete it: the app should
+show each change once you tap Done. Check that the keyboard leaves the name fields in sight. Move an entry twice,
 then remove the last one: the playlist goes with it.
 
 **Your listening** is near the end of Home, as on iOS. Check that a session from
@@ -308,7 +309,9 @@ one library. **Add to playlist** is on every book, episode and album page
 and in a song's ⋯ menu; the ⋯
 button beside an entry moves or removes it, and removing the last one deletes
 the playlist. A song plays on through the list. A book or an episode opens its
-own page: as on the web, nothing plays those through. Collections are read only here; change them in Server admin.
+own page: as on the web, nothing plays those through.
+Admins change collections on the web's own pages, which **New collection**,
+**Edit collection** and a book's **Add to collection** open (D120).
 
 A film's or episode's page marks it watched or favourite, and films and shows
 take a thumbs up, thumbs down or **Not interested**; tapping a rating again

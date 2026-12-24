@@ -182,7 +182,7 @@ class ListeningTest {
         }
     }
 
-    private fun start() {
+    private fun start(admin: Boolean = false) {
         androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(!isTv)
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val asked = chain.request().run { "$method ${url.encodedPath.substringAfter("/api/v1/")}" }
@@ -191,7 +191,7 @@ class ListeningTest {
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(refused ?: 200).message("").body(body).build()
         }.build()
         val store = RuntimeEnvironment.getApplication().getSharedPreferences("listening", 0)
-        store.edit().putString("https://home.example.com", """{"identity":{"server_id":"test"},"addresses":{},"token":"t","admin":false}""").commit()
+        store.edit().putString("https://home.example.com", """{"identity":{"server_id":"test"},"addresses":{},"token":"t","admin":$admin}""").commit()
         ui.setContent {
             val input = androidx.compose.ui.platform.LocalInputModeManager.current
             LaunchedEffect(Unit) { if (isTv) input.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard) }
@@ -623,6 +623,7 @@ class ListeningTest {
         shown("Sea stories")
         click("Sea stories")
         shown("2 books · shared with everyone who has this library")
+        ui.onNodeWithText("Edit collection").assertDoesNotExist()
         picture("lists-collection")
         click("Harbour Lights")
         shown("Play")
@@ -660,6 +661,36 @@ class ListeningTest {
         click("Remove")
         wrote("DELETE playlists/l/items/x")
         shown("None yet. Make one here, or from a book. Only this profile sees them.")
+    }
+
+    @Test @Config(qualifiers = "w320dp-h820dp-xhdpi") fun anAdminChangesCollectionsOnTheWebsPages() {
+        assumeFalse(isTv)
+        collections = """[{"id":"k","name":"Sea stories","book_count":2,"covers":[]}]"""
+        start(admin = true)
+        fun find(view: android.view.View): android.webkit.WebView? = view as? android.webkit.WebView
+            ?: (view as? android.view.ViewGroup)?.let { group -> (0 until group.childCount).firstNotNullOfOrNull { find(group.getChildAt(it)) } }
+        fun opens(button: String, page: String, there: () -> Unit = {}) {
+            click(button)
+            shown("Server admin")
+            assertEquals("https://home.example.com/$page", ui.runOnIdle { find(ui.activity.window.decorView)?.url })
+            there()
+            click("Done")
+        }
+        click("Books")
+        click("Playlists and collections")
+        shown("Sea stories")
+        opens("New collection", "library/b?view=collections")
+        click("Sea stories")
+        shown("Edit collection")
+        picture("collections-admin")
+        click("Harbour Lights")
+        opens("Add to collection", "book/h")
+        shown("Add to collection")
+        back()
+        // Deleted on the web's page: the app leaves it too.
+        opens("Edit collection", "collection/k") { refusal = "GET collections/k" to 404 }
+        shown("New collection")
+        gone("Edit collection")
     }
 
     @Test fun aDeletedPlaylistLeavesItsBooks() {

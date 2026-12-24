@@ -269,10 +269,10 @@ internal fun Controls(listening: Listening, player: BookPlayer, first: Boolean) 
 }
 
 /** [change] runs a request and shows its error; [play] starts from a place in
- *  the book, or where it was left. */
+ *  the book, or where it was left. [manage] opens a page of the web UI, for admins. */
 @OptIn(ExperimentalLayoutApi::class)
 internal fun LazyListScope.book(api: Connection, page: Page, open: BookPage, listening: Listening, enabled: Boolean, openSeries: (String) -> Unit, openAuthor: (String) -> Unit,
-                                play: (Long?) -> Unit, change: (suspend () -> Unit) -> Unit) {
+                                play: (Long?) -> Unit, manage: ((String) -> Unit)?, change: (suspend () -> Unit) -> Unit) {
     val player = listening.player?.takeIf { it.book.id == open.book.id }
     val book = player?.book ?: open.book
     item { Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
@@ -301,7 +301,7 @@ internal fun LazyListScope.book(api: Connection, page: Page, open: BookPage, lis
         LaunchedEffect(player == null) { page.left = "player" }
     }
     item(key = "manage") {
-        fun manage(restart: Boolean = false, write: suspend () -> BookProgress) = change {
+        fun progress(restart: Boolean = false, write: suspend () -> BookProgress) = change {
             val changed = book.copy(progress = write())
             open.book = changed
             player?.changed(changed, restart)
@@ -313,10 +313,11 @@ internal fun LazyListScope.book(api: Connection, page: Page, open: BookPage, lis
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             @Composable fun Act(name: String, act: () -> Unit) = OutlinedButton(act, Modifier.remoteFocus(), enabled = enabled) { Text(name) }
             // Un-finishing puts the place back to the start, as on the web.
-            Act(if (finished) "Mark as not finished" else "Mark as finished") { manage(finished) { api.phone.progress(book.id, finished = !finished) } }
-            if (started || finished) Act("Start over") { manage(true) { api.phone.startOver(book.id); BookProgress(positionMs = 0, finished = false) } }
-            if (started && !finished) Act(if (hidden) "Show in Continue listening" else "Hide from Continue listening") { manage { api.phone.progress(book.id, hidden = !hidden) } }
+            Act(if (finished) "Mark as not finished" else "Mark as finished") { progress(finished) { api.phone.progress(book.id, finished = !finished) } }
+            if (started || finished) Act("Start over") { progress(true) { api.phone.startOver(book.id); BookProgress(positionMs = 0, finished = false) } }
+            if (started && !finished) Act(if (hidden) "Show in Continue listening" else "Hide from Continue listening") { progress { api.phone.progress(book.id, hidden = !hidden) } }
             AddToPlaylist(api, book.libraryId, book = book.id)
+            manage?.let { Act("Add to collection") { it("/book/${book.id}") } }
         }
     }
     book.overview?.let { item { Text(it, Modifier.remoteStop()) } }

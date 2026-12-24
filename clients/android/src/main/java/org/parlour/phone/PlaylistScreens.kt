@@ -1,5 +1,6 @@
 package org.parlour.phone
 
+import Gone
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
@@ -51,9 +52,9 @@ private fun ListTile(api: Connection, name: String, line: String, covers: List<S
     Quiet(line, 2)
 }
 
-/** [change] runs a request and shows its error. */
+/** [change] runs a request and shows its error. [manage] opens a page of the web UI, for admins. */
 internal fun LazyListScope.lists(api: Connection, page: Page, lists: Lists, openPlaylist: (String) -> Unit, openCollection: (String) -> Unit,
-                                 change: (suspend () -> Unit) -> Unit) {
+                                 manage: ((String) -> Unit)? = null, change: (suspend () -> Unit) -> Unit) {
     val title = if (lists.books) "Your playlists" else "Playlists"
     item(key = "lists") {
         var tries by remember { mutableIntStateOf(0) }
@@ -84,11 +85,12 @@ internal fun LazyListScope.lists(api: Connection, page: Page, lists: Lists, open
     if (!lists.books || lists.playlists == null) return
     if (lists.collections.isEmpty()) item(key = "collections") { Column {
         Text("Collections", style = MaterialTheme.typography.titleLarge)
-        Quiet("None yet. Admins make them on the web, for everyone with this library.")
+        Quiet(if (manage == null) "None yet. Admins make them, for everyone with this library." else "None yet. Everyone with this library sees the ones you make.")
     } }
     tileShelf(page, "Collections", lists.collections, BookCollection::id, { openCollection(it.id) }) { collection, modifier, click ->
         ListTile(api, collection.name, bookCount(collection.bookCount), collection.covers, modifier, click)
     }
+    manage?.let { item(key = "manage-collections") { OutlinedButton({ it("/library/${lists.library}?view=collections") }) { Text("New collection") } } }
 }
 
 /** Asks for a name, and with [description] for that too. */
@@ -188,14 +190,16 @@ internal fun LazyListScope.playlist(api: Connection, page: Page, open: PlaylistP
     }
 }
 
-internal fun LazyListScope.collection(api: Connection, page: Page, open: CollectionPage, columns: Int, openBook: (Book) -> Unit) {
+/** [manage] opens a page of the web UI, for admins; [gone]: the collection was deleted. */
+internal fun LazyListScope.collection(api: Connection, page: Page, open: CollectionPage, columns: Int, manage: ((String) -> Unit)?, gone: () -> Unit, openBook: (Book) -> Unit) {
     val collection = open.collection
     item(key = "collection") {
-        Refresh(open) { open.collection = api.phone.collection(collection.id) }
+        Refresh(open) { try { open.collection = api.phone.collection(collection.id) } catch (_: Gone) { gone() } }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(collection.name, style = MaterialTheme.typography.headlineSmall)
             collection.description?.let { Text(it, Modifier.remoteStop()) }
             Quiet(bookCount(collection.bookCount) + " · shared with everyone who has this library")
+            manage?.let { OutlinedButton({ it("/collection/${collection.id}") }) { Text("Edit collection") } }
         }
     }
     val books = collection.books.orEmpty()
