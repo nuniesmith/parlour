@@ -1012,6 +1012,9 @@ components:
         genres: {type: array, items: {type: string}}
         series_title: {type: string, nullable: true}
         poster_item_id: {type: string, nullable: true, description: 'Episode rows: the item whose poster to show.'}
+        position_ms: {type: integer, format: int64, nullable: true, description: 'Continue watching only: where it was left.'}
+        duration_ms: {type: integer, format: int64, nullable: true, description: 'Continue watching only: its length, when known.'}
+        wide_artwork: {type: string, nullable: true, description: 'Continue watching only: a wide picture, as a path under /api/v1/.'}
         children: {type: array, items: {$ref: '#/components/schemas/Video'}}
         user_state: {$ref: '#/components/schemas/UserState'}
         impression: {type: string, description: 'Recommendation rows: what to report when it is opened.'}

@@ -120,6 +120,21 @@ internal fun LazyListScope.shelf(api: Phone, title: String, videos: List<Video>?
     } }
 }
 
+/** Continue watching, as wide pictures. */
+internal fun LazyListScope.wideShelf(api: Phone, title: String, videos: List<Video>?, enabled: Boolean, open: (Video) -> Unit) {
+    if (videos.isNullOrEmpty()) return
+    item { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(title, style = MaterialTheme.typography.titleLarge)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(GAP)) {
+            items(videos, key = { it.id }) { video -> WideCard(video, Modifier.width(250.dp), enabled, open) { modifier ->
+                val wide by artwork("wide", video.wideArtwork, side = 800, load = api::artwork)
+                val poster by artwork("poster", video.posterId.takeIf { video.wideArtwork == null }, load = api::poster)
+                (wide ?: poster)?.let { Image(it, null, modifier, contentScale = ContentScale.Crop) }
+            } }
+        }
+    } }
+}
+
 private fun LazyListScope.grid(api: Phone, videos: List<Video>, columns: Int, enabled: Boolean, open: (Video) -> Unit) =
     items(videos.chunked(columns)) { row ->
         Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {

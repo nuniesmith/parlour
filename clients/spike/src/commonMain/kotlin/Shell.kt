@@ -1,0 +1,186 @@
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import parlour.api.Library
+import parlour.api.Video
+import parlour.api.Viewer
+
+/** The web's colours (`web/src/app.css`). Without the second container, chosen chips are purple. */
+internal val parlourColors = darkColorScheme(primary = Color(0xffedb266), onPrimary = Color(0xff1a1206), secondaryContainer = Color(0xff4a3a22), onSecondaryContainer = Color(0xfff6dcb4),
+    background = Color(0xff0b0e14), onBackground = Color(0xffe8ebf2), surface = Color(0xff171c2a), onSurface = Color(0xffe8ebf2), surfaceVariant = Color(0xff262d40),
+    onSurfaceVariant = Color(0xff9aa3b5), outline = Color(0xff4a5470), outlineVariant = Color(0xff262d40), error = Color(0xffff8a80))
+
+/** Headings heavier and smaller than Material's, so a phone's rows sit closer. */
+internal val parlourType = Typography().run { copy(headlineLarge = headlineLarge.copy(fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold),
+    headlineMedium = headlineMedium.copy(fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold), headlineSmall = headlineSmall.copy(fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold),
+    titleLarge = titleLarge.copy(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold)) }
+
+/** Parlour's own line icons, on a 24 by 24 grid. */
+private fun icon(path: String) = ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
+    .addPath(addPathNodes(path), stroke = SolidColor(Color.White), strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round).build()
+
+internal object Icons {
+    val home = icon("M4 11 L12 4 L20 11 V20 H14.5 V14 H9.5 V20 H4 Z")
+    val search = icon("M4.5 10.5 A6 6 0 1 0 16.5 10.5 A6 6 0 1 0 4.5 10.5 M15 15 L20 20")
+    val tv = icon("M3.5 7.5 H20.5 V19 H3.5 Z M8 3.5 L12 7.5 L16 3.5")
+    val download = icon("M12 4 V15 M7.5 10.5 L12 15 L16.5 10.5 M4.5 19.5 H19.5")
+    val settings = icon("M4 7 H11 M15 7 H20 M11 7 A2 2 0 1 0 15 7 A2 2 0 1 0 11 7 M4 17 H7 M11 17 H20 M7 17 A2 2 0 1 0 11 17 A2 2 0 1 0 7 17")
+    val film = icon("M4 5 H20 V19 H4 Z M8 5 V19 M16 5 V19 M4 12 H20")
+    val book = icon("M12 6.5 C9.5 4.8 6.5 4.6 3.5 5.2 V18.4 C6.5 17.8 9.5 18 12 19.7 C14.5 18 17.5 17.8 20.5 18.4 V5.2 C17.5 4.6 14.5 4.8 12 6.5 V19.7")
+    val microphone = icon("M9 6.5 A3 3 0 0 1 15 6.5 V11 A3 3 0 0 1 9 11 Z M5.5 11 A6.5 6.5 0 0 0 18.5 11 M12 17.5 V20.5")
+    val note = icon("M9 17 V5.5 L19 3.5 V15 M4 17 A2.5 2.5 0 1 0 9 17 A2.5 2.5 0 1 0 4 17 M14 15 A2.5 2.5 0 1 0 19 15 A2.5 2.5 0 1 0 14 15")
+    val radio = icon("M4 9 H20 V20 H4 Z M6 9 L17 4 M7 14.5 A2 2 0 1 0 11 14.5 A2 2 0 1 0 7 14.5 M14 13 H17 M14 16 H17")
+    val play = icon("M7 4.5 L19 12 L7 19.5 Z")
+    val captions = icon("M3.5 5.5 H20.5 V18.5 H3.5 Z M7 14.5 H12 M15 14.5 H17 M7 11 H9 M12 11 H17")
+    val person = icon("M8 8 A4 4 0 1 0 16 8 A4 4 0 1 0 8 8 M4.5 20 C5 16 8 14.5 12 14.5 C16 14.5 19 16 19.5 20")
+    val people = icon("M5.5 8.5 A3.5 3.5 0 1 0 12.5 8.5 A3.5 3.5 0 1 0 5.5 8.5 M2.5 19.5 C3 16 5.5 14.5 9 14.5 C12.5 14.5 15 16 15.5 19.5 M15.5 5.3 A3.5 3.5 0 0 1 15.5 11.7 M18 14.8 C20 15.5 21.2 17 21.5 19.5")
+    val chart = icon("M4 20 H20 M7 16 V11 M12 16 V5 M17 16 V8")
+    val inbox = icon("M4 13 L6.5 5 H17.5 L20 13 V19 H4 Z M4 13 H9 L10.5 15.5 H13.5 L15 13 H20")
+    val dashboard = icon("M4 4 H10.5 V12 H4 Z M13.5 4 H20 V8.5 H13.5 Z M13.5 12 H20 V20 H13.5 Z M4 15.5 H10.5 V20 H4 Z")
+    val folder = icon("M3.5 6 H10 L12 8.5 H20.5 V19 H3.5 Z")
+    val signal = icon("M12 18.5 V18.6 M8.5 15 A5 5 0 0 1 15.5 15 M5.5 11.5 A9.2 9.2 0 0 1 18.5 11.5 M2.5 8 A13.5 13.5 0 0 1 21.5 8")
+    val link = icon("M10 14 L14 10 M8 11 L5.5 13.5 A3.5 3.5 0 0 0 10.5 18.5 L13 16 M11 8 L13.5 5.5 A3.5 3.5 0 0 1 18.5 10.5 L16 13")
+    val tag = icon("M4 4 H12 L20.5 12.5 L12.5 20.5 L4 12 Z M8 8 V8.1")
+    val clock = icon("M4 12 A8 8 0 1 0 20 12 A8 8 0 1 0 4 12 M12 7.5 V12 L15 14")
+    val swap = icon("M4 8.5 H19 L15.5 5 M20 15.5 H5 L8.5 19")
+    val leave = icon("M13 4.5 H5 V19.5 H13 M10 12 H20 M16.5 8.5 L20 12 L16.5 15.5")
+}
+
+/** The phone apps' main places. A TV has no tab bar: its remote walks Home's own buttons. */
+internal enum class Tab(val label: String, val icon: ImageVector) {
+    HOME("Home", Icons.home), SEARCH("Search", Icons.search), LIVE("Live TV", Icons.tv), DOWNLOADS("Downloads", Icons.download), SETTINGS("Settings", Icons.settings)
+}
+
+/** Live TV only for a profile that has it, as in the web's sidebar. */
+internal fun tabs(libraries: List<Library>) = Tab.entries.filter { it != Tab.LIVE || libraries.any { library -> library.kind == "livetv" } }
+
+@Composable
+internal fun TabBar(tabs: List<Tab>, chosen: Tab, enabled: Boolean, choose: (Tab) -> Unit) = Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+    tabs.forEach { tab ->
+        val tint = if (tab == chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+        Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).selectable(tab == chosen, enabled, Role.Tab) { choose(tab) }.padding(vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Icon(tab.icon, null, tint = tint)
+            Text(tab.label, color = tint, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        }
+    }
+}
+
+/** A library's picture: its kind's colour and icon. */
+private fun look(kind: String) = when (kind) {
+    "movies" -> Icons.film to Color(0xff6b4a34)
+    "shows" -> Icons.tv to Color(0xff35506b)
+    "audiobooks" -> Icons.book to Color(0xff5c4a6e)
+    "podcasts" -> Icons.microphone to Color(0xff6e3f55)
+    "music" -> Icons.note to Color(0xff2f5f57)
+    "livetv" -> Icons.signal to Color(0xff4b5a35)
+    else -> Icons.radio to Color(0xff6a5a2e)
+}
+
+@Composable
+internal fun LibraryTiles(libraries: List<Library>, enabled: Boolean, open: (Library) -> Unit) = LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    items(libraries, key = { it.id }) { library ->
+        val (icon, color) = look(library.kind)
+        Column(Modifier.width(148.dp).height(84.dp).clip(RoundedCornerShape(12.dp)).background(Brush.linearGradient(listOf(color, Color(0xff171c2a))))
+            .clickable(enabled = enabled, role = Role.Button) { open(library) }.padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
+            Icon(icon, null, tint = Color.White)
+            Text(library.name, color = Color.White, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** How much of it was watched, from 0 to 1; null when its length isn't known. */
+internal val Video.watched get() = durationMs?.takeIf { it > 0 }?.let { ((positionMs ?: 0).toFloat() / it).coerceIn(0f, 1f) }
+
+/** One of Continue watching: a wide picture with its place along the bottom. */
+@Composable
+internal fun WideCard(video: Video, modifier: Modifier, enabled: Boolean, open: (Video) -> Unit, picture: @Composable (Modifier) -> Unit) =
+    Column(modifier.clickable(enabled = enabled) { open(video) }) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(12.dp)).background(Brush.verticalGradient(listOf(Color(0xff405465), Color(0xff171921))))) {
+            picture(Modifier.fillMaxSize())
+            video.watched?.let { part ->
+                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color(0x99000000))
+                    .semantics { contentDescription = "${(part * 100).toInt()}% watched" }) {
+                    Box(Modifier.fillMaxWidth(part).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(video.seriesTitle ?: video.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(if (video.available == false) "Unavailable" else if (video.seriesTitle != null) video.named else video.year?.toString().orEmpty(),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+
+@Composable
+internal fun Avatar(viewer: Viewer, modifier: Modifier = Modifier) = Box(modifier.size(36.dp).clip(CircleShape)
+    .background(viewer.avatarColor?.drop(1)?.toLongOrNull(16)?.let { Color(0xff000000 or it) } ?: MaterialTheme.colorScheme.surfaceVariant), Alignment.Center) {
+    Text(viewer.name.take(1).uppercase(), color = Color.White, style = MaterialTheme.typography.titleMedium)
+}
+
+/** One part of the profile's preferences, with a page of its own on phones. */
+internal enum class Preference(val label: String, val icon: ImageVector) {
+    PLAYBACK("Playback", Icons.play), SUBTITLES("Subtitles", Icons.captions), PROFILE("Profile", Icons.person), HOME("Home Screen", Icons.home)
+}
+
+internal class SettingsRow(val label: String, val icon: ImageVector, val open: () -> Unit)
+
+/** The web's pages for admins (D120), in its sidebar's order. */
+private val ADMIN = listOf(
+    Triple("Dashboard", Icons.dashboard, "admin"), Triple("General", Icons.settings, "admin/general"), Triple("Users", Icons.people, "admin/users"),
+    Triple("Library", Icons.folder, "admin/library"), Triple("Podcasts", Icons.microphone, "admin/podcasts"), Triple("Live TV", Icons.tv, "admin/livetv"),
+    Triple("Streaming", Icons.signal, "admin/streaming"), Triple("Integrations", Icons.link, "admin/integrations"), Triple("Metadata", Icons.tag, "admin/metadata"),
+    Triple("Sessions", Icons.play, "admin/sessions"), Triple("Jobs", Icons.clock, "admin/jobs"), Triple("Activity", Icons.chart, "admin/activity"),
+    Triple("Import / Export", Icons.swap, "admin/import-export"))
+
+/** [admin] opens one of the web's admin pages; null for everyone else. */
+internal fun LazyListScope.settings(viewer: Viewer, server: String, enabled: Boolean, preference: (Preference) -> Unit, yours: List<SettingsRow>, admin: ((String) -> Unit)?, account: List<SettingsRow>) {
+    item(key = "who") { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Avatar(viewer, Modifier.size(52.dp))
+        Column { Text(viewer.name, style = MaterialTheme.typography.titleLarge); Quiet(server.removePrefix("https://")) }
+    } }
+    group("${viewer.name}’s preferences", Preference.entries.map { SettingsRow(it.label, it.icon) { preference(it) } }, enabled)
+    group("Activity and requests", yours, enabled)
+    if (admin != null) group("Server", ADMIN.map { (label, icon, page) -> SettingsRow(label, icon) { admin(page) } }, enabled)
+    group("This device", account, enabled)
+}
+
+private fun LazyListScope.group(title: String, rows: List<SettingsRow>, enabled: Boolean) {
+    if (rows.isNotEmpty()) item(key = title) { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, Modifier.padding(start = 4.dp, top = 8.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xff171c2a))) { rows.forEachIndexed { i, row ->
+            if (i > 0) HorizontalDivider(Modifier.padding(start = 54.dp), color = Color(0xff262d40))
+            Row(Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = row.open).padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Icon(row.icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+                Text(row.label, Modifier.weight(1f))
+                Text("›", Modifier.clearAndSetSemantics {}, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleLarge)
+            }
+        } }
+    } }
+}

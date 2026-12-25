@@ -276,7 +276,7 @@ class ListeningTest {
         shown("2026-12-25 · 1 not paid")
         // Another profile has its own wallet, or none.
         repeat(4) { back() }
-        click("Profiles")
+        profiles()
         click("Sam")
         click("Podcasts")
         click("Calm Show")
@@ -299,6 +299,7 @@ class ListeningTest {
         catch (e: ComposeTimeoutException) { throw AssertionError("$what: $writes $reads", e) }
     private fun shown(text: String) = until("no “$text”") { ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
     private fun click(text: String) { shown(text); ui.onAllNodesWithText(text).onFirst().performSemanticsAction(SemanticsActions.OnClick) }
+    private fun profiles() { if (isTv) click("Profiles") else { click("Settings"); click("Switch profile") } }
     private fun focused(text: String) = until("“$text” has no focus") {
         ui.onAllNodes(isFocused() and (hasText(text) or hasAnyDescendant(hasText(text)))).fetchSemanticsNodes().isNotEmpty()
     }
@@ -391,12 +392,12 @@ class ListeningTest {
         shown("1 min left")
         picture("listen-mini")
         // The same profile keeps its book.
-        click("Profiles")
+        profiles()
         click("Alex")
         shown("Books")
         ui.runOnIdle { assertNotNull(listening.player); assertTrue(decoder.playWhenReady) }
         slow = 500
-        click("Profiles")
+        profiles()
         click("Sam")
         wrote("POST profiles/q/select")
         ui.runOnIdle { assertNull(listening.player) }
@@ -491,7 +492,7 @@ class ListeningTest {
         shown("Speed 1.0×")
     }
 
-    @Test fun anEpisodePlaysAtItsShowsSpeedAndKeepsItsOwnPlace() {
+    @Test @Config(qualifiers = "w390dp-h1200dp-xhdpi") fun anEpisodePlaysAtItsShowsSpeedAndKeepsItsOwnPlace() {
         assumeFalse(isTv)
         start()
         click("Podcasts")
@@ -914,7 +915,7 @@ class ListeningTest {
         ui.onNode(hasSetTextAction() and hasText("Author name")).assertExists()
         back()
         shown("Continue listening")
-        ui.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToIndex(8)
+        ui.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToIndex(6)
         shown("Newest authors")
         ui.onAllNodesWithText("Mara Finch").onLast().performSemanticsAction(SemanticsActions.OnClick)
         shown("The Coast · 2 books")
@@ -932,7 +933,7 @@ class ListeningTest {
     fun yourListeningAddsUpInTheDevicesOwnDays() = inToronto {
         assumeFalse(isTv)
         start()
-        click("Your listening")
+        click("Settings"); click("Your listening")
         shown("2 h 5 min")
         assertTrue("$reads", "listening/stats?tz=America%2FToronto" in reads)
         // Yesterday's hour; the day in 2020 is not among the last 14.
@@ -1269,7 +1270,7 @@ class ListeningTest {
         click("Music"); click("Songs"); click("Low Water")
         loaded("/api/v1/stream/w", 0)
         ui.runOnIdle { assertNull(listening.player); listening.rest(); assertFalse(decoder.playWhenReady) }
-        click("Profiles")
+        profiles()
         click("Sam")
         wrote("POST profiles/q/select")
         ui.runOnIdle { assertNull(listening.music) }

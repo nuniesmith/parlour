@@ -31,7 +31,7 @@ server, and since D131 it is open to testers and contributors.
   radio, and the iOS, Android and Fire TV apps.
 - **Built, but never run on the real thing:** GPU transcoding (T26, D109),
   and the Android and Fire TV apps (N5, S5).
-- **Next to build:** the smaller podcast extras (P2.0-5).
+- **Next to build:** polish of the phone apps (S5, D162).
 - **Waiting for the owner:** the cutover week (E4), the device checks
   (R21-11, R21-12), a trial payment from a real wallet (P2.0-4), and the
   questions in `docs/OFFLINE-VIDEO.md`.
@@ -2244,6 +2244,13 @@ the shared screens. The S tasks below stay as the iOS checklist.
     out, because the web's admin pages need a touch screen.
   - [ ] Check Server admin on an Android phone: the steps are in
     `clients/README.md`.
+  - [x] Tabs, one Settings page with the server's pages for admins, library
+    tiles and wide Continue watching pictures, on iOS and Android phones (D162).
+  - [ ] Polish, in this order: library pages with watched ticks, counts of
+    episodes left and a letter index; the film and show pages; Live TV's On now
+    row on Home; rows that scroll to the screen's edge.
+  - [ ] Check the tabs and Settings on an iPhone and an Android phone: the steps
+    are in `clients/README.md`.
   - [x] Find on iOS: search for titles, episodes and people, library
     poster grids with sorting and an unwatched filter, fuller details.
   - [x] Filters on iOS: genre, rating, year, and movies or series where a
@@ -3422,7 +3429,8 @@ this track among the streaming stages.
   Not ordered by D51. *The owner's go-ahead, 2026-12-25.*
   - [x] People: who is in an episode, on the web and in the apps (D161).
   - [ ] Live episodes (liveItem) and alternate versions
-    (alternateEnclosure): count the owner's shows that have them first.
+    (alternateEnclosure): count the owner's shows that have them first. On
+    2026-12-25 his server had no podcasts.
   - [ ] Location and comments (socialInteract): nothing asks for them yet.
 
 ## Phase 12 — Audio clients: the sync contract (`server`; API design, D33–D35 decided 2026-11-24)

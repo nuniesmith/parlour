@@ -59,11 +59,10 @@ private fun Choice(chosen: String?, choices: List<Pair<String, String>>, enabled
     }
 
 /** The profile's settings. The server keeps them, so every device follows. */
-internal fun LazyListScope.preferences(personal: Personal, enabled: Boolean, change: (suspend () -> Unit) -> Unit) {
+internal fun LazyListScope.preferences(personal: Personal, part: Preference, enabled: Boolean, change: (suspend () -> Unit) -> Unit) {
     val viewer = personal.viewer
     item { Quiet("For ${viewer.name}, on every device.") }
-    item(key = "playback") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Playback", style = MaterialTheme.typography.titleLarge)
+    if (part == Preference.PLAYBACK) item(key = "playback") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Intros, recaps and credits")
         Choice(viewer.segmentSkip, listOf("button" to "Show a Skip button", "auto" to "Skip automatically", "off" to "Don't offer to skip"), enabled) {
             change { personal.save { put("segment_skip", it) } }
@@ -76,16 +75,14 @@ internal fun LazyListScope.preferences(personal: Personal, enabled: Boolean, cha
         Setting("Audio language", viewer.audioLang.orEmpty(), 8, enabled, true) { change { personal.language("audio_lang", it) } }
         Quiet("Such as en. Blank plays the file's default.")
     } }
-    item(key = "subtitles") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Subtitles", style = MaterialTheme.typography.titleLarge)
+    if (part == Preference.SUBTITLES) item(key = "subtitles") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Choice(viewer.subtitleMode, listOf("auto" to "Auto", "always" to "Always on", "never" to "Never"), enabled) {
             change { personal.save { put("subtitle_mode", it) } }
         }
         Quiet("Auto shows forced subtitles, or those in your language.")
         Setting("Subtitle language", viewer.subtitleLang.orEmpty(), 8, enabled, true) { change { personal.language("subtitle_lang", it) } }
     } }
-    item(key = "profile") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Profile", style = MaterialTheme.typography.titleLarge)
+    if (part == Preference.PROFILE) item(key = "profile") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Setting("Profile name", viewer.name, 40, enabled, false) { change { personal.save { put("name", it) } } }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { COLORS.forEach { (color, name) ->
             val chosen = viewer.avatarColor == color
@@ -96,9 +93,9 @@ internal fun LazyListScope.preferences(personal: Personal, enabled: Boolean, cha
         } }
         Quiet("Change the PIN on the web.")
     } }
+    if (part != Preference.HOME) return
     val rails = viewer.homeRails.orEmpty()
     item(key = "home") { Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Home Screen", style = MaterialTheme.typography.titleLarge)
         Quiet("The rows on Home and their order. The audiobook rows also order an audiobooks library. This app always shows your libraries at the top.")
     } }
     itemsIndexed(rails, key = { _, rail -> "rail-${rail.id}" }) { index, rail ->

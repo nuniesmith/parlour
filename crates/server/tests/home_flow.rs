@@ -338,6 +338,10 @@ async fn home_flow() {
     )
     .await;
     image(&pool, old_film, "poster", "/artwork/old-film-poster.jpg").await;
+    // A tile's wide picture: the series' backdrop until the episode has a
+    // still of its own. One still being fetched is no picture.
+    image(&pool, show_b, "backdrop", "/artwork/show-b-backdrop.jpg").await;
+    image(&pool, show_b_ep1, "still", "pending:still:original").await;
     // Show A E1 watched (so E2 is Next Up); Show B E1 and Old Film
     // are part-way through (Continue Watching, newest first).
     for (id, played, position, mins_ago) in [
@@ -377,10 +381,26 @@ async fn home_flow() {
     assert_eq!(cw[0]["episode_number"], 1);
     assert_eq!(cw[1]["series_title"], Value::Null, "a movie has no series");
     assert_eq!(cw[1]["poster_item_id"], old_film.to_string());
+    assert_eq!(
+        cw[0]["wide_artwork"],
+        format!("items/{show_b}/artwork/backdrop")
+    );
+    assert_eq!(cw[0]["duration_ms"], 1_200_000);
+    assert_eq!(
+        cw[1]["wide_artwork"],
+        format!("items/{old_film}/artwork/backdrop")
+    );
     let next_up = home["next_up"].as_array().unwrap();
     assert_eq!(titles(&home["next_up"]), ["Show A S01E02"], "{home}");
     assert_eq!(next_up[0]["series_title"], "Show A");
     assert_eq!(next_up[0]["poster_item_id"], show_a.to_string());
+
+    image(&pool, show_b_ep1, "still", "/artwork/show-b-s1e1.jpg").await;
+    let (_, home, _) = client.req(Method::GET, "/api/v1/home", c, None).await;
+    assert_eq!(
+        home["continue_watching"][0]["wide_artwork"],
+        format!("items/{show_b_ep1}/artwork/still")
+    );
 
     // D134: once a file holding episodes 1 to 3 is watched, 4 is next.
     let show_a_ep4 = item(&pool, shows, Some(season), "episode", "Show A S01E04", 2).await;

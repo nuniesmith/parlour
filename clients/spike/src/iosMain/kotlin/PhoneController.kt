@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -20,6 +21,7 @@ import parlour.api.Book
 import parlour.api.Browse
 import parlour.api.Channel
 import parlour.api.Episode
+import parlour.api.Library
 import parlour.api.Shelves
 import parlour.api.Station
 import parlour.api.TranscriptHit
@@ -152,7 +154,7 @@ private class Page(val title: String, detail: Video? = null, val context: String
                    val books: BookLibrary? = null, val book: BookPage? = null,
                    val shows: ShowLibrary? = null, val show: ShowPage? = null, val episode: EpisodePage? = null, val transcript: TranscriptPage? = null,
                    val playlist: PlaylistPage? = null, val collection: CollectionPage? = null,
-                   val series: SeriesPage? = null, val author: AuthorPage? = null, val listening: ListeningPage? = null, val preferences: Boolean = false,
+                   val series: SeriesPage? = null, val author: AuthorPage? = null, val listening: ListeningPage? = null, val preference: Preference? = null, val tab: Tab? = null,
                    val discover: Boolean = false, val requests: Boolean = false, val wish: Wish? = null,
                    val live: LivePage? = null, val programme: ProgrammePage? = null, val radio: RadioPage? = null, val downloads: Boolean = false,
                    val music: MusicLibrary? = null, val album: AlbumPage? = null, val artist: ArtistPage? = null, val nowPlaying: Boolean = false, val lyrics: LyricsPage? = null,
@@ -469,6 +471,34 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     fun openGenre(library: String, genre: String) {
         pages.add(Page(genre, music = MusicLibrary(phone!!, library, MusicFilter(genre = genre))))
     }
+    fun openLibrary(library: Library) {
+        val api = phone!!
+        pages.add(when (library.kind) {
+            "audiobooks" -> Page(library.name, books = BookLibrary(library.id))
+            "podcasts" -> Page(library.name, shows = ShowLibrary(library.id))
+            "music" -> Page(library.name, music = MusicLibrary(api, library.id))
+            "livetv" -> Page(library.name, live = LivePage(library.id))
+            "radio" -> Page(library.name, radio = RadioPage(library.id))
+            else -> Page(library.name, library = LibraryTitles({ api.filters(library.id) }) { filter, after -> api.library(library.id, filter, after) })
+        })
+    }
+    /** Home is under every tab, so leaving one starts it afresh. */
+    fun show(tab: Tab) {
+        if (tab == Tab.HOME && pages.isEmpty()) scope.launch { homeScroll.animateScrollToItem(0) }
+        pages.clear(); error = ""
+        when (tab) {
+            Tab.HOME -> {}
+            Tab.SEARCH -> pages.add(Page(tab.label, finder = Finder(phone!!::said, phone!!::search), tab = tab))
+            Tab.LIVE -> home?.libraries.orEmpty().first { it.kind == "livetv" }.let { pages.add(Page(it.name, live = LivePage(it.id), tab = tab)) }
+            Tab.DOWNLOADS -> pages.add(Page(tab.label, downloads = true, tab = tab))
+            Tab.SETTINGS -> pages.add(Page(tab.label, tab = tab))
+        }
+    }
+    fun disconnect() {
+        closePlayer(); pages.clear(); shelves = null; personal = null; likes = null; recent = null; asking = null; boosts = null
+        origin = ""; signed = false; home = null; profiles = null; selected = null; error = ""; phone = null; restored = false
+        keep?.close(); keep = null; owners = transport.files().owners()
+    }
     fun openRequests() {
         // From a title found on Requests, go back to it.
         if (pages.getOrNull(pages.lastIndex - 1)?.requests == true) pages.removeAt(pages.lastIndex)
@@ -489,8 +519,8 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         owners = transport.files().owners()
     }
     fun openWish(wish: Wish) { pages.add(Page(wish.title.title, wish = wish)) }
-    val amber = Color(0xffedb266)
-    MaterialTheme(colorScheme = darkColorScheme(primary = amber, background = Color(0xff0b0e14))) {
+    val amber = parlourColors.primary
+    MaterialTheme(colorScheme = parlourColors, typography = parlourType) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             val focus = LocalFocusManager.current
             // The number keyboard has no key that closes it, so a tap beside the fields does.
@@ -500,14 +530,14 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
             val pad = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad
             Column(Modifier.padding(top = if (pad) 32.dp else 0.dp)) {
             // Above the list, so they stay in reach and in sight however far it is scrolled.
-            if (pages.isNotEmpty()) TextButton({
+            if (pages.isNotEmpty() && pages.last().tab == null) TextButton({
                 pages.removeAt(pages.lastIndex); error = ""
                 if (offline && pages.isEmpty()) leaveOffline()
             }, enabled = !busy) { Text(if (offline && pages.size == 1) "Sign in" else "Back") }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (error.isNotEmpty()) Text(error, Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.error)
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = pages.lastOrNull()?.scroll ?: homeScroll,
-                contentPadding = PaddingValues(vertical = if (pages.isEmpty()) 24.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                contentPadding = PaddingValues(vertical = if (pages.isEmpty() && !signed) 24.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (pages.isEmpty()) item { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Parlour", color = amber, style = MaterialTheme.typography.headlineMedium)
                     if (signed) TextButton(onClick = { run { home = phone!!.home(); personal?.load(); asking?.news() } }, enabled = !busy) { Text("Refresh") }
@@ -540,7 +570,13 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                         page.series?.let { series(api, it, columns, !busy, { book -> openBook(book.id) }) { author -> openAuthor(author, it.series.libraryId) } }
                         page.author?.let { author(api, it, columns, !busy, { book -> openBook(book.id) }, ::openSeries) }
                         page.listening?.let { listening(api, it, !busy, ::openBook, ::openEpisode, ::openShow) { change -> run(change) } }
-                        if (page.preferences) personal?.let { preferences(it, !busy) { change -> run(change) } }
+                        page.preference?.let { part -> personal?.let { preferences(it, part, !busy) { change -> run(change) } } }
+                        if (page.tab == Tab.SETTINGS) personal?.let { own -> settings(own.viewer, origin, !busy, { pages.add(Page(it.label, preference = it)) },
+                            listOfNotNull(SettingsRow("Requests", Icons.inbox, ::openRequests),
+                                SettingsRow("Your listening", Icons.chart) { pages.add(Page("Your listening", listening = ListeningPage())) }
+                                    .takeIf { home?.libraries.orEmpty().any { it.kind == "audiobooks" || it.kind == "podcasts" } }),
+                            manage?.let { { page -> it.open(page) } },
+                            listOf(SettingsRow("Switch profile or server", Icons.swap, ::disconnect))) }
                         asking?.let { asking ->
                             if (page.discover) discover(asking, transport::picture, !busy, ::openWish)
                             if (page.requests) requests(asking, !busy, manage?.let { { it.open("requests") } }, ::openWish) { change -> run(change) }
@@ -577,33 +613,20 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                         page.radio?.let { radio(api, it, radio, !busy, ::listen) { change -> run(change) } }
                     }
                     signed -> {
-                        item { OutlinedButton({ pages.add(Page("Search", finder = Finder(phone!!::said, phone!!::search))) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Search") } }
+                        val libraries = home?.libraries.orEmpty().filter { it.kind in listOf("movies", "shows", "audiobooks", "podcasts", "music", "livetv", "radio") }
+                        if (libraries.isNotEmpty()) item { LibraryTiles(libraries, !busy, ::openLibrary) }
                         item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedButton({ asking?.forgetPicks(); pages.add(Page("Discover", discover = true)) }, Modifier.weight(1f), enabled = !busy) { Text("Discover") }
                             OutlinedButton(::openRequests, Modifier.weight(1f), enabled = !busy) { Text("Requests") }
                         } }
                         asking?.let { news(it, !busy, ::openRequests) { change -> run(change) } }
                         home?.let { data ->
-                            val libraries = data.libraries.orEmpty().filter { it.kind in listOf("movies", "shows", "audiobooks", "podcasts", "music", "livetv", "radio") }
-                            if (libraries.isNotEmpty()) item { LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                items(libraries) { library ->
-                                    FilledTonalButton({
-                                        val api = phone!!
-                                        if (library.kind == "audiobooks") pages.add(Page(library.name, books = BookLibrary(library.id)))
-                                        else if (library.kind == "podcasts") pages.add(Page(library.name, shows = ShowLibrary(library.id)))
-                                        else if (library.kind == "music") pages.add(Page(library.name, music = MusicLibrary(api, library.id)))
-                                        else if (library.kind == "livetv") pages.add(Page(library.name, live = LivePage(library.id)))
-                                        else if (library.kind == "radio") pages.add(Page(library.name, radio = RadioPage(library.id)))
-                                        else pages.add(Page(library.name, library = LibraryTitles({ api.filters(library.id) }) { filter, after -> api.library(library.id, filter, after) }))
-                                    }, enabled = !busy) { Text(library.name) }
-                                }
-                            } }
                             val heard = shelves?.takeIf { libraries.any { it.kind == "audiobooks" } }
                             val own = personal
                             if (listOf(data.continueWatching, data.nextUp, data.recentlyAdded, heard?.continueListening, own?.rows).all { it.isNullOrEmpty() })
                                 item { Text("Nothing on Home yet.") }
                             own.rails.forEach { rail -> when (rail) {
-                                "continue_watching" -> shelf(phone!!, RAIL_LABELS.getValue(rail), data.continueWatching, !busy, ::open)
+                                "continue_watching" -> wideShelf(phone!!, RAIL_LABELS.getValue(rail), data.continueWatching, !busy, ::open)
                                 "next_up" -> shelf(phone!!, RAIL_LABELS.getValue(rail), data.nextUp, !busy, ::open)
                                 "recently_added" -> shelf(phone!!, RAIL_LABELS.getValue(rail), data.recentlyAdded, !busy, ::open)
                                 "latest" -> data.latest.orEmpty().forEach { shelf(phone!!, "Latest in ${it.libraryName}", it.items, !busy, ::open) }
@@ -614,19 +637,6 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                                 else -> heard?.let { bookShelves(phone!!, it, listOf(rail), !busy, { book -> openBook(book.id) }, ::openSeries) { author -> openAuthor(author, null) } }
                             } }
                         }
-                        if (!keep?.kept.isNullOrEmpty()) item {
-                            OutlinedButton({ pages.add(Page("Downloads", downloads = true)) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Downloads") }
-                        }
-                        if (home?.libraries.orEmpty().any { it.kind == "audiobooks" || it.kind == "podcasts" }) item {
-                            OutlinedButton({ pages.add(Page("Your listening", listening = ListeningPage())) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Your listening") }
-                        }
-                        item { OutlinedButton({ pages.add(Page("Preferences", preferences = true)) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Preferences") } }
-                        if (phone?.admin == true) item { OutlinedButton({ webAdmin.open("admin") }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Server admin") } }
-                        item { TextButton(enabled = !busy, onClick = {
-                            closePlayer(); shelves = null; personal = null; likes = null; recent = null; asking = null; boosts = null
-                            origin = ""; signed = false; home = null; profiles = null; selected = null; error = ""; phone = null; restored = false
-                            keep?.close(); keep = null; owners = transport.files().owners()
-                        }) { Text("Disconnect") } }
                     }
                     profiles != null -> {
                         item { Text("Who’s watching?", style = MaterialTheme.typography.headlineLarge) }
@@ -704,6 +714,8 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                 // From its lyrics, go back to it.
                 if (pages.lastOrNull()?.lyrics != null) pages.removeAt(pages.lastIndex) else pages.add(Page("Now playing", nowPlaying = true))
             }, ::closePlayer) }
+            // Out of the keyboard's way.
+            if (signed && WindowInsets.ime.getBottom(LocalDensity.current) == 0) TabBar(tabs(home?.libraries.orEmpty()), pages.firstOrNull()?.tab ?: Tab.HOME, !busy, ::show)
             }
             }
         }

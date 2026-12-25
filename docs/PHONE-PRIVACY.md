@@ -20,7 +20,7 @@ Discover and Requests load posters from TMDB's image server, which can see your
 IP address and which posters you load. It does not receive your sign-in.
 The app does not include advertising or third-party analytics.
 
-Disconnect leaves the saved entry on this phone. Choose Forget to remove it,
+Switching servers leaves the saved entry on this phone. Choose Forget to remove it,
 and every download from that server.
 Revoke the device in the server’s web Settings → Devices to invalidate its token.
 Removing a saved entry does not delete server records. Your server administrator
