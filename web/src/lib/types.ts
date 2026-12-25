@@ -544,8 +544,11 @@ export function watchedLabel(item: Item): string | null {
   return left ? `${left} ${left === 1 ? 'episode' : 'episodes'} left` : null;
 }
 
-export function backdropUrl(item: Item): string {
-  return `/api/v1/items/${item.id}/artwork/backdrop`;
+/** A film's or show's backdrop, or an episode's still. */
+export function wideUrl(item: ItemDetail): string | null {
+  const stored = item.images.filter((i) => i.path !== '' && !i.path.startsWith('pending:'));
+  const kind = ['backdrop', 'still'].find((k) => stored.some((i) => i.kind === k));
+  return kind ? `/api/v1/items/${item.id}/artwork/${kind}` : null;
 }
 
 export function formatRuntime(min: number | null | undefined): string {

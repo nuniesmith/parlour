@@ -24,6 +24,7 @@
   let rating = $state('');
   let year = $state('');
   let unwatched = $state(false);
+  let favorite = $state(false);
   let sort = $state('title');
 
   // The letters down the side (D163), in title order only.
@@ -49,6 +50,7 @@
     if (rating) params.set('rating', rating);
     if (year) params.set('year', year);
     if (unwatched) params.set('unwatched', 'true');
+    if (favorite) params.set('favorite', 'true');
     if (sort !== 'title') params.set('sort', sort);
     const qs = params.toString();
     const { data, error: err } = await api<Item[]>(
@@ -166,6 +168,9 @@
     </label>
     <label class="check">
       <input type="checkbox" bind:checked={unwatched} onchange={load} /> Unwatched only
+    </label>
+    <label class="check">
+      <input type="checkbox" bind:checked={favorite} onchange={load} /> Favourites only
     </label>
   </div>
 

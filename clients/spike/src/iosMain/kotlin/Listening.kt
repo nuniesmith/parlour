@@ -3,7 +3,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -118,7 +117,7 @@ private fun <T> LazyListScope.tileShelf(title: String, all: List<T>, tile: @Comp
     if (all.isEmpty()) return
     item { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(title, style = MaterialTheme.typography.titleLarge)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(GAP)) { items(all) { tile(it, Modifier.width(132.dp)) } }
+        TileRow { items(all) { tile(it, Modifier.width(132.dp)) } }
     } }
 }
 
@@ -229,10 +228,11 @@ internal fun MiniBar(picture: @Composable () -> Unit, title: String, line: Strin
     }
 
 @Composable
-internal fun Picker(label: String, choices: List<Pair<String, () -> Unit>>, spoken: String = label, enabled: Boolean = true) {
+internal fun Picker(label: String, choices: List<Pair<String, () -> Unit>>, spoken: String = label, enabled: Boolean = true, filters: Boolean? = null) {
     var open by remember { mutableStateOf(false) }
     Box {
-        OutlinedButton({ open = true }, Modifier.semantics { contentDescription = spoken }, enabled = enabled) { Text(label) }
+        if (filters != null) MenuChip(label, filters, spoken) { open = true }
+        else OutlinedButton({ open = true }, Modifier.semantics { contentDescription = spoken }, enabled = enabled) { Text(label) }
         DropdownMenu(open, { open = false }) {
             choices.forEach { (name, choose) -> DropdownMenuItem({ Text(name) }, { open = false; choose() }) }
         }

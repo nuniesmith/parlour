@@ -1,7 +1,6 @@
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -59,7 +58,7 @@ internal fun LazyListScope.discover(asking: Asking, picture: suspend (String) ->
     } }
     rows?.forEach { row -> item(key = "$kind-${row.title}") { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(row.title, style = MaterialTheme.typography.titleLarge)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(GAP)) { items(row.items, key = { it.providerId }) { title ->
+        TileRow { items(row.items, key = { it.providerId }) { title ->
             Column(Modifier.width(132.dp).clickable(enabled = enabled) { open(Wish(kind, title, owned = false)) }) {
                 WorldPoster(title, picture, Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))

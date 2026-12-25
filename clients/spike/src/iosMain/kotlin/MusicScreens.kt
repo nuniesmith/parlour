@@ -1,7 +1,6 @@
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
@@ -104,15 +103,15 @@ internal fun LazyListScope.musicLibrary(library: MusicLibrary, acts: MusicActs, 
             }
             filter.view.find?.let { find -> OutlinedTextField(filter.query, { library.show(filter.copy(query = it)) }, Modifier.fillMaxWidth(), label = { Text(find) }, singleLine = true,
                 trailingIcon = { if (filter.query.isNotEmpty()) TextButton({ library.show(filter.copy(query = "")) }) { Text("Clear") } }) }
-            if (filter.view == MusicView.Albums || filter.view == MusicView.Songs) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (filter.view == MusicView.Albums || filter.view == MusicView.Songs) ChipRow {
                 Button({ acts.change { acts.play(library.shuffled(), 0, false) } }, enabled = enabled && (library.albums.isNotEmpty() || library.songs.isNotEmpty())) { Text("Shuffle") }
                 val albums = filter.view == MusicView.Albums
                 val sorts = if (albums) ALBUM_SORTS else SONG_SORTS
                 val sort = sorts.first { it.first == if (albums) filter.albumSort else filter.songSort }.second
-                Picker(sort, sorts.map { (id, label) -> label to { library.show(if (albums) filter.copy(albumSort = id) else filter.copy(songSort = id)) } }, "Sort: $sort")
+                Picker(sort, sorts.map { (id, label) -> label to { library.show(if (albums) filter.copy(albumSort = id) else filter.copy(songSort = id)) } }, "Sort: $sort", filters = false)
                 if (!albums) FilterChip(filter.liked, { library.show(filter.copy(liked = !filter.liked)) }, { Text("Liked only") })
                 else if (library.genres.isNotEmpty()) Picker(filter.genre ?: "Genre", listOf("All" to { library.show(filter.copy(genre = null)) }) +
-                    library.genres.map { it to { library.show(filter.copy(genre = it)) } }, "Genre: ${filter.genre ?: "all"}")
+                    library.genres.map { it to { library.show(filter.copy(genre = it)) } }, "Genre: ${filter.genre ?: "all"}", filters = filter.genre != null)
             }
         }
     }

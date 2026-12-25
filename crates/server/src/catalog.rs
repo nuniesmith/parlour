@@ -93,6 +93,7 @@ struct ItemsQuery {
     year: Option<i32>,
     rating: Option<String>,
     unwatched: Option<bool>,
+    favorite: Option<bool>,
     sort: Option<String>,
     /// Review L14: at most this many items (1 to [`MAX_ITEMS_PAGE`]);
     /// without it, every item.
@@ -188,6 +189,7 @@ async fn list_items(
            AND ($6::text IS NULL OR i.content_rating = $6)
            AND (NOT $7::boolean OR NOT COALESCE(w.unwatched = 0, u.played, false))
            AND ($11::text IS NULL OR i.sort_title >= $11)
+           AND (NOT $12::boolean OR COALESCE(u.is_favorite, false))
            AND ($9::uuid IS NULL OR (i.sort_key, i.sort_title, i.id) >
                 (SELECT k.sort_key, k.sort_title, k.id FROM keyed k WHERE k.id = $9))
          ORDER BY i.sort_key, i.sort_title, i.id
@@ -204,6 +206,7 @@ async fn list_items(
     .bind(q.after)
     .bind(q.limit)
     .bind(q.from.map(|c| c.to_ascii_lowercase().to_string()))
+    .bind(q.favorite.unwrap_or(false))
     .fetch_all(&state.pool)
     .await
     .map_err(AppError::from)?;

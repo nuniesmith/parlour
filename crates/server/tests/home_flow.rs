@@ -485,6 +485,43 @@ async fn home_flow() {
         .req(Method::GET, &format!("{list}?unwatched=true"), c, None)
         .await;
     assert_eq!(titles(&some), ["Show A"]);
+    // D165: marking a show marks its episodes, the one without a row too,
+    // and leaves the other show alone. A season does the same for its own.
+    let mark = |id: Uuid, body: Value| {
+        let (client, path) = (&client, format!("/api/v1/items/{id}/mark"));
+        async move { client.req(Method::POST, &path, c, Some(body)).await }
+    };
+    let (status, state, _) = mark(show_a, json!({"played": true})).await;
+    assert_eq!(status, 200, "{state}");
+    assert_eq!(state["played"], true);
+    let (_, state, _) = mark(season_b, json!({"played": false})).await;
+    assert_eq!(state["played"], false);
+    let (_, all, _) = client.req(Method::GET, &list, c, None).await;
+    assert_eq!(
+        left(&all),
+        [
+            ("Show A".to_string(), json!(0), true),
+            ("Show B".to_string(), json!(1), false)
+        ],
+        "{all}"
+    );
+    let (_, home, _) = client.req(Method::GET, "/api/v1/home", c, None).await;
+    assert_eq!(
+        titles(&home["continue_watching"]),
+        ["Old Film"],
+        "B starts afresh"
+    );
+    // A favourite show, and the list of favourites.
+    let (_, state, _) = mark(show_b, json!({"favorite": true})).await;
+    assert_eq!(
+        (&state["is_favorite"], &state["played"]),
+        (&json!(true), &json!(false))
+    );
+    let (_, some, _) = client
+        .req(Method::GET, &format!("{list}?favorite=true"), c, None)
+        .await;
+    assert_eq!(titles(&some), ["Show B"]);
+
     // The letter index starts the list further down, in title order only.
     sqlx::query("UPDATE media_items SET sort_title = 'harbour' WHERE id = $1")
         .bind(show_a)

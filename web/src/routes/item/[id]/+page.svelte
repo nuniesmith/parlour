@@ -3,20 +3,22 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { api } from '$lib/api';
-  import Poster from '$lib/Poster.svelte';
+  import Pill from '$lib/Pill.svelte';
   import Feedback from '$lib/Feedback.svelte';
   import Rail from '$lib/Rail.svelte';
   import WatchedMark from '$lib/WatchedMark.svelte';
   import SegmentEditor from '$lib/SegmentEditor.svelte';
   import { session } from '$lib/session.svelte';
   import {
-    backdropUrl,
     airedDate,
     episodeLabel,
     episodeNumbers,
     formatBytes,
     formatDurationMs,
+    formatRuntime,
+    posterUrl,
     watchedLabel,
+    wideUrl,
     type Item,
     type ItemDetail,
     type RecommendationRow,
@@ -32,13 +34,39 @@
   let edition = $state<string | null>(null);
   let seasons = $state<Record<string, Item[]>>({});
 
-  async function mark(body: { played?: boolean; favorite?: boolean }) {
-    if (!detail) return;
-    const { data } = await api<UserState>(`/api/v1/items/${detail.id}/mark`, {
+  /** A show or season marks every episode in it (D165), so that asks first. */
+  async function mark(item: Item, body: { played?: boolean; favorite?: boolean }) {
+    const all = body.played !== undefined && ['series', 'season'].includes(item.kind);
+    if (
+      all &&
+      !confirm(
+        body.played
+          ? `Mark all of “${item.title}” as watched? Every episode gets a tick, also the ones you haven’t seen.`
+          : `Mark all of “${item.title}” as unwatched? Every episode loses its tick and starts from the beginning.`,
+      )
+    )
+      return;
+    const { data } = await api<UserState>(`/api/v1/items/${item.id}/mark`, {
       method: 'POST',
       body: JSON.stringify(body),
     });
-    if (data && detail) detail = { ...detail, user_state: data };
+    if (!data || !detail) return;
+    if (item.id === detail.id) detail = { ...detail, user_state: data };
+    if (all) await recount(detail.id);
+  }
+
+  /** What is left of a show, after its episodes changed. */
+  async function recount(id: string) {
+    const open = openSeason;
+    const [show, left, season] = await Promise.all([
+      api<ItemDetail>(`/api/v1/items/${id}`),
+      api<Item[]>(`/api/v1/items/${id}/next-episodes`),
+      open ? api<ItemDetail>(`/api/v1/items/${open}`) : null,
+    ]);
+    if (page.params.id !== id) return;
+    if (show.data) detail = show.data;
+    next = left.data?.[0] ?? null;
+    seasons = open && season?.data ? { [open]: season.data.children } : {};
   }
   let openSeason = $state<string | null>(null);
 
@@ -77,11 +105,8 @@
     if (id && detail && detail.id !== id) void load(id);
   });
 
-  const hasBackdrop = $derived(
-    detail?.images.some(
-      (i) => i.kind === 'backdrop' && i.path !== '' && !i.path.startsWith('pending:'),
-    ) ?? false,
-  );
+  const wide = $derived(detail && wideUrl(detail));
+  const length = $derived(detail?.files.find((f) => f.duration_ms)?.duration_ms);
 
   async function toggleSeason(season: Item) {
     if (openSeason === season.id) {
@@ -101,27 +126,26 @@
 {:else if !detail}
   <p class="dim">Loading…</p>
 {:else}
-  <div class="hero">
-    {#if hasBackdrop}
-      <img class="backdrop" src={backdropUrl(detail)} alt="" />
+  <div class="hero" class:pictured={wide}>
+    {#if wide}
+      <img class="wide" src={wide} alt="" />
     {/if}
     <div class="hero-inner">
-      <div class="poster-wrap"><Poster item={detail} controls={false} /></div>
+      {#if detail.has_poster}<img class="poster" src={posterUrl(detail.id)} alt="" />{/if}
       <div class="info">
         <h1>{detail.title}</h1>
         <p class="meta">
           {#if detail.year}<span>{detail.year}</span>{/if}
           {#if detail.content_rating}<span class="chip">{detail.content_rating}</span>{/if}
           {#if detail.vote_average}<span>★ {detail.vote_average.toFixed(1)}</span>{/if}
-          {#if detail.metadata_status !== 'matched'}<span class="chip">{detail.metadata_status}</span>{/if}
+          {#if length}<span>{formatRuntime(Math.floor(length / 60_000))}</span>{/if}
+          {#if session.me?.user.is_admin && detail.metadata_status !== 'matched'}<span class="chip">{detail.metadata_status}</span>{/if}
         </p>
         {#if detail.genres.length}
           <p class="genres">
             {#each detail.genres as g (g)}<span class="chip">{g}</span>{/each}
           </p>
         {/if}
-        {#if detail.overview}<p class="overview">{detail.overview}</p>{/if}
-        <Feedback item={detail} />
         {#if detail.files.length > 0}
           <p class="actions">
             <a
@@ -138,19 +162,6 @@
                 {/each}
               </select>
             {/if}
-            <button
-              class="btn"
-              onclick={() => mark({ played: !(detail?.user_state?.played ?? false) })}
-            >
-              {detail.user_state?.played ? 'Mark unplayed' : 'Mark played'}
-            </button>
-            <button
-              class="btn"
-              aria-pressed={detail.user_state?.is_favorite ?? false}
-              onclick={() => mark({ favorite: !(detail?.user_state?.is_favorite ?? false) })}
-            >
-              {detail.user_state?.is_favorite ? '★ Favourite' : '☆ Favourite'}
-            </button>
           </p>
         {:else if detail.kind === 'series'}
           {#if next}
@@ -163,6 +174,27 @@
             <p class="dim">Pick an episode below to play.</p>
           {/if}
         {/if}
+        {#if detail.kind !== 'season'}
+          {@const item = detail}
+          <div class="marks">
+            {#if detail.kind !== 'series' || typeof detail.unwatched_episodes === 'number'}
+              {@const played = detail.user_state?.played ?? false}
+              <Pill label="Watched" of={detail.title} on={played} onclick={() => mark(item, { played: !played })}>
+                <path d="M5 12.5 10 17.5 19.5 7" />
+              </Pill>
+            {/if}
+            <Pill
+              label="Favourite"
+              of={detail.title}
+              on={detail.user_state?.is_favorite ?? false}
+              onclick={() => mark(item, { favorite: !(item.user_state?.is_favorite ?? false) })}
+            >
+              <path d="M12 3.8 14.5 9.2 20.4 9.9 16 14 17.2 19.8 12 16.9 6.8 19.8 8 14 3.6 9.9 9.5 9.2Z" />
+            </Pill>
+            <Feedback item={detail} />
+          </div>
+        {/if}
+        {#if detail.overview}<p class="overview">{detail.overview}</p>{/if}
       </div>
     </div>
   </div>
@@ -189,6 +221,11 @@
         </button>
         {#if openSeason === season.id}
           {#if seasons[season.id]}
+            <p class="season-mark">
+              <button class="btn small" onclick={() => mark(season, { played: !season.user_state?.played })}>
+                {season.user_state?.played ? 'Mark season unwatched' : 'Mark season watched'}
+              </button>
+            </p>
             <ul class="episodes">
               {#each seasons[season.id] as ep (ep.id)}
                 <li>
@@ -271,13 +308,15 @@
     background: var(--bg-raise);
     border: 1px solid var(--line);
   }
-  .backdrop {
+  /* At the right, fading into the words. A phone has it above them. */
+  .wide {
     position: absolute;
-    inset: 0;
-    width: 100%;
+    top: 0;
+    right: 0;
+    width: 72%;
     height: 100%;
     object-fit: cover;
-    opacity: 0.32;
+    mask-image: linear-gradient(to right, transparent, rgb(0 0 0 / 0.8) 70%);
   }
   .hero-inner {
     position: relative;
@@ -286,9 +325,23 @@
     padding: 1.6rem;
     flex-wrap: wrap;
   }
-  .poster-wrap {
+  .poster {
     width: 200px;
     flex: 0 0 auto;
+    align-self: flex-start;
+    aspect-ratio: var(--poster-ratio);
+    object-fit: cover;
+    border-radius: var(--radius);
+  }
+  .marks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin: 0.9rem 0;
+  }
+  .season-mark {
+    margin: 0;
+    padding: 0 1rem 0.8rem;
   }
   .actions select {
     background: var(--bg-raise);
@@ -433,8 +486,24 @@
     .still {
       flex-basis: 6.5rem;
     }
-    .poster-wrap {
-      width: 130px;
+    .wide {
+      width: 100%;
+      height: auto;
+      aspect-ratio: 16 / 9;
+      mask-image: linear-gradient(to top, transparent, #000 60%);
+    }
+    .hero-inner {
+      padding: 1rem;
+      gap: 1rem;
+    }
+    .pictured .hero-inner {
+      padding-top: 38vw;
+    }
+    .poster {
+      width: 110px;
+    }
+    .info {
+      flex-basis: 180px;
     }
     .info h1 {
       font-size: 1.5rem;

@@ -3691,3 +3691,15 @@ with a word.
     out, because the row would have nothing to say about them.
   - An admin sees what the profile was granted, without hidden channels, as in
     Home's other rows.
+- **D165. A show or season can be marked as a whole, and its page leads with its
+  picture.** Decided 2026-12-25.
+  - **Watched** on a show or season marks every episode in it, also those whose
+    file is gone. The mark is kept on the episodes only, so D163's counts stay
+    right when a new one arrives. It asks first, because it ticks episodes nobody
+    saw. Taking it away starts every episode from the beginning.
+  - A title's wide picture lies behind the top of its page: its backdrop, else an
+    episode's still. Its marks and ratings are one row under Play. The web and
+    every app show the same.
+  - **Favourites** is one more filter on a library, not a page of its own.
+  - On phones, rows of pictures run to the screen's edge. Fire TV keeps a margin,
+    because some screens cut their edge off.

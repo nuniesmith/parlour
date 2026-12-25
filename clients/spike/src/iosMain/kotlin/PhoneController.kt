@@ -1,6 +1,6 @@
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -11,9 +11,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.ComposeUIViewController
 import kotlinx.coroutines.*
@@ -539,24 +541,35 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     fun openWish(wish: Wish) { pages.add(Page(wish.title.title, wish = wish)) }
     val amber = parlourColors.primary
     MaterialTheme(colorScheme = parlourColors, typography = parlourType) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { BoxWithConstraints {
             val focus = LocalFocusManager.current
+            val behind = pages.lastOrNull()?.detail?.widePicture
+            if (behind != null) {
+                val image by artwork("behind", behind, side = 1280, load = phone!!::artwork)
+                image?.let { picture -> Backdrop(pages.last().scroll) { Image(picture, null, it, contentScale = ContentScale.Crop) } }
+            }
             // The number keyboard has no key that closes it, so a tap beside the fields does.
-            BoxWithConstraints(Modifier.pointerInput(Unit) { detectTapGestures { focus.clearFocus() } }.safeContentPadding().imePadding().padding(horizontal = 22.dp)) {
-            val columns = coverColumns(maxWidth)
+            Box(Modifier.pointerInput(Unit) { detectTapGestures { focus.clearFocus() } }.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical)).imePadding()) {
+            // On its side, an iPhone's camera takes some of it.
+            val safe = WindowInsets.safeDrawing.asPaddingValues()
+            val side = 18.dp + maxOf(safe.calculateLeftPadding(LayoutDirection.Ltr), safe.calculateRightPadding(LayoutDirection.Ltr))
+            val columns = coverColumns(this@BoxWithConstraints.maxWidth - side * 2)
             // An iPad window's own buttons sit in the top corner, outside the safe area's count.
-            val pad = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad
-            Column(Modifier.padding(top = if (pad) 32.dp else 0.dp)) {
+            val top = if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad) 40.dp else 0.dp
+            val above = if (behind == null) 0.dp else underPicture(this@BoxWithConstraints.maxWidth, this@BoxWithConstraints.maxHeight, safe.calculateTopPadding() + top + 56.dp)
+            CompositionLocalProvider(LocalMargin provides side) { Column(Modifier.padding(top = top)) {
+            Column(Modifier.padding(horizontal = side)) {
             // Above the list, so they stay in reach and in sight however far it is scrolled.
             if (pages.isNotEmpty() && pages.last().tab == null) TextButton({
                 pages.removeAt(pages.lastIndex); error = ""
                 if (offline && pages.isEmpty()) leaveOffline()
-            }, enabled = !busy) { Text(if (offline && pages.size == 1) "Sign in" else "Back") }
+            }, Modifier.offset(x = (-12).dp), enabled = !busy) { if (offline && pages.size == 1) Text("Sign in") else { Icon(Icons.back, null, Modifier.size(20.dp)); Text("Back") } }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (error.isNotEmpty()) Text(error, Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.error)
+            }
             Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(Modifier.fillMaxSize(), state = pages.lastOrNull()?.scroll ?: homeScroll,
-                contentPadding = PaddingValues(vertical = if (pages.isEmpty() && !signed) 24.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                contentPadding = PaddingValues(side, if (pages.isEmpty() && !signed) 24.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (pages.isEmpty()) item { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Parlour", color = amber, style = MaterialTheme.typography.headlineMedium)
                     if (signed) TextButton(onClick = { run { home = phone!!.home(); personal?.load(); asking?.news() } }, enabled = !busy) { Text("Refresh") }
@@ -570,7 +583,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                             { songs, next -> songs().add(songs, next) }, ::openAlbum, ::openArtist, ::openGenre, { pages.add(Page("Lyrics", lyrics = LyricsPage())) }, keep, ::removeDownload) { change -> run(change) } }
                         page.detail?.let { video ->
                             val edition = video.edition(page.edition, keep, offline)
-                            detail(api, video, edition, { page.edition = it }, page.context, page.next, page.related, personal?.feedback?.get(video.id), !busy, { watch(it, edition?.fileId) }, ::open,
+                            detail(api, video, above, edition, { page.edition = it }, page.context, page.next, page.related, personal?.feedback?.get(video.id), !busy, { watch(it, edition?.fileId) }, ::open,
                                 { played, favorite -> run { page.detail = video.copy(userState = api.mark(video.id, played, favorite)); personal?.changed() } },
                                 { signal -> run { personal?.rate(video.id, signal) } }, offline) {
                                     keep?.let { if (video.kind == "series") NextDownloads(it, video) else DownloadLine(it, video.id, false, video.keptTitle, page.context.orEmpty(), ::removeDownload, video = true, edition = edition) }
@@ -725,9 +738,9 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                     }
                 }
             }
-            // In the margin beside the posters.
-            pages.lastOrNull()?.library?.takeIf { it.filter.sort == "title" }?.let { LetterIndex(it, Modifier.align(Alignment.CenterEnd).offset(x = 22.dp)) }
+            pages.lastOrNull()?.library?.takeIf { it.filter.sort == "title" }?.let { LetterIndex(it, Modifier.align(Alignment.CenterEnd)) }
             }
+            Column(Modifier.padding(horizontal = side)) {
             // Its own page has the full controls.
             player?.takeIf { it.book.id != pages.lastOrNull()?.heard }?.let { playing ->
                 MiniPlayer(phone!!, playing, { if (playing.episode == null) openBook(playing.book.id) else openEpisode(playing.book.id) }, ::closePlayer)
@@ -740,8 +753,9 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
             // Out of the keyboard's way.
             if (signed && WindowInsets.ime.getBottom(LocalDensity.current) == 0) TabBar(tabs(home?.libraries.orEmpty()), pages.firstOrNull()?.tab ?: Tab.HOME, !busy, ::show)
             }
+            } }
             }
-        }
+        } }
     }
 }
 

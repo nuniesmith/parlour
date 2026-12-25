@@ -9,6 +9,7 @@ unit tests.** Android and Fire TV have not run on a real device yet
 |---|---|---|---|---|
 | Films and shows: browse, filter, search, details | Yes | Yes | Yes | Yes |
 | Watched ticks, episodes left, jump to a letter (D163) | Yes | Yes | Yes | Yes, letter as a filter |
+| Marking a whole show or season, a favourites filter (D165) | Yes | Yes | Yes | Yes |
 | On now on Home (D164) | Yes | Yes | Yes | Yes |
 | Play the next unwatched episode from a show's page | Yes | Yes | Yes | Yes |
 | Choosing a film's edition (D158) | Yes | Yes | Yes | Yes |

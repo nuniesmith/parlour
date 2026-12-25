@@ -1,7 +1,6 @@
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -110,7 +109,7 @@ private fun Logo(api: Phone, url: String?, name: String, modifier: Modifier) {
 internal fun LazyListScope.onNow(api: Phone, channels: List<Channel>, enabled: Boolean, watch: (Channel) -> Unit) {
     if (channels.isNotEmpty()) item(key = "on_now") { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(RAIL_LABELS.getValue("on_now"), style = MaterialTheme.typography.titleLarge)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        TileRow(12.dp) {
             items(channels, key = { it.id }) { channel ->
                 Column(Modifier.width(180.dp).clickable(enabled = enabled, onClickLabel = "Watch") { watch(channel) }) {
                     OnNowTile(channel) { Logo(api, channel.logoUrl, channel.name, it) }
@@ -138,7 +137,7 @@ private fun Loaded(vararg keys: Any?, again: Long, what: String, load: suspend (
 
 @Composable
 private fun Groups(groups: List<String>, chosen: String?, choose: (String?) -> Unit) {
-    if (groups.size > 1) Picker(chosen ?: "All groups", listOf("All groups" to { choose(null) }) + groups.map { it to { choose(it) } }, spoken = "Group: ${chosen ?: "all"}")
+    if (groups.size > 1) Picker(chosen ?: "All groups", listOf("All groups" to { choose(null) }) + groups.map { it to { choose(it) } }, spoken = "Group: ${chosen ?: "all"}", filters = chosen != null)
 }
 
 /** Counts up while its page is open. */
@@ -157,7 +156,7 @@ internal fun LazyListScope.live(api: Phone, page: LivePage, enabled: Boolean, wa
             FilterChip(page.guide, { page.guide = true }, { Text("Guide") })
             Groups((if (page.guide) page.grid else page.channels).orEmpty().mapNotNull { it.group }.distinct().sorted(), page.group) { page.group = it }
         }
-        if (page.guide) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (page.guide) ChipRow {
             page.days.forEachIndexed { i, day ->
                 FilterChip(page.day == i, { page.choose(i) }, { Text(if (i == 0) "Today" else if (i == 1) "Tomorrow" else dayName(day.first, "EEEdMMM")) })
             }
@@ -212,7 +211,7 @@ private fun Times(page: LivePage) {
     LaunchedEffect(page.grid) { page.place(hour) }
     val now by now()
     val half = HOUR / 2
-    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).height(28.dp)) {
+    Row(Modifier.toEdges().background(MaterialTheme.colorScheme.background).padding(start = LocalMargin.current).height(28.dp)) {
         Spacer(Modifier.width(NAME_WIDTH))
         Box(Modifier.weight(1f).horizontalScroll(page.scroll)) { Box(Modifier.width(page.width).fillMaxHeight()) {
             for (time in (page.span.first + half - 1) / half * half until page.span.last step half)
@@ -224,7 +223,7 @@ private fun Times(page: LivePage) {
 
 @Composable
 private fun GuideRow(api: Phone, page: LivePage, channel: Channel, enabled: Boolean, watch: (Channel) -> Unit, open: (Channel, Programme) -> Unit) =
-    Row(Modifier.fillMaxWidth().height(62.dp)) {
+    Row(Modifier.toEdges().padding(start = LocalMargin.current).height(62.dp)) {
         val now by now()
         Column(Modifier.width(NAME_WIDTH).fillMaxHeight().clickable(enabled = enabled, onClickLabel = "Watch") { watch(channel) }.padding(end = 8.dp),
             verticalArrangement = Arrangement.Center) {

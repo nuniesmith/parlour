@@ -236,8 +236,8 @@ Search finds titles, episodes and people as you type. Before you type, it
 offers the profile's recent searches, the same ones as on the web; a search is
 kept once you open something it found. A library is a grid of
 posters, loaded 60 at a time as you scroll, with four sort orders and filters
-for unwatched, genre, rating and year, and type where a library holds both
-movies and series (D127). A tick marks what the profile watched, and a number the
+for unwatched, favourites, genre, rating and year, and type where a library
+holds both movies and series (D127). A tick marks what the profile watched, and a number the
 episodes left. In title order, tap or slide down the letters at the side to start
 there; on Fire TV use the **Letter** filter (D163). Mark an episode watched, go
 back, and check that its tick and the counts behind it changed. Details show the artwork, rating, length, genres, cast and
@@ -338,9 +338,10 @@ own page: as on the web, nothing plays those through.
 Admins change collections on the web's own pages, which **New collection**,
 **Edit collection** and a book's **Add to collection** open (D120).
 
-A film's or episode's page marks it watched or favourite, and films and shows
-take a thumbs up, thumbs down or **Not interested**; tapping a rating again
-clears it. Home has recommendations, and asks for up to five genres until the
+A title's page has its marks in a row under Play: **Watched** and **Favourite**,
+and on films and shows a thumbs up, thumbs down or **Not interested**. Tapping one
+again clears it. **Watched** on a show or season asks first, then marks every
+episode in it; check that the season's ticks and the show's count change (D165). Home has recommendations, and asks for up to five genres until the
 profile has watched or rated enough. **Settings** sets playback,
 subtitles, the profile's name and colour, and Home's rows, each on its own page. The server keeps
 all of it, so the web shows the same. Change a PIN, or add and delete

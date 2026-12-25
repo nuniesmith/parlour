@@ -20,8 +20,10 @@ import Personal
 import RecentSearches
 import downloads
 import RAIL_LABELS
+import Backdrop
 import Icons
 import LibraryTiles
+import LocalMargin
 import LetterIndex
 import SettingsRow
 import Tab
@@ -34,7 +36,9 @@ import asBook
 import edition
 import rails
 import related
+import underPicture
 import upNext
+import widePicture
 import OnNowTile
 import rememberOnNow
 import title
@@ -52,12 +56,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
@@ -333,10 +339,17 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
             Tab.SETTINGS -> pages.add(Page(tab.label, tab = tab))
         }
     }
-    Column(Modifier.safeDrawingPadding().imePadding().padding(horizontal = if (isTv) 44.dp else 18.dp,
-        vertical = if (isTv) 16.dp else 0.dp)) {
+    BoxWithConstraints { val behind = page?.takeIf { profiles == null }?.detail?.widePicture
+    if (behind != null) artwork(api!!, behind)?.let { picture -> Backdrop(page!!.scroll) { Image(picture, null, it, contentScale = ContentScale.Crop) } }
+    val safe = WindowInsets.safeDrawing
+    val above = if (behind == null) 0.dp else underPicture(maxWidth, maxHeight, safe.asPaddingValues().calculateTopPadding() + 48.dp)
+    // On its side, a phone's camera and buttons take some of it.
+    val side = if (isTv) 0.dp else 18.dp + safe.asPaddingValues().run { maxOf(calculateLeftPadding(LayoutDirection.Ltr), calculateRightPadding(LayoutDirection.Ltr)) }
+    CompositionLocalProvider(LocalMargin provides side) { Column(Modifier.windowInsetsPadding(if (isTv) safe else safe.only(WindowInsetsSides.Vertical)).imePadding()
+        .padding(horizontal = if (isTv) 44.dp else 0.dp, vertical = if (isTv) 16.dp else 0.dp)) {
+        Column(Modifier.padding(horizontal = side)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            if ((page != null || profiles != null) && !(rooted && profiles == null)) TextButton(onClick = { back() }, Modifier.remoteFocus()) { Text("Back") }
+            if ((page != null || profiles != null) && !(rooted && profiles == null)) TextButton(onClick = { back() }, if (isTv) Modifier.remoteFocus() else Modifier.offset(x = (-12).dp)) { Icon(Icons.back, null, Modifier.size(20.dp)); Text("Back") }
             // A phone's other pages are named by their own headings.
             if (isTv || page == null || page.browse != null || profiles != null) Text("Parlour", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.headlineMedium,
                 modifier = Modifier.weight(1f).padding(vertical = 16.dp))
@@ -344,8 +357,9 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 12.dp)) }
+        }
         Column(Modifier.weight(1f).fillMaxWidth()) { if (profiles != null) {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            LazyColumn(contentPadding = PaddingValues(horizontal = side), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item { Heading("Who’s watching?") }
                 items(profiles.orEmpty()) { viewer ->
                     OutlinedButton(onClick = {
@@ -361,7 +375,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
             }
         } else if (page == null) {
             Column(Modifier.align(Alignment.CenterHorizontally).widthIn(max = if (isTv) 480.dp else androidx.compose.ui.unit.Dp.Infinity)
-                .verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                .verticalScroll(rememberScrollState()).padding(horizontal = side), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (owners.isNotEmpty()) Heading("Downloads on this device")
                 owners.forEach { owner ->
                     OutlinedButton({ if (owner.hasPin) { locked = owner; pin = ""; error = null } else listenOffline(owner) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("${owner.name}’s downloads") }
@@ -499,13 +513,15 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
                 else -> Page(lib.name, library = active.titles(lib.id))
             }) }
             fun openRequests() { if (page.browse != null) page.left = "requests"; pages.add(Page("Requests", requests = true)) }
-            val columns = coverColumns(LocalConfiguration.current.screenWidthDp.dp - if (isTv) 88.dp else 36.dp)
+            val columns = coverColumns(LocalConfiguration.current.screenWidthDp.dp - if (isTv) 88.dp else side * 2)
             val loading = page.library?.let { loadAhead(it, it.filter to it.videos.size, it::done, page.scroll, it::more) }
                 ?: page.music?.let { loadAhead(it, it.filter to it.pages, it::done, page.scroll, it::more) }
             val reading = page.transcript?.let { open -> listening.player?.takeIf { it.book.id == open.open.episode.id } }
-            page.transcript?.let { open -> key(page) { TranscriptHead(active, open, page.scroll, reading, !busy) { from -> listen(open.open, from) } } }
-            page.lyrics?.let { open -> listening.music?.let { LyricsHead(active, open, page.scroll, it) } }
-            Box { key(page) { LazyColumn(state = page.scroll, verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
+            Column(Modifier.padding(horizontal = side)) {
+                page.transcript?.let { open -> key(page) { TranscriptHead(active, open, page.scroll, reading, !busy) { from -> listen(open.open, from) } } }
+                page.lyrics?.let { open -> listening.music?.let { LyricsHead(active, open, page.scroll, it) } }
+            }
+            Box { key(page) { LazyColumn(state = page.scroll, verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(side, 0.dp, side, 32.dp)) {
                 if (page.detail == null && page.heard == null && page.show == null && page.playlist == null && page.collection == null && page.series == null && page.author == null && page.wish == null && page.programme == null && page.transcript == null && page.album == null && page.artist == null && !page.nowPlaying && page.lyrics == null && page.boost == null && (isTv || page.browse == null)) item { Heading(page.title) }
                 page.browse?.let { data ->
                     val libraries = data.libraries.orEmpty().filter { it.kind in listOf("movies", "shows", "audiobooks", "podcasts", "music", "livetv", "radio") }
@@ -577,7 +593,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
                 page.live?.let { live(active, page, it, scope, ::watch) { channel, programme -> pages.add(Page(programme.title, programme = ProgrammePage(channel, programme))) } }
                 page.programme?.let { programme(active, it, ::watch) }
                 page.radio?.let { radio(active, page, it, listening.radio, ::listen) { change -> request { change() } } }
-                page.detail?.let { video -> detail(active, page, video, personal?.feedback?.get(video.id), { if (job == null) { listening.rest(); playing = it } }, ::open,
+                page.detail?.let { video -> detail(active, page, video, above, personal?.feedback?.get(video.id), !busy, { if (job == null) { listening.rest(); playing = it } }, ::open,
                     { played, favorite -> request { page.detail = video.copy(userState = active.phone.mark(video.id, played, favorite)); personal?.changed() } }, listening::remove,
                     { signal -> request { personal?.rate(video.id, signal) } }) }
                 asking?.let { asking ->
@@ -604,10 +620,10 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
                         Modifier.fillMaxWidth().remoteFocus(page.left == "preferences")) { Text("Preferences") }
                 }
             } }
-            // In the margin beside the posters.
-            if (!isTv) page.library?.takeIf { it.filter.sort == "title" }?.let { LetterIndex(it, Modifier.align(Alignment.CenterEnd).offset(x = 18.dp)) }
+            if (!isTv) page.library?.takeIf { it.filter.sort == "title" }?.let { LetterIndex(it, Modifier.align(Alignment.CenterEnd)) }
             }
         } }
+        Column(Modifier.padding(horizontal = side)) {
         listening.radio?.let { MiniRadio(listening.api!!, it, listening::close) }
         listening.music?.takeIf { page?.nowPlaying != true || profiles != null }?.let { music ->
             fun open() {
@@ -635,7 +651,8 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
         // Out of the keyboard's way.
         if (!isTv && page != null && profiles == null && api?.offline != true && WindowInsets.ime.getBottom(LocalDensity.current) == 0)
             TabBar(tabs(pages.first().browse?.libraries.orEmpty()), pages.getOrNull(1)?.tab ?: Tab.HOME, !busy, ::show)
-    }
+        }
+    } } }
 }
 
 @Composable private fun Heading(text: String) = Text(text, style = MaterialTheme.typography.headlineSmall)

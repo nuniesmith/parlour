@@ -2252,8 +2252,11 @@ the shared screens. The S tasks below stay as the iOS checklist.
     where there is a place to go back to, on the web and in every app.
   - [x] An On now row on Home with the channels' programmes, on the web and in
     every app (D164).
-  - [ ] Polish, in this order: the rest of the film and show pages; rows that
-    scroll to the screen's edge.
+  - [x] Film and show pages with their wide picture and one row of marks, marking
+    a whole show or season, and a favourites filter, on the web and in every app;
+    rows that run to the screen's edge on phones (D165).
+  - [ ] Compare every screen across the web and the apps, and close the
+    differences.
   - [ ] Check the tabs and Settings on an iPhone and an Android phone: the steps
     are in `clients/README.md`.
   - [x] Find on iOS: search for titles, episodes and people, library

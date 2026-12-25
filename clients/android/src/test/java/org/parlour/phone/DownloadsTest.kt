@@ -234,7 +234,7 @@ class DownloadsTest {
         reachable = false
         click("Alex’s downloads"); click("Harbour")
         shown("The boats stay in.")
-        assertTrue("nothing the server would have to hear", ui.onAllNodesWithText("Mark watched").fetchSemanticsNodes().isEmpty())
+        assertTrue("nothing the server would have to hear", ui.onAllNodesWithText("Watched").fetchSemanticsNodes().isEmpty())
         picture("film-offline")
         val player = ui.runOnIdle { Screenless() }
         fun sound(id: String) = androidx.media3.common.Tracks.Group(androidx.media3.common.TrackGroup(id, androidx.media3.common.Format.Builder().setSampleMimeType("audio/mp4a-latm").build()), false,

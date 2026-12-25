@@ -45,13 +45,23 @@ class FindingTest {
         phone.restore("""{"token":"fixture"}""")
         paths.clear()
         val all = phone.filters("l")
-        val filter = TitleFilter(sort = "added", kind = "movie", genre = all.genres.single(), rating = all.ratings.single(), year = all.years.last())
+        val filter = TitleFilter(sort = "added", favorite = true, kind = "movie", genre = all.genres.single(), rating = all.ratings.single(), year = all.years.last())
         phone.library("l", filter, "v")
         assertEquals(listOf("libraries/l/filters",
-            "libraries/l/items?sort=added&kind=movie&genre=Sci-Fi%20%26%20Fantasy&rating=PG-13&year=1999&limit=60&after=v"), paths)
+            "libraries/l/items?sort=added&favorite=true&kind=movie&genre=Sci-Fi%20%26%20Fantasy&rating=PG-13&year=1999&limit=60&after=v"), paths)
         assertTrue(filter.narrowed)
         assertEquals(TitleFilter(sort = "added"), filter.cleared)
         assertFalse(filter.cleared.narrowed)
+    }
+
+    @Test fun anEmptyListSaysWhy() {
+        val all = TitleFilter(sort = "title")
+        assertEquals("No titles here yet.", all.nothing)
+        assertEquals("Everything here is watched.", all.copy(unwatched = true).nothing)
+        assertEquals("No favourites here yet.", all.copy(favorite = true).nothing)
+        assertEquals("Nothing matches. Try clearing a filter.", all.copy(unwatched = true, favorite = true).nothing)
+        assertEquals("Nothing from Z on.", all.copy(from = 'Z').nothing)
+        assertFalse(all.copy(from = 'Z').narrowed, "Clear is for filters")
     }
 
     @Test fun aLetterStartsTheTitleOrderAndWatchedTitlesKeepTheirPlace() = runTest {

@@ -1,10 +1,14 @@
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,13 +25,17 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
@@ -38,10 +46,11 @@ import parlour.api.Library
 import parlour.api.Video
 import parlour.api.Viewer
 
-/** The web's colours (`web/src/app.css`). Without the second container, chosen chips are purple. */
+/** The web's colours (`web/src/app.css`). Material's own would make chosen chips, menus and dialogs purple. */
 internal val parlourColors = darkColorScheme(primary = Color(0xffedb266), onPrimary = Color(0xff1a1206), secondaryContainer = Color(0xff4a3a22), onSecondaryContainer = Color(0xfff6dcb4),
     background = Color(0xff0b0e14), onBackground = Color(0xffe8ebf2), surface = Color(0xff171c2a), onSurface = Color(0xffe8ebf2), surfaceVariant = Color(0xff262d40),
-    onSurfaceVariant = Color(0xff9aa3b5), outline = Color(0xff4a5470), outlineVariant = Color(0xff262d40), error = Color(0xffff8a80))
+    onSurfaceVariant = Color(0xff9aa3b5), outline = Color(0xff4a5470), outlineVariant = Color(0xff262d40), error = Color(0xffff8a80),
+    surfaceContainer = Color(0xff1f2536), surfaceContainerHigh = Color(0xff1f2536), surfaceContainerHighest = Color(0xff262d40))
 
 /** Headings heavier and smaller than Material's, so a phone's rows sit closer. */
 internal val parlourType = Typography().run { copy(headlineLarge = headlineLarge.copy(fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold),
@@ -49,8 +58,8 @@ internal val parlourType = Typography().run { copy(headlineLarge = headlineLarge
     titleLarge = titleLarge.copy(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold)) }
 
 /** Parlour's own line icons, on a 24 by 24 grid. */
-private fun icon(path: String) = ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
-    .addPath(addPathNodes(path), stroke = SolidColor(Color.White), strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round).build()
+private fun icon(path: String, turned: Float = 0f) = ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
+    .addGroup(rotate = turned, pivotX = 12f, pivotY = 12f).addPath(addPathNodes(path), stroke = SolidColor(Color.White), strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round).clearGroup().build()
 
 internal object Icons {
     val home = icon("M4 11 L12 4 L20 11 V20 H14.5 V14 H9.5 V20 H4 Z")
@@ -77,7 +86,44 @@ internal object Icons {
     val clock = icon("M4 12 A8 8 0 1 0 20 12 A8 8 0 1 0 4 12 M12 7.5 V12 L15 14")
     val swap = icon("M4 8.5 H19 L15.5 5 M20 15.5 H5 L8.5 19")
     val leave = icon("M13 4.5 H5 V19.5 H13 M10 12 H20 M16.5 8.5 L20 12 L16.5 15.5")
+    val back = icon("M14.5 5.5 L8 12 L14.5 18.5")
+    val down = icon("M6 9 L12 15 L18 9")
+    val check = icon("M5 12.5 L10 17.5 L19.5 7")
+    val star = icon("M12 3.8 L14.5 9.2 L20.4 9.9 L16 14 L17.2 19.8 L12 16.9 L6.8 19.8 L8 14 L3.6 9.9 L9.5 9.2 Z")
+    private const val THUMB = "M3 10 H7 V21 H3 Z M7 10 L12 2 C15 2 15 5 14 9 H19 Q22 9 21 13 L19 19 Q18.5 21 16 21 H7"
+    /** By [SIGNALS]' ids, as on the web. */
+    val signals = mapOf("up" to icon(THUMB), "down" to icon(THUMB, turned = 180f), "not_interested" to icon("M3 12 A9 9 0 1 0 21 12 A9 9 0 1 0 3 12 M6 6 L18 18"))
 }
+
+/** A phone page's margin at each side. Its rows scroll past it, to the screen's edges.
+ *  None on a TV: the remote would leave a tile against the edge, which some screens cut off. */
+internal val LocalMargin = compositionLocalOf { 0.dp }
+
+/** Up to as wide as the screen, inside a page with margins. */
+@Composable
+internal fun Modifier.toEdges(): Modifier {
+    val side = LocalMargin.current
+    return layout { child, within ->
+        val both = 2 * side.roundToPx()
+        val placed = child.measure(within.copy(minWidth = 0, maxWidth = within.maxWidth + both))
+        layout(within.constrainWidth(placed.width - both), placed.height) { placed.place(-side.roundToPx(), 0) }
+    }
+}
+
+/** A page's row of tiles. [above]: room above and below them. */
+@Composable
+internal fun TileRow(gap: Dp = 14.dp, state: LazyListState = rememberLazyListState(), above: Dp = 0.dp, tiles: LazyListScope.() -> Unit) =
+    LazyRow(Modifier.toEdges(), state, PaddingValues(horizontal = LocalMargin.current, vertical = above), horizontalArrangement = Arrangement.spacedBy(gap), content = tiles)
+
+/** A page's row of chips and buttons. */
+@Composable
+internal fun ChipRow(chips: @Composable RowScope.() -> Unit) =
+    Row(Modifier.toEdges().horizontalScroll(rememberScrollState()).padding(horizontal = LocalMargin.current), Arrangement.spacedBy(8.dp), Alignment.CenterVertically, chips)
+
+/** A chip that opens a list. [on]: something in it was chosen, which narrows the page. */
+@Composable
+internal fun MenuChip(label: String, on: Boolean, spoken: String, modifier: Modifier = Modifier, open: () -> Unit) =
+    FilterChip(on, open, { Text(label) }, modifier.semantics { contentDescription = spoken; role = Role.Button }, trailingIcon = { Icon(Icons.down, null, Modifier.size(16.dp)) })
 
 /** The phone apps' main places. A TV has no tab bar: its remote walks Home's own buttons. */
 internal enum class Tab(val label: String, val icon: ImageVector) {
@@ -88,7 +134,7 @@ internal enum class Tab(val label: String, val icon: ImageVector) {
 internal fun tabs(libraries: List<Library>) = Tab.entries.filter { it != Tab.LIVE || libraries.any { library -> library.kind == "livetv" } }
 
 @Composable
-internal fun TabBar(tabs: List<Tab>, chosen: Tab, enabled: Boolean, choose: (Tab) -> Unit) = Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+internal fun TabBar(tabs: List<Tab>, chosen: Tab, enabled: Boolean, choose: (Tab) -> Unit) = Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
     tabs.forEach { tab ->
         val tint = if (tab == chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
         Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).selectable(tab == chosen, enabled, Role.Tab) { choose(tab) }.padding(vertical = 6.dp),
@@ -111,7 +157,7 @@ private fun look(kind: String) = when (kind) {
 }
 
 @Composable
-internal fun LibraryTiles(libraries: List<Library>, enabled: Boolean, open: (Library) -> Unit) = LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+internal fun LibraryTiles(libraries: List<Library>, enabled: Boolean, open: (Library) -> Unit) = TileRow(12.dp) {
     items(libraries, key = { it.id }) { library ->
         val (icon, color) = look(library.kind)
         Column(Modifier.width(148.dp).height(84.dp).clip(RoundedCornerShape(12.dp)).background(Brush.linearGradient(listOf(color, Color(0xff171c2a))))
@@ -261,14 +307,15 @@ internal fun OnNowTile(channel: Channel, logo: @Composable (Modifier) -> Unit) {
 
 private val LETTERS = listOf<Char?>(null) + ('A'..'Z')
 
-/** Down a library's side: tap or slide to a letter; # starts at the top. */
+/** Down a library's side, in the page's margin: tap or slide to a letter; # starts at the top. */
 @Composable
 internal fun LetterIndex(titles: LibraryTitles, modifier: Modifier) {
     var under by remember { mutableStateOf<Int?>(null) }
     var height by remember { mutableIntStateOf(1) }
     fun go(index: Int) = titles.show(titles.filter.copy(from = LETTERS[index]))
     fun at(y: Float) = (y / height * LETTERS.size).toInt().coerceIn(LETTERS.indices)
-    Column(modifier.width(22.dp).fillMaxHeight().padding(vertical = 8.dp).onSizeChanged { height = it.height.coerceAtLeast(1) }.pointerInput(titles) {
+    // Its background ends the rows of chips, which would run under the letters.
+    Column(modifier.fillMaxHeight().background(MaterialTheme.colorScheme.background).padding(end = LocalMargin.current - 18.dp).width(18.dp).padding(vertical = 8.dp).onSizeChanged { height = it.height.coerceAtLeast(1) }.pointerInput(titles) {
         detectVerticalDragGestures({ under = at(it.y) }, { under?.let(::go); under = null }, { under = null }) { change, _ -> under = at(change.position.y) }
     }, horizontalAlignment = Alignment.CenterHorizontally) {
         LETTERS.forEachIndexed { i, letter ->

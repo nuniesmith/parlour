@@ -1,6 +1,8 @@
 package org.parlour.phone
 
+import ChipRow
 import HOUR
+import LocalMargin
 import RadioPlayer
 import airing
 import android.text.format.DateFormat
@@ -34,6 +36,7 @@ import millis
 import parlour.api.*
 import progress
 import shownSpan
+import toEdges
 import wallClock
 import within
 import java.time.*
@@ -152,7 +155,7 @@ private fun Loaded(vararg keys: Any?, again: Long, what: String, load: suspend (
 
 @Composable
 private fun Groups(groups: List<String>, chosen: String?, choose: (String?) -> Unit) {
-    if (groups.size > 1) Picker(chosen ?: "All groups", "Group", listOf("All groups") + groups, groups.indexOf(chosen) + 1) { choose(groups.getOrNull(it - 1)) }
+    if (groups.size > 1) Picker(chosen ?: "All groups", "Group", listOf("All groups") + groups, groups.indexOf(chosen) + 1, filters = chosen != null) { choose(groups.getOrNull(it - 1)) }
 }
 
 /** Counts up while its page is open. */
@@ -171,7 +174,7 @@ internal fun LazyListScope.live(api: Connection, from: Page, page: LivePage, sco
             FilterChip(page.guide, { page.guide = true }, { Text("Guide") }, Modifier.align(Alignment.CenterVertically).remoteFocus(from.left == null && page.guide))
             Groups((if (page.guide) page.grid else page.channels).orEmpty().mapNotNull { it.group }.distinct().sorted(), page.group) { page.group = it }
         }
-        if (page.guide) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (page.guide) ChipRow {
             page.days.forEachIndexed { i, day ->
                 FilterChip(page.day == i, { page.choose(i) }, { Text(if (i == 0) "Today" else if (i == 1) "Tomorrow" else dayName(day.first, "EEEdMMM")) }, Modifier.remoteFocus())
             }
@@ -227,7 +230,7 @@ private fun Times(page: LivePage) {
     LaunchedEffect(page.grid) { page.place(hour) }
     val now by now()
     val half = HOUR / 2
-    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).height(28.dp)) {
+    Row(Modifier.toEdges().background(MaterialTheme.colorScheme.background).padding(start = LocalMargin.current).height(28.dp)) {
         Spacer(Modifier.width(NAME_WIDTH))
         // The rows scroll it: on a TV it would otherwise be a stop for the remote.
         Box(Modifier.weight(1f).horizontalScroll(page.scroll, enabled = !isTv)) { Box(Modifier.width(page.width).fillMaxHeight()) {
@@ -276,7 +279,7 @@ private suspend fun Page.goTo(page: LivePage, here: Channel, to: Channel, by: In
 
 @Composable
 private fun GuideRow(api: Connection, from: Page, page: LivePage, channel: Channel, scope: CoroutineScope, watch: (Channel) -> Unit, open: (Programme) -> Unit) =
-    Row(Modifier.fillMaxWidth().height(62.dp)) {
+    Row(Modifier.toEdges().padding(start = LocalMargin.current).height(62.dp)) {
         val now by now()
         Column(Modifier.width(NAME_WIDTH).fillMaxHeight().spot(from, page, channel, null, scope).clickable(onClickLabel = "Watch") { watch(channel) }.padding(horizontal = if (isTv) 6.dp else 0.dp),
             verticalArrangement = Arrangement.Center) {

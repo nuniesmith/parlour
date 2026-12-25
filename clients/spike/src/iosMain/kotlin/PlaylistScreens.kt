@@ -1,7 +1,6 @@
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -65,7 +64,7 @@ internal fun LazyListScope.lists(api: Phone, lists: Lists, enabled: Boolean, ope
             val playlists = lists.playlists
             if (playlists?.isEmpty() == true) Text("None yet. Make one here, or from ${oneHeld(lists.kind)}. Only this profile sees them.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (!playlists.isNullOrEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(GAP)) {
+            if (!playlists.isNullOrEmpty()) TileRow {
                 items(playlists, key = { it.id }) { ListTile(api, it.name, it.counts, it.covers, enabled) { openPlaylist(it.id) } }
             }
         }
@@ -74,7 +73,7 @@ internal fun LazyListScope.lists(api: Phone, lists: Lists, enabled: Boolean, ope
         Text("Collections", style = MaterialTheme.typography.titleLarge)
         if (lists.collections.isEmpty()) Text(if (manage == null) "None yet. Admins make them, for everyone with this library." else "None yet. Everyone with this library sees the ones you make.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        else LazyRow(horizontalArrangement = Arrangement.spacedBy(GAP)) {
+        else TileRow {
             items(lists.collections, key = { it.id }) { ListTile(api, it.name, bookCount(it.bookCount), it.covers, enabled) { openCollection(it.id) } }
         }
         manage?.let { OutlinedButton({ it.open("library/${lists.library}?view=collections") }, enabled = enabled) { Text("New collection") } }

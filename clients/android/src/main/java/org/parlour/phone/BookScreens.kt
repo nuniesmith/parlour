@@ -3,6 +3,7 @@ package org.parlour.phone
 import Lists
 import DownloadLine
 import BookPlayer
+import MenuChip
 import MusicPlayer
 import RadioPlayer
 import RAIL_LABELS
@@ -220,9 +221,10 @@ private fun MiniBar(picture: @Composable () -> Unit, title: String, line: String
     }
 
 @Composable
-internal fun Picker(label: String, title: String, names: List<String>, chosen: Int, choose: (Int) -> Unit) {
+internal fun Picker(label: String, title: String, names: List<String>, chosen: Int, filters: Boolean? = null, choose: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    OutlinedButton({ open = true }, Modifier.remoteFocus()) { Text(label) }
+    if (filters != null) MenuChip(label, filters, "$title: ${names[chosen]}", Modifier.remoteFocus()) { open = true }
+    else OutlinedButton({ open = true }, Modifier.remoteFocus()) { Text(label) }
     if (open) ChoiceDialog(title, names, chosen, { open = false }) { open = false; choose(it) }
 }
 

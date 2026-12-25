@@ -457,8 +457,7 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
             val text = api.text(first)
             val about = Json.parseToJsonElement(text).jsonObject
             val captions = video?.subtitles.orEmpty().filter { it.url?.startsWith("/api/v1/") == true }
-            val paths = if (item.video) wire.decodeFromString<Video>(text).let { listOfNotNull(it.posterId?.let { id -> "items/$id/artwork/poster?v=w300" },
-                    "items/${item.id}/artwork/backdrop".takeIf { _ -> it.hasBackdrop }) }
+            val paths = if (item.video) wire.decodeFromString<Video>(text).let { listOfNotNull(it.posterId?.let { id -> "items/$id/artwork/poster?v=w300" }, it.widePicture) }
                 else if (item.episode) listOfNotNull(about["artwork_url"]?.jsonPrimitive?.contentOrNull?.removePrefix("/api/v1/"), "podcast-episodes/${item.id}/chapters")
                 else listOfNotNull("items/${item.id}/artwork/poster?v=w300".takeIf { about["has_cover"]?.jsonPrimitive?.booleanOrNull == true }, "audiobooks/${item.id}/bookmarks".takeIf { !item.album }) +
                     if (item.album) copy.files.map { lyricsPath(it.id) } else emptyList()

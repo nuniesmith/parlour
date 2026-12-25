@@ -132,11 +132,11 @@ internal fun LazyListScope.musicLibrary(library: MusicLibrary, acts: MusicActs, 
                 Button({ acts.change { acts.play(library.shuffled(), 0, false) } }, Modifier.remoteFocus(), enabled = enabled && (library.albums.isNotEmpty() || library.songs.isNotEmpty())) { Text("Shuffle") }
                 val sorts = if (albums) ALBUM_SORTS else SONG_SORTS
                 val sort = sorts.indexOfFirst { it.first == if (albums) filter.albumSort else filter.songSort }
-                Picker(sorts[sort].second, "Sort", sorts.map { it.second }, sort) { i ->
+                Picker(sorts[sort].second, "Sort", sorts.map { it.second }, sort, filters = false) { i ->
                     library.show(if (albums) filter.copy(albumSort = sorts[i].first) else filter.copy(songSort = sorts[i].first))
                 }
                 if (!albums) FilterChip(filter.liked, { library.show(filter.copy(liked = !filter.liked)) }, { Text("Liked only") }, Modifier.align(Alignment.CenterVertically).remoteFocus())
-                else if (library.genres.isNotEmpty()) Picker(filter.genre ?: "Genre", "Genre", listOf("All") + library.genres, library.genres.indexOf(filter.genre) + 1) { i ->
+                else if (library.genres.isNotEmpty()) Picker(filter.genre ?: "Genre", "Genre", listOf("All") + library.genres, library.genres.indexOf(filter.genre) + 1, filters = filter.genre != null) { i ->
                     library.show(filter.copy(genre = library.genres.getOrNull(i - 1)))
                 }
             }

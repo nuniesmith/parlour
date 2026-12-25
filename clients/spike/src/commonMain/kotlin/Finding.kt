@@ -14,16 +14,24 @@ internal fun queryValue(text: String) = text.encodeToByteArray().joinToString(""
 
 /** What a library's grid shows, and in which order. Null leaves a filter off. */
 data class TitleFilter(
-    val sort: String = "title", val unwatched: Boolean = false,
+    val sort: String = "title", val unwatched: Boolean = false, val favorite: Boolean = false,
     val kind: String? = null, val genre: String? = null, val rating: String? = null, val year: Int? = null,
     /** Start at this letter; only the title order has them. */
     val from: Char? = null,
 ) {
-    /** The filters alone, without the order or "Unwatched only", which have their own chips. */
-    val narrowed get() = kind != null || genre != null || rating != null || year != null
-    val cleared get() = TitleFilter(sort, unwatched)
+    val cleared get() = TitleFilter(sort)
+    val narrowed get() = copy(from = null) != cleared
 
-    val query get() = "sort=$sort" + (if (unwatched) "&unwatched=true" else "") + (if (from != null && sort == "title") "&from=$from" else "") +
+    /** What an empty list says. */
+    val nothing get() = when (this) {
+        cleared -> "No titles here yet."
+        cleared.copy(unwatched = true) -> "Everything here is watched."
+        cleared.copy(favorite = true) -> "No favourites here yet."
+        cleared.copy(from = from) -> "Nothing from $from on."
+        else -> "Nothing matches. Try clearing a filter."
+    }
+
+    val query get() = "sort=$sort" + (if (unwatched) "&unwatched=true" else "") + (if (favorite) "&favorite=true" else "") + (if (from != null && sort == "title") "&from=$from" else "") +
         listOf("kind" to kind, "genre" to genre, "rating" to rating, "year" to year?.toString())
             .joinToString("") { (name, value) -> if (value == null) "" else "&$name=${queryValue(value)}" }
 }
@@ -124,9 +132,6 @@ internal val Browse.foundNothing get() =
 
 /** The item whose poster stands for this one: an episode row names its show. */
 internal val Video.posterId get() = posterItemId ?: id.takeIf { hasPoster == true }
-
-internal val Video.hasBackdrop get() =
-    images.orEmpty().any { it.kind == "backdrop" && it.path.isNotEmpty() && !it.path.startsWith("pending:") }
 
 /** "2", or "1–2" for a file that holds several episodes (D134). */
 internal val Video.episodeNumbers get() = episodeNumber?.let { first -> episodeNumberEnd?.let { "$first–$it" } ?: "$first" }

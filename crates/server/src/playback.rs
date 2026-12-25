@@ -4712,9 +4712,13 @@ async fn mark(
     let profile_id = active_profile(&user)?;
     require_item_access(&app, profile_id, item_id).await?;
     if let Some(played) = body.played {
+        // A series or season is its episodes (D165).
         sqlx::query(
             "INSERT INTO user_data (profile_id, item_id, played, position_ms, updated_at, position_at)
-             VALUES ($1, $2, $3, 0, now(), now())
+             SELECT $1, i.id, $3, 0, now(), now() FROM media_items i
+             WHERE (i.id = $2 AND i.kind NOT IN ('series', 'season'))
+                OR (i.kind = 'episode' AND i.parent_id IN (
+                      SELECT s.id FROM media_items s WHERE s.id = $2 OR s.parent_id = $2))
              ON CONFLICT (profile_id, item_id) DO UPDATE SET
                 played = EXCLUDED.played,
                 position_ms = CASE WHEN EXCLUDED.played THEN user_data.position_ms ELSE 0 END,

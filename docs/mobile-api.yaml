@@ -110,6 +110,7 @@ paths:
       parameters:
         - {name: sort, in: query, schema: {type: string, enum: [title, added, year, rating]}}
         - {name: unwatched, in: query, schema: {type: boolean}}
+        - {name: favorite, in: query, description: 'Only titles this profile marked as favourites (D165).', schema: {type: boolean}}
         - {name: kind, in: query, schema: {type: string, enum: [movie, series]}}
         - {name: genre, in: query, schema: {type: string}}
         - {name: rating, in: query, description: 'A content rating, such as PG-13.', schema: {type: string}}
@@ -557,6 +558,7 @@ paths:
   /api/v1/items/{id}/mark:
     parameters: [{$ref: '#/components/parameters/Id'}]
     post:
+      description: On a series or season, played marks every episode in it (D165).
       requestBody:
         required: true
         content: {application/json: {schema: {type: object, properties: {played: {type: boolean}, favorite: {type: boolean}}}}}

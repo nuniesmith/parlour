@@ -14,8 +14,11 @@ import MusicLibrary
 import RecentSearches
 import offered
 import Preference
-import SIGNALS
+import TitleActs
+import TitleHead
 import Tab
+import ChipRow
+import TileRow
 import TitleFilter
 import Wish
 import WideCard
@@ -40,7 +43,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
@@ -52,11 +54,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import listed
 import named
-import facts
 import playLabel
 import episodeLabel
 import foundNothing
-import hasBackdrop
 import label
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -164,8 +164,7 @@ internal fun <T> LazyListScope.tileShelf(page: Page, title: String, all: List<T>
     item(key) { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (titled) Text(title, style = MaterialTheme.typography.titleLarge)
         val back = remember { all.indexOfFirst { page.left == "$title/${id(it)}" } }
-        LazyRow(state = rememberLazyListState(back.coerceAtLeast(0)), horizontalArrangement = Arrangement.spacedBy(GAP),
-            contentPadding = PaddingValues(vertical = 6.dp)) {
+        TileRow(state = rememberLazyListState(back.coerceAtLeast(0)), above = 6.dp) {
             itemsIndexed(all) { i, one ->
                 tile(one, Modifier.width(width).remoteFocus(i == back)) { page.left = "$title/${id(one)}"; open(one) }
             }
@@ -178,7 +177,7 @@ internal fun LazyListScope.wideShelf(api: Connection, title: String, videos: Lis
     if (videos.isNullOrEmpty()) return
     item(key = "continue_watching") { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(title, style = MaterialTheme.typography.titleLarge)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(GAP)) {
+        TileRow {
             items(videos, key = { it.id }) { video -> WideCard(video, Modifier.width(250.dp), true, open) { modifier ->
                 artwork(api, video.wideArtwork ?: video.posterId?.let { "items/$it/artwork/poster?v=w300" })
                     ?.let { Image(it, null, modifier, contentScale = ContentScale.Crop) }
@@ -228,27 +227,34 @@ internal fun ChoiceDialog(title: String, names: List<String>, chosen: Int, close
  *  leaves out the titles that have none. */
 @Composable
 private fun <T : Any> Choice(name: String, all: List<T>, chosen: T?, label: (T) -> String = { it.toString() }, choose: (T?) -> Unit) {
-    if (all.isEmpty()) return
-    var open by remember { mutableStateOf(false) }
-    val value = chosen?.let(label)
-    OutlinedButton({ open = true }, Modifier.remoteFocus().semantics { contentDescription = "$name: ${value ?: "all"}" }) { Text(value ?: name) }
-    if (open) ChoiceDialog(name, listOf("All") + all.map(label), all.indexOf(chosen) + 1, { open = false }) {
-        open = false
-        choose(if (it == 0) null else all[it - 1])
-    }
+    if (all.isNotEmpty()) Picker(chosen?.let(label) ?: name, name, listOf("All") + all.map(label), all.indexOf(chosen) + 1, filters = chosen != null) { choose(all.getOrNull(it - 1)) }
 }
 
+/** A group, or the remote would pass over the second row: the posters below are nearer than its middle. */
 @Composable
-private fun Filters(titles: LibraryTitles, start: Boolean) = Column {
+private fun Filters(titles: LibraryTitles, start: Boolean) = Column(Modifier.focusGroup()) {
     val filter = titles.filter
     val first = remember { FocusRequester() }
     fun show(next: TitleFilter) = titles.show(next)
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    ChipRow {
         listOf("title" to "Title", "added" to "Recently added", "year" to "Newest", "rating" to "Top rated").forEachIndexed { i, (sort, label) ->
             FilterChip(filter.sort == sort, { show(filter.copy(sort = sort)) }, { Text(label) },
                 (if (i == 0) Modifier.focusRequester(first) else Modifier).remoteFocus(start && i == 0))
         }
-        FilterChip(filter.unwatched, { show(filter.copy(unwatched = !filter.unwatched)) }, { Text("Unwatched only") }, Modifier.remoteFocus())
+    }
+    ChipRow {
+        // First, so it stays in sight. It goes away when used, so the remote moves on.
+        if (filter.narrowed) TextButton({ if (isTv) first.requestFocus(); show(filter.cleared) }, Modifier.remoteFocus()) { Text("Clear") }
+        FilterChip(filter.unwatched, { show(filter.copy(unwatched = !filter.unwatched)) }, { Text("Unwatched") }, Modifier.remoteFocus())
+        FilterChip(filter.favorite, { show(filter.copy(favorite = !filter.favorite)) }, { Text("Favourites") }, Modifier.remoteFocus())
+        titles.filters?.let { all ->
+            if (all.kinds.size > 1) Choice("Type", all.kinds, filter.kind, { if (it == "movie") "Movies" else "Series" }) { show(filter.copy(kind = it)) }
+            Choice("Genre", all.genres, filter.genre) { show(filter.copy(genre = it)) }
+            Choice("Rating", all.ratings, filter.rating) { show(filter.copy(rating = it)) }
+            Choice("Year", all.years, filter.year) { show(filter.copy(year = it)) }
+            // Phones have the letters down the side.
+            if (isTv && filter.sort == "title") Choice("Letter", ('A'..'Z').toList(), filter.from) { show(filter.copy(from = it)) }
+        }
     }
     var tries by remember { mutableIntStateOf(0) }
     var failed by remember { mutableStateOf(false) }
@@ -259,16 +265,6 @@ private fun Filters(titles: LibraryTitles, start: Boolean) = Column {
         catch (_: Exception) { failed = true }
     }
     if (failed) Retry("Could not load the filters.") { tries++ }
-    titles.filters?.let { all -> Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        // First, so it stays in sight. It goes away when used, so the remote moves on.
-        if (filter.narrowed) TextButton({ if (isTv) first.requestFocus(); show(filter.cleared) }, Modifier.remoteFocus()) { Text("Clear") }
-        if (all.kinds.size > 1) Choice("Type", all.kinds, filter.kind, { if (it == "movie") "Movies" else "Series" }) { show(filter.copy(kind = it)) }
-        Choice("Genre", all.genres, filter.genre) { show(filter.copy(genre = it)) }
-        Choice("Rating", all.ratings, filter.rating) { show(filter.copy(rating = it)) }
-        Choice("Year", all.years, filter.year) { show(filter.copy(year = it)) }
-        // Phones have the letters down the side.
-        if (isTv && filter.sort == "title") Choice("Letter", ('A'..'Z').toList(), filter.from) { show(filter.copy(from = it)) }
-    } }
 }
 
 /** Loads more of [list] as its end nears. [at] is how far it is. It watches the list instead of
@@ -297,10 +293,7 @@ internal fun LazyListScope.library(api: Connection, page: Page, titles: LibraryT
         Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
             if (loading.first) Retry("Could not load more titles.", loading.second) else LinearProgressIndicator(Modifier.fillMaxWidth())
         }
-    } else if (titles.videos.isEmpty()) item {
-        val filter = titles.filter
-        Text(if (filter.narrowed) "Nothing matches. Try clearing a filter." else if (filter.unwatched) "Everything here is watched." else "No titles here yet.")
-    }
+    } else if (titles.videos.isEmpty()) item { Text(titles.filter.nothing) }
 }
 
 internal fun LazyListScope.search(api: Connection, page: Page, finder: Finder, columns: Int, openShow: (Show) -> Unit,
@@ -363,53 +356,33 @@ internal fun LazyListScope.search(api: Connection, page: Page, finder: Finder, c
 @Composable
 internal fun Modifier.remoteStop() = if (isTv) remoteFocus().focusable() else this
 
-/** [signal]: how the profile rated it. */
+/** [above]: room for the picture behind the page. [signal]: how the profile rated it. */
 @OptIn(ExperimentalLayoutApi::class)
-internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, signal: String?, watch: (Video) -> Unit, open: (Video) -> Unit,
+internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, above: Dp, signal: String?, enabled: Boolean, watch: (Video) -> Unit, open: (Video) -> Unit,
                                   mark: (played: Boolean?, favorite: Boolean?) -> Unit, remove: (String) -> Unit, rate: (String?) -> Unit) {
     val plays = video.kind in listOf("movie", "episode", "video")
     val edition = video.edition(page.edition, api.keep, api.offline)
-    if (video.hasBackdrop) item {
-        val image = artwork(api, "items/${video.id}/artwork/backdrop")
-        // A full-width picture would fill a TV and push Play off it.
-        val shape = if (LocalConfiguration.current.screenWidthDp < 600) Modifier.aspectRatio(16f / 9) else Modifier.height(180.dp)
-        Box(Modifier.fillMaxWidth().then(shape).clip(RoundedCornerShape(10.dp)).background(Color(0xff171921))) {
-            image?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-        }
-    }
-    item { Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
-        if (video.posterId != null) Poster(api, video, Modifier.width(110.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            page.context?.let { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall) }
-            Text(video.title, style = MaterialTheme.typography.headlineSmall)
-            if (video.facts.isNotEmpty()) Text(video.facts, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (!video.genres.isNullOrEmpty()) Text(video.genres.joinToString(", "), style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (plays) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button({ page.left = null; watch(video) }, Modifier.remoteFocus(page.left == null), enabled = video.available != false) {
-                    Text(video.playLabel)
-                }
-                if (edition != null) video.editions.orEmpty().let { all ->
-                    Picker(edition.label, "Edition", all.map { it.label }, all.indexOf(edition)) { page.edition = all[it].fileId }
-                }
+    // Under the title on a phone. A TV has them beside the poster, where the remote starts.
+    val play: @Composable () -> Unit = {
+        val wide = if (isTv) Modifier else Modifier.fillMaxWidth()
+        if (plays) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button({ page.left = null; watch(video) }, wide.remoteFocus(page.left == null), enabled = video.available != false) { Text(video.playLabel) }
+            if (edition != null) video.editions.orEmpty().let { all ->
+                Picker(edition.label, "Edition", all.map { it.label }, all.indexOf(edition)) { page.edition = all[it].fileId }
             }
-            page.next?.let { Button({ page.left = "next"; watch(it) }, Modifier.remoteFocus(page.left == "next")) { Text(listOfNotNull("Play", it.episodeLabel).joinToString(" ")) } }
         }
+        page.next?.let { Button({ page.left = "next"; watch(it) }, wide.remoteFocus(page.left == "next")) { Text(listOfNotNull("Play", it.episodeLabel).joinToString(" ")) } }
+    }
+    item(key = "head") { Column(Modifier.padding(top = above), Arrangement.spacedBy(12.dp)) {
+        TitleHead(video, page.context, { Poster(api, video, it) }) { if (isTv) play() }
+        if (!isTv) play()
     } }
+    if (!api.offline) item(key = "acts") { TitleActs(video, signal, enabled, mark, rate) { Modifier.remoteFocus(it) } }
     val keep = api.keep
     if (keep != null && video.kind in listOf("movie", "episode", "series") && video.available != false) item {
         if (video.kind == "series") NextDownloads(keep, video)
         else DownloadLine(keep, video.id, false, video.keptTitle, page.context.orEmpty(), remove, video = true, edition = edition)
     }
-    if (!api.offline && (video.kind == "movie" || video.kind == "episode")) item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        val played = video.userState?.played == true
-        val favorite = video.userState?.isFavorite == true
-        OutlinedButton({ mark(!played, null) }, Modifier.remoteFocus()) { Text(if (played) "Mark unwatched" else "Mark watched") }
-        FilterChip(favorite, { mark(null, !favorite) }, { Text(if (favorite) "★ Favourite" else "☆ Favourite") }, Modifier.align(Alignment.CenterVertically).remoteFocus())
-    } }
-    if (!api.offline && (video.kind == "movie" || video.kind == "series")) item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        SIGNALS.forEach { (id, label) -> FilterChip(signal == id, { rate(id.takeIf { signal != id }) }, { Text(label) }, Modifier.remoteFocus()) }
-    } }
     video.overview?.let { overview -> item { Text(overview, Modifier.remoteStop()) } }
     val pictured = video.children.orEmpty().any { it.wideArtwork != null }
     itemsIndexed(video.children.orEmpty()) { i, child ->
@@ -420,8 +393,8 @@ internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, sig
     }
     if (!video.cast.isNullOrEmpty()) item { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Cast", style = MaterialTheme.typography.titleLarge)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(GAP)) {
-            items(video.cast) { person -> Column(Modifier.widthIn(max = 150.dp).remoteStop().padding(4.dp)) {
+        TileRow {
+            items(video.cast) { person -> Column(Modifier.widthIn(max = 150.dp).then(if (isTv) Modifier.remoteStop().padding(4.dp) else Modifier)) {
                 Text(person.name, style = MaterialTheme.typography.titleSmall)
                 person.characterName?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             } }
