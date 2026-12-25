@@ -10,7 +10,7 @@
   import { api } from '$lib/api';
   import BookGrid from '$lib/BookGrid.svelte';
   import { session } from '$lib/session.svelte';
-  import { formatDurationMs, type Book, type CollectionDetail } from '$lib/types';
+  import { formatLength, type Book, type CollectionDetail } from '$lib/types';
 
   let collection = $state<CollectionDetail | null>(null);
   let missing = $state(false);
@@ -163,7 +163,7 @@
           <span class="main">
             <a class="title" href={`/book/${b.id}`}>{b.title}</a>
             <span class="dim small"
-              >{[b.authors.join(', '), formatDurationMs(b.duration_ms)].filter(Boolean).join(' · ')}</span
+              >{[b.authors.join(', '), formatLength(b.duration_ms)].filter(Boolean).join(' · ')}</span
             >
           </span>
           <span class="actions">

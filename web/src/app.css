@@ -56,6 +56,16 @@ body {
   line-height: 1.45;
 }
 
+h2 {
+  font-size: 1.2rem;
+  margin: 1.6rem 0 0.7rem;
+}
+@media (max-width: 640px) {
+  h1 {
+    font-size: 1.6rem;
+  }
+}
+
 a {
   color: inherit;
   text-decoration: none;
@@ -81,8 +91,8 @@ textarea {
   gap: 0.5rem;
   background: var(--bg-raise);
   border: 1px solid var(--line);
-  border-radius: 0.6rem;
-  padding: 0.55rem 1rem;
+  border-radius: 999px;
+  padding: 0.55rem 1.1rem;
   cursor: pointer;
 }
 .btn:hover {
@@ -142,6 +152,169 @@ textarea {
   color: var(--text-dim);
 }
 
+/* Choices side by side, the chosen one in amber (D168): a library's
+   views, the guide's days. */
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.choices > * {
+  padding: 0.35rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: none;
+  color: var(--text-dim);
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+.choices > :hover {
+  border-color: var(--accent);
+}
+.choices > :is([aria-current='page'], [aria-pressed='true']) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+/* A drop-down, as one more of them. `.on`: it narrows the list. */
+.pick {
+  appearance: none;
+  max-width: 100%;
+  padding: 0.35rem 2rem 0.35rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23e0a458' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.7rem center;
+  background-size: 0.9rem;
+  color: var(--text-dim);
+  font-size: 0.9rem;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  /* As wide as what is chosen, not as its longest choice. */
+  field-sizing: content;
+}
+.pick:hover {
+  border-color: var(--accent);
+}
+.pick.on {
+  background-color: var(--accent);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231a1206' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9 12 15 18 9'/%3E%3C/svg%3E");
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.pick option {
+  background: var(--bg-raise);
+  color: var(--text);
+  font-weight: 400;
+}
+
+/* On or off, on a checkbox. */
+.switch {
+  flex: none;
+  appearance: none;
+  width: 3rem;
+  height: 1.75rem;
+  margin: 0;
+  padding: 0.25rem;
+  border-radius: 999px;
+  background: var(--line);
+  cursor: pointer;
+}
+.switch::before {
+  content: '';
+  display: block;
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 50%;
+  background: var(--text-dim);
+  transition: translate 0.15s;
+}
+.switch:checked {
+  background: var(--accent);
+}
+.switch:checked::before {
+  background: var(--accent-ink);
+  translate: 1.25rem;
+}
+.switch:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+/* What finds something in a list. As wide as a phone's page. */
+.find {
+  width: min(100%, 24rem);
+  padding: 0.55rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  background: var(--bg-raise);
+}
+@media (max-width: 640px) {
+  .find {
+    width: 100%;
+    padding: 0.7rem 0.9rem;
+  }
+}
+
+/* A title's cover, its name and facts (`.info`) beside it, and the rest
+   (`.about`) under those, or on a phone under both (D168). */
+.title-head {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  gap: 0.6rem 1.6rem;
+  margin: 1rem 0 1.6rem;
+}
+.title-head .info a:not(.chip) {
+  color: var(--accent);
+}
+.title-head .info a:not(.chip):hover {
+  text-decoration: underline;
+}
+.title-head > .cover {
+  grid-row: 1 / span 2;
+  align-self: start;
+}
+.title-head h1 {
+  margin: 0 0 0.4rem;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .title-head {
+    grid-template-columns: 110px minmax(0, 1fr);
+    grid-template-rows: none;
+    gap: 0.9rem 1rem;
+  }
+  .title-head > .cover {
+    grid-row: auto;
+  }
+  .title-head > .about {
+    grid-column: 1 / -1;
+  }
+  .title-head h1 {
+    font-size: 1.45rem;
+    line-height: 1.25;
+  }
+}
+
+/* In the place of a picture something doesn't have (D168). */
+.stand-in {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(160deg, #2a3350, #171c2a);
+  color: var(--accent);
+  font-size: 2.2rem;
+  font-weight: 700;
+}
+
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
@@ -149,7 +322,8 @@ textarea {
 }
 @media (max-width: 640px) {
   .grid {
-    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+    /* Three to a phone, also beside a library's letters. */
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
     gap: 0.8rem;
   }
 }

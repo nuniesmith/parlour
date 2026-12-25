@@ -6,108 +6,108 @@
   import { ALWAYS_SHOWN_RAILS, RAIL_LABELS, updateActiveProfile } from '$lib/preferences';
   import type { HomeRail } from '$lib/types';
 
-  let rails = $state<HomeRail[]>(
-    (session.me?.active_profile?.home_rails ?? []).map((r) => ({ ...r })),
-  );
-  let notice = $state<string | null>(null);
+  let rails = $state.raw<HomeRail[]>(session.me?.active_profile?.home_rails ?? []);
   let error = $state<string | null>(null);
-  let saving = $state(false);
+  let last: Promise<unknown> = Promise.resolve();
+
+  /** Shown at once. Saved one after another, so the last one made is the one kept. */
+  function arrange(next: HomeRail[]) {
+    rails = next;
+    last = last.then(async () => {
+      const r = await updateActiveProfile({ home_rails: next });
+      error = r.error;
+      if (!r.ok) rails = session.me?.active_profile?.home_rails ?? rails;
+    });
+  }
 
   function move(index: number, by: -1 | 1) {
-    const to = index + by;
-    if (to < 0 || to >= rails.length) return;
     const next = [...rails];
-    [next[index], next[to]] = [next[to], next[index]];
-    rails = next;
-    notice = null;
-  }
-
-  function reset() {
-    rails = Object.keys(RAIL_LABELS).map((id) => ({ id, visible: true }));
-    notice = null;
-  }
-
-  async function save(event: SubmitEvent) {
-    event.preventDefault();
-    saving = true;
-    error = null;
-    notice = null;
-    const r = await updateActiveProfile({ home_rails: rails });
-    saving = false;
-    if (r.ok) notice = 'Saved.';
-    else error = r.error;
+    [next[index], next[index + by]] = [next[index + by], next[index]];
+    arrange(next);
   }
 </script>
 
 <h2>Home Screen</h2>
 <p class="dim">
-  Choose which rows Home shows for this profile, and their order. The audiobook shelves also set
-  the order of an audiobooks library's own Home; Continue listening is always shown.
+  The rows on Home and their order. The audiobook rows also order an audiobooks library.
 </p>
 
-<form class="form" onsubmit={save}>
+<div class="form">
   {#if error}<p class="error" role="alert">{error}</p>{/if}
-  {#if notice}<p class="notice" role="status">{notice}</p>{/if}
-  <ol class="rails">
+  <ol>
     {#each rails as rail, i (rail.id)}
+      {@const name = RAIL_LABELS[rail.id] ?? rail.id}
+      {@const always = ALWAYS_SHOWN_RAILS.includes(rail.id)}
       <li>
-        <label class="check">
-          {#if ALWAYS_SHOWN_RAILS.includes(rail.id)}
-            <input type="checkbox" checked disabled />
-            {RAIL_LABELS[rail.id] ?? rail.id} <span class="dim">(always shown)</span>
-          {:else}
-            <input type="checkbox" bind:checked={rail.visible} />
-            {RAIL_LABELS[rail.id] ?? rail.id}
-          {/if}
+        <label>
+          <input
+            type="checkbox"
+            role="switch"
+            class="switch"
+            checked={rail.visible}
+            disabled={always}
+            onchange={(e) =>
+              arrange(rails.map((r) => (r.id === rail.id ? { ...r, visible: e.currentTarget.checked } : r)))}
+          />
+          {name}{always ? ' (always shown)' : ''}
         </label>
-        <span class="order">
-          <button
-            type="button"
-            class="btn small"
-            disabled={i === 0}
-            aria-label={`Move ${RAIL_LABELS[rail.id] ?? rail.id} up`}
-            onclick={() => move(i, -1)}>Up</button
-          >
-          <button
-            type="button"
-            class="btn small"
-            disabled={i === rails.length - 1}
-            aria-label={`Move ${RAIL_LABELS[rail.id] ?? rail.id} down`}
-            onclick={() => move(i, 1)}>Down</button
-          >
-        </span>
+        <button type="button" disabled={i === 0} aria-label={`Move ${name} up`} onclick={() => move(i, -1)}>↑</button>
+        <button
+          type="button"
+          disabled={i === rails.length - 1}
+          aria-label={`Move ${name} down`}
+          onclick={() => move(i, 1)}>↓</button
+        >
       </li>
     {/each}
   </ol>
   <p>
-    <button class="btn primary" type="submit" disabled={saving}>Save</button>
-    <button class="btn" type="button" onclick={reset}>Reset to default</button>
+    <button
+      class="btn"
+      type="button"
+      onclick={() => arrange(Object.keys(RAIL_LABELS).map((id) => ({ id, visible: true })))}
+      >Reset Home to default</button
+    >
   </p>
-</form>
+</div>
 
 <style>
-  .rails {
+  ol {
     list-style: none;
     padding: 0;
-    margin: 0 0 1rem;
-    display: grid;
-    gap: 0.5rem;
-  }
-  .rails li {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 0.6rem;
-    background: var(--bg-raise);
-    border: 1px solid var(--line);
-    border-radius: 0.6rem;
-    padding: 0.5rem 0.8rem;
-  }
-  .rails li :global(.check) {
     margin: 0;
+    display: grid;
+    gap: 0.3rem;
   }
-  .order {
+  li {
     display: flex;
-    gap: 0.4rem;
+    align-items: center;
+  }
+  li label {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 0.8rem;
+    min-height: 2.75rem;
+    cursor: pointer;
+  }
+  li button {
+    flex: none;
+    width: 2.75rem;
+    height: 2.75rem;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    color: var(--accent);
+    font-size: 1.1rem;
+    cursor: pointer;
+  }
+  li button:hover {
+    background: var(--bg-raise);
+  }
+  li button:disabled {
+    background: none;
+    color: var(--line);
+    cursor: default;
   }
 </style>

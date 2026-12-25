@@ -112,11 +112,8 @@
   }
 </script>
 
-<h2>Listening</h2>
-<p class="dim">
-  What this profile has listened to, kept by the server so it follows you between devices. Times
-  are counted while a book or an episode is playing, not while it is paused.
-</p>
+<h2>Your listening</h2>
+<p class="dim">Only this profile, on every device. Time counts while a book or an episode plays.</p>
 
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 
@@ -167,9 +164,9 @@
           <tr>
             <th scope="row">{d.label}</th>
             <td class="bar-cell">
-              <span class="bar" style={`width: ${((d.ms / longestDay) * 100).toFixed(1)}%`}></span>
+              {#if d.ms > 0}<span class="bar" style={`width: ${((d.ms / longestDay) * 100).toFixed(1)}%`}></span>{/if}
             </td>
-            <td class="num">{d.ms > 0 ? formatListened(d.ms) : '—'}</td>
+            <td class="num">{d.ms > 0 ? formatListened(d.ms) : 'None'}</td>
           </tr>
         {/each}
       </tbody>
@@ -189,8 +186,9 @@
               <a class="title" href={`/book/${b.item_id}`}>{b.title}</a>
               <p class="dim small">
                 {formatListened(b.listened_ms)} over {b.sessions}
-                {b.sessions === 1 ? 'session' : 'sessions'} · last {formatDateTime(b.last_listened_at)}
+                {b.sessions === 1 ? 'session' : 'sessions'}
               </p>
+              <p class="dim small">Last {formatDateTime(b.last_listened_at)}</p>
             </div>
           </li>
         {/each}
@@ -210,8 +208,9 @@
               <a class="title" href={`/podcast/${p.podcast_id}`}>{p.title}</a>
               <p class="dim small">
                 {formatListened(p.listened_ms)} over {p.episodes}
-                {p.episodes === 1 ? 'episode' : 'episodes'} · last {formatDateTime(p.last_listened_at)}
+                {p.episodes === 1 ? 'episode' : 'episodes'}
               </p>
+              <p class="dim small">Last {formatDateTime(p.last_listened_at)}</p>
             </div>
           </li>
         {/each}

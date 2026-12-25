@@ -1,6 +1,7 @@
 <script lang="ts">
   // Songs to play (D147): a click plays the list from that song on.
-  import AddToPlaylist from './AddToPlaylist.svelte';
+  import type { Snippet } from 'svelte';
+  import More from './More.svelte';
   import { artistNames, type Track } from './music';
   import { music } from './musicPlayer.svelte';
   import { formatDurationMs, posterUrl } from './types';
@@ -9,17 +10,17 @@
     tracks,
     album = false,
     albumArtists = '',
+    changes,
   }: {
     tracks: Track[];
     /** An album's own page: numbers and discs in place of covers. */
     album?: boolean;
     /** Names a song needn't repeat. */
     albumArtists?: string;
+    /** What its playlist can do with the song at a place, for the menu. */
+    changes?: Snippet<[number]>;
   } = $props();
 
-  let menu = $state<string | null>(null);
-  /** The menu shows the playlists instead. */
-  let listing = $state(false);
   const discs = $derived(album && new Set(tracks.map((t) => t.disc ?? 1)).size > 1);
 
   function subtitle(t: Track): string {
@@ -28,20 +29,7 @@
     return [names, t.album].filter(Boolean).join(' · ');
   }
 
-  function add(t: Track, where: 'next' | 'last') {
-    music.add([t], where);
-    menu = null;
-  }
-
-  /** After this click, which would otherwise find its button gone and close the menu. */
-  const list = () => setTimeout(() => (listing = true));
-
-  function closeMenu(e: Event) {
-    if (menu && !(e.target instanceof Element && e.target.closest('.more'))) menu = null;
-  }
 </script>
-
-<svelte:window onclick={closeMenu} onkeydown={(e) => e.key === 'Escape' && (menu = null)} />
 
 <ol class="tracks">
   {#each tracks as t, i (t.id)}
@@ -65,7 +53,7 @@
             {#if t.has_cover}
               <img src={posterUrl(t.album_id)} alt="" loading="lazy" />
             {:else}
-              <span aria-hidden="true">♪</span>
+              <span class="stand-in" aria-hidden="true">♪</span>
             {/if}
           </span>
         {/if}
@@ -77,36 +65,21 @@
       </button>
       <button
         type="button"
-        class="icon like"
+        class="like"
         aria-label={`Like ${t.title}`}
         aria-pressed={music.liked(t)}
         onclick={() => void music.toggleLike(t)}>{music.liked(t) ? '♥' : '♡'}</button
       >
-      <div class="more">
-        <button
-          type="button"
-          class="icon"
-          aria-label={`More for ${t.title}`}
-          aria-expanded={menu === t.id}
-          onclick={() => {
-            menu = menu === t.id ? null : t.id;
-            listing = false;
-          }}>⋯</button
-        >
-        {#if menu === t.id}
-          <div class="menu">
-            {#if listing}
-              <AddToPlaylist libraryId={t.library_id} itemId={t.id} inline />
-            {:else}
-              <button type="button" onclick={() => add(t, 'next')}>Play next</button>
-              <button type="button" onclick={() => add(t, 'last')}>Add to queue</button>
-              <button type="button" onclick={list}>Add to playlist…</button>
-              {#if !album}<a href={`/album/${t.album_id}`}>Go to album</a>{/if}
-              {#each t.artists as a (a.id)}<a href={`/artist/${a.id}`}>Go to {a.name}</a>{/each}
-            {/if}
-          </div>
-        {/if}
-      </div>
+      <More of={t.title} playlist={{ libraryId: t.library_id, itemId: t.id }}>
+        {#snippet children(list)}
+          <button type="button" onclick={() => music.add([t], 'next')}>Play next</button>
+          <button type="button" onclick={() => music.add([t], 'last')}>Add to queue</button>
+          <button type="button" onclick={list}>Add to playlist</button>
+          {#if !album}<a href={`/album/${t.album_id}`}>Go to album</a>{/if}
+          {#each t.artists as a (a.id)}<a href={`/artist/${a.id}`}>Go to {a.name}</a>{/each}
+          {@render changes?.(i)}
+        {/snippet}
+      </More>
     </li>
   {/each}
 </ol>
@@ -164,12 +137,11 @@
     flex: none;
     width: 2.5rem;
     height: 2.5rem;
-    display: grid;
-    place-items: center;
     border-radius: 0.35rem;
     overflow: hidden;
-    background: var(--bg-raise);
-    color: var(--text-dim);
+  }
+  .stand-in {
+    font-size: 1.1rem;
   }
   .cover img {
     width: 100%;
@@ -195,7 +167,7 @@
     font-size: 0.85rem;
     font-variant-numeric: tabular-nums;
   }
-  .icon {
+  .like {
     flex: none;
     width: 2.5rem;
     height: 2.5rem;
@@ -206,43 +178,11 @@
     font-size: 1.15rem;
     cursor: pointer;
   }
-  .icon:hover {
+  .like:hover {
     color: var(--text);
     background: var(--bg-card);
   }
   .like[aria-pressed='true'] {
     color: var(--accent);
-  }
-  .more {
-    position: relative;
-  }
-  .menu {
-    position: absolute;
-    right: 0;
-    top: 100%;
-    z-index: 5;
-    min-width: 12rem;
-    max-width: 18rem;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    padding: 0.3rem;
-    background: var(--bg-raise);
-    border: 1px solid var(--line);
-    border-radius: 0.6rem;
-    box-shadow: 0 0.6rem 1.6rem rgba(0, 0, 0, 0.5);
-  }
-  .menu > * {
-    padding: 0.55rem 0.7rem;
-    background: none;
-    border: 0;
-    border-radius: 0.4rem;
-    text-align: left;
-    cursor: pointer;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .menu > :hover {
-    background: var(--bg-card);
   }
 </style>

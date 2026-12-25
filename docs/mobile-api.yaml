@@ -1023,7 +1023,8 @@ components:
         content_rating: {type: string, nullable: true}
         vote_average: {type: number, format: double, nullable: true}
         genres: {type: array, items: {type: string}}
-        series_title: {type: string, nullable: true}
+        series_id: {type: string, nullable: true, description: 'Only the detail of a season or an episode.'}
+        series_title: {type: string, nullable: true, description: 'Episode rows, and the detail of a season or an episode.'}
         poster_item_id: {type: string, nullable: true, description: 'Episode rows: the item whose poster to show.'}
         position_ms: {type: integer, format: int64, nullable: true, description: 'Continue watching only: where it was left.'}
         duration_ms: {type: integer, format: int64, nullable: true, description: 'Continue watching and episodes in a list: its length, when known.'}
@@ -1436,6 +1437,7 @@ components:
       type: object
       required: [series_name, book]
       properties:
+        series_id: {type: string}
         series_name: {type: string}
         book: {$ref: '#/components/schemas/Book'}
     DownloadManifest:

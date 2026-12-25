@@ -81,30 +81,13 @@
 
 <h2 class="shows-head">Shows</h2>
 <div class="toolbar">
-  <label class="search">
-    <span class="sr-only">Filter shows</span>
-    <input
-      type="search"
-      placeholder="Filter by title or author"
-      bind:value={q}
-      oninput={onSearch}
-      aria-label="Filter shows"
-    />
-  </label>
-  <div class="seg" role="group" aria-label="Which shows">
-    <button
-      type="button"
-      class:on={view === 'current'}
-      aria-pressed={view === 'current'}
-      onclick={() => setView('current')}>Current</button
-    >
-    <button
-      type="button"
-      class:on={view === 'all'}
-      aria-pressed={view === 'all'}
-      onclick={() => setView('all')}>All</button
+  <div class="choices" role="group" aria-label="Which shows">
+    <button type="button" aria-pressed={view === 'all'} onclick={() => setView('all')}>All</button>
+    <button type="button" aria-pressed={view === 'current'} onclick={() => setView('current')}
+      >Current</button
     >
   </div>
+  <input class="find" type="search" placeholder="Title or author" bind:value={q} oninput={onSearch} aria-label="Filter shows" />
 </div>
 
 {#if error}
@@ -145,43 +128,14 @@
   .toolbar {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.8rem;
+    gap: 0.6rem;
     align-items: center;
     margin: 0.4rem 0 1.2rem;
-  }
-  .search input {
-    min-width: 16rem;
-    background: var(--bg-raise);
-    border: 1px solid var(--line);
-    border-radius: 0.5rem;
-    padding: 0.45rem 0.6rem;
-    color: var(--text);
-  }
-  .seg {
-    display: inline-flex;
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    overflow: hidden;
-  }
-  .seg button {
-    background: transparent;
-    border: 0;
-    color: var(--text-dim);
-    padding: 0.35rem 0.9rem;
-    font: inherit;
-    cursor: pointer;
-  }
-  .seg button.on {
-    background: var(--accent);
-    color: var(--accent-ink);
   }
   .grid {
     list-style: none;
     margin: 0;
     padding: 0;
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-    gap: 1.2rem 1rem;
   }
   .card {
     display: flex;

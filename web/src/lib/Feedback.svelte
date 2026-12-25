@@ -48,4 +48,8 @@
 <style>
   div { display: flex; flex-wrap: wrap; gap: .4rem; }
   .compact { gap: 0; margin: .25rem 0; max-width: 150px; }
+  /* On a title's page these go on in the row of its other marks. */
+  @media (max-width: 640px) {
+    div:not(.compact) { display: contents; }
+  }
 </style>

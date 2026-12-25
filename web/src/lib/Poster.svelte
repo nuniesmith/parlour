@@ -34,6 +34,11 @@
   const art = $derived(
     wide && item.wide_artwork ? `/api/v1/${item.wide_artwork}` : artId ? posterUrl(artId, wide) : null,
   );
+  // Or what it is, as in the apps.
+  const facts = $derived(
+    [item.year, item.vote_average && `★ ${item.vote_average.toFixed(1)}`, item.content_rating].filter(Boolean).join(' · ') ||
+      item.kind.charAt(0).toUpperCase() + item.kind.slice(1),
+  );
   const label = $derived([heading, epLine, watchedLabel(item)].filter(Boolean).join(', '));
 </script>
 
@@ -46,8 +51,8 @@
     {#if art}
       <img src={art} alt="" loading="lazy" />
     {:else}
-      <span class="tile" aria-hidden="true">
-        <span class="initial">{heading.charAt(0).toUpperCase()}</span>
+      <span class="stand-in" aria-hidden="true">
+        {heading.charAt(0).toUpperCase()}
         <span class="tile-title">{heading}</span>
       </span>
     {/if}
@@ -62,13 +67,9 @@
   <span class="caption">
     <span class="title">{heading}</span>
     {#if epLine}
-      <span class="meta ep">{epLine}</span>
+      <span class="meta">{epLine}</span>
     {:else}
-      <span class="meta">
-        {#if item.year}{item.year}{/if}
-        {#if item.content_rating} · {item.content_rating}{/if}
-        {#if item.vote_average} · ★ {item.vote_average.toFixed(1)}{/if}
-      </span>
+      <span class="meta">{facts}</span>
     {/if}
   </span>
 </a>
@@ -103,24 +104,14 @@
     object-fit: cover;
     display: block;
   }
-  .tile {
-    width: 100%;
-    height: 100%;
-    display: grid;
-    place-items: center;
-    align-content: center;
+  .stand-in {
     gap: 0.5rem;
     padding: 0.6rem;
     text-align: center;
-    background: linear-gradient(160deg, #2a3350, #171c2a);
-  }
-  .initial {
-    font-size: 2.6rem;
-    font-weight: 700;
-    color: var(--accent);
   }
   .tile-title {
     font-size: 0.85rem;
+    font-weight: 400;
     color: var(--text-dim);
   }
   .progress {
@@ -136,10 +127,11 @@
     height: 100%;
     background: var(--accent);
   }
+  /* At the bottom: a narrow tile's top has the tick. */
   .missing {
     position: absolute;
-    top: 0.5rem;
-    left: 0.5rem;
+    bottom: 0.6rem;
+    left: 0.4rem;
     background: rgba(0, 0, 0, 0.7);
     color: var(--danger);
     font-size: 0.7rem;
@@ -153,6 +145,7 @@
   }
   .title {
     font-size: 0.92rem;
+    font-weight: 600;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -160,8 +153,6 @@
   .meta {
     font-size: 0.78rem;
     color: var(--text-dim);
-  }
-  .ep {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;

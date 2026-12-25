@@ -503,6 +503,7 @@ async fn full_catalog_flow() {
         )
         .await;
     assert_eq!(status, 200);
+    assert_eq!(detail["series_id"], Value::Null, "a show is in no show");
     let seasons = detail["children"].as_array().unwrap();
     assert_eq!(seasons.len(), 1);
     assert_eq!(seasons[0]["season_number"], 1);
@@ -516,10 +517,16 @@ async fn full_catalog_flow() {
         )
         .await;
     assert_eq!(status, 200);
+    assert_eq!(detail["series_id"], series_id);
+    assert_eq!(detail["series_title"], "Test Show");
     let episodes = detail["children"].as_array().unwrap();
     assert_eq!(episodes.len(), 1);
     assert_eq!(episodes[0]["episode_number"], 1);
     assert_eq!(episodes[0]["title"], "Pilot");
+    let path = format!("/api/v1/items/{}", episodes[0]["id"].as_str().unwrap());
+    let (_, detail) = client.req(Method::GET, &path, Some(&admin), None).await;
+    assert_eq!(detail["series_id"], series_id);
+    assert_eq!(detail["series_title"], "Test Show");
 
     // D117: files an older parser took for films become episodes, with
     // their history. The old state is put back by hand: one film holding

@@ -141,13 +141,14 @@
       <div class="field">
         <span class="field-label">Colour</span>
         <div class="colors">
-          {#each COLORS as c (c)}
+          {#each COLORS as [c, name] (c)}
             <button
               type="button"
               class="swatch"
               class:chosen={form.avatar_color === c}
               style={`background: ${c}`}
-              aria-label={c}
+              aria-label={name}
+              aria-pressed={form.avatar_color === c}
               onclick={() => (form.avatar_color = c)}
             ></button>
           {/each}

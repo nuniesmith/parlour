@@ -179,7 +179,7 @@
   );
 </script>
 
-<nav class="views" aria-label="Browse this library by">
+<nav class="choices views" aria-label="Browse this library by">
   {#each VIEWS as v (v.id)}
     <a
       href={v.id === 'home' ? '?' : `?view=${v.id}`}
@@ -192,19 +192,13 @@
 
 {#if view !== 'home' && view !== 'collections'}
 <div class="toolbar" role="group" aria-label="Find in this library">
-  <label>
-    Search
-    <input type="search" {placeholder} bind:value={q} oninput={searchSoon} />
-  </label>
+  <input class="find" type="search" {placeholder} aria-label={placeholder} bind:value={q} oninput={searchSoon} />
   {#if view === 'books'}
-    <label>
-      Sort
-      <select bind:value={sort} onchange={load}>
-        <option value="title">Title</option>
-        <option value="added">Recently added</option>
-        <option value="recent">Recently listened</option>
-      </select>
-    </label>
+    <select class="pick" aria-label="Sort" bind:value={sort} onchange={load}>
+      <option value="title">Title</option>
+      <option value="added">Recently added</option>
+      <option value="recent">Recently listened</option>
+    </select>
   {/if}
 </div>
 {/if}
@@ -282,7 +276,7 @@
             {#if s.cover_book_id}
               <img src={posterUrl(s.cover_book_id)} alt="" loading="lazy" />
             {:else}
-              <span class="letter" aria-hidden="true">{s.name.charAt(0).toUpperCase()}</span>
+              <span class="stand-in" aria-hidden="true">{s.name.charAt(0).toUpperCase()}</span>
             {/if}
             <span class="count">{s.book_count}</span>
           </span>
@@ -302,7 +296,7 @@
       <li>
         <a class="tile-link" href={`/author/${a.id}?library_id=${libraryId}`}>
           <span class="cover round">
-            <span class="letter" aria-hidden="true">{initials(a.name)}</span>
+            <span class="stand-in" aria-hidden="true">{initials(a.name)}</span>
           </span>
           <span class="name">{a.name}</span>
           <span class="dim small">{plural(a.book_count, 'book')}</span>
@@ -314,46 +308,14 @@
 
 <style>
   .views {
-    display: flex;
-    gap: 0.4rem;
     margin-top: 1rem;
-  }
-  .views a {
-    padding: 0.35rem 0.85rem;
-    border-radius: 999px;
-    border: 1px solid var(--line);
-    color: var(--text-dim);
-    text-decoration: none;
-    font-size: 0.9rem;
-  }
-  .views a[aria-current='page'] {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--accent-ink);
   }
   .toolbar {
     display: flex;
-    gap: 1rem;
+    gap: 0.6rem;
     flex-wrap: wrap;
-    align-items: end;
+    align-items: center;
     margin: 1rem 0 1.4rem;
-  }
-  .toolbar label {
-    display: grid;
-    gap: 0.25rem;
-    font-size: 0.82rem;
-    color: var(--text-dim);
-  }
-  .toolbar input,
-  .toolbar select {
-    background: var(--bg-raise);
-    border: 1px solid var(--line);
-    border-radius: 0.5rem;
-    padding: 0.45rem 0.6rem;
-    color: var(--text);
-  }
-  .toolbar input {
-    min-width: 16rem;
   }
   .tiles {
     list-style: none;
@@ -383,13 +345,6 @@
     height: 100%;
     object-fit: cover;
     display: block;
-  }
-  .letter {
-    display: grid;
-    place-items: center;
-    height: 100%;
-    font-size: 2.2rem;
-    color: var(--text-dim);
   }
   .count {
     position: absolute;

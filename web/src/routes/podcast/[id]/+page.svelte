@@ -7,8 +7,8 @@
   // title, date, length and this profile's state: new, part-played
   // (a progress ring and the time left) or played (a check).
   //
-  // Not downloaded (D32 as amended 2026-11-27): the row says so, and
-  // that it plays from the publisher (its stream redirects there).
+  // Not downloaded (D32 as amended 2026-11-27): the row says that it
+  // plays from the publisher (its stream redirects there).
   // Admins can queue the download here (POD4's `{"episode_id"}` hook);
   // the row follows the job until the file is in. Play opens the
   // episode's page and starts it; "Mark as played" / "unplayed" write
@@ -23,9 +23,9 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { api } from '$lib/api';
-  import AddToPlaylist from '$lib/AddToPlaylist.svelte';
   import EpisodeMark from '$lib/EpisodeMark.svelte';
   import { feedHtml, feedText } from '$lib/feedHtml';
+  import More from '$lib/More.svelte';
   import { session } from '$lib/session.svelte';
   import ShowArt from '$lib/ShowArt.svelte';
   import People from '$lib/People.svelte';
@@ -35,7 +35,7 @@
     episodeMarks,
     episodeState,
     formatDate,
-    formatDurationMs,
+    formatLength,
     type BookProgress,
     type ListenerEpisode,
     type ListenerShowDetail,
@@ -108,10 +108,9 @@
     const len = e.length_ms;
     const st = episodeState(e.progress);
     if (st === 'in_progress' && len) {
-      const left = Math.max(0, len - e.progress.position_ms);
-      return `${formatDurationMs(left) || '0:00'} left`;
+      return `${formatLength(len - e.progress.position_ms)} left`;
     }
-    return formatDurationMs(len);
+    return formatLength(len);
   }
 
   function summary(e: ListenerEpisode): string {
@@ -172,7 +171,7 @@
 {:else if !show}
   <p class="dim">Loading…</p>
 {:else}
-  <div class="head">
+  <div class="title-head">
     <div class="cover"><ShowArt url={show.artwork_url} title={show.title} size="lg" /></div>
     <div class="info">
       <h1>{show.title}</h1>
@@ -192,6 +191,8 @@
       <p class="dim mine" data-testid="show-counts">
         {show.finished_count} played · {show.in_progress_count} in progress
       </p>
+    </div>
+    <div class="about">
       {#if description}
         <div class="notes" class:clamped={longDescription && !expanded}>
           <!-- feedHtml rebuilt this from an allowlist: no scripts, no
@@ -228,41 +229,34 @@
             <div class="main">
               <a class="title" href={`/episode/${e.id}`}>{e.title}</a>
               <p class="meta dim">
-                {[formatDate(e.published_at), timeLine(e), episodeMarks(e)]
+                {[
+                  formatDate(e.published_at),
+                  timeLine(e),
+                  episodeMarks(e),
+                  !e.downloaded && 'From the publisher',
+                ]
                   .filter(Boolean)
                   .join(' · ')}
               </p>
-              {#if !e.downloaded}
-                <p class="where dim" data-testid="not-downloaded">
-                  Not downloaded to Parlour — plays from the publisher.
-                  {#if queued.includes(e.id)}<span class="queued">Download queued…</span>{/if}
-                </p>
-              {/if}
+              {#if queued.includes(e.id)}<p class="queued">Download queued…</p>{/if}
               {#if summary(e)}<p class="summary dim">{summary(e)}</p>{/if}
             </div>
-            <div class="actions">
-              <button class="btn small primary" type="button" onclick={() => play(e)}
-                >{st === 'in_progress' ? 'Resume' : 'Play'}</button
-              >
-              {#if st === 'finished'}
-                <button class="btn small" type="button" onclick={() => mark(e, false)}
-                  >Mark as unplayed</button
+            <button class="btn small primary" type="button" onclick={() => play(e)}
+              >{st === 'in_progress' ? 'Resume' : 'Play'}</button
+            >
+            <More of={e.title} playlist={{ libraryId: e.library_id, episodeId: e.id }}>
+              {#snippet children(list)}
+                <button type="button" onclick={() => mark(e, st !== 'finished')}
+                  >{st === 'finished' ? 'Mark as unplayed' : 'Mark as played'}</button
                 >
-              {:else}
-                <button class="btn small" type="button" onclick={() => mark(e, true)}
-                  >Mark as played</button
-                >
-              {/if}
-              {#if isAdmin && !e.downloaded}
-                <button
-                  class="btn small"
-                  type="button"
-                  disabled={queued.includes(e.id)}
-                  onclick={() => download(e)}>Download</button
-                >
-              {/if}
-              <AddToPlaylist libraryId={e.library_id} episodeId={e.id} small />
-            </div>
+                {#if isAdmin && !e.downloaded}
+                  <button type="button" disabled={queued.includes(e.id)} onclick={() => download(e)}
+                    >Download to Parlour</button
+                  >
+                {/if}
+                <button type="button" onclick={list}>Add to playlist</button>
+              {/snippet}
+            </More>
           </li>
         {/each}
       </ol>
@@ -278,24 +272,7 @@
 {/if}
 
 <style>
-  .head {
-    display: grid;
-    grid-template-columns: minmax(140px, 220px) 1fr;
-    gap: 1.6rem;
-    margin: 1rem 0 1.6rem;
-  }
-  @media (max-width: 640px) {
-    .head {
-      grid-template-columns: 1fr;
-    }
-    .cover {
-      max-width: 220px;
-    }
-  }
-  h1 {
-    margin: 0 0 0.3rem;
-  }
-  .info p {
+  .title-head p {
     margin: 0.2rem 0;
   }
   .author {
@@ -319,7 +296,6 @@
     font-size: 0.9rem;
   }
   .notes {
-    margin-top: 0.8rem;
     max-width: 65ch;
     line-height: 1.5;
     overflow-wrap: anywhere;
@@ -353,9 +329,6 @@
   .notice {
     color: var(--accent);
   }
-  h2 {
-    font-size: 1.15rem;
-  }
   .episodes {
     list-style: none;
     margin: 0;
@@ -364,14 +337,11 @@
   }
   .row {
     display: grid;
-    grid-template-columns: auto 1fr auto;
-    gap: 0.8rem;
-    align-items: start;
+    grid-template-columns: auto 1fr auto auto;
+    gap: 0.6rem;
+    align-items: center;
     padding: 0.75rem 0.2rem;
     border-bottom: 1px solid var(--line);
-  }
-  .row :global(.mark) {
-    margin-top: 0.15rem;
   }
   .row.played .title {
     color: var(--text-dim);
@@ -392,33 +362,16 @@
     color: var(--accent);
   }
   .meta,
-  .where {
+  .queued {
     font-size: 0.85rem;
   }
   .queued {
     color: var(--accent);
-    margin-left: 0.3rem;
   }
   .summary {
     font-size: 0.85rem;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-    justify-content: flex-end;
-    max-width: 16rem;
-  }
-  @media (max-width: 640px) {
-    .row {
-      grid-template-columns: auto 1fr;
-    }
-    .actions {
-      grid-column: 2;
-      justify-content: flex-start;
-    }
   }
 </style>

@@ -5,14 +5,15 @@
 import { api } from './api';
 import { loadSession, session } from './session.svelte';
 
+/** What a profile's circle can be, and what to call it. */
 export const PROFILE_COLORS = [
-  '#7c5cbf',
-  '#2f7fc4',
-  '#3d9970',
-  '#c4512f',
-  '#b03a6b',
-  '#8a6d2f',
-  '#4d8091',
+  ['#7c5cbf', 'Purple'],
+  ['#2f7fc4', 'Blue'],
+  ['#3d9970', 'Green'],
+  ['#c4512f', 'Orange'],
+  ['#b03a6b', 'Pink'],
+  ['#8a6d2f', 'Gold'],
+  ['#4d8091', 'Teal'],
 ];
 
 /** Display names for the Home Screen rail ids the server knows. */

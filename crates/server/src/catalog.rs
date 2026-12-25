@@ -380,6 +380,9 @@ struct ImageDto {
 struct ItemDetailDto {
     #[serde(flatten)]
     item: ItemDto,
+    /// Seasons and episodes: their show.
+    series_id: Option<Uuid>,
+    series_title: Option<String>,
     children: Vec<ListedDto>,
     files: Vec<FileDto>,
     /// What the viewer chooses between (D158). Empty for one edition.
@@ -521,9 +524,24 @@ async fn get_item(
         .await
         .map_err(AppError::from)?;
 
+    let (series_id, series_title) = sqlx::query_as::<_, (Uuid, String)>(
+        "SELECT s.id, s.title
+         FROM media_items i
+         JOIN media_items p ON p.id = i.parent_id
+         JOIN media_items s ON s.id IN (p.id, p.parent_id) AND s.kind = 'series'
+         WHERE i.id = $1",
+    )
+    .bind(item_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(AppError::from)?
+    .unzip();
+
     let editions = editions(&state.pool, profile_id, item_id, &files).await?;
     Ok(Json(ItemDetailDto {
         item,
+        series_id,
+        series_title,
         children,
         files,
         editions,

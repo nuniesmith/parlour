@@ -7,7 +7,7 @@
   // views; those come with the podcast Home task, before these.
   import { api } from './api';
   import ListTile from './ListTile.svelte';
-  import { formatDurationMs, PLAYLIST_HOLDS, type PlaylistDetail, type PlaylistKind, type PlaylistSummary } from './types';
+  import { formatLength, PLAYLIST_HOLDS, type PlaylistDetail, type PlaylistKind, type PlaylistSummary } from './types';
 
   let {
     libraryId,
@@ -57,7 +57,7 @@
   function sub(p: PlaylistSummary): string {
     const holds = PLAYLIST_HOLDS[kind];
     const n = `${p.item_count} ${p.item_count === 1 ? holds.one : holds.many}`;
-    const len = formatDurationMs(p.duration_ms);
+    const len = formatLength(p.duration_ms);
     return len ? `${n} · ${len}` : n;
   }
 </script>
@@ -90,8 +90,7 @@
     <p class="dim">Loading…</p>
   {:else if playlists.length === 0}
     <p class="dim">
-      No playlists yet. Make one here, or use “Add to playlist” on
-      {PLAYLIST_HOLDS[kind].a}. Your playlists are yours alone.
+      None yet. Make one here, or from {PLAYLIST_HOLDS[kind].a}. Only this profile sees them.
     </p>
   {:else}
     <ul class:row={round} class:grid={!round} class="tiles">

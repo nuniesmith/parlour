@@ -25,6 +25,7 @@
     stationGroups,
     stationSections,
   } from '$lib/radio';
+  import Pick from '$lib/Pick.svelte';
   import { session } from '$lib/session.svelte';
   import {
     deviceLabel,
@@ -295,13 +296,7 @@
 <div class="head">
   <h1>{library?.name ?? 'Radio'}</h1>
   {#if groups.length > 1}
-    <label class="group">
-      Group
-      <select bind:value={group}>
-        <option value="">All</option>
-        {#each groups as g (g)}<option value={g}>{g}</option>{/each}
-      </select>
-    </label>
+    <Pick name="All groups" all="All groups" bind:value={group} options={groups} />
   {/if}
 </div>
 
@@ -444,18 +439,6 @@
   h2 {
     font-size: 1.05rem;
     margin: 1.2rem 0 0.5rem;
-  }
-  .group {
-    display: flex;
-    gap: 0.4rem;
-    align-items: center;
-    color: var(--text-dim);
-  }
-  .group select {
-    background: var(--bg-raise);
-    border: 1px solid var(--line);
-    border-radius: 0.5rem;
-    padding: 0.3rem 0.5rem;
   }
   .stations {
     list-style: none;

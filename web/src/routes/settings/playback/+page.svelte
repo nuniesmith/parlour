@@ -6,83 +6,63 @@
   // playback. There is no quality or bitrate choice (D46).
   import { session } from '$lib/session.svelte';
   import { updateActiveProfile } from '$lib/preferences';
+  import Setting from '$lib/Setting.svelte';
 
-  const p = session.me?.active_profile;
-  let form = $state({
-    audio_lang: p?.audio_lang ?? '',
-    segment_skip: p?.segment_skip ?? 'button',
-    autoplay_next: p?.autoplay_next ?? true,
-  });
-  let notice = $state<string | null>(null);
+  const SKIPS = [
+    ['button', 'Show a Skip button'],
+    ['auto', 'Skip automatically'],
+    ['off', "Don't offer to skip"],
+  ];
+
+  const p = $derived(session.me?.active_profile);
   let error = $state<string | null>(null);
-  let saving = $state(false);
 
-  async function save(event: SubmitEvent) {
-    event.preventDefault();
-    error = null;
-    notice = null;
-    const body: Record<string, unknown> = {
-      segment_skip: form.segment_skip,
-      autoplay_next: form.autoplay_next,
-    };
-    const lang = form.audio_lang.trim();
-    if (lang) body.audio_lang = lang;
-    else body.clear_audio_lang = true;
-    saving = true;
+  async function save(body: Record<string, unknown>) {
     const r = await updateActiveProfile(body);
-    saving = false;
-    if (r.ok) notice = 'Saved.';
-    else error = r.error;
+    error = r.error;
+    return r.ok;
+  }
+
+  async function countdown(event: Event & { currentTarget: HTMLInputElement }) {
+    const box = event.currentTarget;
+    if (!(await save({ autoplay_next: box.checked }))) box.checked = !box.checked;
   }
 </script>
 
 <h2>Playback</h2>
-
-<form class="form" onsubmit={save}>
+<div class="form">
   {#if error}<p class="error" role="alert">{error}</p>{/if}
-  {#if notice}<p class="notice" role="status">{notice}</p>{/if}
-  <div class="field">
-    <label for="audiolang">Preferred audio language (e.g. en; blank = the file's default)</label>
-    <input id="audiolang" bind:value={form.audio_lang} maxlength="8" />
+  <div>
+    <p id="skips">Intros, recaps and credits</p>
+    <div class="choices" role="group" aria-labelledby="skips">
+      {#each SKIPS as [id, label] (id)}
+        <button type="button" aria-pressed={p?.segment_skip === id} onclick={() => save({ segment_skip: id })}
+          >{label}</button
+        >
+      {/each}
+    </div>
+    <p class="hint">
+      Each one is skipped once: go back into it and it plays. Skipping credits that run to the end
+      finishes the episode.
+    </p>
   </div>
-
-  <fieldset>
-    <legend>Intros, recaps and credits</legend>
-    <label class="check">
-      <input type="radio" name="skip" value="button" bind:group={form.segment_skip} />
-      Show a Skip button
+  <div>
+    <label class="toggle">
+      Play the next episode after a countdown
+      <input type="checkbox" role="switch" class="switch" checked={p?.autoplay_next} onchange={countdown} />
     </label>
-    <label class="check">
-      <input type="radio" name="skip" value="auto" bind:group={form.segment_skip} />
-      Skip automatically
-    </label>
-    <label class="check">
-      <input type="radio" name="skip" value="off" bind:group={form.segment_skip} />
-      Don't offer to skip
-    </label>
-  </fieldset>
-  <p class="hint">
-    Skip automatically skips each one the first time playback gets there, and says so. Go back
-    into it and it plays, with the Skip button. Skipping credits that run to the very end finishes
-    the episode, as if you had watched them.
-  </p>
-
-  <label class="check">
-    <input type="checkbox" bind:checked={form.autoplay_next} />
-    Play the next episode automatically, after a short countdown
-  </label>
-  <p class="hint">
-    When an episode's credits begin, or when it ends if none are marked, a card counts down 10
-    seconds and then plays the series' next episode — watched or not — from where you stopped if you
-    were partway through, otherwise from the start. The countdown waits while you're paused. Play now
-    goes straight there, skipping the rest of the credits; Cancel stays with this episode, and its
-    credits then get a Skip button.
-  </p>
-  <p class="hint">
-    After the countdown has started three episodes in a row with nobody pressing a key, clicking or
-    tapping, the next card asks "Still watching?" instead of counting down, and waits: this episode
-    plays to its end meanwhile. Keep watching plays the next one; Stop stays with this one.
-  </p>
-
-  <p><button class="btn primary" type="submit" disabled={saving}>Save</button></p>
-</form>
+    <p class="hint">
+      It counts down 10 seconds from the credits, or from the end. After three episodes in a row
+      with nobody touching anything, it asks if you are still watching.
+    </p>
+  </div>
+  <div>
+    <Setting
+      label="Audio language"
+      saved={p?.audio_lang ?? ''}
+      maxlength={8}
+      save={(lang) => save(lang ? { audio_lang: lang } : { clear_audio_lang: true })}
+    />
+    <p class="hint">Such as en. Blank plays the file's default.</p>
+  </div>
+</div>

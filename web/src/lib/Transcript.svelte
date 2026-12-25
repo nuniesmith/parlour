@@ -107,7 +107,7 @@
   <div class="top">
     <h2 id="transcript-heading">Transcript</h2>
     {#if ready.length > 1}
-      <select bind:value={chosen} aria-label="Transcript language">
+      <select class="pick" bind:value={chosen} aria-label="Transcript language">
         {#each ready as t (t.id)}
           <option value={t.id}>{languageName(t.language)}</option>
         {/each}
@@ -192,15 +192,6 @@
   h2 {
     font-size: 1.15rem;
     margin: 0;
-  }
-  select {
-    background: var(--bg-raise);
-    color: var(--text);
-    border: 1px solid var(--line);
-    border-radius: 0.5rem;
-    padding: 0.35rem 0.5rem;
-    font: inherit;
-    max-width: 14rem;
   }
   .follow {
     margin-left: auto;

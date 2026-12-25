@@ -33,7 +33,7 @@
       onerror={() => (broken = url)}
     />
   {:else}
-    <span class="tile" aria-hidden="true">{initial}</span>
+    <span class="stand-in" aria-hidden="true">{initial}</span>
   {/if}
 </span>
 
@@ -55,17 +55,10 @@
     object-fit: cover;
     display: block;
   }
-  .tile {
-    display: grid;
-    place-items: center;
-    height: 100%;
-    color: var(--text-dim);
-    font-size: 2rem;
-  }
-  .sm .tile {
+  .sm .stand-in {
     font-size: 1.1rem;
   }
-  .lg .tile {
+  .lg .stand-in {
     font-size: 3rem;
   }
 </style>

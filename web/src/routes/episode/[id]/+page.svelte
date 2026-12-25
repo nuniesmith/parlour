@@ -47,6 +47,7 @@
     episodeState,
     formatDate,
     formatDurationMs,
+    formatLength,
     type BookProgress,
     type EpisodeChapters,
     type ListenerEpisode,
@@ -472,7 +473,7 @@
 {:else if !ep}
   <p class="dim">Loading…</p>
 {:else}
-  <div class="head">
+  <div class="title-head">
     <a class="cover" href={`/podcast/${ep.podcast_id}`} aria-label={`Open ${ep.show_title}`}>
       <ShowArt url={ep.artwork_url} title={ep.show_title} size="lg" />
     </a>
@@ -480,7 +481,7 @@
       <p class="show"><a href={`/podcast/${ep.podcast_id}`}>{ep.show_title}</a></p>
       <h1>{ep.title}</h1>
       <p class="dim facts">
-        {[formatDate(ep.published_at), formatDurationMs(ep.length_ms), episodeMarks(ep)]
+        {[formatDate(ep.published_at), formatLength(ep.length_ms), episodeMarks(ep)]
           .filter(Boolean)
           .join(' · ')}
       </p>
@@ -498,6 +499,8 @@
           In progress
         {/if}
       </p>
+    </div>
+    <div class="about">
       {#if ep.delivery === 'enclosure'}
         <p class="dim where" data-testid="from-publisher">
           Not downloaded to Parlour: this episode plays straight from the publisher's server.
@@ -506,12 +509,14 @@
       {#if stoppedByAdmin}
         <p class="error" role="alert">An administrator stopped this listening session.</p>
       {/if}
-      {#if session.me?.user.is_admin && !ep.downloaded}
-        <p><button class="btn small" type="button" onclick={download}>Download to Parlour</button></p>
-      {/if}
+      <div class="lists">
+        <!-- POD8 (D35): into one of this profile's playlists of this library. -->
+        <AddToPlaylist libraryId={ep.library_id} episodeId={ep.id} />
+        {#if session.me?.user.is_admin && !ep.downloaded}
+          <button class="btn" type="button" onclick={download}>Download to Parlour</button>
+        {/if}
+      </div>
       {#if notice}<p class="notice" role="status">{notice}</p>{/if}
-      <!-- POD8 (D35): into one of this profile's playlists of this library. -->
-      <AddToPlaylist libraryId={ep.library_id} episodeId={ep.id} small />
     </div>
   </div>
 
@@ -671,40 +676,10 @@
 {/if}
 
 <style>
-  .head {
-    display: grid;
-    grid-template-columns: minmax(120px, 200px) 1fr;
-    gap: 1.6rem;
-    margin: 1rem 0 1.4rem;
-  }
-  @media (max-width: 640px) {
-    .head {
-      grid-template-columns: 1fr;
-    }
-    .cover {
-      max-width: 200px;
-    }
-  }
-  .cover {
-    display: block;
-  }
   .show {
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    font-size: 0.85rem;
-    margin: 0 0 0.3rem;
+    font-weight: 600;
   }
-  .show a {
-    color: var(--text-dim);
-    text-decoration: none;
-  }
-  .show a:hover {
-    color: var(--accent);
-  }
-  h1 {
-    margin: 0 0 0.4rem;
-  }
-  .info p {
+  .title-head p {
     margin: 0.25rem 0;
   }
   .status {
@@ -716,6 +691,11 @@
   }
   .where {
     font-size: 0.9rem;
+  }
+  .lists {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
   }
   .notice {
     color: var(--accent);
@@ -760,9 +740,6 @@
   }
   .controls.secondary {
     justify-content: flex-start;
-  }
-  h2 {
-    font-size: 1.15rem;
   }
   .small {
     font-size: 0.85rem;

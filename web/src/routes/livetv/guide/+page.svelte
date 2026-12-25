@@ -118,22 +118,14 @@
 
 <div class="head">
   <h1>{library?.name ?? 'Live TV'}</h1>
-  <nav class="tabs" aria-label="Live TV">
-    <a class="btn small" href={`/livetv${libraryId ? `?library=${libraryId}` : ''}`}>Channels</a>
-    <a
-      class="btn small primary"
-      aria-current="page"
-      href={`/livetv/guide${libraryId ? `?library=${libraryId}` : ''}`}>Guide</a
-    >
+  <nav class="choices" aria-label="Live TV">
+    <a href={`/livetv${libraryId ? `?library=${libraryId}` : ''}`}>Channels</a>
+    <a aria-current="page" href={`/livetv/guide${libraryId ? `?library=${libraryId}` : ''}`}>Guide</a>
   </nav>
-  <div class="days" role="group" aria-label="Day">
+  <div class="choices" role="group" aria-label="Day">
     {#each days as d, i (d.key)}
-      <button
-        type="button"
-        class="btn small"
-        class:primary={d.key === day?.key}
-        aria-pressed={d.key === day?.key}
-        onclick={() => pickDay(d, i)}>{dayLabel(d, i)}</button
+      <button type="button" aria-pressed={d.key === day?.key} onclick={() => pickDay(d, i)}
+        >{dayLabel(d, i)}</button
       >
     {/each}
   </div>
@@ -212,12 +204,6 @@
   h1 {
     margin: 0;
   }
-  .tabs,
-  .days {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-  }
   .guide {
     --ch: 13rem;
     display: grid;
@@ -229,6 +215,38 @@
     border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--bg-card);
+  }
+  /* A phone's channels are narrow, so more of the evening shows. */
+  @media (max-width: 640px) {
+    .guide {
+      --ch: 5.6rem;
+      grid-auto-rows: 4.6rem;
+    }
+    .guide .ch {
+      flex-wrap: wrap;
+      align-content: center;
+      align-items: start;
+      gap: 0.15rem 0.25rem;
+      padding: 0 0.4rem;
+      font-size: 0.75rem;
+      line-height: 1.2;
+    }
+    .guide .ch img {
+      width: 2rem;
+      height: 1.4rem;
+      margin-right: calc(100% - 2rem);
+    }
+    .guide .ch .num {
+      min-width: 0;
+    }
+    .guide .ch .name {
+      flex: 1;
+      white-space: normal;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
+      -webkit-box-orient: vertical;
+    }
   }
   .corner,
   .times {

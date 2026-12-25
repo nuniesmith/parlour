@@ -54,8 +54,8 @@
 
 <header>
   <p class="dim">Worldwide picks from TMDB, independent of your watch history. Titles in your library are hidden.</p>
-  <div>{#each ['movie','series'] as type}
-    <button class="btn" aria-pressed={type === kind} onclick={() => kind = type}>{type === 'movie' ? 'Movies' : 'TV shows'}</button>
+  <div class="choices" role="group" aria-label="What to look for">{#each ['movie','series'] as type}
+    <button type="button" aria-pressed={type === kind} onclick={() => kind = type}>{type === 'movie' ? 'Movies' : 'TV shows'}</button>
   {/each}</div>
 </header>
 {#if error}<p role="alert">{error}</p><button class="btn" onclick={() => attempt++}>Retry</button>
@@ -66,7 +66,7 @@
       {#each row.items as item (item.provider_id)}
         <article>
           {#if item.poster_url}<img alt="" loading="lazy" src={item.poster_url.replace('/original/', '/w342/')} />
-          {:else}<div class="tile" aria-hidden="true">{item.title}</div>{/if}
+          {:else}<div class="stand-in" aria-hidden="true">{item.title}</div>{/if}
           <strong title={item.title}>{item.title}</strong>
           <span class="dim">{item.year ?? 'Year unknown'}</span>
           {#if submitted.includes(item.provider_id)}<a class="btn small" href="/requests">Requested ✓</a>
@@ -90,12 +90,11 @@
   {/if}
 </dialog>
 <style>
-  header, footer, header div { display:flex; flex-wrap:wrap; align-items:center; gap:.6rem; }
+  header, footer { display:flex; flex-wrap:wrap; align-items:center; gap:.6rem; }
   header { justify-content:space-between; }
-  button[aria-pressed=true] { color:var(--accent); border-color:currentColor; }
   article { flex:0 0 clamp(7.9rem,15vw,11rem); scroll-snap-align:start; min-width:0; display:grid; gap:.4rem; grid-template-columns:minmax(0,1fr); }
-  img,.tile { width:100%; aspect-ratio:2/3; object-fit:cover; border-radius:.6rem; }
-  .tile { display:grid; place-items:center; text-align:center; padding:1rem; background:linear-gradient(145deg,#33415d,#181e2b); font-size:1.2rem; overflow-wrap:anywhere; }
+  img, .stand-in { height:auto; width:100%; aspect-ratio:2/3; object-fit:cover; border-radius:var(--radius); }
+  .stand-in { padding:.6rem; font-size:1.1rem; text-align:center; overflow-wrap:anywhere; }
   strong { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
   dialog { background:var(--bg-raise); color:inherit; border:1px solid #8886; border-radius:1rem; width:min(30rem,92vw); margin:auto; padding:1.4rem; }
   dialog::backdrop { background:#000a; }

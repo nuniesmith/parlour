@@ -163,6 +163,9 @@ export interface Edition {
 }
 
 export interface ItemDetail extends Item {
+  /** Seasons and episodes: their show. */
+  series_id: string | null;
+  series_title: string | null;
   children: Item[];
   files: FileInfo[];
   /** What the viewer chooses between (D158); empty for one edition. */
@@ -550,13 +553,6 @@ export function wideUrl(item: ItemDetail): string | null {
   const stored = item.images.filter((i) => i.path !== '' && !i.path.startsWith('pending:'));
   const kind = ['backdrop', 'still'].find((k) => stored.some((i) => i.kind === k));
   return kind ? `/api/v1/items/${item.id}/artwork/${kind}` : null;
-}
-
-export function formatRuntime(min: number | null | undefined): string {
-  if (!min) return '';
-  const h = Math.floor(min / 60);
-  const m = min % 60;
-  return h > 0 ? `${h}h ${m}m` : `${m}m`;
 }
 
 /** XFER2: what opting into artwork would add to an export now
@@ -1353,11 +1349,16 @@ export function isAudioRail(id: string): id is AudioRail {
   return (AUDIO_RAILS as readonly string[]).includes(id);
 }
 
+/** How long something is, in the apps' words (D168): "1 h 42 min"; '' when nobody knows. */
+export function formatLength(ms: number | null | undefined): string {
+  return ms ? formatListened(ms) : '';
+}
+
 /** "18 min", "2 h 5 min", "45 s" — a listening time. */
 export function formatListened(ms: number): string {
   const secs = Math.floor(Math.max(0, ms) / 1000);
   if (secs < 60) return `${secs} s`;
-  const mins = Math.floor(secs / 60);
+  const mins = Math.round(secs / 60);
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   if (h === 0) return `${m} min`;
@@ -1647,11 +1648,8 @@ export function episodeMarks(e: {
 /** A published date as a short local date ("27 Nov 2026"). */
 export function formatDate(iso: string | null): string {
   if (!iso) return '';
-  return new Date(iso).toLocaleDateString(undefined, {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  });
+  const at = new Date(iso);
+  return airedDate(`${at.getFullYear()}-${at.getMonth() + 1}-${at.getDate()}`);
 }
 
 /** The chapter playing at a position, or -1. */

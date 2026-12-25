@@ -12,14 +12,16 @@
   import { page } from '$app/state';
   import { api } from '$lib/api';
   import EpisodeMark from '$lib/EpisodeMark.svelte';
-  import { artistNames, type Track } from '$lib/music';
+  import More from '$lib/More.svelte';
+  import type { Track } from '$lib/music';
   import { music, playerQuery } from '$lib/musicPlayer.svelte';
   import ShowArt from '$lib/ShowArt.svelte';
+  import TrackList from '$lib/TrackList.svelte';
   import {
     episodeFraction,
     episodeState,
     formatDate,
-    formatDurationMs,
+    formatLength,
     PLAYLIST_HOLDS,
     posterUrl,
     type PlaylistDetail,
@@ -133,7 +135,7 @@
   }
 
   function entryTitle(e: PlaylistEntry): string {
-    return e.book?.title ?? e.episode?.title ?? e.track?.title ?? '';
+    return e.book?.title ?? e.episode?.title ?? '';
   }
 
   function entryLine(e: PlaylistEntry): string {
@@ -142,8 +144,8 @@
       const state = p.finished
         ? 'Finished'
         : p.position_ms > 0
-          ? `${formatDurationMs(Math.max(0, e.book.duration_ms - p.position_ms)) || '0:00'} left`
-          : formatDurationMs(e.book.duration_ms);
+          ? `${formatLength(e.book.duration_ms - p.position_ms)} left`
+          : formatLength(e.book.duration_ms);
       return [e.book.authors.join(', '), state].filter(Boolean).join(' · ');
     }
     if (e.episode) {
@@ -151,14 +153,9 @@
       const st = episodeState(ep.progress);
       const len =
         st === 'in_progress' && ep.length_ms
-          ? `${formatDurationMs(Math.max(0, ep.length_ms - ep.progress.position_ms)) || '0:00'} left`
-          : formatDurationMs(ep.length_ms);
+          ? `${formatLength(ep.length_ms - ep.progress.position_ms)} left`
+          : formatLength(ep.length_ms);
       return [ep.show_title, formatDate(ep.published_at), len].filter(Boolean).join(' · ');
-    }
-    if (e.track) {
-      return [artistNames(e.track.artists), e.track.album, formatDurationMs(e.track.duration_ms)]
-        .filter(Boolean)
-        .join(' · ');
     }
     return '';
   }
@@ -171,7 +168,7 @@
   );
 
   function titleHref(e: PlaylistEntry): string {
-    return e.book ? `/book/${e.book.id}` : e.track ? `/album/${e.track.album_id}` : `/episode/${e.episode?.id}`;
+    return e.book ? `/book/${e.book.id}` : `/episode/${e.episode?.id}`;
   }
 
   function playHref(e: PlaylistEntry): string {
@@ -180,6 +177,15 @@
 
   const holds = $derived(PLAYLIST_HOLDS[playlist?.library_kind ?? 'audiobooks']);
 </script>
+
+{#snippet changes(i: number)}
+  {@const items = playlist?.items ?? []}
+  <button type="button" disabled={busy || i === 0} onclick={() => move(i, -1)}>Move up</button>
+  <button type="button" disabled={busy || i === items.length - 1} onclick={() => move(i, 1)}
+    >Move down</button
+  >
+  <button type="button" disabled={busy} onclick={() => remove(items[i])}>Remove from playlist</button>
+{/snippet}
 
 {#if missing}
   <h1>Not found</h1>
@@ -214,7 +220,7 @@
       <p class="dim">
         {playlist.item_count}
         {playlist.item_count === 1 ? holds.one : holds.many}{playlist.duration_ms
-          ? ` · ${formatDurationMs(playlist.duration_ms)}`
+          ? ` · ${formatLength(playlist.duration_ms)}`
           : ''}
       </p>
       <div class="buttons">
@@ -223,7 +229,7 @@
           <button class="btn" type="button" onclick={() => music.play(songs, null, true)}>Shuffle</button>
         {/if}
         <button class="btn" type="button" onclick={startEdit}>Rename</button>
-        <button class="btn danger" type="button" onclick={deletePlaylist}>Delete playlist</button>
+        <button class="btn danger" type="button" onclick={deletePlaylist}>Delete</button>
       </div>
     {/if}
   </header>
@@ -235,27 +241,15 @@
       Nothing here yet. Use “Add to playlist” on {holds.a} of
       {playlist.library_name}.
     </p>
+  {:else if songs.length === playlist.items.length}
+    <div class="entries"><TrackList tracks={songs} {changes} /></div>
   {:else}
     <ol class="entries" aria-label="In this playlist">
       {#each playlist.items as e, i (e.id)}
         <li class="entry" data-entry-id={e.id} data-title={entryTitle(e)}>
           <span class="pos dim">{i + 1}</span>
           {#if e.book}
-            <span class="cover">
-              {#if e.book.has_cover}
-                <img src={posterUrl(e.book.id)} alt="" loading="lazy" />
-              {:else}
-                <span class="tile" aria-hidden="true">{e.book.title.charAt(0).toUpperCase()}</span>
-              {/if}
-            </span>
-          {:else if e.track}
-            <span class="cover">
-              {#if e.track.has_cover}
-                <img src={posterUrl(e.track.album_id)} alt="" loading="lazy" />
-              {:else}
-                <span class="tile" aria-hidden="true">♪</span>
-              {/if}
-            </span>
+            <ShowArt url={e.book.has_cover ? posterUrl(e.book.id) : null} title={e.book.title} size="sm" />
           {:else if e.episode}
             <span class="art-wrap">
               <ShowArt url={e.episode.artwork_url} title={e.episode.show_title} size="sm" />
@@ -266,40 +260,8 @@
             <a class="title" href={titleHref(e)}>{entryTitle(e)}</a>
             <span class="dim small">{entryLine(e)}</span>
           </span>
-          <span class="actions">
-            {#if e.track}
-              {@const song = e.track}
-              <button
-                class="btn small primary"
-                type="button"
-                aria-label={`Play “${song.title}”`}
-                onclick={() => music.play(songs, songs.indexOf(song))}>Play</button
-              >
-            {:else}
-              <a class="btn small primary" href={playHref(e)}>Play</a>
-            {/if}
-            <button
-              class="btn small"
-              type="button"
-              disabled={busy || i === 0}
-              onclick={() => move(i, -1)}
-              aria-label={`Move “${entryTitle(e)}” up`}>↑</button
-            >
-            <button
-              class="btn small"
-              type="button"
-              disabled={busy || i === playlist.items.length - 1}
-              onclick={() => move(i, 1)}
-              aria-label={`Move “${entryTitle(e)}” down`}>↓</button
-            >
-            <button
-              class="btn small"
-              type="button"
-              disabled={busy}
-              onclick={() => remove(e)}
-              aria-label={`Remove “${entryTitle(e)}”`}>Remove</button
-            >
-          </span>
+          <a class="btn small primary" href={playHref(e)} aria-label={`Play “${entryTitle(e)}”`}>Play</a>
+          <More of={entryTitle(e)}>{#snippet children()}{@render changes(i)}{/snippet}</More>
         </li>
       {/each}
     </ol>
@@ -345,7 +307,7 @@
   }
   .entry {
     display: grid;
-    grid-template-columns: 1.6rem 3.2rem 1fr auto;
+    grid-template-columns: 1.6rem 3.2rem 1fr auto auto;
     gap: 0.8rem;
     align-items: center;
     padding: 0.55rem 0.3rem;
@@ -354,26 +316,6 @@
   .pos {
     text-align: right;
     font-variant-numeric: tabular-nums;
-  }
-  .cover {
-    width: 3.2rem;
-    height: 3.2rem;
-    border-radius: 0.4rem;
-    overflow: hidden;
-    background: var(--bg-raise);
-    border: 1px solid var(--line);
-  }
-  .cover img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
-  }
-  .tile {
-    display: grid;
-    place-items: center;
-    height: 100%;
-    color: var(--text-dim);
   }
   .art-wrap {
     position: relative;
@@ -393,19 +335,14 @@
   .small {
     font-size: 0.85rem;
   }
-  .actions {
-    display: flex;
-    gap: 0.35rem;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-  }
   @media (max-width: 640px) {
     .entry {
-      grid-template-columns: 1.2rem 3rem 1fr;
+      grid-template-columns: 3.2rem 1fr auto auto;
+      gap: 0.6rem;
+      padding-inline: 0;
     }
-    .actions {
-      grid-column: 2 / -1;
-      justify-content: flex-start;
+    .pos {
+      display: none;
     }
   }
 </style>

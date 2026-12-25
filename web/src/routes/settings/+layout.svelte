@@ -33,28 +33,24 @@
     color: var(--accent);
   }
   .prefs :global(.form) {
+    display: grid;
+    gap: 1.4rem;
     max-width: 30rem;
     margin-bottom: 1.6rem;
   }
-  .prefs :global(.check) {
+  .prefs :global(.form p) {
+    margin: 0 0 0.5rem;
+  }
+  .prefs :global(.toggle) {
     display: flex;
-    gap: 0.5rem;
+    justify-content: space-between;
     align-items: center;
-    margin-bottom: 0.9rem;
+    gap: 1rem;
+    cursor: pointer;
   }
-  .prefs :global(fieldset) {
-    border: 0;
-    padding: 0;
-    margin: 0 0 0.9rem;
-  }
-  .prefs :global(legend) {
+  .prefs :global(.form .hint) {
     font-size: 0.85rem;
     color: var(--text-dim);
-    margin-bottom: 0.3rem;
-  }
-  .prefs :global(.hint) {
-    font-size: 0.85rem;
-    color: var(--text-dim);
-    margin: 0.2rem 0 0;
+    margin: 0.5rem 0 0;
   }
 </style>

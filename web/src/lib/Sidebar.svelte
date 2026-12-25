@@ -150,7 +150,7 @@
           navItem('/settings/home', 'Home Screen', 'home'),
           navItem('/settings/playback', 'Playback', 'play'),
           navItem('/settings/subtitles', 'Subtitles', 'captions'),
-          navItem('/settings/listening', 'Listening', 'chart'),
+          navItem('/settings/listening', 'Your listening', 'chart'),
           navItem('/settings/profile', 'Profile', 'person'),
           navItem('/settings/account', 'Account', 'key'),
           navItem('/settings/devices', 'Devices', 'phone'),
