@@ -35,6 +35,8 @@ const MAX_TRANSCRIPTS: usize = 50;
 /// The longest transcript address kept, in bytes: a database index
 /// holds it, and refuses the whole feed over a longer one.
 const MAX_TRANSCRIPT_URL: usize = 2048;
+/// The most people named for one episode or show.
+const MAX_CREDITS: usize = 50;
 /// The most funding links kept per show.
 const MAX_FUNDING: usize = 10;
 /// The most [`FeedTag`]s kept per show and per episode, nested ones
@@ -124,6 +126,16 @@ impl FeedTag {
 pub struct Funding {
     pub url: String,
     pub text: Option<String>,
+}
+
+/// Somebody a `podcast:person` names. The feed's link and picture stay
+/// out: both are publisher addresses (D52).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Credit {
+    pub name: String,
+    /// Lower-cased. Several, as in "host, editor", when the feed names
+    /// one person more than once.
+    pub role: String,
 }
 
 /// A `podcast:value`: who a listener can pay, and how. **Without
@@ -684,6 +696,25 @@ pub fn funding(tags: &[FeedTag]) -> Vec<Funding> {
         .collect()
 }
 
+/// Who the show or the episode names, in feed order, each once. The
+/// namespace makes someone without a role a host.
+pub fn credits(tags: &[FeedTag]) -> Vec<Credit> {
+    let mut all: Vec<Credit> = Vec::new();
+    for tag in named(tags, "podcast:person") {
+        let Some(name) = line(tag.text.clone()) else {
+            continue;
+        };
+        let role = tag.attr("role").unwrap_or("host".into()).to_lowercase();
+        match all.iter_mut().find(|c| c.name == name) {
+            Some(c) if c.role.split(", ").any(|r| r == role) => {}
+            Some(c) => c.role = format!("{}, {role}", c.role),
+            None => all.push(Credit { name, role }),
+        }
+    }
+    all.truncate(MAX_CREDITS);
+    all
+}
+
 /// The show's or the episode's `podcast:value`: the first with someone
 /// to pay, else the first. `None` without one.
 pub fn value_block(tags: &[FeedTag]) -> Option<ValueBlock> {
@@ -1118,6 +1149,31 @@ mod tests {
             }]
         );
         assert_eq!(value_block(&tags), None);
+    }
+
+    #[test]
+    fn who_the_people_are() {
+        let tags = parse_feed(
+            "<rss><channel>
+             <podcast:person role='Host' href='https://example.com/a'>Ada</podcast:person>
+             <podcast:person> Bo  Sample </podcast:person>
+             <podcast:person role='Audio Editor' group='Audio Post-Production'>Ada</podcast:person>
+             <podcast:person role='host'>Ada</podcast:person>
+             <podcast:person role='guest'/>
+             </channel></rss>",
+        )
+        .unwrap()
+        .show
+        .tags;
+        let told: Vec<(String, String)> = credits(&tags)
+            .into_iter()
+            .map(|c| (c.name, c.role))
+            .collect();
+        assert_eq!(
+            told,
+            [("Ada", "host, audio editor"), ("Bo Sample", "host")]
+                .map(|(n, r)| (n.to_string(), r.to_string()))
+        );
     }
 
     #[test]

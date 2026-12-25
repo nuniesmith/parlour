@@ -2369,7 +2369,8 @@ the shared screens. The S tasks below stay as the iOS checklist.
     - [x] Lyrics from `.lrc` files and tags, everywhere (D153).
     - [ ] Read some of the household's own on a phone and a Fire TV: the steps
       are in `clients/README.md`.
-  - [ ] G5: suggestions on Fire TV's own home screen. Needs a real Fire TV.
+  - [x] G5: suggestions on Fire TV's own home screen: dropped, 2026-12-25.
+    Amazon no longer takes them from an app like this (`docs/PLATFORMS.md`).
   - [x] G6: live channels a player can't decode are converted (D151).
     - [ ] Watch an MPEG-2, an HEVC and a Dolby channel on Oryx, where the
       graphics card converts them, on the web and on a phone.
@@ -2377,6 +2378,9 @@ the shared screens. The S tasks below stay as the iOS checklist.
   - [x] G8: buttons in the phone apps that open the web's page for changing a
     collection (D120).
   - [ ] Later: an Apple TV app. The owner has no Apple TV to check it on yet.
+    JetBrains ships no Apple TV version of the toolkit our screens use
+    ([request open](https://youtrack.jetbrains.com/issue/CMP-5686)), so it needs
+    either an unofficial fork or every screen written again in Swift.
   - [ ] Maybe later: recording live TV. The owner skipped it on 2026-12-25;
     the [design](docs/RECORDING.md) is kept, and D42 (e) stands.
 
@@ -3414,10 +3418,12 @@ this track among the streaming stages.
   - [ ] Try it with the owner's own wallet and a small sum.
 - [x] P2.0-W **Whisper pilot: dropped (D137).** Parlour shows the
   transcripts a feed provides and makes none.
-- [ ] P2.0-5 (—) The long tail (liveItem, alternateEnclosure,
-  socialInteract, location, person credits), as feeds the owner follows
-  use them.
-  Not ordered by D51.
+- [ ] P2.0-5 (—) The long tail, as feeds the owner follows use them.
+  Not ordered by D51. *The owner's go-ahead, 2026-12-25.*
+  - [x] People: who is in an episode, on the web and in the apps (D161).
+  - [ ] Live episodes (liveItem) and alternate versions
+    (alternateEnclosure): count the owner's shows that have them first.
+  - [ ] Location and comments (socialInteract): nothing asks for them yet.
 
 ## Phase 12 — Audio clients: the sync contract (`server`; API design, D33–D35 decided 2026-11-24)
 

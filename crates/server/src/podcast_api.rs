@@ -50,7 +50,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
-use parlour_catalog::podcast_feed::{Funding, ValueBlock};
+use parlour_catalog::podcast_feed::{credits, Credit, FeedTag, Funding, ValueBlock};
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json as DbJson;
 use sqlx::FromRow;
@@ -529,6 +529,8 @@ fn episode_dto(
 struct ShowDetailDto {
     #[serde(flatten)]
     show: ShowDto,
+    /// Who makes the show.
+    people: Vec<Credit>,
     episodes: Vec<EpisodeDto>,
 }
 
@@ -565,7 +567,20 @@ async fn get_show(
             .0
         })
         .collect();
-    Ok(Json(ShowDetailDto { show, episodes }))
+    let (people,): (DbJson<Vec<FeedTag>>,) = sqlx::query_as(
+        r#"SELECT jsonb_path_query_array(p.ns_extra, '$[*] ? (@.name == "podcast:person")')
+           FROM podcasts p WHERE p.id = $1"#,
+    )
+    .bind(show_id)
+    .fetch_optional(&app.pool)
+    .await
+    .map_err(AppError::from)?
+    .ok_or_else(|| AppError::NotFound("no such podcast".into()))?;
+    Ok(Json(ShowDetailDto {
+        show,
+        people: credits(&people),
+        episodes,
+    }))
 }
 
 /// One transcript an episode has. Its address stays here (POD5).
@@ -591,6 +606,8 @@ struct EpisodeDetailDto {
     /// D140: whether this account can keep it on a phone: the server has
     /// it, or may download it for them.
     can_download: bool,
+    /// Who is in the episode, else who makes the show.
+    people: Vec<Credit>,
     /// The show's.
     funding: DbJson<Vec<Funding>>,
     /// The episode's own, else the show's.
@@ -626,12 +643,21 @@ async fn get_episode(
     if let Some(plan) = plan {
         crate::playback::remember_book_plan(&app.playback, profile_id, episode_id, plan);
     }
-    let (funding, value, can_download) = sqlx::query_as(
-        "SELECT p.funding, COALESCE(e.value_block, p.value_block),
-                e.file_path IS NOT NULL OR u.podcast_downloads
+    type More = (
+        DbJson<Vec<Funding>>,
+        Option<DbJson<ValueBlock>>,
+        bool,
+        DbJson<Vec<FeedTag>>,
+        DbJson<Vec<FeedTag>>,
+    );
+    let (funding, value, can_download, own, shows): More = sqlx::query_as(
+        r#"SELECT p.funding, COALESCE(e.value_block, p.value_block),
+                e.file_path IS NOT NULL OR u.podcast_downloads,
+                jsonb_path_query_array(e.ns_extra, '$[*] ? (@.name == "podcast:person")'),
+                jsonb_path_query_array(p.ns_extra, '$[*] ? (@.name == "podcast:person")')
          FROM podcast_episodes e JOIN podcasts p ON p.id = e.podcast_id
          JOIN users u ON u.id = $2
-         WHERE e.id = $1",
+         WHERE e.id = $1"#,
     )
     .bind(episode_id)
     .bind(user.user_id)
@@ -639,6 +665,10 @@ async fn get_episode(
     .await
     .map_err(AppError::from)?
     .ok_or_else(not_found_episode)?;
+    let mut people = credits(&own);
+    if people.is_empty() {
+        people = credits(&shows);
+    }
     let transcripts = sqlx::query_as(
         "SELECT t.id, COALESCE(t.language, p.language) AS language,
                 CASE WHEN lower(t.rel) = 'captions' THEN 'captions' ELSE 'transcript' END AS kind,
@@ -659,6 +689,7 @@ async fn get_episode(
         episode: dto,
         transcripts,
         can_download,
+        people,
         funding,
         value,
     }))

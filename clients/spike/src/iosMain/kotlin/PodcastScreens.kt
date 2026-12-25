@@ -143,6 +143,7 @@ internal fun LazyListScope.show(api: Phone, page: ShowPage, enabled: Boolean, op
         Notes(show.description, if (page.whole) Int.MAX_VALUE else 4)
         TextButton({ page.whole = !page.whole }) { Text(if (page.whole) "Less" else "More") }
     } }
+    if (!show.people.isNullOrEmpty()) item(key = "people") { Text(show.people.credited) }
     if (!show.funding.isNullOrEmpty()) item(key = "support") { SupportLinks(show.funding) }
     show.payee?.let { to -> if (boost != null) item(key = "boost") { BoostButton(enabled) { boost(to) } } }
     val episodes = show.episodes.orEmpty()
@@ -206,6 +207,7 @@ internal fun LazyListScope.episode(api: Phone, page: EpisodePage, player: BookPl
     val transcripts = episode.transcripts.orEmpty()
     if (transcripts.any { it.ready }) item(key = "transcript") { OutlinedButton(openTranscript, Modifier.fillMaxWidth(), enabled = enabled) { Text("Transcript") } }
     else if (transcripts.isNotEmpty()) item(key = "transcript") { Quiet("The feed lists a transcript for this episode, but Parlour doesn't have it yet.") }
+    if (!episode.people.isNullOrEmpty()) item(key = "people") { Text(episode.people.credited) }
     if (!episode.funding.isNullOrEmpty()) item(key = "support") { SupportLinks(episode.funding) }
     episode.payee?.let { to -> if (boost != null) item(key = "boost") { BoostButton(enabled) { boost(to) } } }
     if (!episode.description.isNullOrBlank()) item(key = "notes") { Notes(episode.description) }

@@ -14,6 +14,9 @@ internal fun List<Transcript>.pick(wanted: String?, languages: List<String>): Tr
         ?: ready.firstOrNull()
 }
 
+/** Who the feed says is in an episode, or makes a show (D161). */
+internal val List<Credit>.credited get() = "With " + joinToString(", ") { "${it.name} (${it.role})" }
+
 /** The site a link opens, named beside the publisher's words for it. */
 internal val FundingLink.site get() =
     url.substringAfter("://").takeWhile { it !in "/?#" }.substringAfterLast('@').removePrefix("www.")

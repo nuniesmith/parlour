@@ -1508,6 +1508,7 @@ components:
         explicit: {type: boolean}
         funding: {type: array, items: {$ref: '#/components/schemas/FundingLink'}}
         podcast_guid: {type: string, nullable: true, description: "The feed's podcast:guid."}
+        people: {type: array, description: 'Show detail only: who makes it.', items: {$ref: '#/components/schemas/Credit'}}
         value: {$ref: '#/components/schemas/ValueBlock'}
         episodes: {type: array, description: 'Show detail only, in the order to list them.', items: {$ref: '#/components/schemas/Episode'}}
     Episode:
@@ -1532,8 +1533,15 @@ components:
         can_download: {type: boolean, description: 'Episode detail only: the server has the file, or may download it for this account.'}
         progress: {$ref: '#/components/schemas/BookProgress'}
         transcripts: {type: array, description: Episode detail only., items: {$ref: '#/components/schemas/Transcript'}}
+        people: {type: array, description: "Episode detail only: who is in it, else who makes the show.", items: {$ref: '#/components/schemas/Credit'}}
         funding: {type: array, description: "Episode detail only; the show's.", items: {$ref: '#/components/schemas/FundingLink'}}
         value: {$ref: '#/components/schemas/ValueBlock'}
+    Credit:
+      type: object
+      required: [name, role]
+      properties:
+        name: {type: string}
+        role: {type: string, description: 'Lower case, as host, or host, editor.'}
     ValueBlock:
       type: object
       nullable: true
