@@ -989,7 +989,8 @@ The owner uses subtitles on most playback.
   `parlour_catalog::book_meta` / `book_sync`), plus an admin's
   manual match against Google Books or Open Library
   (`parlour_metadata::books`), kept server-side in `book_sidecars`;
-  embedded cover art is extracted into the artwork cache when the
+  embedded cover art is extracted into the artwork cache (whose
+  pictures are sent at the size a page shows, D166) when the
   folder has no image. A book with any new, changed
   or missing file is re-probed and rebuilt whole; unchanged books
   are skipped. Listening progress is `book_progress`, per profile

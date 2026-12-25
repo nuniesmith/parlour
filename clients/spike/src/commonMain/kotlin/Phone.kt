@@ -57,7 +57,8 @@ class Phone(private val client: String = "ios", private var token: String? = nul
 
     suspend fun home() = phoneWire.decodeFromString<Browse>(send("home", null, checkNotNull(token)))
 
-    suspend fun poster(id: String) = send("items/$id/artwork/poster?v=w300", null, checkNotNull(token))
+    /** [large]: for a cover at the head of a page, a player or the lock screen (D166). */
+    suspend fun poster(id: String, large: Boolean = false) = send(posterPath(id, large), null, checkNotNull(token))
 
     /** [path]: a picture the server named. */
     suspend fun artwork(path: String) = send(path, null, checkNotNull(token))

@@ -2255,6 +2255,8 @@ the shared screens. The S tasks below stay as the iOS checklist.
   - [x] Film and show pages with their wide picture and one row of marks, marking
     a whole show or season, and a favourites filter, on the web and in every app;
     rows that run to the screen's edge on phones (D165).
+  - [x] Pictures sent at the size they are shown, and kept between runs, on the
+    web and in every app (D166).
   - [ ] Compare every screen across the web and the apps, and close the
     differences.
   - [ ] Check the tabs and Settings on an iPhone and an Android phone: the steps

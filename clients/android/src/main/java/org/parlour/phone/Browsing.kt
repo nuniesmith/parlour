@@ -62,6 +62,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import parlour.api.*
 import posterId
+import posterPath
 import queryValue
 
 internal val GAP = 14.dp
@@ -130,7 +131,7 @@ internal fun artwork(path: String?, load: suspend (String) -> ByteArray): ImageB
 
 @Composable
 private fun Poster(api: Connection, video: Video, modifier: Modifier) {
-    val image = artwork(api, video.posterId?.let { "items/$it/artwork/poster?v=w300" })
+    val image = artwork(api, video.posterId?.let(::posterPath))
     Box(modifier.aspectRatio(2f / 3).clip(RoundedCornerShape(10.dp))) {
         if (image != null) Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xff405465), Color(0xff171921)))), Alignment.Center) {
@@ -179,7 +180,7 @@ internal fun LazyListScope.wideShelf(api: Connection, title: String, videos: Lis
         Text(title, style = MaterialTheme.typography.titleLarge)
         TileRow {
             items(videos, key = { it.id }) { video -> WideCard(video, Modifier.width(250.dp), true, open) { modifier ->
-                artwork(api, video.wideArtwork ?: video.posterId?.let { "items/$it/artwork/poster?v=w300" })
+                artwork(api, video.wideArtwork ?: video.posterId?.let(::posterPath))
                     ?.let { Image(it, null, modifier, contentScale = ContentScale.Crop) }
             } }
         }

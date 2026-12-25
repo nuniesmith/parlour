@@ -17,6 +17,13 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
 
 final class Connection: NSObject, Transport {
     private let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: .main)
+    /// Keeps pictures between runs (D166). The server is asked whether each one changed.
+    private let pictures: URLSession = {
+        let setup = URLSessionConfiguration.ephemeral
+        let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("pictures")
+        setup.urlCache = URLCache(memoryCapacity: 0, diskCapacity: 100_000_000, directory: folder)
+        return URLSession(configuration: setup, delegate: NoRedirect(), delegateQueue: .main)
+    }()
     weak var root: UIViewController?
     private weak var watching: Watch?
     private weak var tuned: LiveWatch?
@@ -98,7 +105,7 @@ final class Connection: NSObject, Transport {
     /// Posters on TMDB (D125). Never sends the sign-in.
     func picture(address: String, done: @escaping (String?) -> Void) {
         guard let url = URL(string: address), url.scheme == "https" else { done(nil); return }
-        session.dataTask(with: URLRequest(url: url, timeoutInterval: 20)) { data, response, _ in
+        pictures.dataTask(with: URLRequest(url: url, timeoutInterval: 20)) { data, response, _ in
             done((response as? HTTPURLResponse)?.statusCode == 200 ? data?.base64EncodedString() : nil)
         }.resume()
     }
@@ -179,12 +186,13 @@ final class Connection: NSObject, Transport {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
-        session.dataTask(with: request) { data, response, _ in
+        // Posters, channel logos and programme icons.
+        let picture = ["/artwork", "/logo", "/icon"].contains(where: path.contains)
+        (picture ? pictures : session).dataTask(with: request) { data, response, _ in
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             switch status {
             case 200...299:
-                // Pictures: posters, channel logos and programme icons.
-                if ["/artwork", "/logo", "/icon"].contains(where: path.contains) {
+                if picture {
                     done(data?.base64EncodedString(), nil)
                     return
                 }

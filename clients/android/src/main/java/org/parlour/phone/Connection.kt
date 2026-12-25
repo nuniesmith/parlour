@@ -22,6 +22,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
+import okhttp3.Cache
+import okhttp3.CacheControl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -39,6 +41,13 @@ import kotlin.coroutines.resumeWithException
 private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
     .connectTimeout(4, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
 internal val wire = Json { ignoreUnknownKeys = true }
+
+/** [http], keeping pictures between runs (D166). One for the app: OkHttp wants a cache's folder to itself. */
+private var keeping: OkHttpClient? = null
+private fun keeping(context: Context) = keeping ?: http.newBuilder().cache(Cache(context.cacheDir.resolve("pictures"), 100_000_000)).build().also { keeping = it }
+
+/** Posters, covers, channel logos and programme icons. */
+private fun isPicture(path: String) = listOf("/artwork", "/logo", "/icon").any { it in path }
 
 fun origin(input: String): String {
     val url = input.trim().toHttpUrlOrNull()
@@ -85,7 +94,7 @@ class Connection(val base: String, val token: String? = null, private val client
                 // A proxy answers, the server doesn't.
                 else if (keep != null && e.status in 502..504 && e.reason == null) Unreachable() else e }
             catch (e: IOException) { throw if (keep != null) Unreachable() else e }
-        return if (listOf("/artwork", "/logo", "/icon").any { it in path }) withContext(Dispatchers.Default) { Base64.encodeToString(lighter(answer), Base64.NO_WRAP) } else answer.decodeToString()
+        return if (isPicture(path)) withContext(Dispatchers.Default) { Base64.encodeToString(lighter(answer), Base64.NO_WRAP) } else answer.decodeToString()
     }
 
     /** Artwork, from the device when the server can't be reached. */
@@ -107,6 +116,7 @@ class Connection(val base: String, val token: String? = null, private val client
         if (offline) throw IOException()
         val request = Request.Builder().url(origin(base) + "/api/v1/" + path)
         token?.let { request.header("Authorization", "Bearer $it") }
+        if (!isPicture(path)) request.cacheControl(CacheControl.Builder().noStore().build())
         // OkHttp refuses a PUT or POST with no body at all.
         request.method(method, body?.toRequestBody("application/json".toMediaType()) ?: ByteArray(0).toRequestBody().takeIf { method in listOf("POST", "PUT", "PATCH") })
         // A channel's tuner can take the server 45 seconds.
@@ -180,7 +190,7 @@ class Accounts(private val store: android.content.SharedPreferences, private val
     constructor(context: Context) : this(EncryptedSharedPreferences.create(context, "servers",
         MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
         EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM))
+        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM), keeping(context))
 
     fun at(address: String, token: String? = null) = Connection(origin(address), token, client)
 

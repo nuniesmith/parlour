@@ -260,7 +260,7 @@ async fn home(State(state): State<AppState>, user: AuthUser) -> Result<Json<Home
                                  WHERE im.item_id = c.id AND im.kind = 'poster'
                                    AND im.path <> '' AND im.path NOT LIKE 'pending:%')
                   ORDER BY (c.id = sr.id) DESC LIMIT 1) AS poster_item_id,
-                (SELECT 'items/' || im.item_id || '/artwork/' || im.kind FROM images im
+                (SELECT 'items/' || im.item_id || '/artwork/' || im.kind || '?v=w780' FROM images im
                   WHERE im.item_id IN (i.id, sr.id) AND im.kind IN ('still', 'backdrop')
                     AND im.path <> '' AND im.path NOT LIKE 'pending:%'
                   ORDER BY (im.item_id = i.id) DESC, im.kind DESC LIMIT 1) AS wide_artwork,

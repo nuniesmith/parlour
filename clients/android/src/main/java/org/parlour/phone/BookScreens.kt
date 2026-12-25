@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import chapterAt
 import clockTime
 import names
+import posterPath
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import parlour.api.*
@@ -81,13 +82,13 @@ private val Book.timeLeft get() = spokenLength(durationMs - (progress?.positionM
 internal val Book.heardLine get() = if (progress?.finished == true) "Finished" else if (resumePosition > 0) timeLeft else spokenLength(durationMs)
 
 @Composable
-internal fun BookCover(api: Connection, book: Book, modifier: Modifier) =
-    PosterCover(api, book.id.takeIf { book.hasCover == true }, book.title, modifier)
+internal fun BookCover(api: Connection, book: Book, modifier: Modifier, large: Boolean = false) =
+    PosterCover(api, book.id.takeIf { book.hasCover == true }, book.title, modifier, large)
 
 /** [book]: the one whose cover to show, if any has one. */
 @Composable
-internal fun PosterCover(api: Connection, book: String?, title: String, modifier: Modifier) =
-    SquareCover(api, book?.let { "items/$it/artwork/poster?v=w300" }, title, modifier)
+internal fun PosterCover(api: Connection, book: String?, title: String, modifier: Modifier, large: Boolean = false) =
+    SquareCover(api, book?.let { posterPath(it, large) }, title, modifier)
 
 /** [url]: a show's artwork, as the server names it. */
 @Composable
@@ -278,7 +279,7 @@ internal fun LazyListScope.book(api: Connection, page: Page, open: BookPage, lis
     val player = listening.player?.takeIf { it.book.id == open.book.id }
     val book = player?.book ?: open.book
     item { Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
-        BookCover(api, book, Modifier.width(130.dp))
+        BookCover(api, book, Modifier.width(130.dp), large = true)
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(book.title, style = MaterialTheme.typography.headlineSmall)
             book.subtitle?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }

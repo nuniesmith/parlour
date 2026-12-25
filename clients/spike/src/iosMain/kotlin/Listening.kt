@@ -72,13 +72,13 @@ internal class BookPage(book: Book) {
 }
 
 @Composable
-internal fun BookCover(api: Phone, book: Book, modifier: Modifier) =
-    PosterCover(api, book.id.takeIf { book.hasCover == true }, book.title, modifier)
+internal fun BookCover(api: Phone, book: Book, modifier: Modifier, large: Boolean = false) =
+    PosterCover(api, book.id.takeIf { book.hasCover == true }, book.title, modifier, large)
 
 /** [book]: the one whose cover to show, if any has one. */
 @Composable
-internal fun PosterCover(api: Phone, book: String?, title: String, modifier: Modifier) =
-    SquareCover(artwork("poster", book, load = api::poster), title, modifier)
+internal fun PosterCover(api: Phone, book: String?, title: String, modifier: Modifier, large: Boolean = false) =
+    SquareCover(artwork(if (large) "cover" else "poster", book) { api.poster(it, large) }, title, modifier)
 
 /** [url]: a show's artwork, as the server names it. */
 @Composable
@@ -285,7 +285,7 @@ internal fun LazyListScope.book(api: Phone, page: BookPage, player: BookPlayer?,
     val book = player?.book ?: page.book
     val here = player?.position ?: book.resumePosition
     item { Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
-        BookCover(api, book, Modifier.width(130.dp))
+        BookCover(api, book, Modifier.width(130.dp), large = true)
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(book.title, style = MaterialTheme.typography.headlineSmall)
             book.subtitle?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }

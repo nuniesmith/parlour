@@ -143,8 +143,10 @@ paths:
     get:
       parameters:
         - {name: kind, in: path, required: true, schema: {type: string, example: poster}}
-        - {name: v, in: query, schema: {type: string, example: w300}}
+        - {name: v, in: query, schema: {type: string, example: w300}, description: 'w300, w780 or w1280: a copy no wider than that (D166). Without it, the picture as it is stored.'}
+        - {name: If-None-Match, in: header, schema: {type: string}, description: The ETag of a copy at hand. 304 when it is still the picture.}
       responses:
+        '304': {description: The copy at hand is current}
         '200':
           description: Artwork bytes
           content: {'image/*': {schema: {type: string, format: binary}}}
@@ -1023,7 +1025,7 @@ components:
         poster_item_id: {type: string, nullable: true, description: 'Episode rows: the item whose poster to show.'}
         position_ms: {type: integer, format: int64, nullable: true, description: 'Continue watching only: where it was left.'}
         duration_ms: {type: integer, format: int64, nullable: true, description: 'Continue watching and episodes in a list: its length, when known.'}
-        wide_artwork: {type: string, nullable: true, description: 'Continue watching and episodes in a list: a wide picture, as a path under /api/v1/.'}
+        wide_artwork: {type: string, nullable: true, description: 'Continue watching and episodes in a list: a wide picture at w780, as a path under /api/v1/.'}
         children: {type: array, items: {$ref: '#/components/schemas/Video'}}
         user_state: {$ref: '#/components/schemas/UserState'}
         unwatched_episodes: {type: integer, format: int64, nullable: true, description: 'Series and seasons: the episodes left (D163).'}

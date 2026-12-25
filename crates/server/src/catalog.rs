@@ -427,7 +427,7 @@ async fn get_item(
                 w.unwatched AS unwatched_episodes,
                 (SELECT f.duration_ms FROM media_files f
                   WHERE f.id = parlour_main_file(i.id)) AS duration_ms,
-                (SELECT 'items/' || i.id || '/artwork/still' FROM images im
+                (SELECT 'items/' || i.id || '/artwork/still?v=w780' FROM images im
                   WHERE im.item_id = i.id AND im.kind = 'still'
                     AND im.path <> '' AND im.path NOT LIKE 'pending:%' LIMIT 1) AS wide_artwork
          FROM media_items i

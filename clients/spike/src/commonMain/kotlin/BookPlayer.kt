@@ -226,7 +226,7 @@ class BookPlayer(
         lastTick = clock()
         show()
         if (now && !pictured && book.hasCover == true) { pictured = true; scope.launch {
-            try { speaker.cover(if (episode == null) api.poster(book.id) else api.picture(episode.artworkUrl!!)) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+            try { speaker.cover(if (episode == null) api.poster(book.id, large = true) else api.picture(episode.artworkUrl!!)) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
         } }
         ticking?.cancel()
         if (now) {

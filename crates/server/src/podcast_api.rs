@@ -1019,9 +1019,12 @@ async fn show_artwork(
         return Err(AppError::NotFound("no such podcast".into()));
     };
     let no_artwork = || AppError::NotFound("no artwork cached for that podcast".into());
-    let path = image_path.ok_or_else(no_artwork)?;
-    let content_type =
-        parlour_catalog::podcast_artwork::content_type_of(&path).ok_or_else(no_artwork)?;
+    let cover = std::path::PathBuf::from(image_path.ok_or_else(no_artwork)?);
+    // Publishers send up to 3000 pixels, more than any page shows (D166).
+    let dir = cover.parent().ok_or_else(no_artwork)?;
+    let path = parlour_catalog::artwork::shrunk(&cover, dir, "cover", 780).await;
+    let content_type = parlour_catalog::podcast_artwork::content_type_of(&path.to_string_lossy())
+        .ok_or_else(no_artwork)?;
     let bytes = tokio::fs::read(&path).await.map_err(|_| no_artwork())?;
     Ok((
         StatusCode::OK,

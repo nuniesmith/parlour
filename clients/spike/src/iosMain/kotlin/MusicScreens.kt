@@ -145,7 +145,7 @@ internal fun LazyListScope.album(page: AlbumPage, acts: MusicActs, enabled: Bool
     val player = acts.player?.takeIf { it.song?.albumId == album.id }
     item(key = "album") { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
-            PosterCover(acts.api, album.coverId, album.title, Modifier.width(130.dp))
+            PosterCover(acts.api, album.coverId, album.title, Modifier.width(130.dp), large = true)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(album.title, style = MaterialTheme.typography.headlineSmall)
                 album.artists.forEach { NameLink(it.name, enabled) { acts.openArtist(it.id) } }
@@ -192,7 +192,7 @@ internal fun LazyListScope.artist(page: ArtistPage, acts: MusicActs, columns: In
 internal fun LazyListScope.nowPlaying(player: MusicPlayer, acts: MusicActs, enabled: Boolean) {
     val song = player.song ?: return
     item(key = "song") { Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        PosterCover(acts.api, song.albumId.takeIf { song.hasCover }, song.title, Modifier.widthIn(max = 280.dp).fillMaxWidth())
+        PosterCover(acts.api, song.albumId.takeIf { song.hasCover }, song.title, Modifier.widthIn(max = 280.dp).fillMaxWidth(), large = true)
         Text(song.title, style = MaterialTheme.typography.headlineSmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             song.artists.forEach { NameLink(it.name, enabled) { acts.openArtist(it.id) } }

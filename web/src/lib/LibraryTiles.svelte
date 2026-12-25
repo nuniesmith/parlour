@@ -37,7 +37,7 @@
         <a class="tile" href={`/library/${lib.id}`} aria-label={`${lib.name}, ${countLabel(lib)}`}>
           <span class="frame">
             {#if lib.art_item_id}
-              <img src={`/api/v1/items/${lib.art_item_id}/artwork/backdrop`} alt="" loading="lazy" />
+              <img src={`/api/v1/items/${lib.art_item_id}/artwork/backdrop?v=w780`} alt="" loading="lazy" />
             {/if}
             <span class="label">
               <span class="name">{lib.name}</span>

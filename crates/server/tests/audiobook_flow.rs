@@ -91,7 +91,7 @@ fn make_m4b(dir: &Path, name: &str) {
     std::fs::remove_file(meta).unwrap();
 }
 
-fn make_cover(path: &Path) {
+fn make_cover(path: &Path, color: &str) {
     ffmpeg(&[
         "-y",
         "-v",
@@ -99,7 +99,7 @@ fn make_cover(path: &Path) {
         "-f",
         "lavfi",
         "-i",
-        "color=c=red:s=64x64",
+        &format!("color=c={color}:s=900x900"),
         "-frames:v",
         "1",
         path.to_str().unwrap(),
@@ -223,7 +223,7 @@ async fn audiobook_flow() {
     t2.extend([("title", "Middle"), ("track", "2/2")]);
     make_mp3(&book_one, "01 - Opening.mp3", 3, &t1);
     make_mp3(&book_one, "02 - Middle.mp3", 2, &t2);
-    make_cover(&book_one.join("cover.jpg"));
+    make_cover(&book_one.join("cover.jpg"), "red");
     let big_dir = root.join("Jane Author").join("Big Book");
     // Disc folders decide the order even though "Alpha" < "Zed".
     make_mp3(
@@ -251,7 +251,10 @@ async fn audiobook_flow() {
     parlour_server::auth::bootstrap_admin(&pool, &cfg)
         .await
         .expect("bootstrap");
-    let state = parlour_server::http::AppState::new(pool.clone(), None, false);
+    let mut state = parlour_server::http::AppState::new(pool.clone(), None, false);
+    let artwork = root.with_extension("artwork");
+    let _ = std::fs::remove_dir_all(&artwork);
+    state.metadata.artwork_dir = artwork.clone();
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
         .await
         .unwrap();
@@ -510,6 +513,34 @@ async fn audiobook_flow() {
     assert_eq!(content_type, "image/jpeg");
     assert!(!bytes.is_empty());
 
+    // D166: a tile gets a smaller copy, made away from the media. A page that
+    // has it isn't sent it again, until the cover changes.
+    let tile = |held: &str| {
+        app.client
+            .get(format!(
+                "{base}/api/v1/items/{one_id}/artwork/poster?v=w300"
+            ))
+            .header(COOKIE, &app.cookie)
+            .header("if-none-match", held)
+            .send()
+    };
+    let mut held = String::new();
+    for color in ["red", "blue"] {
+        make_cover(&book_one.join("cover.jpg"), color);
+        let new = tile(&held).await.unwrap();
+        assert_eq!(new.status(), 200, "{color}");
+        held = new.headers()["etag"].to_str().unwrap().to_string();
+        let copy = root.join("tile.jpg");
+        std::fs::write(&copy, new.bytes().await.unwrap()).unwrap();
+        let probe = parlour_catalog::probe_file(&copy, parlour_catalog::PROBE_LIMIT).await;
+        assert_eq!(probe.unwrap().streams[0].width, Some(300));
+        std::fs::remove_file(&copy).unwrap();
+        assert_eq!(tile(&held).await.unwrap().status(), 304, "{color}");
+    }
+    let count = |dir: &Path| std::fs::read_dir(dir).unwrap().count();
+    assert_eq!(count(&book_one), 3, "nothing beside the media");
+    assert_eq!(count(&artwork.join(&one_id)), 1, "the red copy is gone");
+
     // --------------------------------------------------- progress
     // AB11: these books are ~5 s long, shorter than Audiobookshelf's
     // 10 s auto-finish default, so the library finishes a book with
@@ -764,5 +795,6 @@ async fn audiobook_flow() {
     assert_eq!(detail["available"], false);
     assert_eq!(detail["tracks"], json!([]));
 
+    let _ = std::fs::remove_dir_all(&artwork);
     let _ = std::fs::remove_dir_all(&root);
 }

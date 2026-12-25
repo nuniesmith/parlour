@@ -162,7 +162,7 @@ internal fun LazyListScope.album(album: Album, acts: MusicActs, enabled: Boolean
     item(key = "album") { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         val start = startHere(acts.page)
         Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
-            PosterCover(acts.api, album.coverId, album.title, Modifier.width(130.dp))
+            PosterCover(acts.api, album.coverId, album.title, Modifier.width(130.dp), large = true)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(album.title, style = MaterialTheme.typography.headlineSmall)
                 album.artists.forEach { NameLink(acts.page, it.id, it.name, acts.openArtist) }
@@ -213,7 +213,7 @@ internal fun LazyListScope.nowPlaying(player: MusicPlayer, acts: MusicActs) {
     item(key = "song") { Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
         val start = startHere(acts.page)
         // On a TV the controls and the queue have to fit below it.
-        PosterCover(acts.api, song.coverId, song.title, Modifier.widthIn(max = if (isTv) 130.dp else 280.dp).fillMaxWidth())
+        PosterCover(acts.api, song.coverId, song.title, Modifier.widthIn(max = if (isTv) 130.dp else 280.dp).fillMaxWidth(), large = true)
         Text(song.title, style = MaterialTheme.typography.headlineSmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             song.artists.forEach { NameLink(acts.page, it.id, it.name, acts.openArtist) }

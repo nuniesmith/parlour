@@ -384,12 +384,12 @@ async fn home_flow() {
     assert_eq!(cw[1]["poster_item_id"], old_film.to_string());
     assert_eq!(
         cw[0]["wide_artwork"],
-        format!("items/{show_b}/artwork/backdrop")
+        format!("items/{show_b}/artwork/backdrop?v=w780")
     );
     assert_eq!(cw[0]["duration_ms"], 1_200_000);
     assert_eq!(
         cw[1]["wide_artwork"],
-        format!("items/{old_film}/artwork/backdrop")
+        format!("items/{old_film}/artwork/backdrop?v=w780")
     );
     let next_up = home["next_up"].as_array().unwrap();
     assert_eq!(titles(&home["next_up"]), ["Show A S01E02"], "{home}");
@@ -400,7 +400,7 @@ async fn home_flow() {
     let (_, home, _) = client.req(Method::GET, "/api/v1/home", c, None).await;
     assert_eq!(
         home["continue_watching"][0]["wide_artwork"],
-        format!("items/{show_b_ep1}/artwork/still")
+        format!("items/{show_b_ep1}/artwork/still?v=w780")
     );
 
     // D134: once a file holding episodes 1 to 3 is watched, 4 is next.
@@ -463,7 +463,7 @@ async fn home_flow() {
     assert_eq!(episode["user_state"]["position_ms"], 60_000, "{episode}");
     assert_eq!(
         episode["wide_artwork"],
-        format!("items/{show_b_ep1}/artwork/still")
+        format!("items/{show_b_ep1}/artwork/still?v=w780")
     );
     // The last episode watched, the show is: it leaves "unwatched".
     let (status, _, _) = client

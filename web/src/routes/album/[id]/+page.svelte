@@ -30,7 +30,7 @@
   <header class="head">
     <div class="cover">
       {#if a.has_cover}
-        <img src={posterUrl(a.id, 'w600')} alt="" />
+        <img src={posterUrl(a.id, true)} alt="" />
       {:else}
         <span aria-hidden="true">♪</span>
       {/if}

@@ -533,8 +533,9 @@ export interface Invite {
   used_by: string | null;
 }
 
-export function posterUrl(itemId: string, variant = 'w300'): string {
-  return `/api/v1/items/${itemId}/artwork/poster?v=${variant}`;
+/** `large`: for a cover at the head of a page or the system's player (D166). */
+export function posterUrl(itemId: string, large = false): string {
+  return `/api/v1/items/${itemId}/artwork/poster?v=${large ? 'w780' : 'w300'}`;
 }
 
 /** "Watched" or "3 episodes left" (D163); null when there is nothing to say. */

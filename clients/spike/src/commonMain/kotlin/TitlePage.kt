@@ -19,9 +19,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import parlour.api.Video
 
+/** An item's poster or cover, as a path under /api/v1/. */
+internal fun posterPath(id: String, large: Boolean = false) = "items/$id/artwork/poster?v=${if (large) "w780" else "w300"}"
+
 /** A film's or show's backdrop, or an episode's still, as a path under /api/v1/. */
 internal val Video.widePicture get() = images.orEmpty().filter { it.path.isNotEmpty() && !it.path.startsWith("pending:") }
-    .let { all -> all.find { it.kind == "backdrop" } ?: all.find { it.kind == "still" } }?.let { "items/$id/artwork/${it.kind}" }
+    .let { all -> all.find { it.kind == "backdrop" } ?: all.find { it.kind == "still" } }?.let { "items/$id/artwork/${it.kind}?v=w1280" }
 
 private fun pictureHeight(width: Dp, height: Dp) = minOf(width * .72f, height * .42f)
 

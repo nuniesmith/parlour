@@ -128,7 +128,7 @@
 {:else}
   <div class="hero" class:pictured={wide}>
     {#if wide}
-      <img class="wide" src={wide} alt="" />
+      <img class="wide" src={wide} srcset={`${wide}?v=w1280 1280w, ${wide} 1920w`} alt="" />
     {/if}
     <div class="hero-inner">
       {#if detail.has_poster}<img class="poster" src={posterUrl(detail.id)} alt="" />{/if}

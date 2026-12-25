@@ -240,7 +240,7 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
     /** Sends one request, or answers it from what is kept. A null [send]: the app is offline on purpose.
      *  With a kept answer at hand, a slow server isn't waited for. */
     suspend fun answer(method: String, path: String, send: (suspend () -> String)?): String {
-        val item = if (method == "GET") kept.find { it.id != collecting && it.copy?.answers?.contains(path) == true } else null
+        val item = if (method == "GET") kept.find { it.id != collecting && it.copy?.let { copy -> at(copy, path) >= 0 } == true } else null
         if (item == null) {
             val fresh = (send ?: throw Unreachable())()
             placed(method, path, fresh)
@@ -268,7 +268,7 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
     }
 
     /** What is kept of an answer, without asking the server. */
-    internal fun saved(path: String) = kept.firstNotNullOfOrNull { item -> item.copy?.takeIf { path in it.answers }?.let { files.read(answer(item, it, path)) } }
+    internal fun saved(path: String) = kept.firstNotNullOfOrNull { item -> item.copy?.takeIf { at(it, path) >= 0 }?.let { files.read(answer(item, it, path)) } }
 
     /** Notes where the server says a book is now, after a write. */
     private fun placed(method: String, path: String, answer: String) {
@@ -457,9 +457,9 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
             val text = api.text(first)
             val about = Json.parseToJsonElement(text).jsonObject
             val captions = video?.subtitles.orEmpty().filter { it.url?.startsWith("/api/v1/") == true }
-            val paths = if (item.video) wire.decodeFromString<Video>(text).let { listOfNotNull(it.posterId?.let { id -> "items/$id/artwork/poster?v=w300" }, it.widePicture) }
+            val paths = if (item.video) wire.decodeFromString<Video>(text).let { listOfNotNull(it.posterId?.let(::posterPath), it.widePicture) }
                 else if (item.episode) listOfNotNull(about["artwork_url"]?.jsonPrimitive?.contentOrNull?.removePrefix("/api/v1/"), "podcast-episodes/${item.id}/chapters")
-                else listOfNotNull("items/${item.id}/artwork/poster?v=w300".takeIf { about["has_cover"]?.jsonPrimitive?.booleanOrNull == true }, "audiobooks/${item.id}/bookmarks".takeIf { !item.album }) +
+                else listOfNotNull(posterPath(item.id, large = true).takeIf { about["has_cover"]?.jsonPrimitive?.booleanOrNull == true }, "audiobooks/${item.id}/bookmarks".takeIf { !item.album }) +
                     if (item.album) copy.files.map { lyricsPath(it.id) } else emptyList()
             val all = copy.copy(answers = listOf(first) + paths + if (video == null) emptyList() else listOf(PLAYER) + captions.map(::caption))
             // The captions' addresses run out, and hold a key.
@@ -478,7 +478,11 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
     /** Named by its content, so a changed book fetches only the files that changed. */
     private fun path(item: Kept, file: KeptFile) = "$folder/${item.id}/${file.sha256}.${file.name.substringAfterLast('.', "bin").lowercase()}"
 
-    private fun answer(item: Kept, copy: Copy, path: String) = "$folder/${item.id}/${copy.version.take(16)}-${copy.answers.indexOf(path)}"
+    private fun answer(item: Kept, copy: Copy, path: String) = "$folder/${item.id}/${copy.version.take(16)}-${at(copy, path)}"
+
+    /** Which of [copy]'s answers is [path]'s, or -1. A picture is kept at one size, which answers for all of them. */
+    private fun at(copy: Copy, path: String) = copy.answers.indexOf(path).takeIf { it >= 0 || "/artwork" !in path }
+        ?: copy.answers.indexOfFirst { it.substringBefore('?') == path.substringBefore('?') }
 
     /** Removes what [old] has and [stays] doesn't. */
     private fun drop(item: Kept, old: Copy?, stays: Copy?) {

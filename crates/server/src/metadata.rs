@@ -19,7 +19,8 @@
 //!   artwork (job)
 //! - `POST /admin/items/{id}/artwork` — cache artwork (job)
 //!
-//! Users: `GET /items/{id}/artwork/{kind}` serves the cached file.
+//! Users: `GET /items/{id}/artwork/{kind}` serves the cached file, or
+//! with `?v=w300`, `w780` or `w1280` one no wider than that (D166).
 //!
 //! Audiobooks (AB6, D30) don't use TMDB/TVDB: matching a library of
 //! books (the same `POST /admin/libraries/{id}/metadata`) runs a
@@ -37,7 +38,7 @@
 use std::path::PathBuf;
 
 use axum::extract::{Path, Query, State};
-use axum::http::{header, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -45,6 +46,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
 
+use parlour_catalog::artwork;
 use parlour_metadata::{AnyProvider, MediaKind, MetadataProvider};
 
 use crate::auth::{AdminUser, AuthUser};
@@ -717,6 +719,7 @@ async fn serve_artwork(
     user: AuthUser,
     Path((id, kind)): Path<(String, String)>,
     Query(q): Query<ArtworkQuery>,
+    asked: HeaderMap,
 ) -> Result<Response, AppError> {
     let Some(profile_id) = user.active_profile_id else {
         return Err(AppError::BadRequest("select a profile first".into()));
@@ -726,8 +729,8 @@ async fn serve_artwork(
     }
     let item_id = parse_id(&id)?;
     let preferred = q.v.as_deref().unwrap_or("original");
-    let row: Option<(String,)> = sqlx::query_as(
-        "SELECT img.path FROM images img
+    let row: Option<(String, String)> = sqlx::query_as(
+        "SELECT img.path, img.variant FROM images img
          JOIN media_items i ON i.id = img.item_id
          JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $2
            AND parlour_rating_allows(a.max_rating, i.id)
@@ -742,19 +745,36 @@ async fn serve_artwork(
     .fetch_optional(&state.pool)
     .await
     .map_err(AppError::from)?;
-    let Some((path,)) = row else {
+    let Some((path, variant)) = row else {
         return Err(AppError::NotFound("no artwork cached for that item".into()));
     };
-    let bytes = tokio::fs::read(&path)
-        .await
-        .map_err(|_| AppError::NotFound("artwork file is missing".into()))?;
+    let mut path = PathBuf::from(path);
+    // A logo keeps its transparency.
+    if variant != preferred && kind != "logo" {
+        if let Some(width) = artwork::width_of(preferred) {
+            let dir = state.metadata.artwork_dir.join(item_id.to_string());
+            path = artwork::shrunk(&path, &dir, &kind, width).await;
+        }
+    }
+    let missing = |_| AppError::NotFound("artwork file is missing".into());
+    let tag = format!(
+        "\"{}\"",
+        artwork::picture_key(&path).await.map_err(missing)?
+    );
+    let held = asked
+        .get(header::IF_NONE_MATCH)
+        .is_some_and(|held| held.to_str().is_ok_and(|held| held.contains(&tag)));
+    let kept = [
+        (header::ETAG, tag),
+        // Asked about each time: another match changes it at this address.
+        (header::CACHE_CONTROL, "private, no-cache".to_string()),
+    ];
+    if held {
+        return Ok((StatusCode::NOT_MODIFIED, kept).into_response());
+    }
+    let bytes = tokio::fs::read(&path).await.map_err(missing)?;
     let mime = mime_guess::from_path(&path).first_or_octet_stream();
-    Ok((
-        StatusCode::OK,
-        [(header::CONTENT_TYPE, mime.as_ref())],
-        bytes,
-    )
-        .into_response())
+    Ok((kept, [(header::CONTENT_TYPE, mime.as_ref())], bytes).into_response())
 }
 
 pub fn routes() -> Router<AppState> {

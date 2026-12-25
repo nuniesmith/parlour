@@ -515,13 +515,15 @@ async fn podcast_pages_flow() {
 
     let res = admin.raw(Method::GET, &lamp_art, None).await;
     assert_eq!(res.status(), 200);
-    assert_eq!(res.headers()["content-type"], "image/png");
+    // D166: a JPEG copy, at the size pages show.
+    assert_eq!(res.headers()["content-type"], "image/jpeg");
     assert_eq!(res.headers()["x-content-type-options"], "nosniff");
     assert!(res.headers()["cache-control"]
         .to_str()
         .unwrap()
         .starts_with("private"));
-    assert_eq!(res.bytes().await.unwrap().as_ref(), png.as_slice());
+    assert!(res.bytes().await.unwrap().starts_with(&[0xFF, 0xD8]));
+    assert_eq!(cached_files(&artwork, &lamp).len(), 2);
     let detail = admin.get(&format!("/api/v1/podcasts/{lamp}")).await;
     assert_eq!(detail["artwork_url"], lamp_art.as_str());
     assert_eq!(detail["episodes"][0]["artwork_url"], lamp_art.as_str());
@@ -771,7 +773,6 @@ async fn podcast_pages_flow() {
     );
     let res = admin.raw(Method::GET, &jpg_art, None).await;
     assert_eq!(res.headers()["content-type"], "image/jpeg");
-    assert_eq!(res.bytes().await.unwrap().as_ref(), jpg.as_slice());
     // A check that finds the same address fetches nothing.
     let (s, _) = admin
         .post(&format!("/api/v1/admin/podcasts/{lamp}/refresh"), json!({}))

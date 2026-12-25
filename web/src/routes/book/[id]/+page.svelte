@@ -513,7 +513,7 @@
     <div class="cover">
       {#if book.has_cover}
         <img
-          src={coverKey ? `${posterUrl(book.id, 'original')}&r=${coverKey}` : posterUrl(book.id, 'original')}
+          src={coverKey ? `${posterUrl(book.id, true)}&r=${coverKey}` : posterUrl(book.id, true)}
           alt=""
         />
       {:else}
@@ -643,7 +643,7 @@
         back={SKIP_MS / 1000}
         title={chapter?.title ?? book.title}
         subtitle={[book.title, book.authors.join(', ')].filter(Boolean).join(' · ')}
-        artwork={book.has_cover ? posterUrl(book.id, 'original') : null}
+        artwork={book.has_cover ? posterUrl(book.id, true) : null}
         ontoggle={toggle}
         onseek={(ms) => {
           loadAt(ms, playing);

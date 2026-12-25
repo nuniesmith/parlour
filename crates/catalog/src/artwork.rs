@@ -8,16 +8,23 @@
 //! generated SVG tile (title + initial), so the UI never shows a
 //! broken image.
 //!
+//! Every other smaller size is made from the cached picture the first
+//! time a page asks for it ([`shrunk`], D166).
+//!
 //! After caching, the item's poster and backdrop are copied next to
 //! its media as `poster.jpg` / `backdrop.jpg` where its library has
 //! opted into writing sidecars (XFER5, `sidecar::artwork`); with the
 //! opt-in off that step touches nothing.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use tokio::sync::Semaphore;
 use uuid::Uuid;
+
+use crate::probe::run_tool;
 
 #[derive(Debug, Default, Serialize)]
 pub struct ArtworkReport {
@@ -82,6 +89,95 @@ pub fn generated_tile_svg(title: &str) -> String {
         xml_escape(&initial),
         xml_escape(title)
     )
+}
+
+/// How many pixels across `variant` is, by TMDB's names (`w300`), rounded
+/// up to a size that is made here. `None` asks for the picture as it is.
+pub fn width_of(variant: &str) -> Option<u32> {
+    let asked: u32 = variant.strip_prefix('w')?.parse().ok()?;
+    [300, 780, 1280].into_iter().find(|made| *made >= asked)
+}
+
+/// Names what is at `path` now: another file there, or another path, has
+/// another key.
+pub async fn picture_key(path: &Path) -> std::io::Result<String> {
+    let file = tokio::fs::metadata(path).await?;
+    let changed = file.modified()?.duration_since(UNIX_EPOCH);
+    let changed = changed.unwrap_or_default().as_nanos();
+    let what = format!("{}|{changed}|{}", path.display(), file.len());
+    Ok(sha256_hex(what.as_bytes())[..16].to_string())
+}
+
+/// `picture` at no more than `width` pixels across (D166): a JPEG made the
+/// first time it is asked for and kept in `dir` as `name`'s, never beside
+/// the picture, which can lie among the media. The picture itself when it
+/// can't be made smaller.
+pub async fn shrunk(picture: &Path, dir: &Path, name: &str, width: u32) -> PathBuf {
+    // The generated tile: any size, and FFmpeg can't read it.
+    if picture.extension().is_some_and(|e| e == "svg") {
+        return picture.to_path_buf();
+    }
+    shrink(picture, dir, name, width).await.unwrap_or_else(|e| {
+        tracing::warn!(picture = %picture.display(), error = %e, "could not make a picture smaller");
+        picture.to_path_buf()
+    })
+}
+
+async fn shrink(picture: &Path, dir: &Path, name: &str, width: u32) -> Result<PathBuf, String> {
+    /// A page asks for all of its pictures at once.
+    static TURNS: Semaphore = Semaphore::const_new(4);
+    let failed = |e: std::io::Error| format!("{}: {e}", dir.display());
+    let prefix = format!("small-{name}-w{width}-");
+    let key = picture_key(picture).await.map_err(|e| e.to_string())?;
+    let copy = dir.join(format!("{prefix}{key}.jpg"));
+    if copy.is_file() {
+        return Ok(copy);
+    }
+    let _turn = TURNS.acquire().await.map_err(|e| e.to_string())?;
+    if copy.is_file() {
+        return Ok(copy);
+    }
+    tokio::fs::create_dir_all(dir).await.map_err(failed)?;
+    let part = dir.join(format!(".{prefix}{}.part", Uuid::new_v4().simple()));
+    let bin = std::env::var("PARLOUR_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
+    let scale = format!("scale='min({width},iw)':-2:flags=lanczos");
+    let args = [
+        "-nostdin".as_ref(),
+        "-v".as_ref(),
+        "error".as_ref(),
+        // Publishers' pictures come through here too.
+        "-max_pixels".as_ref(),
+        "64000000".as_ref(),
+        "-i".as_ref(),
+        picture.as_os_str(),
+        "-frames:v".as_ref(),
+        "1".as_ref(),
+        "-vf".as_ref(),
+        scale.as_ref(),
+        "-q:v".as_ref(),
+        "3".as_ref(),
+        "-f".as_ref(),
+        "mjpeg".as_ref(),
+        part.as_os_str(),
+    ];
+    let made = match run_tool(&bin, args, Duration::from_secs(20)).await {
+        Ok(out) if out.status.success() => tokio::fs::rename(&part, &copy).await.map_err(failed),
+        Ok(out) => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
+        Err(e) => Err(e.describe("ffmpeg", &bin)),
+    };
+    if let Err(e) = made {
+        let _ = tokio::fs::remove_file(&part).await;
+        return Err(e);
+    }
+    // Copies of a picture this one replaced.
+    let mut files = tokio::fs::read_dir(dir).await.map_err(failed)?;
+    while let Some(file) = files.next_entry().await.map_err(failed)? {
+        let old = file.file_name().to_string_lossy().starts_with(&prefix);
+        if old && file.path() != copy {
+            let _ = tokio::fs::remove_file(file.path()).await;
+        }
+    }
+    Ok(copy)
 }
 
 /// Download (or generate) artwork for one item.
@@ -287,6 +383,16 @@ mod tests {
         );
         let other = "https://img.example/poster.jpg";
         assert_eq!(sized_url(other, "w300"), other);
+    }
+
+    #[test]
+    fn a_size_is_rounded_up_to_one_that_is_made() {
+        assert_eq!(width_of("w300"), Some(300));
+        assert_eq!(width_of("w301"), Some(780));
+        assert_eq!(width_of("w1280"), Some(1280));
+        for whole in ["original", "w1281", "w", "300", "w-1"] {
+            assert_eq!(width_of(whole), None, "{whole}");
+        }
     }
 
     #[test]

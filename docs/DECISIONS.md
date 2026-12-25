@@ -3703,3 +3703,14 @@ with a word.
   - **Favourites** is one more filter on a library, not a page of its own.
   - On phones, rows of pictures run to the screen's edge. Fire TV keeps a margin,
     because some screens cut their edge off.
+- **D166. A picture is sent at the size it is shown.** Decided 2026-12-25.
+  - `?v=w300` (a tile), `w780` (a card or a large cover) or `w1280` (behind a
+    page) on an item's artwork asks for a copy no wider than that. The `w300`
+    posters TMDB gave are used where they are cached. FFmpeg makes every other
+    copy the first time a page asks for it. Copies are kept in the artwork folder,
+    never beside the media. A backdrop from TMDB is 0.3 to 1.6 MB, and about
+    60 kB as `w780`.
+  - Podcast artwork is sent at most 780 pixels wide, whatever the publisher made.
+  - Artwork comes with an `ETag` and `no-cache`: browsers and apps keep it, and ask
+    each time whether it changed. So a new match shows at once. The phone apps
+    keep up to 100 MB of pictures between runs, and no other answers.
