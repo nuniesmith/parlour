@@ -3,8 +3,6 @@ package org.parlour.phone
 import Purse
 import Relay
 import android.content.Context
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -22,9 +20,8 @@ import kotlin.coroutines.resumeWithException
 
 /** Reaches a wallet's relay and the recipients' servers (D53), and keeps the
  *  wallet's address under a key of Android's own. Never sends the sign-in. */
-@Suppress("DEPRECATION")
 internal class PhonePurse(private val context: Context, private val client: OkHttpClient = outside,
-                          open: () -> android.content.SharedPreferences = { safe(context) }) : Purse {
+                          open: () -> android.content.SharedPreferences = { sealed(context, "wallets") }) : Purse {
     /** Null when Android can't open it: then no wallet can be connected, and the rest of the app works. */
     private val store by lazy { try { open() } catch (_: Exception) { null } }
 
@@ -64,9 +61,5 @@ internal class PhonePurse(private val context: Context, private val client: OkHt
         // Follows a server to another https address, never to http.
         val outside = OkHttpClient.Builder().followSslRedirects(false).connectTimeout(10, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS)
             .pingInterval(20, TimeUnit.SECONDS).build()
-
-        fun safe(context: Context) = EncryptedSharedPreferences.create(context, "wallets",
-            MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV, EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM)
     }
 }
