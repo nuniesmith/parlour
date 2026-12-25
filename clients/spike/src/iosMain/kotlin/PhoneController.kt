@@ -158,6 +158,8 @@ private class Page(val title: String, detail: Video? = null, val context: String
                    val music: MusicLibrary? = null, val album: AlbumPage? = null, val artist: ArtistPage? = null, val nowPlaying: Boolean = false, val lyrics: LyricsPage? = null,
                    val boost: BoostPage? = null, val payments: PaymentsPage? = null) {
     var detail by mutableStateOf(detail)
+    /** The edition chosen here (D158), by its file. */
+    var edition by mutableStateOf<String?>(null)
     var related by mutableStateOf<List<Video>?>(null)
 
     /** The book or episode this page is about. */
@@ -389,10 +391,11 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
             pages.add(Page(detail.title, detail, context))
         }
     }
-    fun watch(video: Video) = run {
+    /** [edition]: a file of the one to play (D158). */
+    fun watch(video: Video, edition: String?) = run {
         val api = phone!!
-        val plan = keep?.plan(video.id) ?: api.plan(video.id)
-        val reports = PlaybackReports(api, plan, keep)
+        val plan = keep?.plan(video.id, edition) ?: api.plan(video.id, file = edition)
+        val reports = PlaybackReports(api, plan, keep, edition)
         val order = Mutex()
         suspendCancellableCoroutine<Unit> { finished ->
             fun inOrder(block: suspend () -> Unit) {
@@ -517,10 +520,11 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                         val acts = likes?.let { MusicActs(api, it, music, { songs, index, shuffle -> if (songs.isNotEmpty()) songs().play(songs, index, shuffle) },
                             { songs, next -> songs().add(songs, next) }, ::openAlbum, ::openArtist, ::openGenre, { pages.add(Page("Lyrics", lyrics = LyricsPage())) }, keep, ::removeDownload) { change -> run(change) } }
                         page.detail?.let { video ->
-                            detail(api, video, page.context, page.related, personal?.feedback?.get(video.id), !busy, ::watch, ::open,
+                            val edition = video.edition(page.edition, keep, offline)
+                            detail(api, video, edition, { page.edition = it }, page.context, page.related, personal?.feedback?.get(video.id), !busy, { watch(it, edition?.fileId) }, ::open,
                                 { played, favorite -> run { page.detail = video.copy(userState = api.mark(video.id, played, favorite)); personal?.stale = true } },
                                 { signal -> run { personal?.rate(video.id, signal) } }, offline) {
-                                    keep?.let { if (video.kind == "series") NextDownloads(it, video) else DownloadLine(it, video.id, false, video.keptTitle, page.context.orEmpty(), ::removeDownload, video = true) }
+                                    keep?.let { if (video.kind == "series") NextDownloads(it, video) else DownloadLine(it, video.id, false, video.keptTitle, page.context.orEmpty(), ::removeDownload, video = true, edition = edition) }
                                 }
                         }
                             ?: page.book ?: page.show ?: page.episode ?: page.transcript ?: page.playlist ?: page.collection ?: page.series ?: page.author ?: page.wish ?: page.programme ?: page.album ?: page.artist ?: page.takeIf { it.nowPlaying } ?: page.lyrics ?: page.boost ?: item { Text(page.title, style = MaterialTheme.typography.headlineMedium) }

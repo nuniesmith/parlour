@@ -30,6 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
+import parlour.api.Edition
 import parlour.api.TranscriptHit
 import parlour.api.Video
 import kotlin.io.encoding.Base64
@@ -235,7 +236,7 @@ internal fun LazyListScope.search(api: Phone, finder: Finder, columns: Int, enab
     saidInPodcasts(api, finder.said.orEmpty(), enabled, openSaid)
 }
 
-internal fun LazyListScope.detail(api: Phone, video: Video, context: String?, related: List<Video>?, signal: String?, enabled: Boolean, watch: (Video) -> Unit, open: (Video) -> Unit,
+internal fun LazyListScope.detail(api: Phone, video: Video, edition: Edition?, pick: (String) -> Unit, context: String?, related: List<Video>?, signal: String?, enabled: Boolean, watch: (Video) -> Unit, open: (Video) -> Unit,
                                   mark: (played: Boolean?, favorite: Boolean?) -> Unit, rate: (String?) -> Unit, offline: Boolean, download: @Composable () -> Unit) {
     if (video.hasBackdrop) item {
         val image by artwork("backdrop", video.id, load = api::backdrop)
@@ -257,6 +258,7 @@ internal fun LazyListScope.detail(api: Phone, video: Video, context: String?, re
         Button({ watch(video) }, Modifier.fillMaxWidth(), enabled = enabled && video.available != false) {
             Text(if (video.available == false) "Unavailable" else "Play")
         }
+        if (edition != null) Picker(edition.label, video.editions.orEmpty().map { it.label to { pick(it.fileId) } }, "Edition: ${edition.label}", enabled)
         val played = video.userState?.played == true
         val favorite = video.userState?.isFavorite == true
         if (!offline) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

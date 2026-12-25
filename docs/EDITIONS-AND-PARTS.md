@@ -1,9 +1,9 @@
 # Editions, parts and episode numbering: design (2026-12-22)
 
-Review M7. Build steps 1 to 4 are built: episode names, several episodes in
+Review M7. All five build steps are built: episode names, several episodes in
 one file, titles that start with a number, dates, running numbers, the
-correction of existing titles, and editions and parts on the server and web
-(D116, D117, D134, D157, D158, D159). **The choice in the apps comes next.** The owner said to go ahead on
+correction of existing titles, and editions and parts on the server, the web
+and in the apps (D116, D117, D134, D157 to D160). The owner said to go ahead on
 2026-12-25, so questions 1 and 3 follow the recommendations here. Base:
 `7a4d649` on main.
 
@@ -147,13 +147,16 @@ the upload limit: away from home, the larger copy may be converted.
 the same edition resumes there. A different edition starts from the
 beginning, and its position replaces the old one once it plays.
 
+**Downloads** (built, D160). A phone keeps the edition that is chosen when
+Download is tapped, one per film, and names its file when it sends a place
+reached offline.
+
 **Parts** (built, D159). The saved position covers the whole film. The server adds the
 part's start to what a player reports, using the `file_id` that players
 already send, and opens the part that holds the resume point. "Watched"
 is measured against the full length. Playback-info adds `next_part`,
-which the web player opens as it opens the next episode, with `file_id` and
-`part`. **Apps we
-don't update still work:** they stop after part 1, and Play then opens
+which the web player and the apps (D160) open as they open the next episode,
+with `file_id` and `part`. **An older app still works:** it stops after part 1, and Play then opens
 part 2. If a part's length is unknown, parts play one at a time without
 a combined position.
 
@@ -215,7 +218,7 @@ Each step is one PR with tests on a fresh database.
 4. **Parts** on the server and web. Built (D159). *Done when* finishing part 1 doesn't
    mark the film watched, and a client that ignores `next_part` resumes
    in part 2.
-5. **The edition choice in the apps.** This changes `mobile-api.yaml`, so
+5. **Editions and parts in the apps.** Built (D160). This changes `mobile-api.yaml`, so
    merging it uploads a TestFlight build. Steps 1–4 don't.
 
 **Count first.** How much of this the real library needs is unknown (R2

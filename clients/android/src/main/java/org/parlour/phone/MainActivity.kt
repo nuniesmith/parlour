@@ -21,6 +21,7 @@ import RecentSearches
 import downloads
 import RAIL_LABELS
 import asBook
+import edition
 import rails
 import related
 import title
@@ -217,7 +218,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
         if (playing != null) leavePlayer() else back()
     }
     playing?.let { video ->
-        Watch(accounts, address, video, api, ::leavePlayer)
+        Watch(accounts, address, video, video.edition(pages.lastOrNull()?.edition, api?.keep, api?.offline == true)?.fileId, api, ::leavePlayer)
         return
     }
 

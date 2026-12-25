@@ -119,7 +119,7 @@ internal class WaitForStream : DefaultLoadErrorHandlingPolicy() {
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-internal fun Watch(accounts: Accounts, server: String, video: Video, here: Connection?, exit: () -> Unit) {
+internal fun Watch(accounts: Accounts, server: String, video: Video, edition: String?, here: Connection?, exit: () -> Unit) {
     val context = LocalContext.current
     val player = remember {
         val buffer = if (isTv) DefaultLoadControl.Builder()
@@ -150,7 +150,7 @@ internal fun Watch(accounts: Accounts, server: String, video: Video, here: Conne
     }
     val viewing = remember {
         var known: JsonObject? = null
-        Viewing(accounts, server, video, player, here = here, file = { Downloads.of(context).file(it) }) {
+        Viewing(accounts, server, video, player, edition = edition, here = here, file = { Downloads.of(context).file(it) }) {
             known ?: withContext(Dispatchers.Default) { capabilities() }.let { (caps, size) ->
                 player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                     .apply { size?.let { setMaxVideoSize(it.first, it.second) } }.build()

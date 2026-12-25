@@ -104,6 +104,7 @@ class BrowsingTest {
                 {"id":"e3","kind":"episode","title":"Storm","season_number":1,"episode_number":3,"episode_number_end":4}]}"""
             path == "items/h" -> """{"id":"h","kind":"series","title":"Harbour","has_poster":true,"children":[{"id":"s1","kind":"season","title":"Season 1"}]}"""
             path == "items/e2" -> """{"id":"e2","kind":"episode","title":"Low Tide","season_number":1,"episode_number":2}"""
+            path == "items/f2" -> film(2).dropLast(1) + ""","editions":[{"file_id":"std","name":null,"duration_ms":6120000,"selected":true},{"file_id":"cut","name":"Final Cut","duration_ms":7500000,"selected":false}]}"""
             path.startsWith("items/") -> film(path.substringAfter("items/f").toInt()).dropLast(1) + ""","overview":"A lighthouse keeper’s daughter finds letters that were never sent.",
                 "user_state":$state,"genres":["Drama","Mystery"],"content_rating":"PG-13","vote_average":7.96,"files":[{"id":"x","duration_ms":6120000}],
                 "images":[{"kind":"backdrop","path":"/a.jpg"}],"cast":[{"name":"Nora Quill","character_name":"Amélie"},{"name":"Tom Reed"}],"similar":[${film(9)}]}"""
@@ -132,6 +133,7 @@ class BrowsingTest {
                 return@addInterceptor Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("").body(picture.toResponseBody()).build()
             }
             val refused = refusal?.takeIf { method == "POST" && path == "requests" }
+            if (path.endsWith("playback-info")) calls += "plays ${url.encodedQuery}"
             if ("artwork" !in path) calls += if (method == "GET") path + url.encodedQuery?.let { "?$it" }.orEmpty() else listOfNotNull(method, path, sent).joinToString(" ")
             val taken = method == "PATCH" && sent == """{"name":"Sam"}"""
             val body = if ("artwork" in path) picture.toResponseBody()
@@ -223,6 +225,29 @@ class BrowsingTest {
         ui.waitForIdle()
         shown("More like this")
         picture("find-detail-end")
+    }
+
+    /** D158: the choice is beside Play, on a phone and with the remote. */
+    @Test @Config(qualifiers = "w600dp-h1400dp-xhdpi")
+    fun aFilmOffersItsEditions() {
+        start()
+        shown("Film 2")
+        if (isTv) {
+            ui.onNodeWithText("Film 2").requestFocus()
+            press(KeyEvent.KEYCODE_DPAD_CENTER)
+            focused("Play")
+            press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            focused("Standard · 1h 42m")
+            press(KeyEvent.KEYCODE_DPAD_CENTER)
+        } else {
+            click("Film 2")
+            click("Standard · 1h 42m")
+        }
+        click("Final Cut · 2h 5m")
+        gone("Standard · 1h 42m")
+        picture("find-editions")
+        click("Play")
+        called("plays client=android&file_id=cut")
     }
 
     /** D134: a file that holds several episodes names them all. */

@@ -12,7 +12,7 @@ data class Step(
     val countdown: Int? = null,
     /** The card asks "Still watching?" instead of counting down. */
     val asking: Boolean = false,
-    /** Play the next episode now. */
+    /** Play the next episode, or the film's next part, now. */
     val roll: Boolean = false,
     /** Nothing is left to play or offer: close the player. */
     val end: Boolean = false,
@@ -37,8 +37,8 @@ class PlayerGuide(plan: Plan) {
     private val autoplay get() = plan.autoplayNext == true && plan.nextEpisode != null && !fired
     private val asking get() = idleRolls >= STILL_WATCHING_AFTER
 
-    /** "S1:E3 · Title", or the title alone. */
-    val nextLine: String get() = plan.nextEpisode?.let { next ->
+    /** "S1:E3 · Title", or the title alone, or "part 2" of a film (D159). */
+    val nextLine: String get() = plan.nextPart?.let { "part ${it.index}" } ?: plan.nextEpisode?.let { next ->
         if (next.airedOn == null && (next.seasonNumber == null || next.episodeNumber == null)) next.title else next.named
     }.orEmpty()
 
@@ -55,7 +55,8 @@ class PlayerGuide(plan: Plan) {
         val atEnd = atEnd(position, ended)
         if (autoplay && !cancelled && (atEnd || inCredits(position))) return card(now, playing || atEnd)
         remaining = null
-        if (atEnd) return Step(end = ended)
+        // The film goes on by itself: no card, and nobody is asked if they are still there.
+        if (atEnd) return if (plan.nextPart != null) Step(roll = ended) else Step(end = ended)
         val segment = segmentAt(position) ?: return Step()
         // After Cancel the credits get the button, whatever the mode.
         val mode = if (segment.kind == "credits" && autoplay) "button" else plan.segmentSkip

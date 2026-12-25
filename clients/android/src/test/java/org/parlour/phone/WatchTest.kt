@@ -99,23 +99,30 @@ class WatchTest {
     private var kind = "hls"
     private var skip = "button"
     private var resume = 6_000
+    /** How many files e1 is in. */
+    private var parts = 1
     /** Paths the server refuses, with their status; 0 is no answer. */
     private val refused = mutableMapOf<String, Int>()
     private var closed = false
     private var open by mutableStateOf(true)
 
-    private fun plan(id: String, audio: Int) = buildJsonObject {
+    private fun plan(id: String, audio: Int, part: Int) = buildJsonObject {
         val number = id.removePrefix("e").toInt()
-        put("item_id", id); put("file_id", "f$number"); put("stream_url", "/api/v1/stream/f$number?a=$audio"); put("stream_kind", kind)
-        put("resume_position_ms", if (number == 1) resume else 0); put("duration_ms", 100_000)
+        val split = parts > 1 && number == 1
+        if (split) {
+            putJsonObject("part") { put("index", part); put("count", parts) }
+            if (part < parts) putJsonObject("next_part") { put("file_id", "f1-${part + 1}"); put("index", part + 1) }
+        }
+        put("item_id", id); put("file_id", if (split) "f1-$part" else "f$number"); put("stream_url", "/api/v1/stream/f$number?a=$audio"); put("stream_kind", kind)
+        put("resume_position_ms", if (number == 1 && part == 1) resume else 0); put("duration_ms", 100_000)
         putJsonArray("subtitles") { addJsonObject { put("id", "c$number"); put("url", "/api/v1/subtitles/c$number"); put("language", "en") } }
         put("audio_stream_index", audio)
         put("audio_streams", Json.parseToJsonElement("""[{"stream_index":1,"codec":"aac","language":"de"},{"stream_index":2,"codec":"aac","language":"en"},{"stream_index":3,"codec":"dts","language":"en"},{"stream_index":4,"codec":"aac","language":"en"}]"""))
-        put("segments", Json.parseToJsonElement("""[{"kind":"intro","start_ms":5000,"end_ms":15000},{"kind":"credits","start_ms":80000,"end_ms":100000}]"""))
+        if (!split) put("segments", Json.parseToJsonElement("""[{"kind":"intro","start_ms":5000,"end_ms":15000},{"kind":"credits","start_ms":80000,"end_ms":100000}]"""))
         put("segment_skip", skip); put("autoplay_next", true)
         put("trickplay", Json.parseToJsonElement("""{"interval_ms":10000,"width":32,"height":18,"columns":3,"rows":2,"count":10,
             "sheets":["/api/v1/trickplay/f/k/sheet-000.jpg?token=a","/api/v1/trickplay/f/k/sheet-001.jpg?token=a"]}"""))
-        if (number < 9) putJsonObject("next_episode") {
+        if (number < 9 && (!split || part == parts)) putJsonObject("next_episode") {
             put("id", "e${number + 1}"); put("title", "Low Tide"); put("kind", "episode"); put("season_number", 1); put("episode_number", number + 1)
         }
     }
@@ -140,7 +147,7 @@ class WatchTest {
                 val at = body?.get("position_ms")?.jsonPrimitive?.content
                 val session = body?.get("session_id")?.jsonPrimitive?.content
                 calls += listOfNotNull(host.substringBefore('.'), path.removePrefix("playback/").removePrefix("items/"),
-                    request.url.queryParameter("audio")?.let { "audio=$it" }, at, session).joinToString(" ")
+                    request.url.queryParameter("audio")?.let { "audio=$it" }, request.url.queryParameter("file_id"), request.url.queryParameter("part"), at, session).joinToString(" ")
             }
             if (status == 0) throw IOException()
             if (path.startsWith("trickplay/")) {
@@ -150,7 +157,7 @@ class WatchTest {
             val answer = when {
                 path == "server/identity" -> """{"server_id":"test"}"""
                 path == "playback/start" -> """{"session_id":"s${calls.count { " start " in it }}"}"""
-                path.endsWith("/playback-info") -> plan(path.split("/")[1], request.url.queryParameter("audio")?.toInt() ?: 2).toString()
+                path.endsWith("/playback-info") -> plan(path.split("/")[1], request.url.queryParameter("audio")?.toInt() ?: 2, request.url.queryParameter("part")?.toInt() ?: 1).toString()
                 else -> ""
             }
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(status).message("").body(answer.toResponseBody()).build()
@@ -207,6 +214,35 @@ class WatchTest {
         assertEquals(listOf("home e1/playback-info", "home start 6000", "home stopped 100000 s1", "home e2/playback-info", "home start 0"), order)
         assertEquals("https://home.example.com/api/v1/stream/f2?a=2", player.opened.last().localConfiguration!!.uri.toString())
         assertFalse(closed)
+    }
+
+    @Test fun aFilmsPartsPlayOneAfterTheOther() {
+        parts = 2; resume = 30_000
+        watch()
+        called("home start 30000")
+        // Another sound, and another address, are of the part that plays.
+        ui.runOnIdle { find("Audio").performClick() }
+        shown("German · AAC")
+        ui.onNodeWithText("German · AAC").performClick()
+        until("no new stream") { player.opened.size == 2 }
+        move(100_000, ended = true)
+        shown("Starting part 2…")
+        until("no part 2") { player.opened.size == 3 }
+        called("home start 0")
+        assertEquals("nothing to skip or count down to", 0, ui.onAllNodesWithText("Next episode").fetchSemanticsNodes().size)
+        picture("player-part")
+        move(42_000)
+        ui.mainClock.advanceTimeBy(400)
+        refused["home.example.com"] = 0
+        ui.runOnIdle { player.fail(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED) }
+        until("not reopened") { player.opened.size == 4 }
+        assertEquals(42_000, position())
+        assertEquals(listOf("home e1/playback-info", "home e1/playback-info audio=1 f1-1 1", "home stopped 100000 s1", "home e1/playback-info audio=1 f1-2 2", "away e1/playback-info audio=1 f1-2 2"),
+            calls.filter { "playback-info" in it || "stopped" in it })
+        move(100_000, ended = true)
+        shown("S1:E2 · Low Tide")
+        ui.onNodeWithText("Play now").performClick()
+        until("no next episode") { "away e2/playback-info" in calls }
     }
 
     @Test fun cancelStaysToTheEndThenCloses() {

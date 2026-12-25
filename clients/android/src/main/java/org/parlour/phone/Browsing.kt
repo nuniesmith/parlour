@@ -3,6 +3,7 @@ package org.parlour.phone
 import BoostPage
 import PaymentsPage
 import DownloadLine
+import edition
 import LyricsPage
 import NextDownloads
 import keptTitle
@@ -49,6 +50,7 @@ import named
 import facts
 import foundNothing
 import hasBackdrop
+import label
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import parlour.api.*
@@ -80,6 +82,8 @@ internal class Page(val title: String, browse: Browse? = null, detail: Video? = 
                     val boost: BoostPage? = null, val payments: PaymentsPage? = null) {
     var browse by mutableStateOf(browse)
     var detail by mutableStateOf(detail)
+    /** The edition chosen here (D158), by its file. */
+    var edition by mutableStateOf<String?>(null)
     /** More like [detail], once it is known. */
     var related by mutableStateOf<List<Video>?>(null)
     val scroll = LazyListState()
@@ -336,6 +340,7 @@ internal fun Modifier.remoteStop() = if (isTv) remoteFocus().focusable() else th
 internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, signal: String?, watch: () -> Unit, open: (Video) -> Unit,
                                   mark: (played: Boolean?, favorite: Boolean?) -> Unit, remove: (String) -> Unit, rate: (String?) -> Unit) {
     val plays = video.kind in listOf("movie", "episode", "video")
+    val edition = video.edition(page.edition, api.keep, api.offline)
     if (video.hasBackdrop) item {
         val image = artwork(api, "items/${video.id}/artwork/backdrop")
         // A full-width picture would fill a TV and push Play off it.
@@ -352,15 +357,20 @@ internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, sig
             if (video.facts.isNotEmpty()) Text(video.facts, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (!video.genres.isNullOrEmpty()) Text(video.genres.joinToString(", "), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (plays) Button({ page.left = null; watch() }, Modifier.remoteFocus(page.left == null), enabled = video.available != false) {
-                Text(if (video.available == false) "Unavailable" else "Play")
+            if (plays) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button({ page.left = null; watch() }, Modifier.remoteFocus(page.left == null), enabled = video.available != false) {
+                    Text(if (video.available == false) "Unavailable" else "Play")
+                }
+                if (edition != null) video.editions.orEmpty().let { all ->
+                    Picker(edition.label, "Edition", all.map { it.label }, all.indexOf(edition)) { page.edition = all[it].fileId }
+                }
             }
         }
     } }
     val keep = api.keep
     if (keep != null && video.kind in listOf("movie", "episode", "series") && video.available != false) item {
         if (video.kind == "series") NextDownloads(keep, video)
-        else DownloadLine(keep, video.id, false, video.keptTitle, page.context.orEmpty(), remove, video = true)
+        else DownloadLine(keep, video.id, false, video.keptTitle, page.context.orEmpty(), remove, video = true, edition = edition)
     }
     if (!api.offline && (video.kind == "movie" || video.kind == "episode")) item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         val played = video.userState?.played == true

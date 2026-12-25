@@ -290,6 +290,16 @@ async fn video_download_flow() {
             "aac",
         ],
     );
+    // The plain film's other edition, twice as long (D158).
+    let cut = media.join("Plain (2020)/Plain (2020) - Final Cut.mp4");
+    let status = Command::new("ffmpeg")
+        .args(["-v", "error", "-stream_loop", "1", "-i"])
+        .arg(media.join("Plain (2020)/Plain (2020).mp4"))
+        .args(["-c", "copy"])
+        .arg(&cut)
+        .status()
+        .unwrap();
+    assert!(status.success());
     film(&media, "Missing", "mp4", &with(&["-c:a", "aac"]));
 
     let db_url = std::env::var("PARLOUR_TEST_DATABASE_URL").expect("test database url");
@@ -641,6 +651,23 @@ async fn video_download_flow() {
     back["finished"] = json!(false);
     let r = phone.replay(back).await;
     assert_eq!((at(&r), &r["progress"]["finished"]), (700, &json!(true)));
+    // A place in another edition is measured by that one's length.
+    let (_, detail) = web
+        .json(Method::GET, &format!("/api/v1/items/{}", id("Plain")), None)
+        .await;
+    let cut = detail["editions"][1]["file_id"].as_str().unwrap();
+    assert_eq!(detail["editions"][1]["selected"], false, "{detail}");
+    let mut other = place("Plain", 8, 6000);
+    other["file_id"] = json!(cut);
+    assert_eq!(at(&phone.replay(other).await), 6000);
+    let (_, info) = web
+        .json(
+            Method::GET,
+            &format!("/api/v1/items/{}/playback-info?client=web", id("Plain")),
+            None,
+        )
+        .await;
+    assert_eq!(info["file_id"], cut, "Play returns to it: {info}");
     // Marked unwatched on the web since: that is newer.
     let unwatch = Some(json!({"played": false}));
     let (s, state) = web.json(Method::POST, &marks, unwatch).await;

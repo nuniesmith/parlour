@@ -152,6 +152,8 @@ paths:
       parameters:
         - {name: client, in: query, required: true, schema: {type: string, enum: [ios, android]}}
         - {name: audio, in: query, schema: {type: integer}, description: 'The stream_index of the audio track to play. Without it, or when the file lacks it, the server picks by profile language.'}
+        - {name: file_id, in: query, schema: {type: string}, description: 'A file of the edition to play (D158). Without it, the edition last played. 404 when it is not one of the title''s.'}
+        - {name: part, in: query, schema: {type: integer}, description: 'With file_id: this part of that version (D159). Without it, the part the saved place is in.'}
       requestBody:
         required: true
         content:
@@ -476,6 +478,7 @@ paths:
       parameters:
         - {name: client, in: query, schema: {type: string, enum: [ios, android]}}
         - {name: audio, in: query, schema: {type: integer}, description: The stream_index of the sound to keep.}
+        - {name: file_id, in: query, schema: {type: string}, description: A file of the edition to keep (D158).}
       requestBody:
         required: true
         content: {application/json: {schema: {type: object, properties: {caps: {type: object}}}}}
@@ -1015,7 +1018,16 @@ components:
         similar: {type: array, description: Item detail only, items: {$ref: '#/components/schemas/Video'}}
         cast: {type: array, description: Item detail only, items: {$ref: '#/components/schemas/CastMember'}}
         files: {type: array, description: Item detail only, items: {$ref: '#/components/schemas/MediaFile'}}
+        editions: {type: array, description: 'Item detail only: what to choose between (D158); empty for one edition.', items: {$ref: '#/components/schemas/Edition'}}
         images: {type: array, description: Item detail only, items: {$ref: '#/components/schemas/Artwork'}}
+    Edition:
+      type: object
+      required: [file_id]
+      properties:
+        file_id: {type: string}
+        name: {type: string, nullable: true, description: Null for the plain film.}
+        duration_ms: {type: integer, format: int64, nullable: true}
+        selected: {type: boolean, description: The one Play opens when none is named.}
     CastMember:
       type: object
       required: [name]
@@ -1215,7 +1227,23 @@ components:
         segment_skip: {type: string, description: 'button, auto or off: the profile preference.'}
         next_episode: {$ref: '#/components/schemas/Video'}
         autoplay_next: {type: boolean}
+        part: {$ref: '#/components/schemas/PlanPart'}
+        next_part: {$ref: '#/components/schemas/NextPart'}
         trickplay: {$ref: '#/components/schemas/Thumbnails'}
+    PlanPart:
+      type: object
+      description: Which part of a film in several files this is (D159). Times in the plan and in reports are this part's own.
+      required: [index, count]
+      properties:
+        index: {type: integer}
+        count: {type: integer}
+    NextPart:
+      type: object
+      description: What to ask playback-info for when this part ends. There is no next episode before the last part.
+      required: [file_id, index]
+      properties:
+        file_id: {type: string}
+        index: {type: integer}
     Thumbnails:
       type: object
       description: >-
@@ -1398,7 +1426,7 @@ components:
       required: [downloadable, files]
       properties:
         downloadable: {type: boolean}
-        reason: {type: string, nullable: true, description: 'Why not: unavailable, not_downloaded, downloading, changing, converting or conversion_failed. For a film or an episode also needs_conversion (this server cannot convert it) or no_room.'}
+        reason: {type: string, nullable: true, description: 'Why not: unavailable, not_downloaded, downloading, changing, converting or conversion_failed. For a film or an episode also needs_conversion (this server cannot convert it), no_room or in_parts (D159).'}
         version: {type: string, nullable: true, description: Changes when any file does.}
         files: {type: array, items: {$ref: '#/components/schemas/DownloadFile'}}
         video: {$ref: '#/components/schemas/OfflineVideo'}

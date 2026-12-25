@@ -39,9 +39,11 @@ interface KeptFiles {
 
 /** [copy] can be played. [coming] is being fetched, and replaces it once it is whole. [episode]: a podcast's.
  *  [video]: a film, or an episode of a show, which waits for Wi-Fi unless [anyNetwork].
- *  [album]: of music. Each of its files is a song, named by the song's id. */
+ *  [album]: of music. Each of its files is a song, named by the song's id.
+ *  [file]: one of the edition that was chosen (D158), called [edition]. */
 @Serializable internal data class Kept(val id: String, val episode: Boolean, val title: String, val by: String,
-    val copy: Copy? = null, val coming: Copy? = null, val wanted: Boolean = true, val video: Boolean = false, val anyNetwork: Boolean = false, val album: Boolean = false)
+    val copy: Copy? = null, val coming: Copy? = null, val wanted: Boolean = true, val video: Boolean = false, val anyNetwork: Boolean = false, val album: Boolean = false,
+    val file: String? = null, val edition: String? = null)
 
 /** Whose downloads these are: one profile's on one server. [address] names the saved sign-in. */
 @Serializable internal data class Owner(val server: String, val viewer: String, val name: String, val hasPin: Boolean, val address: String) {
@@ -50,8 +52,8 @@ interface KeptFiles {
 
 @Serializable private data class Shelf(val owner: Owner, val kept: List<Kept> = emptyList())
 
-/** The last known place in a title, and when. [episode]: a podcast's. [sent]: the server has it. */
-@Serializable internal data class Place(val id: String, val episode: Boolean, val position: Long, val finished: Boolean, val at: Long, val sent: Boolean)
+/** The last known place in a title, and when. [episode]: a podcast's. [sent]: the server has it. [file]: the film's file it is in. */
+@Serializable internal data class Place(val id: String, val episode: Boolean, val position: Long, val finished: Boolean, val at: Long, val sent: Boolean, val file: String? = null)
 
 /** A listen the server didn't hear about (API-AUDIO §7.4). */
 @Serializable internal data class Listen(val id: String, val item: String, val episode: Boolean, val started: Long, val ended: Long,
@@ -116,11 +118,14 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
 
     internal fun find(id: String) = kept.find { it.id == id }
 
-    internal fun download(id: String, episode: Boolean, title: String, by: String, video: Boolean = false, album: Boolean = false) {
+    /** A file of the edition that is kept, or is coming. */
+    internal fun edition(id: String) = find(id)?.let { it.file ?: it.copy?.files?.singleOrNull()?.id }
+
+    internal fun download(id: String, episode: Boolean, title: String, by: String, video: Boolean = false, album: Boolean = false, edition: Edition? = null) {
         if (working[id]?.isActive == true) return
         notes.remove(id)
         val before = find(id)
-        kept = if (before == null) kept + Kept(id, episode, title, by, video = video, album = album) else kept.map { if (it.id == id) it.copy(wanted = true) else it }
+        kept = if (before == null) kept + Kept(id, episode, title, by, video = video, album = album, file = edition?.fileId, edition = edition?.title) else kept.map { if (it.id == id) it.copy(wanted = true) else it }
         save()
         work(id)
     }
@@ -177,7 +182,9 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
     }
 
     /** What to say of a download, in a few words. */
-    internal fun line(item: Kept): String {
+    internal fun line(item: Kept) = listOfNotNull(item.edition, state(item)).joinToString(" · ")
+
+    private fun state(item: Kept): String {
         val note = notes[item.id]
         val copy = item.copy
         return when {
@@ -215,15 +222,16 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
     }
 
     /** A kept film or episode for the player, from its last known place, or null when it isn't here.
-     *  Addresses are paths in the download folder. The next episode follows only when it is here too. */
-    internal fun plan(id: String): Plan? {
-        val item = find(id)?.takeIf { it.video } ?: return null
+     *  Addresses are paths in the download folder. The next episode follows only when it is here too.
+     *  [file]: only if this is the edition that is here (D158). */
+    internal fun plan(id: String, file: String? = null): Plan? {
+        val item = find(id)?.takeIf { it.video && (file == null || file == edition(id)) } ?: return null
         val copy = item.copy ?: return null
-        val file = copy.files.single()
+        val held = copy.files.single()
         val about = try { wire.decodeFromString<OfflineVideo>(files.read(answer(item, copy, PLAYER)) ?: return null) } catch (_: Exception) { return null }
         val place = heard.places.find { it.id == id }
-        return Plan(itemId = id, fileId = file.id, streamUrl = path(item, file), streamKind = "file",
-            resumePositionMs = place?.takeUnless { it.finished }?.position ?: 0, durationMs = file.length,
+        return Plan(itemId = id, fileId = held.id, streamUrl = path(item, held), streamKind = "file",
+            resumePositionMs = place?.takeUnless { it.finished }?.position ?: 0, durationMs = held.length,
             subtitles = about.subtitles.orEmpty().mapNotNull { track -> answer(item, copy, caption(track)).takeIf(files::has)?.let { track.copy(url = it) } },
             defaultSubtitleId = about.defaultSubtitleId, audioStreamIndex = about.audioStreamIndex, audioStreams = about.audioStreams, segments = about.segments,
             segmentSkip = about.segmentSkip, nextEpisode = about.nextEpisode?.takeIf { find(it.id)?.copy != null }, autoplayNext = about.autoplayNext)
@@ -274,7 +282,10 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
     /** The place in a title's detail. A film's is part of its state for the profile. */
     private fun progress(item: Kept, about: JsonObject): JsonElement? = if (!item.video) about["progress"]
         else (about["user_state"] as? JsonObject)?.let { state -> buildJsonObject {
-            put("position_ms", state["position_ms"]?.jsonPrimitive?.longOrNull ?: 0)
+            // The place is in the edition last played, and may not be the one kept.
+            val other = item.file != null && (about["editions"] as? JsonArray).orEmpty().map { it.jsonObject }
+                .any { it["selected"]?.jsonPrimitive?.booleanOrNull == true && it["file_id"]?.jsonPrimitive?.content != item.file }
+            put("position_ms", if (other) 0 else state["position_ms"]?.jsonPrimitive?.longOrNull ?: 0)
             put("finished", state["played"] ?: JsonPrimitive(false))
         } }
 
@@ -290,11 +301,11 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
     }
 
     /** Before the server is told, so the place survives whatever happens next. */
-    internal fun at(id: String, episode: Boolean, position: Long, finished: Boolean) = put(Place(id, episode, position, finished, now(), false))
+    internal fun at(id: String, episode: Boolean, position: Long, finished: Boolean, file: String? = null) = put(Place(id, episode, position, finished, now(), false, file))
 
     /** The same for a film or an episode of a show. As on the server, 90% counts as watched, and watched stays watched. */
     internal fun at(plan: Plan, position: Long) = at(plan.itemId, false, position,
-        plan.durationMs?.let { it > 0 && position * 100 >= it * 90 } == true || heard.places.find { it.id == plan.itemId }?.finished == true)
+        plan.durationMs?.let { it > 0 && position * 100 >= it * 90 } == true || heard.places.find { it.id == plan.itemId }?.finished == true, plan.fileId.ifEmpty { null })
 
     /** The server took [position] as it was reached. */
     internal fun told(id: String, position: Long) { heard.places.find { it.id == id && it.position == position }?.let { put(it.copy(sent = true)) } }
@@ -350,7 +361,7 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
         while (true) {
             if (whole(id)) return
             val item = find(id) ?: return
-            val manifest = try { if (item.video) api.videoManifest(id, plays()) else api.manifest(id, item.episode, item.album) }
+            val manifest = try { if (item.video) api.videoManifest(id, plays(), item.file) else api.manifest(id, item.episode, item.album) }
                 catch (_: Unreachable) { notes[id] = "Waiting for the server"; delay(15_000); continue }
             if (!manifest.downloadable) {
                 if (manifest.reason == "not_downloaded" && !asked) {
@@ -372,6 +383,7 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
                 if (note == null) { stop(id, when (manifest.reason) {
                     "not_downloaded" -> "The server could not get this episode from its publisher. Try again later."
                     "conversion_failed" -> "The server could not convert this for this device."
+                    "in_parts" -> "This film is in several files, so it can't be kept on a device."
                     "no_room" -> "The server has no room to prepare this."
                     "changing" -> "Its files are changing on the server. Try again after the next scan."
                     else -> "Its files are not available right now."
