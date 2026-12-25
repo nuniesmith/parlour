@@ -2248,7 +2248,9 @@ the shared screens. The S tasks below stay as the iOS checklist.
     tiles and wide Continue watching pictures, on iOS and Android phones (D162).
   - [x] Library pages with watched ticks, counts of episodes left and a letter
     index, and seasons with stills, on the web and in every app (D163).
-  - [ ] Polish, in this order: the film and show pages; Live TV's On now row on
+  - [x] A show's page plays the next unwatched episode, and Play says Resume
+    where there is a place to go back to, on the web and in every app.
+  - [ ] Polish, in this order: the rest of the film and show pages; Live TV's On now row on
     Home; rows that scroll to the screen's edge.
   - [ ] Check the tabs and Settings on an iPhone and an Android phone: the steps
     are in `clients/README.md`.

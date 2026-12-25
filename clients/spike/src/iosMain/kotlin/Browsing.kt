@@ -251,7 +251,7 @@ internal fun LazyListScope.search(api: Phone, finder: Finder, columns: Int, enab
     saidInPodcasts(api, finder.said.orEmpty(), enabled, openSaid)
 }
 
-internal fun LazyListScope.detail(api: Phone, video: Video, edition: Edition?, pick: (String) -> Unit, context: String?, related: List<Video>?, signal: String?, enabled: Boolean, watch: (Video) -> Unit, open: (Video) -> Unit,
+internal fun LazyListScope.detail(api: Phone, video: Video, edition: Edition?, pick: (String) -> Unit, context: String?, next: Video?, related: List<Video>?, signal: String?, enabled: Boolean, watch: (Video) -> Unit, open: (Video) -> Unit,
                                   mark: (played: Boolean?, favorite: Boolean?) -> Unit, rate: (String?) -> Unit, offline: Boolean, download: @Composable () -> Unit) {
     if (video.hasBackdrop) item {
         val image by artwork("backdrop", video.id, load = api::backdrop)
@@ -269,9 +269,10 @@ internal fun LazyListScope.detail(api: Phone, video: Video, edition: Edition?, p
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     } }
+    next?.let { item(key = "next") { Button({ watch(it) }, Modifier.fillMaxWidth(), enabled = enabled) { Text(listOfNotNull("Play", it.episodeLabel).joinToString(" ")) } } }
     if (video.kind in listOf("movie", "episode")) item {
         Button({ watch(video) }, Modifier.fillMaxWidth(), enabled = enabled && video.available != false) {
-            Text(if (video.available == false) "Unavailable" else "Play")
+            Text(video.playLabel)
         }
         if (edition != null) Picker(edition.label, video.editions.orEmpty().map { it.label to { pick(it.fileId) } }, "Edition: ${edition.label}", enabled)
         val played = video.userState?.played == true

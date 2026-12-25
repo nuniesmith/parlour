@@ -34,6 +34,7 @@ import asBook
 import edition
 import rails
 import related
+import upNext
 import title
 import Wish
 import androidx.activity.ComponentActivity
@@ -202,7 +203,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
     }
     LaunchedEffect(pages.lastOrNull(), playing == null) {
         val seen = pages.lastOrNull() ?: return@LaunchedEffect
-        if (seen.related == null && playing == null && api?.offline != true) seen.detail?.let { seen.related = related(api!!.phone, it) }
+        if (seen.related == null && playing == null && api?.offline != true) seen.detail?.let { seen.next = upNext(api!!.phone, it); seen.related = related(api!!.phone, it) }
     }
     // Watched ticks and counts, once a page is back in view after something changed them.
     LaunchedEffect(pages.lastOrNull(), personal?.changes, playing == null) {
@@ -210,7 +211,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
         val now = personal?.changes ?: return@LaunchedEffect
         if (playing != null) return@LaunchedEffect
         if (seen.shown != null && seen.shown != now) try {
-            seen.detail?.takeIf { !it.children.isNullOrEmpty() }?.let { seen.detail = api!!.phone.detail(it.id) }
+            seen.detail?.takeIf { !it.children.isNullOrEmpty() }?.let { seen.detail = api!!.phone.detail(it.id); seen.next = upNext(api!!.phone, it) }
             seen.library?.let { titles -> seen.opened?.let { titles.learned(api!!.phone.detail(it)) } }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { return@LaunchedEffect /* Tried again next time. */ }
@@ -570,7 +571,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
                 page.live?.let { live(active, page, it, scope, ::watch) { channel, programme -> pages.add(Page(programme.title, programme = ProgrammePage(channel, programme))) } }
                 page.programme?.let { programme(active, it, ::watch) }
                 page.radio?.let { radio(active, page, it, listening.radio, ::listen) { change -> request { change() } } }
-                page.detail?.let { video -> detail(active, page, video, personal?.feedback?.get(video.id), { if (job == null) { listening.rest(); playing = video } }, ::open,
+                page.detail?.let { video -> detail(active, page, video, personal?.feedback?.get(video.id), { if (job == null) { listening.rest(); playing = it } }, ::open,
                     { played, favorite -> request { page.detail = video.copy(userState = active.phone.mark(video.id, played, favorite)); personal?.changed() } }, listening::remove,
                     { signal -> request { personal?.rate(video.id, signal) } }) }
                 asking?.let { asking ->

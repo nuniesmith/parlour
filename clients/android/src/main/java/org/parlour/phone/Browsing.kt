@@ -53,6 +53,8 @@ import androidx.compose.ui.unit.dp
 import listed
 import named
 import facts
+import playLabel
+import episodeLabel
 import foundNothing
 import hasBackdrop
 import label
@@ -91,6 +93,8 @@ internal class Page(val title: String, browse: Browse? = null, detail: Video? = 
     var edition by mutableStateOf<String?>(null)
     /** More like [detail], once it is known. */
     var related by mutableStateOf<List<Video>?>(null)
+    /** The episode a show's Play button opens. */
+    var next by mutableStateOf<Video?>(null)
     /** The title last opened from here, and the [Personal.changes] this page shows. */
     var opened: String? = null
     var shown: Int? = null
@@ -361,7 +365,7 @@ internal fun Modifier.remoteStop() = if (isTv) remoteFocus().focusable() else th
 
 /** [signal]: how the profile rated it. */
 @OptIn(ExperimentalLayoutApi::class)
-internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, signal: String?, watch: () -> Unit, open: (Video) -> Unit,
+internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, signal: String?, watch: (Video) -> Unit, open: (Video) -> Unit,
                                   mark: (played: Boolean?, favorite: Boolean?) -> Unit, remove: (String) -> Unit, rate: (String?) -> Unit) {
     val plays = video.kind in listOf("movie", "episode", "video")
     val edition = video.edition(page.edition, api.keep, api.offline)
@@ -382,13 +386,14 @@ internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, sig
             if (!video.genres.isNullOrEmpty()) Text(video.genres.joinToString(", "), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (plays) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button({ page.left = null; watch() }, Modifier.remoteFocus(page.left == null), enabled = video.available != false) {
-                    Text(if (video.available == false) "Unavailable" else "Play")
+                Button({ page.left = null; watch(video) }, Modifier.remoteFocus(page.left == null), enabled = video.available != false) {
+                    Text(video.playLabel)
                 }
                 if (edition != null) video.editions.orEmpty().let { all ->
                     Picker(edition.label, "Edition", all.map { it.label }, all.indexOf(edition)) { page.edition = all[it].fileId }
                 }
             }
+            page.next?.let { Button({ page.left = "next"; watch(it) }, Modifier.remoteFocus(page.left == "next")) { Text(listOfNotNull("Play", it.episodeLabel).joinToString(" ")) } }
         }
     } }
     val keep = api.keep

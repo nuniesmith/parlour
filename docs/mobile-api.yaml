@@ -492,7 +492,7 @@ paths:
   /api/v1/items/{id}/next-episodes:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
-      description: What this profile has yet to watch of a show, for a phone to keep (D145).
+      description: What this profile has yet to watch of a show, for its Play button and for a phone to keep (D145).
       responses:
         '200':
           description: Up to three episodes with files, in order; none when the last one was watched

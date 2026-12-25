@@ -243,7 +243,8 @@ there; on Fire TV use the **Letter** filter (D163). Mark an episode watched, go
 back, and check that its tick and the counts behind it changed. Details show the artwork, rating, length, genres, cast and
 similar titles.
 
-Open a movie or episode from Home, Search or a library. Play resumes the HLS
+Open a movie or episode from Home, Search or a library. A show's page has a Play
+button for the next episode the profile hasn't watched. Play resumes the HLS
 stream with the profile's default captions. The speech-bubble button changes
 the audio track or captions during playback. Done or the system ✕ closes the
 player. Check progress on another client after ten seconds and again after Done.

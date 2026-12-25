@@ -12,6 +12,7 @@
   import {
     backdropUrl,
     airedDate,
+    episodeLabel,
     episodeNumbers,
     formatBytes,
     formatDurationMs,
@@ -24,6 +25,8 @@
 
   let detail = $state<ItemDetail | null>(null);
   let related = $state<Item[]>([]);
+  /** The episode a show's Play button opens. */
+  let next = $state<Item | null>(null);
   let error = $state<string | null>(null);
   /** The edition chosen here (D158), by its file. */
   let edition = $state<string | null>(null);
@@ -42,6 +45,7 @@
   async function load(id: string) {
     detail = null;
     related = [];
+    next = null;
     seasons = {};
     openSeason = null;
     const { data, error: err } = await api<ItemDetail>(`/api/v1/items/${id}`);
@@ -54,6 +58,10 @@
     if (data) {
       detail = data;
       edition = data.editions.find((e) => e.selected)?.file_id ?? null;
+      if (data.kind === 'series') {
+        const left = await api<Item[]>(`/api/v1/items/${id}/next-episodes`);
+        if (page.params.id === id) next = left.data?.[0] ?? null;
+      }
       if (data.kind === 'movie' || data.kind === 'series') {
         const result = await api<RecommendationRow[]>(`/api/v1/recommendations?seed=${id}`);
         if (page.params.id === id) related = result.data?.[0]?.items ?? [];
@@ -118,7 +126,8 @@
           <p class="actions">
             <a
               class="btn primary big"
-              href={`/watch/${detail.id}${edition ? `?file=${edition}` : ''}`}>▶ Play</a
+              href={`/watch/${detail.id}${edition ? `?file=${edition}` : ''}`}
+              >▶ {!detail.user_state?.played && detail.user_state?.position_ms ? 'Resume' : 'Play'}</a
             >
             {#if detail.editions.length}
               <select aria-label="Edition" bind:value={edition}>
@@ -144,7 +153,15 @@
             </button>
           </p>
         {:else if detail.kind === 'series'}
-          <p class="dim">Pick an episode below to play.</p>
+          {#if next}
+            <p class="actions">
+              <a class="btn primary big" href={`/watch/${next.id}`}
+                >▶ Play {episodeLabel(next.season_number, next.episode_number, null, next.episode_number_end, next.aired_on)}</a
+              >
+            </p>
+          {:else}
+            <p class="dim">Pick an episode below to play.</p>
+          {/if}
         {/if}
       </div>
     </div>

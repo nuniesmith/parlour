@@ -163,6 +163,8 @@ private class Page(val title: String, detail: Video? = null, val context: String
     /** The edition chosen here (D158), by its file. */
     var edition by mutableStateOf<String?>(null)
     var related by mutableStateOf<List<Video>?>(null)
+    /** The episode a show's Play button opens. */
+    var next by mutableStateOf<Video?>(null)
     /** The title last opened from here, and the [Personal.changes] this page shows. */
     var opened: String? = null
     var shown: Int? = null
@@ -232,14 +234,14 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     }
     LaunchedEffect(pages.lastOrNull()) {
         val page = pages.lastOrNull() ?: return@LaunchedEffect
-        page.detail?.let { if (page.related == null && !offline) page.related = related(phone!!, it) }
+        page.detail?.let { if (page.related == null && !offline) { page.next = upNext(phone!!, it); page.related = related(phone!!, it) } }
     }
     // Watched ticks and counts, once a page is back in view after something changed them.
     LaunchedEffect(pages.lastOrNull(), personal?.changes) {
         val page = pages.lastOrNull() ?: return@LaunchedEffect
         val now = personal?.changes ?: return@LaunchedEffect
         if (page.shown != null && page.shown != now) try {
-            page.detail?.takeIf { !it.children.isNullOrEmpty() }?.let { page.detail = phone!!.detail(it.id) }
+            page.detail?.takeIf { !it.children.isNullOrEmpty() }?.let { page.detail = phone!!.detail(it.id); page.next = upNext(phone!!, it) }
             page.library?.let { titles -> page.opened?.let { titles.learned(phone!!.detail(it)) } }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { return@LaunchedEffect /* Tried again next time. */ }
@@ -567,7 +569,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                             { songs, next -> songs().add(songs, next) }, ::openAlbum, ::openArtist, ::openGenre, { pages.add(Page("Lyrics", lyrics = LyricsPage())) }, keep, ::removeDownload) { change -> run(change) } }
                         page.detail?.let { video ->
                             val edition = video.edition(page.edition, keep, offline)
-                            detail(api, video, edition, { page.edition = it }, page.context, page.related, personal?.feedback?.get(video.id), !busy, { watch(it, edition?.fileId) }, ::open,
+                            detail(api, video, edition, { page.edition = it }, page.context, page.next, page.related, personal?.feedback?.get(video.id), !busy, { watch(it, edition?.fileId) }, ::open,
                                 { played, favorite -> run { page.detail = video.copy(userState = api.mark(video.id, played, favorite)); personal?.changed() } },
                                 { signal -> run { personal?.rate(video.id, signal) } }, offline) {
                                     keep?.let { if (video.kind == "series") NextDownloads(it, video) else DownloadLine(it, video.id, false, video.keptTitle, page.context.orEmpty(), ::removeDownload, video = true, edition = edition) }

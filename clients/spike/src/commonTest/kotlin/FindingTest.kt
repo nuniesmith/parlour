@@ -66,6 +66,14 @@ class FindingTest {
         assertEquals(1999, titles.videos.last().year)
     }
 
+    @Test fun playSaysWhetherItResumes() {
+        fun label(played: Boolean, position: Long) = video("a").copy(userState = UserState(played, false, position)).playLabel
+        assertEquals("Resume", label(false, 60_000))
+        assertEquals("Play", label(true, 60_000), "watched, it starts over")
+        assertEquals("Play", label(false, 0))
+        assertEquals("Unavailable", video("a").copy(available = false).playLabel)
+    }
+
     @Test fun recentSearchesAreOfferedUntilSomethingIsTyped() = runTest {
         val sent = mutableListOf<String>()
         var stored = listOf("tides", "dune")

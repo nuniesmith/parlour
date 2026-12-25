@@ -90,3 +90,10 @@ internal suspend fun related(api: Phone, video: Video): List<Video>? =
     else try { api.recommendations(video.id).firstOrNull()?.items.orEmpty() }
     catch (e: kotlinx.coroutines.CancellationException) { throw e }
     catch (_: Exception) { video.similar.orEmpty() }
+
+/** What a show's Play button opens: the episode this profile watches next. */
+internal suspend fun upNext(api: Phone, video: Video): Video? =
+    if (video.kind != "series") null
+    else try { api.nextEpisodes(video.id).firstOrNull() }
+    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+    catch (_: Exception) { null }

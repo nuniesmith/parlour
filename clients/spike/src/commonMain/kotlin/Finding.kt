@@ -151,6 +151,10 @@ internal val Video.facts: String get() {
         runtime(files.orEmpty().firstNotNullOfOrNull { it.durationMs })).joinToString(" · ")
 }
 
+/** Play goes on from where a film or an episode was left. */
+internal val Video.playLabel get() =
+    if (available == false) "Unavailable" else if (userState?.played != true && (userState?.positionMs ?: 0) > 0) "Resume" else "Play"
+
 internal fun runtime(ms: Long?) = ms?.let { it / 60_000 }?.takeIf { it > 0 }?.let { if (it < 60) "${it}m" else "${it / 60}h ${it % 60}m" }
 
 /** "Final Cut", or "Standard" for the plain film (D158). */

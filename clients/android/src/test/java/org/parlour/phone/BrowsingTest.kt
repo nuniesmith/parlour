@@ -103,6 +103,7 @@ class BrowsingTest {
                 else """{"items":[${film(7)}],"episodes":[$episode],"people":[{"id":"n","name":"Nora Quill","items":[${film(8)}]}]}"""
             path == "items/s1" -> """{"id":"s1","kind":"season","title":"Season 1","children":[${episode.dropLast(1)},"user_state":$state},
                 {"id":"e3","duration_ms":2520000,"wide_artwork":"items/e3/artwork/still","kind":"episode","title":"Storm","season_number":1,"episode_number":3,"episode_number_end":4}]}"""
+            path == "items/h/next-episodes" -> if ("\"played\":true" in state) """[{"id":"e3","kind":"episode","title":"Storm","season_number":1,"episode_number":3,"episode_number_end":4}]""" else "[$episode]"
             path == "items/h" -> """{"id":"h","kind":"series","title":"Harbour","has_poster":true,"children":[{"id":"s1","kind":"season","title":"Season 1","unwatched_episodes":${if ("\"played\":true" in state) 1 else 2}}]}"""
             path == "items/e2" -> """{"id":"e2","kind":"episode","title":"Low Tide","season_number":1,"episode_number":2}"""
             path == "items/f2" -> film(2).dropLast(1) + ""","editions":[{"file_id":"std","name":null,"duration_ms":6120000,"selected":true},{"file_id":"cut","name":"Final Cut","duration_ms":7500000,"selected":false}]}"""
@@ -266,6 +267,8 @@ class BrowsingTest {
         ui.onNode(hasSetTextAction()).performTextInput("harbour")
         click("Harbour")
         shown("2 left")
+        shown("Play S1:E2")
+        picture("find-show")
         click("Season 1")
         shown("3–4. Storm")
         shown("42m")
@@ -278,6 +281,9 @@ class BrowsingTest {
         picture("find-season")
         back()
         shown("1 left")
+        // Play goes on with what is left.
+        click("Play S1:E3–4")
+        until("the episode didn't open") { calls.any { it.startsWith("plays ") } }
     }
 
     private fun called(call: String) = until("no “$call”") { call in calls }
