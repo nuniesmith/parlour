@@ -43,7 +43,8 @@ image, for 64-bit Intel and AMD machines (`linux/amd64`) only.
   subtitles drawn into the video when a device can't show them.
 - **Audiobooks and podcasts.** Chapters, bookmarks, speed, a sleep timer,
   series and authors, and playlists. Your place follows you between devices.
-  Read a podcast's transcript as it plays, and search what was said.
+  Read a podcast's transcript as it plays, and search what was said. Phones can
+  send sats to a show from your own Lightning wallet.
 - **Live TV and radio.** M3U playlists, XMLTV guides, HDHomeRun tuners and
   internet radio. Watch-live only: there is no recording.
 - **Requests.** People ask for a title in Parlour, and it goes to Radarr or

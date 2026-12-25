@@ -26,9 +26,17 @@ import parlour.api.Plan
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.coroutines.resume
+import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.convert
+import kotlinx.cinterop.usePinned
 import platform.AVFoundation.AVPlayer
 import platform.AVFoundation.eligibleForHDRPlayback
 import platform.CoreMedia.kCMVideoCodecType_HEVC
+import platform.Foundation.NSDate
+import platform.Foundation.timeIntervalSince1970
+import platform.Security.SecRandomCopyBytes
+import platform.Security.errSecSuccess
+import platform.Security.kSecRandomDefault
 import platform.UIKit.UIDevice
 import platform.UIKit.UIUserInterfaceIdiomPad
 import platform.VideoToolbox.VTIsHardwareDecodeSupported
@@ -50,6 +58,45 @@ interface Transport {
     fun picture(address: String, done: (String?) -> Unit)
     /** Closes the open player, which then reports its stop. */
     fun close()
+    /** Gets an https address, without the sign-in. */
+    fun fetch(address: String, done: (String?) -> Unit)
+    /** Opens a wss address. */
+    fun line(address: String, done: (Line?) -> Unit)
+    /** This phone's secure storage for wallets, apart from the sign-ins. */
+    fun secret(name: String): String?
+    fun keepSecret(name: String, text: String?): Boolean
+    fun forgetSecrets(prefix: String)
+}
+
+/** An open connection to a wallet's relay. */
+interface Line {
+    fun send(text: String, done: (Boolean) -> Unit)
+    fun next(done: (String?) -> Unit)
+    fun close()
+}
+
+private suspend fun <T : Any> asked(ask: ((T?) -> Unit) -> Unit): T = suspendCancellableCoroutine { waiting ->
+    ask { answer -> if (waiting.isActive) waiting.resumeWith(answer?.let { Result.success(it) } ?: Result.failure(Unreachable())) }
+}
+
+private class PhonePurse(private val transport: Transport) : Purse {
+    override suspend fun relay(address: String): Relay {
+        val line = asked<Line> { transport.line(address, it) }
+        return object : Relay {
+            override suspend fun send(text: String) { asked<Unit> { done -> line.send(text) { done(if (it) Unit else null) } } }
+            override suspend fun next() = asked<String> { line.next(it) }
+            override fun close() = line.close()
+        }
+    }
+    override suspend fun fetch(address: String) = asked<String> { transport.fetch(address, it) }
+    @OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+    override fun random(size: Int) = ByteArray(size).also { bytes ->
+        check(bytes.usePinned { SecRandomCopyBytes(kSecRandomDefault, size.convert(), it.addressOf(0)) } == errSecSuccess)
+    }
+    override fun now() = NSDate().timeIntervalSince1970.toLong()
+    override fun load(name: String) = transport.secret(name)
+    override fun store(name: String, text: String?) = transport.keepSecret(name, text)
+    override fun forget(prefix: String) = transport.forgetSecrets(prefix)
 }
 
 /** The web UI's pages for admins (D120). What they can change is loaded again
@@ -105,7 +152,8 @@ private class Page(val title: String, detail: Video? = null, val context: String
                    val series: SeriesPage? = null, val author: AuthorPage? = null, val listening: ListeningPage? = null, val preferences: Boolean = false,
                    val discover: Boolean = false, val requests: Boolean = false, val wish: Wish? = null,
                    val live: LivePage? = null, val programme: ProgrammePage? = null, val radio: RadioPage? = null, val downloads: Boolean = false,
-                   val music: MusicLibrary? = null, val album: AlbumPage? = null, val artist: ArtistPage? = null, val nowPlaying: Boolean = false, val lyrics: LyricsPage? = null) {
+                   val music: MusicLibrary? = null, val album: AlbumPage? = null, val artist: ArtistPage? = null, val nowPlaying: Boolean = false, val lyrics: LyricsPage? = null,
+                   val boost: BoostPage? = null, val payments: PaymentsPage? = null) {
     var detail by mutableStateOf(detail)
     var related by mutableStateOf<List<Video>?>(null)
 
@@ -141,6 +189,8 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     var recent by remember { mutableStateOf<RecentSearches?>(null) }
     var personal by remember { mutableStateOf<Personal?>(null) }
     var asking by remember { mutableStateOf<Asking?>(null) }
+    val purse = remember { PhonePurse(transport) }
+    var boosts by remember { mutableStateOf<Boosts?>(null) }
     var keep by remember { mutableStateOf<Keep?>(null) }
     /** Opened from the sign-in screen without the server: nothing is sent. */
     var offline by remember { mutableStateOf(false) }
@@ -245,6 +295,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         likes = Likes(api)
         recent = RecentSearches(api)
         asking = Asking(api)
+        boosts = api.server?.let { Boosts.of(api, purse, it, viewer.id) }?.also { it.startSettling() }
     }
     suspend fun choose(viewers: List<Viewer>) {
         require(viewers.isNotEmpty())
@@ -466,7 +517,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                                     keep?.let { if (video.kind == "series") NextDownloads(it, video) else DownloadLine(it, video.id, false, video.keptTitle, page.context.orEmpty(), ::removeDownload, video = true) }
                                 }
                         }
-                            ?: page.book ?: page.show ?: page.episode ?: page.transcript ?: page.playlist ?: page.collection ?: page.series ?: page.author ?: page.wish ?: page.programme ?: page.album ?: page.artist ?: page.takeIf { it.nowPlaying } ?: page.lyrics ?: item { Text(page.title, style = MaterialTheme.typography.headlineMedium) }
+                            ?: page.book ?: page.show ?: page.episode ?: page.transcript ?: page.playlist ?: page.collection ?: page.series ?: page.author ?: page.wish ?: page.programme ?: page.album ?: page.artist ?: page.takeIf { it.nowPlaying } ?: page.lyrics ?: page.boost ?: item { Text(page.title, style = MaterialTheme.typography.headlineMedium) }
                         page.library?.let { library(api, it, columns, !busy, ::open) }
                         page.books?.let { bookLibrary(api, it, personal.rails, columns, !busy, { book -> openBook(book.id) }, ::openSeries, { author -> openAuthor(author, it.id) }) { lists(api, it.lists, !busy, ::openPlaylist, ::openCollection, manage) { change -> run(change) } } }
                         page.book?.let { open -> book(api, open, player?.takeIf { it.book.id == open.book.id }, !busy, ::openSeries,
@@ -485,12 +536,14 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                             if (page.requests) requests(asking, !busy, manage?.let { { it.open("requests") } }, ::openWish) { change -> run(change) }
                             page.wish?.let { wish(api, it, asking, transport::picture, !busy, ::openRequests) { change -> run(change) } }
                         }
-                        page.show?.let { show(api, it, !busy, { episode -> openEpisode(episode.id) }, { run(it) }) }
+                        page.show?.let { show(api, it, !busy, { episode -> openEpisode(episode.id) }, boosts?.let { { to -> pages.add(Page("Boost", boost = BoostPage(to))) } }) { change -> run(change) } }
                         page.episode?.let { open -> episode(api, open, player?.takeIf { it.book.id == open.episode.id }, !busy, ::openShow,
                             { pages.add(Page("Transcript", transcript = TranscriptPage(open))) },
                             { from -> listen(open.episode.asBook(open.chapters.orEmpty()), from, open.episode) },
                             keep?.find(open.episode.id)?.copy != null,
-                            { keep?.let { DownloadLine(it, open.episode.id, true, open.episode.title, open.episode.showTitle, ::removeDownload) } }) { change -> run(change) } }
+                            { keep?.let { DownloadLine(it, open.episode.id, true, open.episode.title, open.episode.showTitle, ::removeDownload) } }, boosts?.let { { to -> pages.add(Page("Boost", boost = BoostPage(to))) } }) { change -> run(change) } }
+                        page.boost?.let { open -> boosts?.let { boost(it, open) { pages.add(Page("What you've sent", payments = PaymentsPage())) } } }
+                        page.payments?.let { payments(api, it, !busy) { change -> run(change) } }
                         if (page.downloads) keep?.let { downloads(it, offline, !busy, ::openKept, ::removeDownload) }
                         page.transcript?.let { reading ->
                             val open = reading.open
@@ -560,7 +613,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                         item { OutlinedButton({ pages.add(Page("Preferences", preferences = true)) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Preferences") } }
                         if (phone?.admin == true) item { OutlinedButton({ webAdmin.open("admin") }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Server admin") } }
                         item { TextButton(enabled = !busy, onClick = {
-                            closePlayer(); shelves = null; personal = null; likes = null; recent = null; asking = null
+                            closePlayer(); shelves = null; personal = null; likes = null; recent = null; asking = null; boosts = null
                             origin = ""; signed = false; home = null; profiles = null; selected = null; error = ""; phone = null; restored = false
                             keep?.close(); keep = null; owners = transport.files().owners()
                         }) { Text("Disconnect") } }
@@ -624,7 +677,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                                     val server = transport.load(address)?.serverOf()
                                     if (!transport.store(address, null)) error = "Could not remove this sign-in."
                                     entries = transport.entries()
-                                    if (server != null && entries.none { transport.load(it)?.serverOf() == server }) transport.files().forget(server)
+                                    if (server != null && entries.none { transport.load(it)?.serverOf() == server }) { transport.files().forget(server); Boosts.forget(purse, server) }
                                     owners = transport.files().owners(); locked = null
                                 }, enabled = !busy) { Text("Forget") }
                             }

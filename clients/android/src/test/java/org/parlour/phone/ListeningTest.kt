@@ -1,5 +1,10 @@
 package org.parlour.phone
 
+import Boosts
+import Purse
+import Relay
+import NostrEvent
+import Sealed
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.KeyEvent
@@ -55,6 +60,8 @@ class ListeningTest {
     private var collections = "[]"
     /** Whether the server has a music library too. */
     private var musical = false
+    /** What the phone told the server it paid. */
+    private var paid = ""
     /** One request to refuse, as "METHOD path", and the status it gets. */
     private var refusal: Pair<String, Int>? = null
 
@@ -77,7 +84,8 @@ class ListeningTest {
         "description":"<p>From the publisher.</p><p>See <a href=\"https://calm.example.test/\">our site</a>.</p><script>alert(1)</script>","funding":[{"url":"https://www.tips.example.test/calm","text":"Buy Ann a tea"}],
         "transcripts":[{"id":"es","language":"es","ready":true,"timed":false},{"id":"en","language":"en-GB","ready":true,"timed":true},{"id":"fr","language":"fr","ready":false,"timed":false}]""")
     private val unknown = episode("e2", "No length given", """"delivery":"enclosure","progress":{"position_ms":0,"finished":false}""")
-    private val calm = """{"id":"c","title":"Calm Show","author":"Ann Field","artwork_url":"/api/v1/podcasts/c/artwork","episode_count":2,"finished_count":0,"in_progress_count":1,"description":"Long talks."}"""
+    private val calm = """{"id":"c","title":"Calm Show","author":"Ann Field","artwork_url":"/api/v1/podcasts/c/artwork","episode_count":2,"finished_count":0,"in_progress_count":1,"description":"Long talks.",
+        "value":{"type":"lightning","method":"keysend","suggested":null,"recipients":[{"name":"Ann Field","type":"node","address":"02ab","split":90,"fee":false},{"name":"Bo","type":"node","address":"02cd","split":10,"fee":false}]}}"""
 
     private fun song(id: String, title: String, disc: Int, number: Int, artists: String = """{"id":"a","name":"Mara Finch"}""") = """{"id":"$id","library_id":"m","album_id":"al","album":"Tidewater Songs","title":"$title","artists":[$artists],
         "disc":$disc,"number":$number,"has_cover":true,"is_favorite":false,"file_id":"f$id","duration_ms":60000,"stream_url":"/api/v1/stream/$id","gain_db":-20.0,"album_gain_db":-6.0,"plan":{"action":"DirectPlay"}}"""
@@ -179,6 +187,7 @@ class ListeningTest {
             path == "audiobooks/h" -> harbour
             path.endsWith("/bookmarks") -> if (request.method == "POST") "{}".also { bookmarks = """[{"id":"m","position_ms":${sent!!["position_ms"]},"title":${sent["title"]},"created_at":"2026-12-23T00:00:00Z"}]""" } else bookmarks
             path.endsWith("/progress") && request.method == "PUT" -> """{"position_ms":${sent!!["position_ms"] ?: 0},"finished":${sent["finished"] ?: false}}"""
+            path == "value/payments" -> if (request.method == "GET") """{"payments":[$paid],"total_sats":4500,"month_sats":900}""" else "{}".also { paid = sent.toString().dropLast(1) + ""","updated_at":"x"}""" }
             path.startsWith("playback/") -> """{"session_id":"s"}"""
             else -> "{}"
         }
@@ -197,11 +206,91 @@ class ListeningTest {
         ui.setContent {
             val input = androidx.compose.ui.platform.LocalInputModeManager.current
             LaunchedEffect(Unit) { if (isTv) input.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard) }
-            ParlourPhone(Accounts(store, client), listening)
+            ParlourPhone(Accounts(store, client), listening, purse)
         }
         click("home.example.com")
         click("Alex")
         shown("Books")
+    }
+
+    private var purse: Purse? = null
+
+    /** A wallet, its relay, and the phone's storage. Pays Ann, and has nothing left for Bo. */
+    private class Pretend(private val held: MutableMap<String, String> = mutableMapOf()) : Purse {
+        private val key = ByteArray(32) { 7 }
+        private var dice = 0
+        val link = "nostr+walletconnect://${NostrEvent.key(key)}?relay=wss://relay.example.test&secret=${"09".repeat(32)}"
+        val asked = CopyOnWriteArrayList<String>()
+        override suspend fun fetch(address: String) = error(address)
+        override fun random(size: Int) = ByteArray(size) { (++dice).toByte() }
+        override fun now() = 1_798_160_000L
+        override fun load(name: String) = held[name]
+        override fun store(name: String, text: String?): Boolean { if (text == null) held.remove(name) else held[name] = text; return true }
+        override fun forget(prefix: String) { held.keys.removeAll { it.startsWith(prefix) } }
+        override suspend fun relay(address: String) = object : Relay {
+            private val out = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+            private fun say(kind: Int, tags: List<List<String>>, text: String) { out.trySend(buildJsonArray { add("EVENT"); add("info"); add(NostrEvent.signed(key, now(), kind, tags, text, random(32)).json) }.toString()) }
+            override suspend fun next() = out.receive()
+            override fun close() {}
+            override suspend fun send(text: String) {
+                val message = Json.parseToJsonElement(text).jsonArray
+                if (message[1].toString() == "\"info\"") say(13194, listOf(listOf("encryption", "nip44_v2")), "pay_keysend")
+                if (message[0].toString() != "\"EVENT\"") return
+                val request = NostrEvent.read(message[1], NostrEvent.key(ByteArray(32) { 9 }))!!
+                val seal = Sealed(key, request.author)
+                val wanted = Json.parseToJsonElement(seal.open(request.content)).jsonObject.getValue("params").jsonObject
+                asked += "${wanted["pubkey"]} ${wanted["amount"]}"
+                say(23195, listOf(listOf("e", request.id)), seal.seal(if ("ab" in asked.last()) """{"result":{"preimage":"00"}}""" else """{"error":{"code":"INSUFFICIENT_BALANCE","message":""}}""", random(32)))
+            }
+        }
+    }
+
+    @Test fun aBoostIsConfirmedPaidAndKept() {
+        assumeFalse(isTv)
+        // The app keeps one for each profile, also from the tests before this one.
+        val wallet = Pretend().also { purse = it; Boosts.forget(it, "test") }
+        start()
+        click("Podcasts")
+        click("Calm Show")
+        click("Boost this show")
+        ui.onNode(hasSetTextAction()).performTextInput("https://example.com")
+        click("Connect")
+        shown("That isn't a wallet address. It starts with nostr+walletconnect://")
+        ui.onNode(hasSetTextAction()).performTextInput(wallet.link)
+        ui.onAllNodesWithText(wallet.link).assertCountEquals(0)
+        click("Connect")
+        shown("Sats")
+        ui.onAllNodes(hasSetTextAction()).onFirst().performTextReplacement("900")
+        shown("810 sats")
+        click("Boost")
+        shown("Send 900 sats now? It can't be taken back. Your wallet may add a network fee.")
+        picture("boost-confirm")
+        assertEquals(emptyList<String>(), wallet.asked)
+        click("Send")
+        shown("Sent 810 sats of 900 sats")
+        shown("Not paid. Your wallet doesn't hold enough.")
+        picture("boost-sent")
+        assertEquals(listOf("\"02ab\" 810000", "\"02cd\" 90000"), wallet.asked)
+        click("What you've sent")
+        shown("900 sats this month · 4,500 sats in all")
+        shown("2026-12-25 · 1 not paid")
+        // Another profile has its own wallet, or none.
+        repeat(4) { back() }
+        click("Profiles")
+        click("Sam")
+        click("Podcasts")
+        click("Calm Show")
+        click("Boost this show")
+        shown("Connect your wallet")
+    }
+
+    @Test fun aTelevisionOffersNoBoost() {
+        assumeTrue(isTv)
+        start()
+        click("Podcasts")
+        click("Calm Show")
+        shown("The longer cut")
+        ui.onAllNodesWithText("Boost this show").assertCountEquals(0)
     }
 
     @After fun quiet() { ui.runOnIdle { listening.close() } }

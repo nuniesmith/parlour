@@ -103,6 +103,59 @@ final class Connection: NSObject, Transport {
         }.resume()
     }
 
+    /// A payment address's server (D53). Never sends the sign-in. Follows it to another https address, as shows with their own domain ask.
+    private let outside = URLSession(configuration: .ephemeral)
+    func fetch(address: String, done: @escaping (String?) -> Void) {
+        guard let url = URL(string: address), url.scheme == "https" else { done(nil); return }
+        outside.dataTask(with: URLRequest(url: url, timeoutInterval: 20)) { data, response, _ in
+            let good = (response as? HTTPURLResponse)?.statusCode == 200 && response?.url?.scheme == "https"
+            DispatchQueue.main.async { done(good ? data.map { String(decoding: $0, as: UTF8.self) } : nil) }
+        }.resume()
+    }
+
+    func line(address: String, done: @escaping (Line?) -> Void) {
+        guard let url = URL(string: address), url.scheme == "wss" else { done(nil); return }
+        done(WalletLine(outside.webSocketTask(with: url)))
+    }
+
+    /// Wallets, apart from the sign-ins that `entries` lists.
+    private func wallet(_ name: String?) -> [String: Any] {
+        var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "org.parlour.wallet"]
+        if let name { query[kSecAttrAccount as String] = name }
+        return query
+    }
+
+    func secret(name: String) -> String? {
+        var query = wallet(name)
+        query[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    func keepSecret(name: String, text: String?) -> Bool {
+        var query = wallet(name)
+        guard let text else {
+            let status = SecItemDelete(query as CFDictionary)
+            return status == errSecSuccess || status == errSecItemNotFound
+        }
+        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: Data(text.utf8)] as CFDictionary)
+        guard status == errSecItemNotFound else { return status == errSecSuccess }
+        // A payment can finish just after the phone locks.
+        query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        query[kSecValueData as String] = Data(text.utf8)
+        return SecItemAdd(query as CFDictionary, nil) == errSecSuccess
+    }
+
+    func forgetSecrets(prefix: String) {
+        var query = wallet(nil)
+        query[kSecMatchLimit as String] = kSecMatchLimitAll
+        query[kSecReturnAttributes as String] = true
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let rows = result as? [[String: Any]] else { return }
+        rows.compactMap { $0[kSecAttrAccount as String] as? String }.filter { $0.hasPrefix(prefix) }.forEach { _ = keepSecret(name: $0, text: nil) }
+    }
+
     /// R21-04: an admin stopped the session; close the player as if Done.
     func close() { watching?.close() }
 
@@ -157,6 +210,36 @@ final class Connection: NSObject, Transport {
             default: done(nil, "Could not reach Parlour. Check the address and connection.")
             }
         }.resume()
+    }
+}
+
+/// A wallet's relay (D53). Keeps the app awake for a payment that was begun.
+private final class WalletLine: NSObject, Line {
+    private let task: URLSessionWebSocketTask
+    private var awake = UIBackgroundTaskIdentifier.invalid
+
+    init(_ task: URLSessionWebSocketTask) {
+        self.task = task
+        super.init()
+        awake = UIApplication.shared.beginBackgroundTask { [weak self] in self?.close() }
+        task.resume()
+    }
+
+    func send(text: String, done: @escaping (KotlinBoolean) -> Void) {
+        task.send(.string(text)) { error in DispatchQueue.main.async { done(KotlinBoolean(bool: error == nil)) } }
+    }
+
+    func next(done: @escaping (String?) -> Void) {
+        task.receive { result in
+            var text: String?
+            if case .success(.string(let said)) = result { text = said }
+            DispatchQueue.main.async { done(text) }
+        }
+    }
+
+    func close() {
+        task.cancel(with: .normalClosure, reason: nil)
+        if awake != .invalid { UIApplication.shared.endBackgroundTask(awake); awake = .invalid }
     }
 }
 

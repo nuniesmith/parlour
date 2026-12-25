@@ -198,6 +198,21 @@ class Phone(private val client: String = "ios", private var token: String? = nul
     suspend fun transcript(id: String) = phoneWire.decodeFromString<TranscriptText>(
         send("podcast-transcripts/$id", null, checkNotNull(token))).passages
 
+    /** Reports a payment this phone made (D54). */
+    internal suspend fun paid(boost: Boost) {
+        send("value/payments", buildJsonObject {
+            put("id", boost.id); put("podcast_id", boost.show); put("episode_id", boost.episode)
+            put("show_title", boost.showTitle); put("episode_title", boost.episodeTitle); put("action", "boost")
+            put("sats", boost.paid); put("paid", boost.count(Share.PAID)); put("failed", boost.count(Share.FAILED))
+            put("unconfirmed", boost.count(Share.UNCONFIRMED)); put("message", boost.message)
+            put("sent_at", isoTime(boost.at * 1000))
+        }.toString(), checkNotNull(token))
+    }
+
+    /** What the profile paid, newest first. [after]: the last one shown. */
+    suspend fun payments(after: Payment? = null) = phoneWire.decodeFromString<Payments>(
+        send("value/payments" + (after?.let { "?before=${queryValue(it.sentAt)}&before_id=${it.id}" } ?: ""), null, checkNotNull(token)))
+
     /** The episodes whose transcripts say [query]. */
     suspend fun said(query: String) = phoneWire.decodeFromString<List<TranscriptHit>>(
         send("podcasts/transcript-search?q=${queryValue(query)}", null, checkNotNull(token)))

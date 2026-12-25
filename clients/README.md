@@ -104,6 +104,8 @@ Remove it and see the space come back.
 the marked passage keeps up with the voice, that a scroll stops the following,
 and that a support link opens the browser.
 
+**Boost this show** works as on iOS (below), on phones only.
+
 Playlists and collections are where iOS has them, with the same rules (below).
 As an admin, make a collection, add a book to it and delete it: the app should
 show each change once you tap Done. Check that the keyboard leaves the name fields in sight. Move an entry twice,
@@ -269,6 +271,13 @@ transcript without times can only be read. Search lists what was **Said in
 podcasts**, and a result opens the transcript there without playing it. Show and
 episode pages list the feed's support links, which open in the browser. The
 rules are in `Transcripts.kt` (D133).
+
+**Boost this show** appears when the feed says whom to pay (D155,
+[how it works](../docs/PODCAST-PAYMENTS.md)). It spends real money. To try it,
+make a wallet connection with a limit of a few hundred sats, and send the
+smallest sum the show accepts. Check the wallet's own list against **What you've
+sent**. Then send one, close the app at once, open it again, and check that the
+wallet shows one payment, not two.
 
 **Download to this device** on a book's or an episode's page keeps it for
 listening without the server; **Downloads** on Home lists them (D135). iOS

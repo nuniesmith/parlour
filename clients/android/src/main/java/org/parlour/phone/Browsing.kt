@@ -1,5 +1,7 @@
 package org.parlour.phone
 
+import BoostPage
+import PaymentsPage
 import DownloadLine
 import LyricsPage
 import NextDownloads
@@ -74,7 +76,8 @@ internal class Page(val title: String, browse: Browse? = null, detail: Video? = 
                     val series: SeriesPage? = null, val author: AuthorPage? = null, val listened: HeardPage? = null, val preferences: Boolean = false,
                     val discover: Boolean = false, val requests: Boolean = false, val wish: Wish? = null,
                     val live: LivePage? = null, val programme: ProgrammePage? = null, val radio: RadioPage? = null, val downloads: Boolean = false,
-                    val music: MusicLibrary? = null, val album: Album? = null, val artist: MusicArtist? = null, val nowPlaying: Boolean = false, val lyrics: LyricsPage? = null) {
+                    val music: MusicLibrary? = null, val album: Album? = null, val artist: MusicArtist? = null, val nowPlaying: Boolean = false, val lyrics: LyricsPage? = null,
+                    val boost: BoostPage? = null, val payments: PaymentsPage? = null) {
     var browse by mutableStateOf(browse)
     var detail by mutableStateOf(detail)
     /** More like [detail], once it is known. */

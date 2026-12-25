@@ -122,7 +122,7 @@ private fun Heading(api: Phone, artwork: String?, title: String, facts: @Composa
     Column(verticalArrangement = Arrangement.spacedBy(6.dp), content = facts)
 }
 
-internal fun LazyListScope.show(api: Phone, page: ShowPage, enabled: Boolean, open: (Episode) -> Unit, change: (suspend () -> Unit) -> Unit) {
+internal fun LazyListScope.show(api: Phone, page: ShowPage, enabled: Boolean, open: (Episode) -> Unit, boost: ((Payee) -> Unit)?, change: (suspend () -> Unit) -> Unit) {
     val show = page.show
     item(key = "show") {
         // Again on coming back, so the list follows what was heard.
@@ -144,6 +144,7 @@ internal fun LazyListScope.show(api: Phone, page: ShowPage, enabled: Boolean, op
         TextButton({ page.whole = !page.whole }) { Text(if (page.whole) "Less" else "More") }
     } }
     if (!show.funding.isNullOrEmpty()) item(key = "support") { SupportLinks(show.funding) }
+    show.payee?.let { to -> if (boost != null) item(key = "boost") { BoostButton(enabled) { boost(to) } } }
     val episodes = show.episodes.orEmpty()
     if (episodes.isEmpty()) item { Text("The feed lists no episodes yet.") }
     items(episodes, key = { it.id }) { episode ->
@@ -168,7 +169,7 @@ internal fun LazyListScope.show(api: Phone, page: ShowPage, enabled: Boolean, op
 }
 
 internal fun LazyListScope.episode(api: Phone, page: EpisodePage, player: BookPlayer?, enabled: Boolean, openShow: (String) -> Unit, openTranscript: () -> Unit,
-                                   play: (Long?) -> Unit, kept: Boolean, download: @Composable () -> Unit, change: (suspend () -> Unit) -> Unit) {
+                                   play: (Long?) -> Unit, kept: Boolean, download: @Composable () -> Unit, boost: ((Payee) -> Unit)?, change: (suspend () -> Unit) -> Unit) {
     val episode = page.episode
     val book = player?.book ?: episode.asBook(page.chapters.orEmpty())
     val here = player?.position ?: book.resumePosition
@@ -206,6 +207,7 @@ internal fun LazyListScope.episode(api: Phone, page: EpisodePage, player: BookPl
     if (transcripts.any { it.ready }) item(key = "transcript") { OutlinedButton(openTranscript, Modifier.fillMaxWidth(), enabled = enabled) { Text("Transcript") } }
     else if (transcripts.isNotEmpty()) item(key = "transcript") { Quiet("The feed lists a transcript for this episode, but Parlour doesn't have it yet.") }
     if (!episode.funding.isNullOrEmpty()) item(key = "support") { SupportLinks(episode.funding) }
+    episode.payee?.let { to -> if (boost != null) item(key = "boost") { BoostButton(enabled) { boost(to) } } }
     if (!episode.description.isNullOrBlank()) item(key = "notes") { Notes(episode.description) }
     chapters(book, here, enabled, play)
 }

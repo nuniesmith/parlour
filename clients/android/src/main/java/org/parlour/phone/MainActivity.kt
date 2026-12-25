@@ -3,6 +3,13 @@ package org.parlour.phone
 import LyricsPage
 import android.os.Bundle
 import Asking
+import BoostPage
+import Boosts
+import Payee
+import PaymentsPage
+import Purse
+import boost
+import payments
 import Kept
 import Likes
 import MusicFilter
@@ -74,17 +81,19 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-internal fun ParlourPhone(accounts: Accounts, listening: Listening) {
+internal fun ParlourPhone(accounts: Accounts, listening: Listening,
+                          // A TV has no keyboard to paste a wallet address with, and anyone in the room could spend.
+                          purse: Purse? = LocalContext.current.let { remember { if (isTv) null else PhonePurse(it.applicationContext) } }) {
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xffefb76b),
                 background = Color(0xff0b0e14), surface = Color(0xff171c2a))) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Phone(accounts, listening)
+            Phone(accounts, listening, purse)
         }
     }
 }
 
 @Composable
-private fun Phone(accounts: Accounts, listening: Listening) {
+private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
     val scope = rememberCoroutineScope()
     var job by remember { mutableStateOf<Job?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -106,6 +115,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
     var likes by remember { mutableStateOf<Likes?>(null) }
     var recent by remember { mutableStateOf<RecentSearches?>(null) }
     var asking by remember { mutableStateOf<Asking?>(null) }
+    var boosts by remember { mutableStateOf<Boosts?>(null) }
     var owners by remember { mutableStateOf(listening.owners()) }
     /** Whose downloads ask for a PIN. */
     var locked by remember { mutableStateOf<Owner?>(null) }
@@ -257,6 +267,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
         likes = Likes(active.phone)
         recent = RecentSearches(active.phone)
         asking = Asking(active.phone)
+        boosts = purse?.let { with -> accounts.server(address)?.let { Boosts.of(active.phone, with, it, chosen.id) } }?.also { it.startSettling() }
         pages.add(Page("Home", first))
         profiles = null
         selected = null
@@ -268,7 +279,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
         val away = Connection(owner.address, offline = true)
         listening.hold(away, owner)
         address = owner.address; viewer = owner.viewer; admin = false; pin = ""; locked = null
-        personal = null; asking = null; shelves = null; likes = Likes(away.phone)
+        personal = null; asking = null; boosts = null; shelves = null; likes = Likes(away.phone)
         api = away
         pages.add(Page("Downloads", downloads = true))
     }
@@ -332,6 +343,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                             accounts.forget(name)
                             if (!isTv) forgetAdmin()
                             saved = accounts.names()
+                            if (server != null && saved.none { accounts.server(it) == server }) purse?.let { Boosts.forget(it, server) }
                             listening.forget(name, server.takeIf { saved.none { other -> accounts.server(other) == server } })
                             owners = listening.owners(); locked = null
                         } }, Modifier.remoteFocus(), enabled = !busy) { Text("Forget") }
@@ -429,6 +441,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                 { songs, next -> songs().add(songs, next) }, ::openAlbum, ::openArtist,
                 { library, genre -> pages.add(Page(genre, music = MusicLibrary(active.phone, library, MusicFilter(genre = genre)))) },
                 { page.left = "lyrics"; pages.add(Page("Lyrics", lyrics = LyricsPage())) }, active.keep, listening::remove, listening::evenOut) { change -> request { change() } } }
+            fun openBoost(to: Payee) { pages.add(Page("Boost", boost = BoostPage(to))) }
             fun openWish(wish: Wish) { pages.add(Page(wish.title.title, wish = wish)) }
             fun openRequests() { if (page.browse != null) page.left = "requests"; pages.add(Page("Requests", requests = true)) }
             val columns = coverColumns(LocalConfiguration.current.screenWidthDp.dp - if (isTv) 88.dp else 36.dp)
@@ -438,7 +451,7 @@ private fun Phone(accounts: Accounts, listening: Listening) {
             page.transcript?.let { open -> key(page) { TranscriptHead(active, open, page.scroll, reading, !busy) { from -> listen(open.open, from) } } }
             page.lyrics?.let { open -> listening.music?.let { LyricsHead(active, open, page.scroll, it) } }
             key(page) { LazyColumn(state = page.scroll, verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
-                if (page.detail == null && page.heard == null && page.show == null && page.playlist == null && page.collection == null && page.series == null && page.author == null && page.wish == null && page.programme == null && page.transcript == null && page.album == null && page.artist == null && !page.nowPlaying && page.lyrics == null) item { Heading(page.title) }
+                if (page.detail == null && page.heard == null && page.show == null && page.playlist == null && page.collection == null && page.series == null && page.author == null && page.wish == null && page.programme == null && page.transcript == null && page.album == null && page.artist == null && !page.nowPlaying && page.lyrics == null && page.boost == null) item { Heading(page.title) }
                 page.browse?.let { data ->
                     val libraries = data.libraries.orEmpty().filter { it.kind in listOf("movies", "shows", "audiobooks", "podcasts", "music", "livetv", "radio") }
                     item(key = "search") { OutlinedButton({ page.left = "search"; pages.add(Page("Search", finder = active.finder())) },
@@ -490,9 +503,11 @@ private fun Phone(accounts: Accounts, listening: Listening) {
                 // The tile that led here is gone, so the remote starts afresh.
                 page.playlist?.let { playlist(active, page, it, ::openBook, ::openEpisode, acts, { pages.remove(page); pages.last().left = null }) { change -> request { change() } } }
                 page.collection?.let { collection(active, page, it, columns, manage, { pages.remove(page) }) { book -> openBook(book.id) } }
-                page.show?.let { show(active, page, it, !busy, { episode -> openEpisode(episode.id) }) { change -> request { change() } } }
+                page.show?.let { show(active, page, it, !busy, { episode -> openEpisode(episode.id) }, boosts?.let { ::openBoost }) { change -> request { change() } } }
                 page.episode?.let { open -> episode(active, page, open, listening, !busy, ::openShow,
-                    { pages.add(Page("Transcript", transcript = TranscriptPage(open))) }, { from -> listen(open, from) }) { change -> request { change() } } }
+                    { pages.add(Page("Transcript", transcript = TranscriptPage(open))) }, { from -> listen(open, from) }, boosts?.let { ::openBoost }) { change -> request { change() } } }
+                page.boost?.let { open -> boosts?.let { boost(it, open) { pages.add(Page("What you've sent", payments = PaymentsPage())) } } }
+                page.payments?.let { payments(active.phone, it, !busy) { change -> request { change() } } }
                 page.transcript?.let { open -> transcript(open, reading, !busy) { from -> listen(open.open, from) } }
                 page.series?.let { series(active, page, it, columns, { book -> openBook(book.id) }) { author -> openAuthor(author, it.series.libraryId) } }
                 page.author?.let { author(active, page, it, columns, { book -> openBook(book.id) }, ::openSeries) }

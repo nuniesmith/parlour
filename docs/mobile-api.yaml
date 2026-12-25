@@ -1478,6 +1478,8 @@ components:
         genres: {type: array, items: {type: string}}
         explicit: {type: boolean}
         funding: {type: array, items: {$ref: '#/components/schemas/FundingLink'}}
+        podcast_guid: {type: string, nullable: true, description: "The feed's podcast:guid."}
+        value: {$ref: '#/components/schemas/ValueBlock'}
         episodes: {type: array, description: 'Show detail only, in the order to list them.', items: {$ref: '#/components/schemas/Episode'}}
     Episode:
       type: object
@@ -1502,6 +1504,26 @@ components:
         progress: {$ref: '#/components/schemas/BookProgress'}
         transcripts: {type: array, description: Episode detail only., items: {$ref: '#/components/schemas/Transcript'}}
         funding: {type: array, description: "Episode detail only; the show's.", items: {$ref: '#/components/schemas/FundingLink'}}
+        value: {$ref: '#/components/schemas/ValueBlock'}
+    ValueBlock:
+      type: object
+      nullable: true
+      description: Who a listener can pay (D52). In detail answers only. Without recipients there is nobody to pay.
+      required: [recipients]
+      properties:
+        suggested: {type: string, nullable: true, description: "The amount the feed suggests, as it writes it."}
+        recipients: {type: array, items: {$ref: '#/components/schemas/ValueRecipient'}}
+    ValueRecipient:
+      type: object
+      required: [type, address, split, fee]
+      properties:
+        name: {type: string, nullable: true}
+        type: {type: string, description: node or lnaddress}
+        address: {type: string}
+        custom_key: {type: string, nullable: true}
+        custom_value: {type: string, nullable: true}
+        split: {type: integer, format: int64, description: 'Its share of the sum of all shares, or with fee a percentage taken first.'}
+        fee: {type: boolean}
     FundingLink:
       type: object
       required: [url]

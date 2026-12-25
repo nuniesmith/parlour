@@ -34,4 +34,5 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.6.1")
     implementation("androidx.media3:media3-session:1.6.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
+    implementation("fr.acinq.secp256k1:secp256k1-kmp-jni-android:0.19.0")
 }

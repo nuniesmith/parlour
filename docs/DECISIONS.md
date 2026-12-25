@@ -3567,3 +3567,19 @@ with a word.
     profile's own history only.
   - Export format version 6 carries payments by the phone's id, so the same
     payment never counts twice.
+- **D155. How the apps pay a podcast.** Decided 2026-12-25, filling in D53.
+  - The wallet's address is kept for one profile on one server, in the iPhone's
+    Keychain or under Android's own key. It is never shown again, synced, exported
+    or backed up, and goes when the saved server is forgotten.
+  - Only NIP-44 encryption. The older NIP-04 doesn't show when a message was
+    changed on its way, so a wallet that offers nothing else is refused.
+  - Each share is written down before it is sent, and a share without a clear
+    answer is never sent again. Paying a show twice is worse than leaving the
+    listener to look in their wallet.
+  - Every boost asks once more before it is sent, and one can't be over 1,000,000
+    sats, which is taken for a slip of the finger.
+  - A payment goes on when its page is closed.
+  - Fire TV gets no wallet: it has no way to paste an address, and anyone in the
+    room could spend.
+  - The curve is libsecp256k1 (`fr.acinq.secp256k1`). The rest is small enough to
+    keep here, and is checked against the 92 published NIP-44 vectors.

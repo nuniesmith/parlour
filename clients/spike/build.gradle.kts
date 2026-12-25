@@ -30,8 +30,11 @@ kotlin {
             dependencies {
                 implementation(compose.material3)
                 implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
+                // The last release for Kotlin 2.1.
+                implementation("fr.acinq.secp256k1:secp256k1-kmp:0.19.0")
             }
         }
+        jvmMain.dependencies { implementation("fr.acinq.secp256k1:secp256k1-kmp-jni-jvm:0.19.0") }
         commonTest.dependencies {
             implementation(kotlin("test"))
             implementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
