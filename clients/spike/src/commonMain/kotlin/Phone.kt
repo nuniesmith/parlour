@@ -202,7 +202,7 @@ class Phone(private val client: String = "ios", private var token: String? = nul
     internal suspend fun paid(boost: Boost) {
         send("value/payments", buildJsonObject {
             put("id", boost.id); put("podcast_id", boost.show); put("episode_id", boost.episode)
-            put("show_title", boost.showTitle); put("episode_title", boost.episodeTitle); put("action", "boost")
+            put("show_title", boost.showTitle); put("episode_title", boost.episodeTitle); put("action", boost.action)
             put("sats", boost.paid); put("paid", boost.count(Share.PAID)); put("failed", boost.count(Share.FAILED))
             put("unconfirmed", boost.count(Share.UNCONFIRMED)); put("message", boost.message)
             put("sent_at", isoTime(boost.at * 1000))

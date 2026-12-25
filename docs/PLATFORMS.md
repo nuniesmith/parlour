@@ -13,7 +13,7 @@ unit tests.** Android and Fire TV have not run on a real device yet
 | Picture-in-picture | Yes | Yes | Yes | No, by design (D128) |
 | Audiobooks: shelves, chapters, bookmarks, series, authors | Yes | Yes | Yes | Yes |
 | Podcasts: episodes, chapters, transcripts, support links | Yes | Yes | Yes | Yes |
-| Paying a podcast from your own wallet (D155) | No, by design (D53) | Yes, untried with a real wallet | Yes, untried with a real wallet | No, by design |
+| Paying a podcast from your own wallet, once or while listening (D155, D156) | No, by design (D53) | Yes, untried with a real wallet | Yes, untried with a real wallet | No, by design |
 | Speed, sleep timer, media keys or lock screen | Yes (G1) | Yes | Yes | Yes |
 | Playlists | Yes | Yes | Yes | Yes |
 | Collections | Yes | Yes; changed on the web pages | Yes; changed on the web pages | Read only (D120) |

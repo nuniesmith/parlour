@@ -29,6 +29,8 @@ internal class BoostPage(val to: Payee) {
     var sender by mutableStateOf("")
     var sure by mutableStateOf(false)
     var address by mutableStateOf("")
+    var rate by mutableStateOf<String?>(null)
+    var limit by mutableStateOf<String?>(null)
     val sats get() = amount.toLongOrNull()?.takeIf { it in 1..MOST_SATS }
 }
 
@@ -62,6 +64,7 @@ internal fun LazyListScope.boost(boosts: Boosts, page: BoostPage, openPayments: 
         if (!boosts.sending) item(key = "again") { OutlinedButton({ page.sure = false; boosts.again() }, Modifier.fillMaxWidth()) { Text("Send another") } }
     } else if (!boosts.connected) item(key = "connect") { Connect(boosts, page) }
     else if (!boosts.sending) item(key = "send") { Send(boosts, page) }
+    if (boosts.connected) item(key = "stream") { Streaming(boosts, page) }
     item(key = "payments") { TextButton(openPayments) { Text("What you've sent") } }
     if (boosts.connected && !boosts.sending) item(key = "disconnect") { TextButton({ boosts.disconnect() }) { Text("Disconnect wallet") } }
 }
@@ -110,6 +113,33 @@ private fun Send(boosts: Boosts, page: BoostPage) = Column(verticalArrangement =
     }
 }
 
+@Composable
+private fun Streaming(boosts: Boosts, page: BoostPage) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val now = boosts.stream
+    Text("Sats while you listen", style = MaterialTheme.typography.titleMedium)
+    val sentSoFar = "${sats(boosts.streamed)} sent this month, of at most ${sats(now.limit)}."
+    if (page.to.show in now.shows) {
+        Text("This show gets ${sats(now.rate)} for each minute you play. $sentSoFar")
+        if (boosts.streamFull) Text("That is this month's limit, so nothing more is sent until next month.", color = MaterialTheme.colorScheme.error)
+        boosts.streamProblem?.let { Text("Last time: $it", color = MaterialTheme.colorScheme.error) }
+        OutlinedButton({ boosts.stopStream(page.to.show) }, Modifier.fillMaxWidth()) { Text("Stop") }
+    } else {
+        Quiet("Off for this show. When it is on, Parlour pays every $STREAM_MINUTES minutes you play, without asking. The amount and the limit are the same for every show.")
+        val rate = (page.rate ?: now.rate.toString()); val limit = (page.limit ?: now.limit.toString())
+        val a = rate.toLongOrNull()?.takeIf { it in 1..MOST_A_MINUTE }; val most = limit.toLongOrNull()?.takeIf { it in 1..MOST_SATS }
+        val fits = a == null || most == null || most >= a * STREAM_MINUTES
+        @Composable fun number(text: String, label: String, wrong: String?, change: (String) -> Unit) =
+            OutlinedTextField(text, { change(it.filter { c -> c in '0'..'9' }.take(7)) }, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), isError = wrong != null, supportingText = wrong?.let { { Text(it) } })
+        number(rate, "Sats a minute", if (a == null) "From 1 to ${sats(MOST_A_MINUTE)}" else null) { page.rate = it }
+        number(limit, "Most sats a month", if (most == null) "From 1 to ${sats(MOST_SATS)}" else if (!fits) "At least ${sats(a!! * STREAM_MINUTES)}, one payment" else null) { page.limit = it }
+        if (a != null) Quiet("${sats(a * 60)} for an hour. $sentSoFar")
+        boosts.streamProblem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        val focus = LocalFocusManager.current
+        OutlinedButton({ focus.clearFocus(); boosts.startStream(page.to.show, a!!, most!!) }, Modifier.fillMaxWidth(), enabled = a != null && most != null && fits) { Text("Turn on for this show") }
+    }
+}
+
 /** What this profile paid, from every phone. */
 internal class PaymentsPage {
     var held by mutableStateOf<Payments?>(null)
@@ -137,7 +167,7 @@ internal fun LazyListScope.payments(api: Phone, page: PaymentsPage, enabled: Boo
     if (rows.isEmpty()) item { Text("Nothing sent yet.") }
     items(rows, key = { it.id }) { row -> Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Row { Text(row.showTitle, Modifier.weight(1f)); Text(sats(row.sats)) }
-        Quiet(listOfNotNull(row.sentAt.take(10), row.episodeTitle, row.failed.takeIf { it > 0 }?.let { "$it not paid" },
+        Quiet(listOfNotNull(row.sentAt.take(10), row.episodeTitle, "while listening".takeIf { row.action == "stream" }, row.failed.takeIf { it > 0 }?.let { "$it not paid" },
             row.unconfirmed.takeIf { it > 0 }?.let { "$it not confirmed" }).joinToString(" · "))
         row.message?.let { Text("“$it”", style = MaterialTheme.typography.bodyMedium) }
     } }

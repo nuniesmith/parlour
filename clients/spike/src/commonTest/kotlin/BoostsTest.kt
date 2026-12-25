@@ -1,6 +1,9 @@
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import parlour.api.*
@@ -179,6 +182,64 @@ class BoostsTest {
         val new = told.filter { it["id"] != old }
         assertTrue(new.isNotEmpty() && new.all { it.number("unconfirmed") == 2L }, new.toString())
         assertEquals(2, Json.parseToJsonElement(world.held.getValue("me/boosts")).jsonArray.size)
+    }
+
+    @Test fun paysForEachTenMinutesListened() = streaming { world, boosts ->
+        val show = payee(to("a", 9), to("b", 1, node = true))
+        boosts.heard(show, 3_600_000)
+        runCurrent()
+        assertEquals(emptyList(), world.asked, "off until it is turned on")
+        boosts.startStream("show-1", 5, 5000)
+        boosts.heard(show, 599_999)
+        runCurrent()
+        assertEquals(emptyList(), world.asked)
+        // What was heard is kept, to the minute, when the app ends.
+        val again = Boosts(api, world, "me")
+        again.heard(show, 60_000)
+        advanceUntilIdle()
+        assertEquals(listOf("lnbc450n1pretend", null), world.asked.map { it.second["invoice"]?.jsonPrimitive?.content })
+        assertEquals(5_000, world.asked[1].second.number("amount"))
+        assertEquals(listOf("\"stream\"", "50", "\"ep-1\""), listOf("action", "sats", "episode_id").map { told.single()[it].toString() })
+        assertEquals(50, again.streamed)
+        assertNull(again.current, "not shown as a boost")
+        again.stopStream("show-1")
+        again.heard(show, 3_600_000)
+        advanceUntilIdle()
+        assertEquals(1, told.size)
+    }
+
+    @Test fun neverPassesTheMonthsLimit() = streaming { world, boosts ->
+        boosts.startStream("show-1", 10, 250)
+        suspend fun listen() { boosts.heard(payee(to("a", 1)), 600_000); advanceUntilIdle() }
+        repeat(4) { listen() }
+        assertEquals(2, world.asked.size)
+        assertTrue(boosts.streamFull)
+        world.time += 40 * 86_400
+        assertEquals(0, boosts.streamed)
+        listen()
+        assertEquals(3, world.asked.size)
+        assertEquals(100, boosts.streamed)
+    }
+
+    @Test fun onlyWhatMayHaveGoneCountsTowardsTheLimit() = streaming { world, boosts ->
+        boosts.startStream("show-1", 10, 250)
+        world.answer = { method, _ -> no(method, "INSUFFICIENT_BALANCE") }
+        repeat(5) { boosts.heard(payee(to("a", 1)), 600_000); advanceUntilIdle() }
+        assertEquals(0, boosts.streamed)
+        assertEquals("Your wallet doesn't hold enough.", boosts.streamProblem)
+        world.answer = { _, _ -> null }
+        repeat(5) { boosts.heard(payee(to("a", 1)), 600_000); advanceUntilIdle() }
+        assertEquals(200, boosts.streamed)
+        assertEquals(7, world.asked.size)
+        // Another wallet starts with every show off, and this month's sum.
+        boosts.disconnect(); boosts.connect(link)
+        assertEquals(emptySet(), boosts.stream.shows)
+        assertEquals(200, boosts.streamed)
+    }
+
+    private fun streaming(test: suspend kotlinx.coroutines.test.TestScope.(World, Boosts) -> Unit) = runTest {
+        kotlinx.coroutines.Dispatchers.setMain(kotlinx.coroutines.test.StandardTestDispatcher(testScheduler))
+        try { val world = World(); test(world, ready(world)) } finally { kotlinx.coroutines.Dispatchers.resetMain() }
     }
 
     @Test fun refusesWhatItCannotUse() = runTest {

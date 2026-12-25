@@ -9,6 +9,7 @@ import Payee
 import PaymentsPage
 import Purse
 import boost
+import payee
 import payments
 import Kept
 import Likes
@@ -392,7 +393,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
                 scope.launch { under.loadChapters(active) }
                 pages.add(Page("Transcript", transcript = TranscriptPage(under, hit.transcriptId, hit.passage)))
             }
-            fun listen(open: EpisodePage, from: Long?) = listening.play(active, address, viewer, open.episode.asBook(open.chapters.orEmpty()), from, open.episode)
+            fun listen(open: EpisodePage, from: Long?) = listening.play(active, address, viewer, open.episode.asBook(open.chapters.orEmpty()), from, open.episode, boosts?.let { { heard, ms -> heard.payee?.let { to -> it.heard(to, ms) } } })
             // The remote starts on the first thing in it, or on Play for songs.
             fun openPlaylist(id: String) = request {
                 val playlist = active.phone.playlist(id)

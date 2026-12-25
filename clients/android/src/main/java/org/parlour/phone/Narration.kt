@@ -63,11 +63,11 @@ internal class Listening(context: Context, private val files: KeptFiles? = if (i
     private var viewer = ""
 
     /** [from] null: where it was left. */
-    fun play(api: Connection, server: String, viewer: String, book: Book, from: Long?, episode: Episode? = null) {
+    fun play(api: Connection, server: String, viewer: String, book: Book, from: Long?, episode: Episode? = null, heard: ((Episode, Long) -> Unit)? = null) {
         if (player?.book?.id != book.id) {
             begin(api, server, viewer)
             player = BookPlayer(api.phone, api.keep?.local(book, episode) ?: book, api.base, narration, CoroutineScope(Dispatchers.Main + work),
-                speeds.getFloat(episode?.podcastId ?: book.id, 1f).toDouble(), episode, keep = api.keep)
+                speeds.getFloat(episode?.podcastId ?: book.id, 1f).toDouble(), episode, keep = api.keep, heard = heard)
         }
         from?.let { player?.seek(it) }
         player?.play()

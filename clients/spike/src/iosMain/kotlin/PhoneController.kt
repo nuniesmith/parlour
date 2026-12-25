@@ -1,3 +1,4 @@
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.ui.Alignment
@@ -9,6 +10,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.ComposeUIViewController
@@ -365,7 +368,8 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         if (player?.book?.id != book.id) {
             closePlayer()
             // Speed is kept per book, and per show.
-            player = BookPlayer(phone!!, keep?.local(book, episode) ?: book, origin, transport.speaker(), scope, savedSpeed(episode?.podcastId ?: book.id), episode, keep = keep)
+            player = BookPlayer(phone!!, keep?.local(book, episode) ?: book, origin, transport.speaker(), scope, savedSpeed(episode?.podcastId ?: book.id), episode, keep = keep,
+                heard = boosts?.let { { heard, ms -> heard.payee?.let { to -> it.heard(to, ms) } } })
         }
         from?.let { player?.seek(it) }
         player?.play()
@@ -485,7 +489,9 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     val amber = Color(0xffedb266)
     MaterialTheme(colorScheme = darkColorScheme(primary = amber, background = Color(0xff0b0e14))) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            BoxWithConstraints(Modifier.safeContentPadding().imePadding().padding(horizontal = 22.dp)) {
+            val focus = LocalFocusManager.current
+            // The number keyboard has no key that closes it, so a tap beside the fields does.
+            BoxWithConstraints(Modifier.pointerInput(Unit) { detectTapGestures { focus.clearFocus() } }.safeContentPadding().imePadding().padding(horizontal = 22.dp)) {
             val columns = coverColumns(maxWidth)
             // An iPad window's own buttons sit in the top corner, outside the safe area's count.
             val pad = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad

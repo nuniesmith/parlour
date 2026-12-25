@@ -3583,3 +3583,14 @@ with a word.
     room could spend.
   - The curve is libsecp256k1 (`fr.acinq.secp256k1`). The rest is small enough to
     keep here, and is checked against the 92 published NIP-44 vectors.
+- **D156. Sats while listening are paid every ten minutes, up to a limit.**
+  Decided 2026-12-25, filling in D53.
+  - It is off for every show until the listener turns it on there, because it pays
+    without asking.
+  - Ten minutes at a time. A payment each minute would cost more in network fees
+    than small shares are worth, and fill the history.
+  - The limit counts what this phone sent, before each payment is made. Asking the
+    server first would stop payments whenever it is slow, so two phones can each
+    reach the limit. The wallet's own limit covers both.
+  - A failed payment is dropped. Saving it up would send a large sum later, when
+    nobody expects it.

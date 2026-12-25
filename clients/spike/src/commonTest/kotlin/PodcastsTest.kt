@@ -106,6 +106,16 @@ class PodcastsTest {
         assertTrue(rig.calls.none { "duration_ms" in it }, "${rig.calls}")
     }
 
+    @Test fun tellsHowLongAnEpisodeWasPlayedOnTheClock() = runTest {
+        val rig = Rig(this) { episode() }
+        val played = mutableListOf<Long>()
+        val player = BookPlayer(rig.api.also { it.restore("""{"token":"fixture"}""") }, rig.api.episode("e").asBook(), "https://h", rig.output,
+            backgroundScope, speed = 2.0, episode = rig.api.episode("e"), clock = { currentTime }, heard = { episode, ms -> assertEquals("e", episode.id); played += ms })
+        player.play(); rig.after(5000)
+        player.pause(); rig.after(60_000)
+        assertEquals(5000, played.sum(), "not 10 s, and no pause")
+    }
+
     @Test fun anExpiredAddressIsAskedForAgainWithItsChapters() = runTest {
         val rig = Rig(this) { episode(asked = it) }
         val player = rig.open()

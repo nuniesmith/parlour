@@ -279,6 +279,10 @@ smallest sum the show accepts. Check the wallet's own list against **What you've
 sent**. Then send one, close the app at once, open it again, and check that the
 wallet shows one payment, not two.
 
+**Sats while you listen** is on the same page, off until you turn it on for a
+show (D156). Try it with 1 sat a minute and a limit of 20: play eleven minutes
+with the phone locked, and see one payment of 10 sats in the wallet.
+
 **Download to this device** on a book's or an episode's page keeps it for
 listening without the server; **Downloads** on Home lists them (D135). iOS
 fetches the files itself, also while the app is closed, though swiping the app

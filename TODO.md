@@ -3411,7 +3411,7 @@ this track among the streaming stages.
   *The owner's go-ahead, 2026-12-25.* Spec: `docs/PODCAST-PAYMENTS.md`.
   - [x] The history on the server, in sync and in exports (D154).
   - [x] The wallet and boosts in the iPhone, iPad and Android apps (D155).
-  - [ ] Sats while listening: off by default, with a monthly limit.
+  - [x] Sats while listening: off by default, with a monthly limit (D156).
   - [ ] Try it with the owner's own wallet and a small sum.
 - [x] P2.0-W **Whisper pilot: dropped (D137).** Parlour shows the
   transcripts a feed provides and makes none.

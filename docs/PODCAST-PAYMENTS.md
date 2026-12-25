@@ -4,8 +4,8 @@ A listener sends sats to a show from their own Lightning wallet, connected in
 the phone app (D53). **Parlour never holds money or keys.** The server keeps
 only each profile's history (D54, D154).
 
-Built: the history on the server, and boosts from the iPhone, iPad and Android
-apps. **Not yet tried with a real wallet.** Sats while listening come next.
+Built: the history on the server, and boosts and sats while listening from the
+iPhone, iPad and Android apps. **Not yet tried with a real wallet.**
 
 ## Boosting a show
 
@@ -23,6 +23,23 @@ wallet enforces that limit, whatever Parlour does.
 
 **What you've sent** lists the profile's payments from every phone. Fire TV has
 no wallet, and nothing can be sent while offline.
+
+## Sats while you listen (D156)
+
+It is off until you turn it on for a show, on the page that sends a boost. You
+choose the sats a minute and the most a month. Both are the same for every show.
+
+- **Every ten minutes you play, the phone pays for those ten** without asking,
+  split as a boost is. Minutes are counted on the clock, so an episode at double
+  speed costs half. A pause costs nothing.
+- **Less than ten minutes carries over** to the show's next episode.
+- **The limit covers everything sent while listening this month (UTC) from this
+  phone.** A payment that would pass it isn't made. A payment without an answer
+  counts, because the money may have gone. Boosts don't count.
+- **What couldn't be sent isn't made up for later.** The page says why the last
+  one failed.
+- Nothing is sent for a download played without the server.
+- Disconnecting the wallet turns it off for every show.
 
 ## How the phone pays (D155)
 

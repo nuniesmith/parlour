@@ -69,6 +69,8 @@ class BookPlayer(
     private val api: Phone, book: Book, private val origin: String, private val speaker: Speaker,
     private val scope: CoroutineScope, speed: Double = 1.0,
     val episode: Episode? = null, private val clock: () -> Long = monotonic(), private val keep: Keep? = null,
+    /** An [episode] was played for this many ms more. */
+    private val heard: ((Episode, Long) -> Unit)? = null,
 ) : SpeakerEvents {
     var book by mutableStateOf(book)
         private set
@@ -236,7 +238,10 @@ class BookPlayer(
 
     private fun count() {
         val now = clock()
-        if (playing) listened += now - lastTick
+        if (playing) {
+            listened += now - lastTick
+            episode?.let { heard?.invoke(it, now - lastTick) }
+        }
         lastTick = now
     }
 
