@@ -46,7 +46,7 @@ private fun Plan.report(position: Long, session: String?) = buildJsonObject {
     if (session == null) put("client_name", "Parlour Android") else put("session_id", session)
 }
 
-/** One open player: the title and the episodes that follow it. [run] is the
+/** One open player: the title and the parts or episodes that follow it. [run] is the
  *  only coroutine that changes the stream, so a new episode, another audio
  *  track and a lost address never overlap. The screen's buttons queue here. */
 @Stable
@@ -59,6 +59,8 @@ internal class Viewing(
     /** The sign-in in use. What its downloads hold plays from [file], also without the server. */
     private val here: Connection? = null,
     private val file: (String) -> File = ::File,
+    /** A file of the edition to play (D158), or of the part that plays (D159). */
+    private var edition: String? = null,
     /** What this device decodes, asked once. */
     private val caps: suspend () -> JsonObject,
 ) : Player.Listener {
@@ -80,6 +82,7 @@ internal class Viewing(
     private val actions = Channel<suspend () -> Unit>(Channel.UNLIMITED)
     private var guide: PlayerGuide? = null
     private var item = first.id
+    private var part: Int? = null
     private var api: Connection? = null
     private var failed = emptySet<String>()
     private var session: String? = null
@@ -133,13 +136,14 @@ internal class Viewing(
     // Streams
 
     private suspend fun ask(link: Connection, audio: Int?) = link.read<Plan>(
-        "items/$item/playback-info?client=android" + audio?.let { "&audio=$it" }.orEmpty(), caps())
+        "items/$item/playback-info?client=android" + audio?.let { "&audio=$it" }.orEmpty() +
+            edition?.let { "&file_id=$it" }.orEmpty() + part?.let { "&part=$it" }.orEmpty(), caps())
 
     /** Asks for [item]'s stream, trying each saved address once. */
     private suspend fun load(at: Long?, play: Boolean) {
         loading = true
         step = Step()
-        here?.keep?.plan(item)?.let { plan ->
+        here?.keep?.plan(item, edition)?.let { plan ->
             kept = PlaybackReports(here.phone, plan, here.keep)
             return show(plan, null, at, play)
         }
@@ -163,7 +167,8 @@ internal class Viewing(
     }
 
     private fun show(next: Plan, link: Connection?, at: Long?, play: Boolean) {
-        val same = plan?.itemId == next.itemId
+        val same = plan?.itemId == next.itemId && plan?.part == next.part
+        next.part?.let { edition = next.fileId; part = it.index }
         if (!same) sheets.clear()
         // Captions chosen during this title stay; a new one starts with the profile's.
         val media = next.media(link?.base, (if (same) caption() else null) ?: next.defaultSubtitleId, file)
@@ -271,9 +276,10 @@ internal class Viewing(
 
     private fun place(ended: Boolean) { position = guide?.lastPosition(player.currentPosition, ended) }
 
-    /** Plays the next episode in this same player. */
+    /** Plays the film's next part, or the next episode, in this same player. */
     private suspend fun roll() {
-        val next = plan?.nextEpisode ?: return
+        val next = plan?.nextPart
+        val episode = if (next == null) plan?.nextEpisode ?: return else null
         place(player.playbackState == Player.STATE_ENDED)
         player.pause()
         step = Step()
@@ -281,8 +287,10 @@ internal class Viewing(
         say("Starting $nextLine…")
         finish()
         if (stoppedByAdmin) return
-        item = next.id
-        heard = null
+        edition = next?.fileId
+        part = next?.index
+        // The parts of a film have the same sounds.
+        if (episode != null) { item = episode.id; heard = null }
         position = null
         failed = emptySet()
         load(null, true)

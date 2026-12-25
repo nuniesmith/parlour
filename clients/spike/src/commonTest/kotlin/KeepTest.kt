@@ -40,6 +40,8 @@ class KeepTest {
         var place = 10_000L
         var film = film("m1")
         var watched = 0L to false
+        /** The file of the edition last played, once the film has several. */
+        var last: String? = null
         var next = "[]"
         var replies = mutableListOf<String>()
         val sent = mutableListOf<Pair<String, JsonObject>>()
@@ -59,8 +61,9 @@ class KeepTest {
             if (body != null) sent.add("$method $path" to Json.parseToJsonElement(body).jsonObject)
             return when {
                 path == "profiles" -> "[]"
-                path == "items/f/download?client=ios" || path == "items/g/download?client=ios" -> film
-                path == "items/f" -> """{"id":"f","title":"Harbour","kind":"movie","has_poster":true,"user_state":{"position_ms":${watched.first},"played":${watched.second},"is_favorite":true}}"""
+                path.startsWith("items/f/download?client=ios") || path == "items/g/download?client=ios" -> film
+                path == "items/f" -> """{"id":"f","title":"Harbour","kind":"movie","has_poster":true,"user_state":{"position_ms":${watched.first},"played":${watched.second},"is_favorite":true},
+                    "editions":[${last?.let { l -> listOf("std" to "null", "cut" to "\"Final Cut\"").joinToString(",") { (id, name) -> """{"file_id":"$id","name":$name,"selected":${id == l}}""" } }.orEmpty()}]}"""
                 path == "items/s/next-episodes" -> next
                 path == "items/g" -> """{"id":"g","title":"Night","kind":"episode"}"""
                 path.startsWith("subtitles/") -> "WEBVTT"
@@ -314,6 +317,29 @@ class KeepTest {
         // A book uses any connection.
         rig.keep.download("b", false, "Tides", "Ann"); rig.after(1)
         assertFalse(rig.folder.wifi.getValue("srv-me/b/aa.mp3"))
+    }
+
+    @Test fun aKeptEditionHasItsOwnFileAndPlace() = runTest {
+        val rig = Rig(this); rig.signIn()
+        rig.last = "std"; rig.watched = 20_000L to false
+        val film = rig.api.detail("f")
+        assertEquals("std", film.edition(null, rig.keep, false)!!.fileId, "the one last played")
+        val cut = film.edition("cut", rig.keep, false)!!
+        rig.keep.download("f", false, "Harbour", "", video = true, edition = cut); rig.after(1); rig.folder.arrive("mm"); rig.after(1000)
+        assertEquals("POST items/f/download?client=ios&file_id=cut", rig.sent.first { "/download" in it.first }.first)
+        assertEquals("Final Cut · On this device · 1 kB", rig.keep.line(rig.keep.find("f")!!))
+        assertEquals("cut", rig.api.detail("f").edition(null, rig.keep, false)!!.fileId, "the one that is here")
+        assertNull(rig.keep.plan("f", "std"), "the other one streams")
+        assertEquals(0, rig.keep.plan("f", "cut")!!.resumePositionMs, "the saved place is in the other one")
+        rig.restartOffline()
+        assertNull(rig.api.detail("f").edition(null, rig.keep, true), "no choice without the server")
+        PlaybackReports(rig.api, rig.keep.plan("f")!!, rig.keep).event(30_000, false)
+        rig.offline = false; rig.open(); rig.keep.push()
+        val place = rig.bodies("POST sync/progress").single()["progress"]!!.jsonArray.single().jsonObject
+        assertEquals("ff", place["file_id"]!!.jsonPrimitive.content)
+        rig.last = "cut"; rig.watched = 40_000L to false
+        rig.api.detail("f")
+        assertEquals(40_000, rig.keep.plan("f")!!.resumePositionMs)
     }
 
     @Test fun aFilmIsAskedForAgainOnlyWhileItIsMade() = runTest {

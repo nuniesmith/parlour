@@ -138,7 +138,19 @@ internal val Video.episodeLabel get() = aired ?: episodeNumbers?.takeIf { kind =
 /** "2024 · PG-13 · ★ 7.8 · 1h 42m", with only what is known. */
 internal val Video.facts: String get() {
     val stars = voteAverage?.takeIf { it > 0 }?.let { (it * 10).roundToInt() }
-    val minutes = files.orEmpty().firstNotNullOfOrNull { it.durationMs }?.let { (it / 60_000).toInt() }?.takeIf { it > 0 }
     return listOfNotNull(episodeLabel, year?.toString(), contentRating, stars?.let { "★ ${it / 10}.${it % 10}" },
-        minutes?.let { if (it < 60) "${it}m" else "${it / 60}h ${it % 60}m" }).joinToString(" · ")
+        runtime(files.orEmpty().firstNotNullOfOrNull { it.durationMs })).joinToString(" · ")
+}
+
+private fun runtime(ms: Long?) = ms?.let { it / 60_000 }?.takeIf { it > 0 }?.let { if (it < 60) "${it}m" else "${it / 60}h ${it % 60}m" }
+
+/** "Final Cut", or "Standard" for the plain film (D158). */
+internal val Edition.title get() = name ?: "Standard"
+internal val Edition.label get() = listOfNotNull(title, runtime(durationMs)).joinToString(" · ")
+
+/** The edition Play opens and Download keeps: the one [picked], else the one on this device, else the
+ *  one last played. Null when there is nothing to choose; without the server, what is here plays. */
+internal fun Video.edition(picked: String?, keep: Keep?, offline: Boolean): Edition? {
+    val all = if (offline) emptyList() else editions.orEmpty()
+    return all.find { it.fileId == picked } ?: all.find { it.fileId == keep?.edition(id) } ?: all.find { it.selected == true } ?: all.firstOrNull()
 }

@@ -166,10 +166,12 @@ class Phone(private val client: String = "ios", private var token: String? = nul
     internal suspend fun nextEpisodes(series: String) = phoneWire.decodeFromString<List<Video>>(
         send("items/$series/next-episodes", null, checkNotNull(token)))
 
-    /** [audio]: the `stream_index` of the track to play (D121). */
-    suspend fun plan(id: String, audio: Int? = null): Plan {
+    /** [audio]: the `stream_index` of the track to play (D121). [file]: one of the edition's (D158).
+     *  [part]: which of its parts (D159). */
+    suspend fun plan(id: String, audio: Int? = null, file: String? = null, part: Int? = null): Plan {
         val caps = """{"caps":{"direct":[],"hls":{"video":["h264"],"audio":["aac"]}}}"""
-        val plan = phoneWire.decodeFromString<Plan>(send("items/$id/playback-info?client=$client" + (audio?.let { "&audio=$it" } ?: ""), caps, checkNotNull(token)))
+        val plan = phoneWire.decodeFromString<Plan>(send("items/$id/playback-info?client=$client" + audio?.let { "&audio=$it" }.orEmpty() +
+            file?.let { "&file_id=$it" }.orEmpty() + part?.let { "&part=$it" }.orEmpty(), caps, checkNotNull(token)))
         require(plan.itemId == id && plan.streamKind == "hls" && plan.streamUrl.startsWith("/api/v1/"))
         return plan
     }
@@ -372,9 +374,9 @@ class Phone(private val client: String = "ios", private var token: String? = nul
         send(if (album) "music/albums/$id/download?$musician" else "${heard(id, episode)}/download?client=$client", null, checkNotNull(token)))
 
     /** The same for a film or an episode of a show (D141). [plays] is the device's report of the
-     *  files it plays. Asking can have the server start a copy. */
-    internal suspend fun videoManifest(id: String, plays: String) = phoneWire.decodeFromString<DownloadManifest>(
-        send("items/$id/download?client=$client", plays, checkNotNull(token)))
+     *  files it plays. [file]: one of the edition's (D158). Asking can have the server start a copy. */
+    internal suspend fun videoManifest(id: String, plays: String, file: String? = null) = phoneWire.decodeFromString<DownloadManifest>(
+        send("items/$id/download?client=$client" + file?.let { "&file_id=$it" }.orEmpty(), plays, checkNotNull(token)))
 
     /** Has the server download an episode it only streams, so there is a file to keep (D140). */
     internal suspend fun fetch(episode: String) { send("podcast-episodes/$episode/download", "{}", checkNotNull(token)) }
@@ -383,6 +385,7 @@ class Phone(private val client: String = "ios", private var token: String? = nul
     internal suspend fun replay(places: List<Place>) = phoneWire.decodeFromString<ReplayAnswer>(send("sync/progress", buildJsonObject {
         putJsonArray("progress") { places.forEach { place -> addJsonObject {
             put(if (place.episode) "episode_id" else "item_id", place.id); put("position_ms", place.position)
+            place.file?.let { put("file_id", it) }
             if (place.finished) put("finished", true)
             put("client_updated_at", isoTime(place.at))
         } } }
@@ -458,8 +461,8 @@ class Phone(private val client: String = "ios", private var token: String? = nul
  *  player's first report that isn't a stop, so leaving before playback
  *  (the caption picker's Cancel, a failed open) reports nothing and
  *  counts no play. What [keep] has plays from the device, also without
- *  the server. */
-class PlaybackReports(private val phone: Phone, plan: Plan, private val keep: Keep? = null) {
+ *  the server. [edition]: a file of the one that was chosen (D158). */
+class PlaybackReports(private val phone: Phone, plan: Plan, private val keep: Keep? = null, private var edition: String? = null) {
     var plan = plan
         private set
     private var session: String? = null
@@ -516,18 +519,22 @@ class PlaybackReports(private val phone: Phone, plan: Plan, private val keep: Ke
      *  stream still plays. */
     suspend fun audio(streamIndex: Int, position: Long): Plan {
         if (session != null && event(position, stopped = false)) throw StoppedByAdmin()
-        return phone.plan(plan.itemId, streamIndex).also { plan = it }
+        // Of a film in parts, this part again, wherever the saved place is.
+        return phone.plan(plan.itemId, streamIndex, if (plan.part != null) plan.fileId else edition, plan.part?.index).also { plan = it }
     }
 
-    /** Ends this episode at [position] and opens the next. A lost stop
+    /** Ends this episode, or this part of a film, at [position] and opens the next. A lost stop
      *  report doesn't keep the viewer from it. */
     suspend fun next(position: Long): Plan {
-        val next = checkNotNull(plan.nextEpisode)
+        val part = plan.nextPart
+        val next = if (part == null) checkNotNull(plan.nextEpisode) else null
         if (stoppedByAdmin) throw StoppedByAdmin()
         try { event(position, stopped = true) }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (_: Exception) {}
         session = null; begun = false
+        if (next == null) return phone.plan(plan.itemId, plan.audioStreamIndex, part!!.fileId, part.index).also { plan = it }
+        edition = null
         return (keep?.plan(next.id) ?: phone.plan(next.id)).also { plan = it }
     }
 }

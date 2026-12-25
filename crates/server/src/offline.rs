@@ -1068,6 +1068,9 @@ pub struct ReplayRecord {
     /// …the podcast episode (exactly one of the two).
     #[serde(default)]
     pub episode_id: Option<Uuid>,
+    /// The film's file it was in, which says which edition (D158).
+    #[serde(default)]
+    pub file_id: Option<Uuid>,
     /// Where the app was, book-global for a book. Required.
     pub position_ms: i64,
     /// The app's finished flag. Without it the library's finish rule
@@ -1087,6 +1090,7 @@ pub struct ReplayRecord {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ValidReplay {
     pub target: Target,
+    pub file_id: Option<Uuid>,
     pub position_ms: i64,
     pub finished: Option<bool>,
     pub hidden: Option<bool>,
@@ -1152,6 +1156,7 @@ pub fn validate_replay(
     }
     Ok(ValidReplay {
         target,
+        file_id: r.file_id,
         position_ms: r.position_ms,
         finished: r.finished,
         hidden: r.hidden,
@@ -1520,7 +1525,11 @@ async fn replay_video(
     v: &ValidReplay,
 ) -> Result<Option<(ReplayStatus, Option<ProgressDto>)>, AppError> {
     let reached: Option<(Option<i64>,)> = sqlx::query_as(
-        "SELECT (SELECT max(f.duration_ms) FROM media_files f WHERE f.item_id = i.id)
+        "SELECT COALESCE(
+                  (SELECT f.duration_ms FROM media_files f WHERE f.item_id = i.id AND f.id = COALESCE($3,
+                      (SELECT u.file_id FROM user_data u WHERE u.profile_id = $1 AND u.item_id = i.id),
+                      parlour_main_file(i.id))),
+                  (SELECT max(f.duration_ms) FROM media_files f WHERE f.item_id = i.id))
          FROM media_items i
          JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $1
            AND parlour_rating_allows(a.max_rating, i.id)
@@ -1528,6 +1537,7 @@ async fn replay_video(
     )
     .bind(profile_id)
     .bind(item_id)
+    .bind(v.file_id)
     .fetch_optional(&app.pool)
     .await
     .map_err(AppError::from)?;
@@ -1539,15 +1549,17 @@ async fn replay_video(
     let played = v.finished == Some(true) || crate::playback::watched(position, length);
     let written: Option<WatchedRow> = sqlx::query_as(
         "INSERT INTO user_data (profile_id, item_id, position_ms, duration_ms, played,
-                                last_played_at, updated_at, position_at)
-         VALUES ($1, $2, $3, $4, $5, $6, now(), $6)
+                                last_played_at, updated_at, position_at, file_id)
+         VALUES ($1, $2, $3, $4, $5, $6, now(), $6,
+                 (SELECT id FROM media_files WHERE id = $7 AND item_id = $2))
          ON CONFLICT (profile_id, item_id) DO UPDATE SET
             position_ms = EXCLUDED.position_ms,
             duration_ms = COALESCE(EXCLUDED.duration_ms, user_data.duration_ms),
             played = user_data.played OR EXCLUDED.played,
             last_played_at = GREATEST(user_data.last_played_at, EXCLUDED.last_played_at),
             updated_at = now(),
-            position_at = EXCLUDED.position_at
+            position_at = EXCLUDED.position_at,
+            file_id = COALESCE(EXCLUDED.file_id, user_data.file_id)
          WHERE user_data.position_at IS NULL OR user_data.position_at < EXCLUDED.position_at
          RETURNING position_ms, duration_ms, played, last_played_at, updated_at, position_at",
     )
@@ -1557,6 +1569,7 @@ async fn replay_video(
     .bind(length)
     .bind(played)
     .bind(v.at)
+    .bind(v.file_id)
     .fetch_optional(&app.pool)
     .await
     .map_err(AppError::from)?;
@@ -1696,6 +1709,7 @@ mod tests {
         ReplayRecord {
             item_id: Some(book(1)),
             episode_id: None,
+            file_id: None,
             position_ms,
             finished: None,
             hidden: None,

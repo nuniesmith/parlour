@@ -3634,3 +3634,16 @@ with a word.
     is there. Renaming it would lose its history over a disk that comes back.
   - Skip buttons are left out, and phones can't keep a film in parts: the apps
     keep one file per film.
+- **D160. A phone keeps the edition you chose, and plays it first.** Decided
+  2026-12-25, with editions and parts in the apps.
+  - The choice sits beside Play on iPhone, Android and Fire TV, and Download
+    keeps the chosen edition. A film's page opens on the edition that is on the
+    phone, else on the one last played.
+  - Choosing another edition streams it. Without the server there is no choice:
+    what is on the phone plays.
+  - A place reached offline names its file, so the server measures it by that
+    edition's length and returns to it. Without a file, as from an older app, it
+    is measured by the file last played, else the main one, and no longer by the
+    longest.
+  - The next part starts by itself with the same sound, also with autoplay
+    off, and doesn't count towards "Still watching?".

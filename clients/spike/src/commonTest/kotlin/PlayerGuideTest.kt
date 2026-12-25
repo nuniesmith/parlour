@@ -62,6 +62,21 @@ class PlayerGuideTest {
         assertTrue(PlayerGuide(plan()).at(100_000, ended = true).end)
     }
 
+    @Test fun aFilmGoesOnToItsNextPartAtTheVeryEndWithoutACard() {
+        val first = plan().copy(part = PlanPart(1, 5), nextPart = NextPart("f2", 2))
+        val guide = PlayerGuide(first)
+        assertEquals("part 2", guide.nextLine)
+        assertEquals(Step(), guide.at(99_999))
+        assertEquals(Step(), guide.at(100_000), "the last pictures still play")
+        // Also with autoplay off, and however many parts nobody touched it for.
+        repeat(4) {
+            assertEquals(Step(roll = true), guide.at(100_000, playing = false, ended = true))
+            guide.begin(first.copy(autoplayNext = false))
+        }
+        guide.begin(plan(next = next).copy(part = PlanPart(5, 5)))
+        assertEquals(Step(countdown = 10), guide.at(100_000, ended = true), "nobody is asked if they are still there")
+    }
+
     @Test fun cancelKeepsTheCardAwayAndOffersTheButtonInAnyMode() {
         for (mode in listOf("off", "auto", "button")) {
             val guide = PlayerGuide(plan(credits, skip = mode, next = next))

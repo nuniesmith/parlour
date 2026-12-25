@@ -1061,6 +1061,7 @@ Content-Type: application/json
 | Field | |
 |---|---|
 | `item_id` / `episode_id` | The book, film or episode of a show, or the podcast episode: exactly one |
+| `file_id` | Optional, for a film or an episode of a show: the file the place is in, which says which edition (D160). One that isn't the title's is ignored |
 | `position_ms` | **Required.** Where the app was, book-global for a book. Not negative; clamped onto the book or episode |
 | `finished` | Optional. Without it, the library's finish rule decides from the position |
 | `hidden` | Optional: hidden from Continue Listening. Without it, a moved position clears the flag and an unmoved one keeps it |

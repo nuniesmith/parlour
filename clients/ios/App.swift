@@ -1133,7 +1133,7 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
         if appeared { UIAccessibility.post(notification: .layoutChanged, argument: count) }
     }
 
-    /// Plays the next episode in this same player.
+    /// Plays the film's next part, or the next episode, in this same player.
     private func roll() {
         changing = true
         let last = guide.lastPosition(position: position, ended: ended)
@@ -1147,7 +1147,7 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
         viewing.next(position: last) { [weak self] plan in
             guard let self, !self.closed else { return }
             guard let plan else {
-                let alert = UIAlertController(title: nil, message: "The next episode could not be loaded.", preferredStyle: .alert)
+                let alert = UIAlertController(title: nil, message: self.plan.nextPart == nil ? "The next episode could not be loaded." : "The next part could not be loaded.", preferredStyle: .alert)
                 alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in self.finish(false) })
                 self.present(alert, animated: true)
                 return

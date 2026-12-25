@@ -31,8 +31,7 @@ server, and since D131 it is open to testers and contributors.
   radio, and the iOS, Android and Fire TV apps.
 - **Built, but never run on the real thing:** GPU transcoding (T26, D109),
   and the Android and Fire TV apps (N5, S5).
-- **Next to build:** the edition choice and parts in the apps (M7), and the
-  smaller podcast extras (P2.0-5).
+- **Next to build:** the smaller podcast extras (P2.0-5).
 - **Waiting for the owner:** the cutover week (E4), the device checks
   (R21-11, R21-12), a trial payment from a real wallet (P2.0-4), and the
   questions in `docs/OFFLINE-VIDEO.md`.
@@ -5885,7 +5884,7 @@ them. Those tracked elsewhere:
   - **Fix:** accept BCP 47 tags and English names, normalised to one
     form, and match the profile's preference the same way.
   - **Test:** Appendix A's names, as unit fixtures.
-- [ ] Review M7 (L): **editions, multi-part, anime and multi-episode
+- [x] Review M7 (L): **editions, multi-part, anime and multi-episode
   files.**
   - **Now:** the parser drops `{edition-…}` and keeps `cd1`/`cd2` as
     two items. It doesn't read anime's absolute numbers or dated
@@ -5914,8 +5913,9 @@ them. Those tracked elsewhere:
   - *Editions, 2026-12-25 (D158):* a film's page offers its editions on the web,
     and resume returns to the one last played.
   - *Parts, 2026-12-25 (D159):* a film or episode split over several files plays
-    as one on the web, with one place. Still open:
-    the choice in the apps. The owner said to go ahead.
+    as one on the web, with one place.
+  - *Apps, 2026-12-25 (D160):* iPhone, Android and Fire TV offer the editions and
+    go from part to part. A download keeps the chosen edition.
 - [x] Review M11 (S): **grants can't be revoked.**
   - **Now:** there is only `POST /api/v1/admin/libraries/{id}/access`
     (`libraries.rs:592`).

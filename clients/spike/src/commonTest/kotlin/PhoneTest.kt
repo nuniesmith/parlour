@@ -177,6 +177,40 @@ class PhoneTest {
             "stopped v t2 12000 sv", "plan w", "start w t3 0 null"), events)
     }
 
+    /** D158, D159: "Final Cut" is the film's second edition, in two parts. */
+    @Test fun aFilmsPartsFollowOneAnotherInTheChosenEdition() = runTest {
+        val events = mutableListOf<String>()
+        val phone = Phone { _, path, body, _ ->
+            when {
+                path == "profiles" -> "[]"
+                "playback-info" in path -> {
+                    events.add(path.removePrefix("items/").replace("/playback-info?client=ios", ""))
+                    if (path.startsWith("items/w")) """{"item_id":"w","file_id":"w1","stream_kind":"hls","stream_url":"/api/v1/w","resume_position_ms":0,"subtitles":[]}"""
+                    else if ("part=2" in path) """{"item_id":"v","file_id":"c2","stream_kind":"hls","stream_url":"/api/v1/c2","resume_position_ms":0,"subtitles":[],"audio_stream_index":2,
+                        "part":{"index":2,"count":2},"next_part":null,"next_episode":{"id":"w","title":"Next","kind":"episode"}}"""
+                    else """{"item_id":"v","file_id":"c1","stream_kind":"hls","stream_url":"/api/v1/c1","resume_position_ms":0,"subtitles":[],"audio_stream_index":${if ("audio=2" in path) 2 else 1},
+                        "part":{"index":1,"count":2},"next_part":{"file_id":"c2","index":2}}"""
+                }
+                else -> {
+                    val data = Json.parseToJsonElement(body!!).jsonObject
+                    events.add(listOf(path.removePrefix("playback/"), data["file_id"]?.jsonPrimitive?.content, data["position_ms"]).joinToString(" "))
+                    """{"session_id":"s"}"""
+                }
+            }
+        }
+        phone.restore("""{"token":"fixture"}""")
+        val reports = PlaybackReports(phone, phone.plan("v", file = "cut"), edition = "cut")
+        reports.event(0, stopped = false)
+        reports.audio(2, 5000)
+        assertEquals("c2", reports.next(25_000).fileId)
+        reports.event(0, stopped = false)
+        reports.audio(1, 9000)
+        assertEquals("w", reports.next(40_000).itemId)
+        reports.audio(1, 0)
+        assertEquals(listOf("v&file_id=cut", "start c1 0", "progress c1 5000", "v&audio=2&file_id=c1&part=1", "stopped c1 25000",
+            "v&audio=2&file_id=c2&part=2", "start c2 0", "progress c2 9000", "v&audio=1&file_id=c2&part=2", "stopped c2 40000", "w", "w&audio=1"), events)
+    }
+
     @Test fun onlyAdminAccountsAreOfferedTheWebAdmin() = runTest {
         for (role in listOf(true, false)) {
             val phone = Phone { _, path, body, _ ->
