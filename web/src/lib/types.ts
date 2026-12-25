@@ -1528,6 +1528,12 @@ export interface ListenerShow {
   funding: FundingLink[];
 }
 
+/** Somebody the feed names; `role` is lower case, as "host, editor". */
+export interface Credit {
+  name: string;
+  role: string;
+}
+
 /** AB10's decision for a downloaded episode (`?client=web`). */
 export interface EpisodePlan {
   action: 'DirectPlay' | 'Remux' | 'Transcode';
@@ -1571,9 +1577,12 @@ export interface ListenerEpisode {
   transcripts?: ListedTranscript[];
   /** The show's; also on that answer only. */
   funding?: FundingLink[];
+  /** Also there only: who is in it, else who makes the show. */
+  people?: Credit[];
 }
 
 export interface ListenerShowDetail extends ListenerShow {
+  people: Credit[];
   episodes: ListenerEpisode[];
 }
 

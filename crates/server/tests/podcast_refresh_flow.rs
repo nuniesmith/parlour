@@ -908,6 +908,10 @@ async fn podcasting_2(
         &NAMESPACE[..start],
         value("Host"),
         &NAMESPACE[end..]
+    )
+    .replace(
+        "<language>en</language>",
+        "<language>en</language><PC:person>Bo Sample</PC:person>",
     );
     stub.serve("ns", ok(&v1, None, None));
     let id = add_show(pool, library, &format!("{feeds}/ns"), "Pending C").await;
@@ -986,6 +990,14 @@ async fn podcasting_2(
         ])
     );
     assert_eq!(e1["funding"], funding);
+    assert_eq!(
+        detail["people"],
+        json!([{"name": "Bo Sample", "role": "host"}])
+    );
+    let guest = json!([{"name": "Ada Fictional", "role": "guest"}]);
+    assert_eq!(e1["people"], guest, "its own, not the show's");
+    let (_, e2) = app.req(Method::GET, &two, None).await;
+    assert_eq!(e2["people"], detail["people"], "the show's");
     assert_eq!(e1["value"], detail["value"], "the show's block");
     let (s, sync) = app.req(Method::GET, "/api/v1/sync", None).await;
     assert_eq!(s, 200, "{sync}");

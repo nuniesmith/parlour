@@ -81,7 +81,7 @@ class ListeningTest {
     private fun episode(id: String, title: String, more: String) = """{"id":"$id","podcast_id":"c","show_title":"Calm Show","library_id":"o","title":"$title","downloaded":false,
         "artwork_url":"/api/v1/podcasts/c/artwork","stream_url":"/api/v1/podcast-episodes/$id/stream?token=x","published_at":"2026-12-20T00:00:00Z",$more}"""
     private val cut = episode("e1", "The longer cut", """"delivery":"enclosure","can_download":true,"length_ms":60000,"progress":{"position_ms":20000,"finished":false},
-        "description":"<p>From the publisher.</p><p>See <a href=\"https://calm.example.test/\">our site</a>.</p><script>alert(1)</script>","funding":[{"url":"https://www.tips.example.test/calm","text":"Buy Ann a tea"}],
+        "description":"<p>From the publisher.</p><p>See <a href=\"https://calm.example.test/\">our site</a>.</p><script>alert(1)</script>","funding":[{"url":"https://www.tips.example.test/calm","text":"Buy Ann a tea"}],"people":[{"name":"Ann Field","role":"host"},{"name":"Bo Reed","role":"guest, editor"}],
         "transcripts":[{"id":"es","language":"es","ready":true,"timed":false},{"id":"en","language":"en-GB","ready":true,"timed":true},{"id":"fr","language":"fr","ready":false,"timed":false}]""")
     private val unknown = episode("e2", "No length given", """"delivery":"enclosure","progress":{"position_ms":0,"finished":false}""")
     private val calm = """{"id":"c","title":"Calm Show","author":"Ann Field","artwork_url":"/api/v1/podcasts/c/artwork","episode_count":2,"finished_count":0,"in_progress_count":1,"description":"Long talks.",
@@ -595,6 +595,7 @@ class ListeningTest {
         back()
         shown("Resume at 0:40")
         ui.onNodeWithText("Buy Ann a tea  tips.example.test").assertExists()
+        ui.onNodeWithText("With Ann Field (host), Bo Reed (guest, editor)").assertExists()
         picture("transcript-episode")
         click("Resume at 0:40")
         click("Transcript")
@@ -646,9 +647,11 @@ class ListeningTest {
         following(true)
         back()
         focused("Pause")
-        repeat(4) { press(KeyEvent.KEYCODE_DPAD_DOWN); ui.mainClock.advanceTimeBy(300) }
+        repeat(5) { press(KeyEvent.KEYCODE_DPAD_DOWN); ui.mainClock.advanceTimeBy(300) }
         focused("Buy Ann a tea  www.tips.example.test/calm") // A TV can't open it.
         picture("transcript-episode")
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        focused("With Ann Field (host), Bo Reed (guest, editor)")
         press(KeyEvent.KEYCODE_DPAD_UP)
         focused("Transcript")
         press(KeyEvent.KEYCODE_DPAD_CENTER)

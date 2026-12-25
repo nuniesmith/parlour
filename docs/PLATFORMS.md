@@ -14,7 +14,7 @@ unit tests.** Android and Fire TV have not run on a real device yet
 | Thumbnails while scrubbing | Yes | The video itself moves (D148) | Yes | Yes |
 | Picture-in-picture | Yes | Yes | Yes | No, by design (D128) |
 | Audiobooks: shelves, chapters, bookmarks, series, authors | Yes | Yes | Yes | Yes |
-| Podcasts: episodes, chapters, transcripts, support links | Yes | Yes | Yes | Yes |
+| Podcasts: episodes, chapters, transcripts, people, support links | Yes | Yes | Yes | Yes |
 | Paying a podcast from your own wallet, once or while listening (D155, D156) | No, by design (D53) | Yes, untried with a real wallet | Yes, untried with a real wallet | No, by design |
 | Speed, sleep timer, media keys or lock screen | Yes (G1) | Yes | Yes | Yes |
 | Playlists | Yes | Yes | Yes | Yes |
@@ -31,7 +31,7 @@ unit tests.** Android and Fire TV have not run on a real device yet
 | Discover and requests | Yes | Yes | Yes | Yes |
 | Downloads: films, episodes, books, podcasts, albums | No, by design | Yes | Yes | No, by design (D136) |
 | Server admin | Yes | Yes, the web pages | Yes, the web pages | No, by design (D120) |
-| Suggestions on the TV's own home screen | — | — | — | No (G5) |
+| Suggestions on the TV's own home screen | — | — | — | Not possible (G5) |
 
 Live TV can be watched, not recorded, everywhere. The player has no quality
 menu anywhere (D46). [UI-API.md](UI-API.md) maps each action to its route.
@@ -52,5 +52,9 @@ menu anywhere (D46). [UI-API.md](UI-API.md) maps each action to its route.
   Opus ones on the web. Fixed on 2026-12-24 in the same way.
 - **G8. Changing a collection from a phone** meant finding it in Server admin.
   Since 2026-12-24 admins have buttons that open the right page.
-- **G5. Fire TV shows nothing on its home screen**, such as the next episode.
-  This needs a real Fire TV to check.
+- **G5. Fire TV shows nothing on its home screen**, such as the next episode,
+  and can't. Amazon [ended the row for apps' own
+  suggestions](https://developer.amazon.com/docs/fire-tv/recommendations-send-recommendations.html)
+  in May 2025. Its [replacement](https://developer.amazon.com/docs/fire-tv/get-started-with-firetv-integration-sdk)
+  takes only apps Amazon has allowed, with their titles in a catalog filed with
+  Amazon, which a private library can't be.

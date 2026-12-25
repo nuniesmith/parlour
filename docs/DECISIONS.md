@@ -3647,3 +3647,13 @@ with a word.
     longest.
   - The next part starts by itself with the same sound, also with autoplay
     off, and doesn't count towards "Still watching?".
+- **D161. Podcast people are shown by name and role only.** Decided 2026-12-25.
+  - A show's and an episode's page say who the feed names, such as "With Ann
+    Field (host), Mara Finch (guest)", on the web and in every app. An episode
+    that names nobody shows the show's people. It is read from the tags already
+    stored (D51), so older episodes have it too.
+  - The feed's links to people and their pictures stay out of API answers. They
+    are publisher addresses, and D52 allows only support links and payments.
+  - Live episodes and alternate versions wait for a count of the owner's shows.
+    Of eight public feeds checked, seven name people, two list a live episode
+    and five have alternate versions of some episodes.

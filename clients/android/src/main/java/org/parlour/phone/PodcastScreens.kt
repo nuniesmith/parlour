@@ -23,6 +23,7 @@ import asBook
 import asChapters
 import clockTime
 import counts
+import credited
 import facts
 import feedNotes
 import kotlinx.coroutines.CancellationException
@@ -158,6 +159,7 @@ internal fun LazyListScope.show(api: Connection, page: Page, open: ShowPage, ena
         Notes(show.description, if (open.whole) Int.MAX_VALUE else 4)
         TextButton({ open.whole = !open.whole }, Modifier.remoteFocus()) { Text(if (open.whole) "Less" else "More") }
     } }
+    if (!show.people.isNullOrEmpty()) item(key = "people") { Text(show.people.credited, Modifier.remoteStop()) }
     if (!show.funding.isNullOrEmpty()) item(key = "support") { SupportLinks(show.funding) }
     show.payee?.let { to -> if (boost != null) item(key = "boost") { BoostButton(enabled) { boost(to) } } }
     val episodes = show.episodes.orEmpty()
@@ -233,6 +235,7 @@ internal fun LazyListScope.episode(api: Connection, page: Page, open: EpisodePag
     if (transcripts.any { it.ready }) item(key = "transcript") {
         OutlinedButton({ page.left = "transcript"; openTranscript() }, Modifier.fillMaxWidth().remoteFocus(page.left == "transcript"), enabled = enabled) { Text("Transcript") }
     } else if (transcripts.isNotEmpty()) item(key = "transcript") { Quiet("The feed lists a transcript for this episode, but Parlour doesn't have it yet.") }
+    if (!episode.people.isNullOrEmpty()) item(key = "people") { Text(episode.people.credited, Modifier.remoteStop()) }
     if (!episode.funding.isNullOrEmpty()) item(key = "support") { SupportLinks(episode.funding) }
     episode.payee?.let { to -> if (boost != null) item(key = "boost") { BoostButton(enabled) { boost(to) } } }
     if (!episode.description.isNullOrBlank()) item(key = "notes") { Notes(episode.description) }

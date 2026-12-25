@@ -515,6 +515,9 @@ cut.
   URL. A paid feed's address can hold a private token. A show's `funding`
   links and `value` recipients are the two exceptions (D52): they are there
   to be shown.
+- **People (D161).** A show's and an episode's detail list `people: [{name,
+  role}]`, from the feed. An episode without its own names the show's. The
+  feed's links and pictures of them stay out, as above.
 - **An episode's transcripts.** `GET /podcast-episodes/{id}` lists them as
   `transcripts: [{id, language, kind, ready, timed}]`, with `kind` either
   `captions` or `transcript`. Offer the ones that are `ready`: the server

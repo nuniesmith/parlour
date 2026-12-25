@@ -36,6 +36,7 @@
   import ListenControls from '$lib/ListenControls.svelte';
   import { session } from '$lib/session.svelte';
   import ShowArt from '$lib/ShowArt.svelte';
+  import People from '$lib/People.svelte';
   import SupportLinks from '$lib/SupportLinks.svelte';
   import Transcript from '$lib/Transcript.svelte';
   import {
@@ -656,6 +657,7 @@
     <p class="dim small">{chapters.error}</p>
   {/if}
 
+  <People people={ep.people ?? []} />
   <SupportLinks links={ep.funding ?? []} />
 
   {#if notes}
