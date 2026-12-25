@@ -1,9 +1,10 @@
 # Recording live TV: design (2026-12-24)
 
-**Waiting for the owner's answers. Nothing is built.** Recording was decided
-out on 2026-11-29 (D42 (e)), because the indexers already bring in anything
-worth keeping. The owner listed it again on 2026-12-24. Accepting this design
-reverses D42 (e). Code was read at `c706369`.
+**Skipped for now, maybe later. Nothing is built.** Recording was decided out
+on 2026-11-29 (D42 (e)), because the indexers already bring in anything worth
+keeping. The owner looked at it again and skipped it on 2026-12-25, as a feature
+that might be nice to have. D42 (e) stands; building this would reverse it. Code
+was read at `c706369`.
 
 **Recommendation:** build it only if there are programmes the indexers don't
 have, such as local news, sport or community channels. For films and series,
@@ -15,7 +16,7 @@ search and downloads work on every platform without new code there. Broadcast
 captions are carried inside the picture; whether Parlour can show those is
 unchecked.
 
-## Questions for the owner
+## Questions to answer before building it
 
 1. **What would you record?** If nothing comes to mind, I recommend leaving
    D42 as it is.

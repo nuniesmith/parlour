@@ -2378,8 +2378,8 @@ the shared screens. The S tasks below stay as the iOS checklist.
   - [x] G8: buttons in the phone apps that open the web's page for changing a
     collection (D120).
   - [ ] Later: an Apple TV app. The owner has no Apple TV to check it on yet.
-  - [ ] Recording live TV: the [design](docs/RECORDING.md) waits for the
-    owner's answers. Until then it stays out (D42 (e)).
+  - [ ] Maybe later: recording live TV. The owner skipped it on 2026-12-25;
+    the [design](docs/RECORDING.md) is kept, and D42 (e) stands.
 
 ---
 
