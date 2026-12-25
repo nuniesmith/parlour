@@ -8,6 +8,7 @@ unit tests.** Android and Fire TV have not run on a real device yet
 | Feature | Web | iPhone, iPad | Android phone | Fire TV |
 |---|---|---|---|---|
 | Films and shows: browse, filter, search, details | Yes | Yes | Yes | Yes |
+| Choosing a film's edition (D158) | Yes | Next | Next | Next |
 | Player: resume, audio, captions, skip intro, next episode, "Still watching?" | Yes | Yes | Yes | Yes |
 | Thumbnails while scrubbing | Yes | The video itself moves (D148) | Yes | Yes |
 | Picture-in-picture | Yes | Yes | Yes | No, by design (D128) |

@@ -757,12 +757,11 @@ pub(crate) async fn match_season(
                         WHERE m.item_id = p.item_id AND m.kind = 'credits'
                           AND m.source = 'chapters') AS chapter_credits
          FROM (
-             SELECT DISTINCT ON (f.item_id) f.id, f.item_id, f.path, f.relative_path,
+             SELECT f.id, f.item_id, f.path, f.relative_path,
                     f.duration_ms, f.size_bytes, f.mtime, f.file_hash
-             FROM media_files f
-             JOIN media_items i ON i.id = f.item_id
-             WHERE i.parent_id = $1 AND i.kind = 'episode' AND f.available
-             ORDER BY f.item_id, f.relative_path, f.path
+             FROM media_items i
+             JOIN media_files f ON f.id = parlour_main_file(i.id)
+             WHERE i.parent_id = $1 AND i.kind = 'episode'
          ) p
          ORDER BY p.relative_path, p.path",
     )

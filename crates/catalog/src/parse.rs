@@ -29,7 +29,8 @@ use chrono::{Datelike, NaiveDate};
 /// - 2: titles that start with a number (`24 (2001)`), several episodes in
 ///   one file, `Specials` folders and four-digit episodes (D134).
 /// - 3: dates and running numbers in Shows libraries (D157).
-pub const PARSE_VERSION: i32 = 3;
+/// - 4: a film's edition (D158).
+pub const PARSE_VERSION: i32 = 4;
 
 /// What a file name says about the item it belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +47,8 @@ pub struct ParsedName {
     /// For episodes: the series title (from the file name when
     /// present, else the folder). For movies: same as `title`.
     pub series_title: Option<String>,
+    /// "Final Cut", when the name says which edition this is (D158).
+    pub edition: Option<String>,
 }
 
 const RELEASE_TAGS: &[&str] = &[
@@ -127,6 +130,95 @@ fn name_title(raw: &str) -> (String, Option<i32>) {
     match clean_title(raw) {
         (title, Some(year)) if title.is_empty() && !raw.contains('(') => (year.to_string(), None),
         read => read,
+    }
+}
+
+/// The edition in `{edition-Final Cut}`, wherever it stands.
+fn tagged_edition(stem: &str) -> Option<String> {
+    let at = stem.to_ascii_lowercase().find("{edition-")? + "{edition-".len();
+    let name = &stem[at..at + stem[at..].find('}')?];
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let known = phrase_edition(&name, 0).and_then(|(known, rest)| rest.is_empty().then_some(known));
+    known.or(Some(name)).filter(|n| !n.is_empty())
+}
+
+/// The editions a name may give without a tag, by their words in lower case
+/// and without apostrophes.
+const EDITIONS: &[(&[&str], &str)] = &[
+    (&["directors", "cut"], "Director's Cut"),
+    (&["director", "s", "cut"], "Director's Cut"),
+    (&["final", "cut"], "Final Cut"),
+    (&["theatrical"], "Theatrical"),
+    (&["extended"], "Extended"),
+    (&["unrated"], "Unrated"),
+    (&["imax"], "IMAX"),
+];
+
+/// The known editions in `stem` from its word number `from` on, and `stem`
+/// without them.
+fn phrase_edition(stem: &str, from: usize) -> Option<(String, String)> {
+    let words = words(stem);
+    let plain: Vec<String> = words
+        .iter()
+        .map(|&(a, b)| stem[a..b].to_lowercase().replace(['\'', '’'], ""))
+        .collect();
+    let (mut names, mut rest, mut kept, mut i) = (Vec::new(), String::new(), 0, from);
+    while i < plain.len() {
+        let start = if plain[i] == "the" { i + 1 } else { i };
+        let found = EDITIONS.iter().find(|(phrase, _)| {
+            plain[start..].len() >= phrase.len()
+                && phrase.iter().zip(&plain[start..]).all(|(a, b)| a == b)
+        });
+        let Some((phrase, name)) = found else {
+            i += 1;
+            continue;
+        };
+        let mut end = start + phrase.len();
+        if plain
+            .get(end)
+            .is_some_and(|w| matches!(w.as_str(), "cut" | "edition" | "version"))
+        {
+            end += 1;
+        }
+        names.push(*name);
+        rest.push_str(&stem[kept..words[i].0]);
+        kept = words[end - 1].1;
+        i = end;
+    }
+    rest.push_str(&stem[kept..]);
+    (!names.is_empty()).then(|| (names.join(" "), rest.trim().to_string()))
+}
+
+/// Where each word of a file name starts and ends.
+fn words(stem: &str) -> Vec<(usize, usize)> {
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    let mut open = false;
+    for (at, c) in stem.char_indices() {
+        let part = c.is_alphanumeric() || matches!(c, '\'' | '’');
+        match (part, open) {
+            (true, true) => out.last_mut().expect("an open word").1 = at + c.len_utf8(),
+            (true, false) => out.push((at, at + c.len_utf8())),
+            _ => {}
+        }
+        open = part;
+    }
+    out
+}
+
+/// A film's edition, and its name without it (D158). A phrase counts only
+/// after the year, so the film *Final Cut (2022)* keeps its title.
+fn film_edition(stem: &str) -> (Option<String>, String) {
+    let words = words(stem);
+    let is_year = |&(a, b): &(usize, usize)| is_year_token(&stem[a..b]).is_some();
+    let year = words
+        .iter()
+        .position(|w| stem[..w.0].ends_with('(') && is_year(w))
+        .or_else(|| words.iter().position(is_year));
+    let phrase = year.and_then(|at| phrase_edition(stem, at + 1));
+    let tagged = tagged_edition(stem);
+    match phrase {
+        Some((name, rest)) => (tagged.or(Some(name)), rest),
+        None => (tagged, stem.to_string()),
     }
 }
 
@@ -479,12 +571,14 @@ fn parse(rel_path: &str, show: bool) -> ParsedName {
                 Some(ep_title)
             },
             series_title: Some(series_title),
+            edition: tagged_edition(stem),
         };
     }
 
     // Movie (or an episode file with no pattern — treat as a
     // standalone item under its folder title).
-    let (mut title, mut year) = name_title(stem);
+    let (edition, name) = film_edition(stem);
+    let (mut title, mut year) = name_title(&name);
     if let Some(dir) = title_dir {
         let (dir_title, dir_year) = name_title(dir);
         // TRaSH folders carry the canonical title; prefer the folder
@@ -507,6 +601,7 @@ fn parse(rel_path: &str, show: bool) -> ParsedName {
         air_date: None,
         episode_title: None,
         series_title: None,
+        edition,
     }
 }
 
@@ -829,5 +924,87 @@ mod tests {
         for path in ["Daily/Daily - 2024-03-05.mkv", "Hotel - 501 - Nights.mkv"] {
             assert_eq!(parse_file_name(path).episode, None, "a film: {path}");
         }
+    }
+
+    #[test]
+    fn editions_are_read_after_the_year_and_leave_the_title() {
+        for (path, title, year, edition) in [
+            (
+                "Blade Runner (1982)/Blade Runner (1982) {edition-Final Cut} [Bluray-1080p].mkv",
+                "Blade Runner",
+                1982,
+                Some("Final Cut"),
+            ),
+            (
+                "Blade Runner (1982)/Blade Runner (1982) - Director's Cut.mkv",
+                "Blade Runner",
+                1982,
+                Some("Director's Cut"),
+            ),
+            (
+                "Blade Runner (1982)/Blade Runner (1982) {edition-directors cut}.mkv",
+                "Blade Runner",
+                1982,
+                Some("Director's Cut"),
+            ),
+            (
+                "Blade.Runner.1982.The.Final.Cut.1080p.BluRay.x264.mkv",
+                "Blade Runner",
+                1982,
+                Some("Final Cut"),
+            ),
+            (
+                "Alien.1979.Director.s.Cut.1080p.mkv",
+                "Alien",
+                1979,
+                Some("Director's Cut"),
+            ),
+            (
+                "Heat (1995) [Extended Edition].mkv",
+                "Heat",
+                1995,
+                Some("Extended"),
+            ),
+            (
+                "Heat (1995) Extended Director’s Cut.mkv",
+                "Heat",
+                1995,
+                Some("Extended Director's Cut"),
+            ),
+            (
+                "Heat (1995) {edition-Anniversary  Remaster}.mkv",
+                "Heat",
+                1995,
+                Some("Anniversary Remaster"),
+            ),
+            ("Heat (1995) {edition-}.mkv", "Heat", 1995, None),
+            ("Heat (1995) {tmdb-949} [1080p].mkv", "Heat", 1995, None),
+            // Before the year it is the title.
+            (
+                "Final Cut (2022)/Final Cut (2022).mkv",
+                "Final Cut",
+                2022,
+                None,
+            ),
+            ("2012 (2009) IMAX.mkv", "2012", 2009, Some("IMAX")),
+            (
+                "Cutter (2010) Unratedly.mkv",
+                "Cutter Unratedly",
+                2010,
+                None,
+            ),
+        ] {
+            let p = parse_file_name(path);
+            assert_eq!((p.title.as_str(), p.year), (title, Some(year)), "{path}");
+            assert_eq!(p.edition.as_deref(), edition, "{path}");
+        }
+        // An episode's title may be a phrase: only the tag counts.
+        let p = parse_show_file_name("Show (2010)/Show (2010) - S01E05 - Final Cut.mkv");
+        assert_eq!((p.title.as_str(), p.edition), ("Final Cut", None));
+        let p = parse_show_file_name("Show (2010)/Show - S01E05 {edition-Extended}.mkv");
+        assert_eq!(
+            (p.episode, p.edition.as_deref()),
+            (Some(5), Some("Extended"))
+        );
     }
 }

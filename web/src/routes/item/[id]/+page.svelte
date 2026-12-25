@@ -23,6 +23,8 @@
   let detail = $state<ItemDetail | null>(null);
   let related = $state<Item[]>([]);
   let error = $state<string | null>(null);
+  /** The edition chosen here (D158), by its file. */
+  let edition = $state<string | null>(null);
   let seasons = $state<Record<string, Item[]>>({});
 
   async function mark(body: { played?: boolean; favorite?: boolean }) {
@@ -49,6 +51,7 @@
     }
     if (data) {
       detail = data;
+      edition = data.editions.find((e) => e.selected)?.file_id ?? null;
       if (data.kind === 'movie' || data.kind === 'series') {
         const result = await api<RecommendationRow[]>(`/api/v1/recommendations?seed=${id}`);
         if (page.params.id === id) related = result.data?.[0]?.items ?? [];
@@ -111,7 +114,19 @@
         <Feedback item={detail} />
         {#if detail.files.length > 0}
           <p class="actions">
-            <a class="btn primary big" href={`/watch/${detail.id}`}>▶ Play</a>
+            <a
+              class="btn primary big"
+              href={`/watch/${detail.id}${edition ? `?file=${edition}` : ''}`}>▶ Play</a
+            >
+            {#if detail.editions.length}
+              <select aria-label="Edition" bind:value={edition}>
+                {#each detail.editions as e (e.file_id)}
+                  <option value={e.file_id}
+                    >{e.name ?? 'Standard'} · {formatDurationMs(e.duration_ms)}</option
+                  >
+                {/each}
+              </select>
+            {/if}
             <button
               class="btn"
               onclick={() => mark({ played: !(detail?.user_state?.played ?? false) })}
@@ -243,6 +258,13 @@
   .poster-wrap {
     width: 200px;
     flex: 0 0 auto;
+  }
+  .actions select {
+    background: var(--bg-raise);
+    border: 1px solid var(--line);
+    border-radius: 0.6rem;
+    padding: 0.55rem 0.8rem;
+    max-width: 100%;
   }
   .info {
     flex: 1 1 320px;

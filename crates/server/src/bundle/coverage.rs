@@ -390,6 +390,10 @@ pub const SCHEMA: &[Table] = &[
                 "position_at",
                 Left("an import sets it from the row's updated_at (D142)"),
             ),
+            (
+                "file_id",
+                Left("files are rebuilt by a scan; a resume then opens the plain edition (D158)"),
+            ),
         ],
     },
     Table::Carried {

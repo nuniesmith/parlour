@@ -3607,3 +3607,16 @@ with a word.
   - In a Movies library both still belong to a film's title.
   - The date goes in its own column, `aired_on`. `air_date` is what a provider or
     a sidecar says, and can be there for any episode.
+- **D158. An edition is a choice on one film.** Decided 2026-12-25, from
+  `docs/EDITIONS-AND-PARTS.md`.
+  - A film has one page, one watched mark and one place, whichever edition plays.
+    The server returns to the edition last played, then to the plain film.
+  - A phrase such as "Final Cut" counts only after the year in a film's name, so
+    the film *Final Cut (2022)* keeps its title. An episode needs the
+    `{edition-…}` tag, because its own title may be such a phrase.
+  - Two copies of one edition are never offered as a choice (D46). The server
+    takes the largest picture the device plays unconverted.
+  - Another edition starts from the beginning. Its place replaces the old one as
+    soon as it plays, because a film has one place.
+  - Skip times come from the main file. An edition whose length differs by more
+    than two seconds gets none, rather than wrong ones.

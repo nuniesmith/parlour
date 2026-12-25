@@ -1,10 +1,11 @@
 # Editions, parts and episode numbering: design (2026-12-22)
 
-Review M7. Build steps 1 and 2 are built: episode names, several episodes in
-one file, titles that start with a number, dates, running numbers, and the
-correction of existing titles (D116, D117, D134, D157). **Editions and parts
-come next.** The owner said to go ahead on 2026-12-25, so questions 1 and 3
-follow the recommendations here. Base: `7a4d649` on main.
+Review M7. Build steps 1 to 3 are built: episode names, several episodes in
+one file, titles that start with a number, dates, running numbers, the
+correction of existing titles, and editions on the server and web (D116, D117,
+D134, D157, D158). **Parts come next.** The owner said to go ahead on
+2026-12-25, so questions 1 and 3 follow the recommendations here. Base:
+`7a4d649` on main.
 
 **Recommendation:** keep one title per film or episode and let it hold
 several files. A viewer picks an edition; the server picks between
@@ -81,12 +82,12 @@ as titles.
 
 ## Storage
 
-These columns, and no new tables. `parse_version`, `episode_number_end` and
-`aired_on` exist; the others come with their build step.
+These columns, and no new tables. `version_key` and `part_index` come with
+parts; the others exist.
 
 | Column | Holds |
 |---|---|
-| `media_files.edition` | "Final Cut"; null for the plain film |
+| `media_files.edition` | "Final Cut"; null for the plain film (D158) |
 | `media_files.version_key` | The file name without its part number. Files that share it are one version |
 | `media_files.part_index` | 1, 2, …; null for a whole film |
 | `media_files.parse_version` | Which parser read the name, as `probe_version` does for ffprobe |
@@ -100,8 +101,8 @@ bundles, and the next scan reads the new item columns from file names.
 
 ## Reading names
 
-- **Editions** come from `{edition-…}` anywhere in the file name, or
-  from a known phrase after the year: Director's Cut, Final Cut,
+- **Editions** (built, D158) come from `{edition-…}` anywhere in the file
+  name, or, for a film, from a known phrase after the year: Director's Cut, Final Cut,
   Theatrical, Extended, Unrated, IMAX. Text we don't know stays in the
   title, as now. Requiring the year keeps the film *Final Cut (2022)*
   whole.
@@ -133,16 +134,17 @@ client can read it is unverified.
 
 ## Playback
 
-**Choosing.** The item page lists editions beside Play when there is
+**Choosing** (built, D158). The item page lists editions beside Play when there is
 more than one. Playback-info takes an optional `file_id` and answers 404
 if that file isn't the item's. Without it, the server uses the version
 last played, then the plain edition, then the first by path.
 
-**Quality is never offered** (D46). Between a 4K and a 1080p copy of the
-same edition, the server picks the largest picture the device plays
-without converting, and otherwise the first by path.
+**Quality is never offered** (D46; built, D158). Between a 4K and a 1080p
+copy of the same edition, the server picks the largest picture the device
+plays without converting, and otherwise the first by path. It doesn't weigh
+the upload limit: away from home, the larger copy may be converted.
 
-**Resuming.** The position belongs to the title, as now. Another copy of
+**Resuming** (built, D158). The position belongs to the title, as now. Another copy of
 the same edition resumes there. A different edition starts from the
 beginning, and its position replaces the old one once it plays.
 
@@ -160,8 +162,9 @@ from one file. They're sent only when the chosen file's length is within
 two seconds of that file's, and never for parts.
 
 **One rule for "the file".** Playback, segment detection, fingerprints,
-the segment editor, pre-conversion and sidecars each repeat "first by
-path". They move to one SQL function, so they can't disagree.
+the segment editor, pre-conversion and sidecars take it from one SQL
+function, `parlour_main_file` (built, D158), so they can't disagree. Playback
+starts from the same order and may choose another edition or copy.
 
 **Next Up** (built, D134) compares against `episode_number_end`, so 1–2
 leads to 3.
@@ -206,7 +209,7 @@ Each step is one PR with tests on a fresh database.
 1. **Read names again, and fix the plain errors.** Built (D116, D117,
    D134). The web and the apps show "1–2".
 2. **Dates and running numbers.** Built (D157).
-3. **Editions** on the server and web. *Done when* each edition plays,
+3. **Editions** on the server and web. Built (D158). *Done when* each edition plays,
    resume returns to the one last played, and skip times from one never
    show on a longer one.
 4. **Parts** on the server and web. *Done when* finishing part 1 doesn't

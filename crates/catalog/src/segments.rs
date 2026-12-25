@@ -572,11 +572,10 @@ pub async fn needs_detection(
     let row: (bool,) = sqlx::query_as(
         "SELECT EXISTS (
              SELECT 1 FROM (
-                 SELECT DISTINCT ON (f.item_id) f.segments_detected_at
-                 FROM media_files f
-                 JOIN media_items i ON i.id = f.item_id
-                 WHERE f.library_id = $1 AND i.kind = 'episode' AND f.available
-                 ORDER BY f.item_id, f.relative_path, f.path
+                 SELECT f.segments_detected_at
+                 FROM media_items i
+                 JOIN media_files f ON f.id = parlour_main_file(i.id)
+                 WHERE i.library_id = $1 AND i.kind = 'episode'
              ) p
              WHERE p.segments_detected_at IS NULL
          )",
@@ -826,13 +825,12 @@ pub async fn detect_library(
                 EXISTS (SELECT 1 FROM media_streams s
                         WHERE s.file_id = p.id AND s.kind = 'audio') AS has_audio
          FROM (
-             SELECT DISTINCT ON (f.item_id) f.id, f.item_id, i.parent_id AS season_id,
+             SELECT f.id, f.item_id, i.parent_id AS season_id,
                     f.path, f.relative_path, f.duration_ms, f.size_bytes, f.mtime,
                     f.segments_detected_at
-             FROM media_files f
-             JOIN media_items i ON i.id = f.item_id
-             WHERE f.library_id = $1 AND i.kind = 'episode' AND f.available
-             ORDER BY f.item_id, f.relative_path, f.path
+             FROM media_items i
+             JOIN media_files f ON f.id = parlour_main_file(i.id)
+             WHERE i.library_id = $1 AND i.kind = 'episode'
          ) p
          WHERE p.segments_detected_at IS NULL
          ORDER BY p.relative_path, p.path",

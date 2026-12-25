@@ -323,8 +323,7 @@ async fn playback_file(
 ) -> Result<Option<PlaybackFileDto>, AppError> {
     sqlx::query_as::<_, PlaybackFileDto>(
         "SELECT id, relative_path, duration_ms FROM media_files
-         WHERE item_id = $1 AND available
-         ORDER BY relative_path, path LIMIT 1",
+         WHERE id = parlour_main_file($1)",
     )
     .bind(item_id)
     .fetch_optional(&state.pool)

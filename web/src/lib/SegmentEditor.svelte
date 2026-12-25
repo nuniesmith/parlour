@@ -279,13 +279,13 @@
         {#if parsed.start !== null}
           <a
             class="btn small"
-            href={previewHref(itemId, parsed.start)}
+            href={previewHref(itemId, parsed.start, view?.file?.id)}
             target="_blank"
             rel="noopener"
           >▶ Preview from {formatSegmentTime(parsed.start)}</a>
         {/if}
         {#if parsed.end !== null}
-          <a class="btn small" href={previewHref(itemId, parsed.end)} target="_blank" rel="noopener"
+          <a class="btn small" href={previewHref(itemId, parsed.end, view?.file?.id)} target="_blank" rel="noopener"
             >▶ Preview from {formatSegmentTime(parsed.end)}</a
           >
         {/if}
@@ -358,13 +358,13 @@
               {#if row.start_ms !== null && row.end_ms !== null}
                 <a
                   class="btn small"
-                  href={previewHref(itemId, row.start_ms)}
+                  href={previewHref(itemId, row.start_ms, view?.file?.id)}
                   aria-label={`Preview from the ${kindWord(row.kind)} start, ${formatSegmentTime(row.start_ms)}`}
                   >▶ From start</a
                 >
                 <a
                   class="btn small"
-                  href={previewHref(itemId, row.end_ms)}
+                  href={previewHref(itemId, row.end_ms, view?.file?.id)}
                   aria-label={`Preview from the ${kindWord(row.kind)} end, ${formatSegmentTime(row.end_ms)}`}
                   >▶ From end</a
                 >
