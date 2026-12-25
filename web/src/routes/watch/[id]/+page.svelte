@@ -390,7 +390,7 @@
   /** "S1:E3 · Title" for the next episode, or its title alone. */
   function nextLabel(next: RailItem): string {
     return (
-      episodeLabel(next.season_number, next.episode_number, next.title, next.episode_number_end) ??
+      episodeLabel(next.season_number, next.episode_number, next.title, next.episode_number_end, next.aired_on) ??
       next.title
     );
   }

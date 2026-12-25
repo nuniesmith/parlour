@@ -81,6 +81,8 @@ export interface Item {
   episode_number: number | null;
   /** The last episode, when the file holds several (D134). */
   episode_number_end: number | null;
+  /** The day it aired, when its file gives that instead of a number (D157). */
+  aired_on: string | null;
   overview: string | null;
   content_rating: string | null;
   genres: string[];
@@ -370,6 +372,8 @@ export interface PlaybackSession {
   episode_number: number | null;
   /** The last episode, when the file holds several (D134). */
   episode_number_end: number | null;
+  /** The day it aired, when its file gives that instead of a number (D157). */
+  aired_on: string | null;
   /** A song's album (D147). */
   album_id: string | null;
   poster_item_id: string | null;
@@ -758,10 +762,20 @@ export function episodeLabel(
   episode: number | null,
   title: string | null,
   lastEpisode?: number | null,
+  airedOn?: string | null,
 ): string | null {
-  const where =
-    season !== null && episode !== null ? `S${season}:E${episodeNumbers(episode, lastEpisode)}` : null;
-  return [where, title].filter(Boolean).join(' · ') || null;
+  const where = airedOn
+    ? airedDate(airedOn)
+    : season !== null && episode !== null ? `S${season}:E${episodeNumbers(episode, lastEpisode)}` : null;
+  // Without a title of its own, a dated episode is called by its date.
+  return [where, title === where ? null : title].filter(Boolean).join(' · ') || null;
+}
+
+/** "5 Mar 2024", from "2024-03-05". The server titles episodes the same way. */
+export function airedDate(day: string): string {
+  const [year, month, date] = day.split('-').map(Number);
+  const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return `${date} ${names[month - 1]} ${year}`;
 }
 
 /** One timestamp style everywhere on the admin pages:

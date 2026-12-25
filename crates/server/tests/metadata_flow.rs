@@ -101,8 +101,14 @@ async fn stub_tv(AxumPath(id): AxumPath<i64>) -> Json<Value> {
     }))
 }
 
-async fn stub_season(AxumPath((_, season)): AxumPath<(i64, i32)>) -> Json<Value> {
-    Json(json!({ "episodes": [
+async fn stub_season(
+    AxumPath((_, season)): AxumPath<(i64, i32)>,
+) -> Result<Json<Value>, axum::http::StatusCode> {
+    // As TMDB does for a season it doesn't have.
+    if season > 100 {
+        return Err(axum::http::StatusCode::NOT_FOUND);
+    }
+    Ok(Json(json!({ "episodes": [
         {"season_number": season, "episode_number": 1, "name": if season == 2 { "The Return" } else { "The Beginning" },
          "overview": "It begins.", "air_date": "2020-03-01", "runtime": 42,
          "still_path": "/still301.jpg"},
@@ -110,7 +116,7 @@ async fn stub_season(AxumPath((_, season)): AxumPath<(i64, i32)>) -> Json<Value>
          "overview": "Out.", "air_date": "2020-03-29", "runtime": 40},
         {"season_number": season, "episode_number": 6, "name": "High Tide",
          "overview": "In.", "air_date": "2020-03-29", "runtime": 41}
-    ]}))
+    ]})))
 }
 
 async fn stub_image(AxumPath((size, file)): AxumPath<(String, String)>) -> Vec<u8> {
@@ -968,6 +974,45 @@ async fn metadata_flow_end_to_end() {
     );
 
     books::check(&client, &cookie, &pool, &root, &settings).await;
+
+    // D157: a dated episode is found by the day it aired, in a season the
+    // provider numbers another way. One that isn't found keeps its date.
+    let daily = root.join("daily");
+    make_media(&daily.join("Test Show/Season 2020/Test Show - 2020-03-01.mkv"));
+    make_media(&daily.join("Test Show/Season 2020/Test Show - 2020-03-02.mkv"));
+    let (s, lib) = client
+        .req(
+            reqwest::Method::POST,
+            "/api/v1/admin/libraries",
+            Some(&cookie),
+            Some(json!({"name": "Daily", "kind": "shows", "paths": [daily.to_string_lossy()]})),
+        )
+        .await;
+    assert_eq!(s, 201, "{lib}");
+    for step in ["scan", "metadata"] {
+        let path = format!(
+            "/api/v1/admin/libraries/{}/{step}",
+            lib["id"].as_str().unwrap()
+        );
+        let (s, job) = client
+            .req(reqwest::Method::POST, &path, Some(&cookie), None)
+            .await;
+        assert_eq!(s, 202, "{job}");
+        client.wait_job(&cookie, job["id"].as_str().unwrap()).await;
+    }
+    let dated: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT title, overview FROM media_items WHERE aired_on IS NOT NULL ORDER BY aired_on",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        dated,
+        [
+            ("The Beginning".to_string(), Some("It begins.".to_string())),
+            ("2 Mar 2020".to_string(), None)
+        ]
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 

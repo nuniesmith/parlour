@@ -4104,6 +4104,7 @@ struct SessionDto {
     season_number: Option<i32>,
     episode_number: Option<i32>,
     episode_number_end: Option<i32>,
+    aired_on: Option<chrono::NaiveDate>,
     /// The item whose poster to show (the series for an episode),
     /// or null when neither has one.
     /// A song's album (D147).
@@ -4142,6 +4143,7 @@ struct SessionRow {
     season_number: Option<i32>,
     episode_number: Option<i32>,
     episode_number_end: Option<i32>,
+    aired_on: Option<chrono::NaiveDate>,
     series_title: Option<String>,
     #[sqlx(default)]
     album_id: Option<Uuid>,
@@ -4176,7 +4178,7 @@ async fn list_sessions(
             let row = sqlx::query_as::<_, SessionRow>(
                 "SELECT u.username, p.name AS profile_name, c.name AS item_title,
                         'livetv_channel' AS item_kind, NULL::int AS season_number,
-                        NULL::int AS episode_number, NULL::int AS episode_number_end, NULL::text AS series_title,
+                        NULL::int AS episode_number, NULL::int AS episode_number_end, NULL::date AS aired_on, NULL::text AS series_title,
                         NULL::uuid AS poster_item_id, NULL::bigint AS file_duration_ms,
                         NULL::uuid AS podcast_id, NULL::text AS show_image_path,
                         c.number AS channel_number, c.logo_path,
@@ -4203,7 +4205,7 @@ async fn list_sessions(
             let row = sqlx::query_as::<_, SessionRow>(
                 "SELECT u.username, p.name AS profile_name, e.title AS item_title,
                         'podcast_episode' AS item_kind, e.season AS season_number,
-                        e.episode_number, NULL::int AS episode_number_end, pc.title AS series_title,
+                        e.episode_number, NULL::int AS episode_number_end, NULL::date AS aired_on, pc.title AS series_title,
                         NULL::uuid AS poster_item_id,
                         COALESCE(e.file_duration_ms, e.duration_ms) AS file_duration_ms,
                         pc.id AS podcast_id, pc.image_path AS show_image_path,
@@ -4232,7 +4234,7 @@ async fn list_sessions(
                     i.kind AS item_kind,
                     CASE WHEN i.kind <> 'track' THEN i.season_number END AS season_number,
                     CASE WHEN i.kind <> 'track' THEN i.episode_number END AS episode_number,
-                    i.episode_number_end,
+                    i.episode_number_end, i.aired_on,
                     COALESCE(sr.title, (SELECT string_agg(ar.name, ', ' ORDER BY ip.sort_order)
                                         FROM item_people ip JOIN people ar ON ar.id = ip.person_id
                                         WHERE ip.item_id = i.id AND ip.role = 'artist'))
@@ -4286,6 +4288,7 @@ fn session_dto(session_id: Uuid, s: SessionInfo, row: SessionRow) -> SessionDto 
         season_number: row.season_number,
         episode_number: row.episode_number,
         episode_number_end: row.episode_number_end,
+        aired_on: row.aired_on,
         album_id: row.album_id,
         poster_item_id: row.poster_item_id,
         artwork_url: row

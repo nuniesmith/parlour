@@ -831,5 +831,79 @@ async fn full_catalog_flow() {
     let after: Vec<Row> = sqlx::query_as(rows).fetch_all(&pool).await.unwrap();
     assert_eq!(after, before);
 
+    // D157: a date names an episode. The parser before that made one film of
+    // the three, of which only the first could play.
+    for name in [
+        "Daily (1996)/Season 2024/Daily - 2024-03-05 - Ann.mkv",
+        "Daily (1996)/Season 2024/Daily - 2024-03-06.mkv",
+        "Daily (1996)/Season 2024/Daily - 2024-12-01 - Cy.mkv",
+    ] {
+        let to = shows.join(name);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::copy(&episode, &to).unwrap();
+    }
+    scan_and_wait(&client, &admin, &shows_id).await;
+    sqlx::raw_sql(
+        "INSERT INTO media_items (library_id, kind, stable_key, title, sort_title)
+         SELECT id, 'movie', 'movie:daily-1996-season-2024:daily:1996', 'Daily', 'daily'
+         FROM libraries WHERE kind = 'shows';
+         UPDATE media_files SET parse_version = 2, item_id =
+                (SELECT id FROM media_items WHERE stable_key LIKE 'movie:daily%')
+         WHERE relative_path LIKE 'Daily%';
+         DELETE FROM media_items WHERE stable_key LIKE 'series:daily:%';",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO user_data (profile_id, item_id, position_ms, duration_ms, played,
+                                play_count, last_played_at)
+         SELECT $1, id, 0, 1000, true, 1, now() FROM media_items WHERE title = 'Daily'",
+    )
+    .bind(uuid::Uuid::parse_str(&profile_id).unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    scan_and_wait(&client, &admin, &shows_id).await;
+    type Dated = (String, i32, i32, String, i64, bool);
+    let found: Vec<Dated> = sqlx::query_as(
+        "SELECT i.title, i.season_number, i.episode_number, i.aired_on::text,
+                (SELECT count(*) FROM media_files f WHERE f.item_id = i.id),
+                COALESCE(bool_or(u.played), false)
+         FROM media_items i LEFT JOIN user_data u ON u.item_id = i.id
+         WHERE i.aired_on IS NOT NULL GROUP BY i.id ORDER BY i.aired_on",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let day = |title: &str, episode: i32, date: &str, played: bool| {
+        (
+            title.to_string(),
+            2024,
+            episode,
+            date.to_string(),
+            1,
+            played,
+        )
+    };
+    assert_eq!(
+        found,
+        [
+            day("Ann", 305, "2024-03-05", true),
+            day("6 Mar 2024", 306, "2024-03-06", false),
+            day("Cy", 1201, "2024-12-01", false),
+        ]
+    );
+    let (_, home) = client
+        .req(Method::GET, "/api/v1/home", Some(&admin), None)
+        .await;
+    let next = home["next_up"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["series_title"] == "Daily")
+        .unwrap_or_else(|| panic!("{home}"));
+    assert_eq!(next["aired_on"], "2024-03-06");
+
     std::fs::remove_dir_all(&root).ok();
 }

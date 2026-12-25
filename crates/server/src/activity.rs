@@ -108,9 +108,11 @@ pub async fn record(pool: &parlour_db::PgPool, entry: Entry) {
 pub async fn item_label(pool: &parlour_db::PgPool, item_id: Uuid) -> String {
     let row: Result<Option<(String,)>, _> = sqlx::query_as(
         "SELECT CASE WHEN i.kind = 'episode' AND sr.title IS NOT NULL
-                     THEN sr.title || ' S' || COALESCE(i.season_number::text, '?')
-                          || ':E' || COALESCE(i.episode_number::text, '?')
-                          || COALESCE('–' || i.episode_number_end, '')
+                     THEN sr.title || ' '
+                          || COALESCE(i.aired_on::text,
+                                 'S' || COALESCE(i.season_number::text, '?')
+                                 || ':E' || COALESCE(i.episode_number::text, '?')
+                                 || COALESCE('–' || i.episode_number_end, ''))
                           || ' · ' || i.title
                      ELSE i.title END
          FROM media_items i

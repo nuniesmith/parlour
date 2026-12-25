@@ -481,7 +481,7 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
 }
 
 /** What the Downloads list calls a film or an episode of a show. */
-internal val Video.keptTitle get() = listOfNotNull(episodeLabel, title).joinToString(" · ")
+internal val Video.keptTitle get() = named
 
 private const val SHELF = "kept.json"
 private const val HEARD = "heard.json"

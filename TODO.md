@@ -31,11 +31,11 @@ server, and since D131 it is open to testers and contributors.
   radio, and the iOS, Android and Fire TV apps.
 - **Built, but never run on the real thing:** GPU transcoding (T26, D109),
   and the Android and Fire TV apps (N5, S5).
-- **Next to build:** editions and films in several parts (M7), once its
-  questions are answered, then podcast payments (P2.0-4).
+- **Next to build:** editions, then films in several parts (M7), and the
+  smaller podcast extras (P2.0-5).
 - **Waiting for the owner:** the cutover week (E4), the device checks
-  (R21-11, R21-12), and the questions in `docs/EDITIONS-AND-PARTS.md` and
-  `docs/OFFLINE-VIDEO.md`.
+  (R21-11, R21-12), a trial payment from a real wallet (P2.0-4), and the
+  questions in `docs/OFFLINE-VIDEO.md`.
 
 Unchecked boxes below are the open work. The dated notes under each task
 are its history.
@@ -5908,6 +5908,10 @@ them. Those tracked elsewhere:
     and four-digit episodes. The next scan corrects existing titles. Still
     open: editions, parts and dates, until the library needs them.
   - *Apps, 2026-12-24:* iOS, Android and Fire TV show "1–2" too.
+  - *Dates and running numbers, 2026-12-25 (D157):* read in Shows libraries,
+    matched by air date, and shown as dates everywhere. The next scan reads
+    every name again, so back up first. Still open: editions, then parts, then
+    the choice in the apps. The owner said to go ahead.
 - [x] Review M11 (S): **grants can't be revoked.**
   - **Now:** there is only `POST /api/v1/admin/libraries/{id}/access`
     (`libraries.rs:592`).

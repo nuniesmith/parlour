@@ -327,9 +327,12 @@ struct QualityQuery {
 const QUALITY_SQL: &str = "
     SELECT q.session_id, q.profile_id, u.username, p.name AS profile_name, q.item_id,
            CASE WHEN i.kind = 'episode' AND sr.title IS NOT NULL
-                THEN sr.title || ' S' || COALESCE(i.season_number::text, '?')
-                     || ':E' || COALESCE(i.episode_number::text, '?')
-                     || COALESCE('–' || i.episode_number_end, '') || ' · ' || i.title
+                THEN sr.title || ' '
+                     || COALESCE(i.aired_on::text,
+                            'S' || COALESCE(i.season_number::text, '?')
+                            || ':E' || COALESCE(i.episode_number::text, '?')
+                            || COALESCE('–' || i.episode_number_end, ''))
+                     || ' · ' || i.title
                 ELSE i.title END AS title,
            q.client_name, q.device_name, q.network, q.delivery, q.action, q.started_at,
            q.ended_at, q.played_ms, q.startup_ms, q.rebuffer_count, q.rebuffer_ms,

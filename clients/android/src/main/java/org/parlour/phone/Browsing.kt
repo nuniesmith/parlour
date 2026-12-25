@@ -44,8 +44,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import episodeLabel
-import episodeNumbers
+import listed
+import named
 import facts
 import foundNothing
 import hasBackdrop
@@ -128,7 +128,7 @@ private fun Cover(api: Connection, video: Video, modifier: Modifier, open: () ->
     // An episode reads as its show first, as on the web.
     val show = video.seriesTitle
     val line = if (video.available == false) "Unavailable"
-        else if (show != null) listOfNotNull(video.episodeLabel, video.title).joinToString(" · ")
+        else if (show != null) video.named
         else video.year?.toString() ?: video.kind.replaceFirstChar { it.uppercase() }
     ShelfCard(modifier, open) {
         Poster(api, video, Modifier.fillMaxWidth())
@@ -375,7 +375,7 @@ internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, sig
     itemsIndexed(video.children.orEmpty()) { i, child ->
         val back = if (page.left == null) !plays && i == 0 else page.left == child.id
         OutlinedButton({ page.left = child.id; open(child) }, Modifier.fillMaxWidth().remoteFocus(back), shape = RoundedCornerShape(10.dp)) {
-            Text(listOfNotNull(child.episodeNumbers, child.title).joinToString(". "), Modifier.weight(1f))
+            Text(child.listed, Modifier.weight(1f))
             if (child.available == false) Text("Unavailable", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
     }
