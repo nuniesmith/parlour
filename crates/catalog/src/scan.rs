@@ -45,7 +45,8 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::parse::{
-    normalize_key, parse_file_name, parse_show_file_name, sort_title, ParsedName, PARSE_VERSION,
+    normalize_key, parse_file_name, parse_show_file_name, sort_title, split_part, ParsedName,
+    PARSE_VERSION,
 };
 use crate::probe::{probe_file, StreamProbe, SubtitleProbe, PROBE_LIMIT, PROBE_VERSION};
 use crate::walk::{walk_library, DiscoveredVideo, SidecarSubtitle};
@@ -93,8 +94,60 @@ struct KnownFile {
     probe_version: i32,
     probe_failed: bool,
     parse_version: i32,
+    part_index: Option<i32>,
     item_id: Uuid,
     stable_key: String,
+}
+
+/// The files that are parts of a film or episode (D159), by path: the path
+/// without the part, and the part's number. A part counts only when its
+/// folder has parts 1 and 2 of the same name, so a title that ends in
+/// "Part 2" stays whole.
+fn find_parts(videos: &[DiscoveredVideo]) -> HashMap<&str, (String, i32)> {
+    let named: Vec<(&str, (String, i32))> = videos
+        .iter()
+        .filter_map(|v| Some((v.abs_path.as_str(), split_part(&v.rel_path)?)))
+        .collect();
+    let mut numbers: HashMap<String, HashSet<i32>> = HashMap::new();
+    for (_, (whole, part)) in &named {
+        numbers.entry(version_key(whole)).or_default().insert(*part);
+    }
+    named
+        .into_iter()
+        .filter(|(_, (whole, _))| {
+            let found = &numbers[&version_key(whole)];
+            found.contains(&1) && found.contains(&2)
+        })
+        .collect()
+}
+
+/// What the parts of one version share: their path without the part and the
+/// ending, in lower case.
+fn version_key(whole: &str) -> String {
+    let stem = whole.rfind('.').map_or(whole, |i| &whole[..i]);
+    stem.to_lowercase()
+}
+
+/// Files that just became parts: a place saved in one was counted from the
+/// start of that file, and is now counted from the start of the film. One
+/// watched to its end isn't the whole film, unless it is the last part.
+async fn place_in_whole(pool: &parlour_db::PgPool, files: &[Uuid]) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE user_data u SET
+             position_ms = u.position_ms + COALESCE(p.start_ms, 0),
+             duration_ms = COALESCE(p.total_ms, u.duration_ms),
+             played = u.played AND (u.play_count = 0 OR p.last)
+         FROM unnest($1::uuid[]) AS n(id)
+         CROSS JOIN LATERAL (
+             SELECT o.id, o.start_ms, o.total_ms,
+                    o.part_index = max(o.part_index) OVER () AS last
+             FROM parlour_parts(n.id) o) p
+         WHERE p.id = n.id AND u.file_id = n.id",
+    )
+    .bind(files)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 struct ItemSpec<'a> {
@@ -750,6 +803,8 @@ pub async fn scan_library_with(
         videos.extend(result.videos);
     }
 
+    let parts = find_parts(&videos);
+    let mut new_parts: Vec<Uuid> = Vec::new();
     let total = videos.len() as i32;
     if let Some(job) = job_id {
         let _ = parlour_jobs::set_progress(pool, job, 0, total).await;
@@ -789,7 +844,7 @@ pub async fn scan_library_with(
         let mut existing: Option<KnownFile> = sqlx::query_as(
             "SELECT f.id, f.size_bytes, f.mtime, f.probe_version,
                     f.probe_error IS NOT NULL AS probe_failed, f.parse_version,
-                    f.item_id, i.stable_key
+                    f.part_index, f.item_id, i.stable_key
              FROM media_files f JOIN media_items i ON i.id = f.item_id
              WHERE f.library_id = $1 AND f.path = $2",
         )
@@ -798,17 +853,24 @@ pub async fn scan_library_with(
         .fetch_optional(pool)
         .await?;
         let unchanged = |f: &KnownFile| f.size_bytes == size && f.mtime == mtime;
+        let part = parts.get(video.abs_path.as_str());
+        let part_index = part.map(|(_, n)| *n);
+        let part_key = part.map(|(whole, _)| version_key(whole));
+        let name = part.map_or(video.rel_path.as_str(), |(whole, _)| whole);
+        // A file becomes a part when its sibling turns up. It stays one
+        // when the sibling is gone: the film is then missing something,
+        // not renamed.
+        let reread = |f: &KnownFile| {
+            f.parse_version < PARSE_VERSION || (part.is_some() && f.part_index != part_index)
+        };
         let parsed = if shows {
-            parse_show_file_name(&video.rel_path)
+            parse_show_file_name(name)
         } else {
-            parse_file_name(&video.rel_path)
+            parse_file_name(name)
         };
         // The item this file is under, when its name now gives another.
         let mut misfiled = None;
-        if let Some(known) = existing
-            .as_mut()
-            .filter(|f| !unchanged(f) || f.parse_version < PARSE_VERSION)
-        {
+        if let Some(known) = existing.as_mut().filter(|f| !unchanged(f) || reread(f)) {
             let key = match episode_keys(&parsed) {
                 Some([.., episode]) => episode,
                 None => film_key(&parsed, &video.rel_path),
@@ -828,6 +890,19 @@ pub async fn scan_library_with(
         }
         if let Some(known) = existing {
             let file_id = known.id;
+            if part.is_some() && known.part_index.is_none() {
+                new_parts.push(file_id);
+                // Only the first could be played before.
+                if part_index == Some(1) {
+                    sqlx::query(
+                        "UPDATE user_data SET file_id = $1 WHERE item_id = $2 AND file_id IS NULL",
+                    )
+                    .bind(file_id)
+                    .bind(known.item_id)
+                    .execute(pool)
+                    .await?;
+                }
+            }
             if unchanged(&known) {
                 report.unchanged_files += 1;
                 sqlx::query(
@@ -836,7 +911,7 @@ pub async fn scan_library_with(
                 .bind(file_id)
                 .execute(pool)
                 .await?;
-                if known.parse_version < PARSE_VERSION {
+                if reread(&known) {
                     let to = match misfiled {
                         Some(_) => Some(
                             resolve_item(pool, library_id, &video.rel_path, &parsed, &mut touched)
@@ -849,8 +924,11 @@ pub async fn scan_library_with(
                         move_file(&mut tx, file_id, known.item_id, to).await?;
                         report.created_items += created;
                         report.moved_files += 1;
-                    } else if let Some(last) = parsed.episode_end {
-                        // The same episode, now known to hold more (D134).
+                    } else if parsed.episode.is_some()
+                        && (parsed.episode_end.is_some() || part.is_some())
+                    {
+                        // The same episode, now known to hold more (D134),
+                        // or to be split (D159).
                         // Its title was read wrongly, unless a provider gave it.
                         sqlx::query(
                             "UPDATE media_items e SET episode_number_end = $2,
@@ -863,7 +941,7 @@ pub async fn scan_library_with(
                              WHERE e.id = $1 AND se.id = e.parent_id",
                         )
                         .bind(known.item_id)
-                        .bind(last)
+                        .bind(parsed.episode_end)
                         .bind(&parsed.title)
                         .bind(sort_title(&parsed.title))
                         .execute(&mut *tx)
@@ -871,11 +949,14 @@ pub async fn scan_library_with(
                         touched.insert(known.item_id);
                     }
                     sqlx::query(
-                        "UPDATE media_files SET parse_version = $2, edition = $3 WHERE id = $1",
+                        "UPDATE media_files SET parse_version = $2, edition = $3,
+                                part_index = $4, version_key = $5 WHERE id = $1",
                     )
                     .bind(file_id)
                     .bind(PARSE_VERSION)
                     .bind(&parsed.edition)
+                    .bind(part_index)
+                    .bind(&part_key)
                     .execute(&mut *tx)
                     .await?;
                     tx.commit().await?;
@@ -950,8 +1031,8 @@ pub async fn scan_library_with(
             "INSERT INTO media_files
                  (item_id, library_id, path, relative_path, size_bytes, mtime,
                   container, duration_ms, probe_error, probe_version, parse_version,
-                  edition, available, last_seen_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, true, now())
+                  edition, part_index, version_key, available, last_seen_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, true, now())
              ON CONFLICT (library_id, path) DO UPDATE
                  SET item_id = EXCLUDED.item_id, relative_path = EXCLUDED.relative_path,
                      size_bytes = EXCLUDED.size_bytes, mtime = EXCLUDED.mtime,
@@ -959,6 +1040,7 @@ pub async fn scan_library_with(
                      probe_error = EXCLUDED.probe_error,
                      probe_version = EXCLUDED.probe_version,
                      parse_version = EXCLUDED.parse_version, edition = EXCLUDED.edition,
+                     part_index = EXCLUDED.part_index, version_key = EXCLUDED.version_key,
                      available = true,
                      segments_detected_at = NULL, file_hash = NULL,
                      last_seen_at = now(), updated_at = now()
@@ -976,6 +1058,8 @@ pub async fn scan_library_with(
         .bind(PROBE_VERSION)
         .bind(PARSE_VERSION)
         .bind(&parsed.edition)
+        .bind(part_index)
+        .bind(&part_key)
         .fetch_one(&mut *tx)
         .await?;
 
@@ -999,6 +1083,10 @@ pub async fn scan_library_with(
         if let Some(job) = job_id {
             let _ = parlour_jobs::set_progress(pool, job, done, total).await;
         }
+    }
+
+    if !new_parts.is_empty() {
+        place_in_whole(pool, &new_parts).await?;
     }
 
     // C8: mark vanished files unavailable — only under roots that

@@ -234,6 +234,12 @@ export interface AudioStreamInfo {
   is_default: boolean;
 }
 
+/** One part of a film (D159), as playback-info takes it. */
+export interface PartFile {
+  file_id: string;
+  index: number;
+}
+
 export interface PlaybackInfo {
   transcode_id: string | null;
   video_sentence: string | null;
@@ -257,6 +263,11 @@ export interface PlaybackInfo {
   last_bandwidth_kbps: number | null;
   resume_position_ms: number;
   played: boolean;
+  /** D159: which part of the film this file is; null for a whole one.
+   *  The length and resume point are the part's own. */
+  part: { index: number; count: number } | null;
+  /** The part to open when this one ends. */
+  next_part: PartFile | null;
   subtitles: SubtitleTrackInfo[];
   default_subtitle_id: string | null;
   audio_streams: AudioStreamInfo[];

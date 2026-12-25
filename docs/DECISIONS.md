@@ -3620,3 +3620,17 @@ with a word.
     soon as it plays, because a film has one place.
   - Skip times come from the main file. An edition whose length differs by more
     than two seconds gets none, rather than wrong ones.
+- **D159. A film in parts plays as one film.** Decided 2026-12-25, from
+  `docs/EDITIONS-AND-PARTS.md`.
+  - `cd1`, `disc 1`, `part 1` and the like count only after the year or the
+    episode's number, and only when the folder has parts 1 and 2 of the same
+    name. "Part 2" is too often the end of a title.
+  - The saved place is counted from the start of the whole film, and the server
+    works it out from the file a player names. So the film has one place, and is
+    watched only near its real end.
+  - An app that knows nothing of parts stops after part 1, and Play opens part 2.
+    It isn't offered the next episode before the last part.
+  - When a part goes missing the film keeps its title and place, and plays what
+    is there. Renaming it would lose its history over a disk that comes back.
+  - Skip buttons are left out, and phones can't keep a film in parts: the apps
+    keep one file per film.
