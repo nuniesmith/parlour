@@ -3408,6 +3408,11 @@ this track among the streaming stages.
     balances.
 
   Depends on: P2.0-1 and the KMP app (Phase 3).
+  *The owner's go-ahead, 2026-12-25.* Spec: `docs/PODCAST-PAYMENTS.md`.
+  - [x] The history on the server, in sync and in exports (D154).
+  - [ ] The wallet and boosts in the iPhone, iPad and Android apps.
+  - [ ] Sats while listening: off by default, with a monthly limit.
+  - [ ] Try it with the owner's own wallet and a small sum.
 - [x] P2.0-W **Whisper pilot: dropped (D137).** Parlour shows the
   transcripts a feed provides and makes none.
 - [ ] P2.0-5 (—) The long tail (liveItem, alternateEnclosure,

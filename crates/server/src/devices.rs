@@ -160,6 +160,8 @@ pub const BEARER_ROUTES: &[(&str, &[&str])] = &[
     // CL3: sessions an app recorded offline, uploaded later.
     ("/api/v1/listening/sessions", &["GET", "POST"]),
     ("/api/v1/listening/stats", &["GET"]),
+    // What the profile paid to podcasts (D54).
+    ("/api/v1/value/payments", &["GET", "POST"]),
     // Playlists (the profile's own) and collections (read only) (POD8).
     ("/api/v1/playlists", &["GET", "POST"]),
     ("/api/v1/playlists/{id}", &["GET", "PATCH", "DELETE"]),

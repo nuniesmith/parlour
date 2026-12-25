@@ -725,6 +725,8 @@ export interface ImportReport {
   /** Format v3 (D36a): podcast-episode progress, by show feed URL + guid.
    * Absent from a report a server older than D36(a) stored. */
   episode_progress?: ImportTally;
+  /** Format v6 (D54): payments to podcasts. Absent from an older report. */
+  payments?: ImportTally;
   recent_searches: ImportTally;
   activity: ImportTally;
   notes: string[];

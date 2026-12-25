@@ -3556,3 +3556,14 @@ with a word.
     what the household plays to another service.
   - They are shaped as a podcast's transcript, one passage for each line, so
     that the players mark and follow them by the same rule.
+- **D154. How podcast payments are recorded.** Decided 2026-12-25, filling in
+  D54.
+  - The phone pays, then reports. The server can't check a report and doesn't
+    claim to.
+  - A recipient the wallet gave no answer about counts as unconfirmed, apart from
+    failed. The money may have gone, so nothing sends it again by itself.
+  - A payment outlives its show, and is kept when the profile has lost access to
+    the show, because the money was spent either way. It then shows in that
+    profile's own history only.
+  - Export format version 6 carries payments by the phone's id, so the same
+    payment never counts twice.

@@ -441,6 +441,8 @@ struct SyncDto {
     shows: Vec<ShowEntry>,
     episodes: Vec<EpisodeEntry>,
     listening_sessions: Vec<SessionEntry>,
+    /// What the profile paid to podcasts (D54). Never deleted.
+    payments: Vec<crate::payments::PaymentDto>,
     /// The listening stats as `GET /api/v1/listening/stats?tz=` answers
     /// them, when a session changed (or on a reset); `null` otherwise.
     stats: Option<crate::listening::StatsDto>,
@@ -574,6 +576,15 @@ const SESSIONS_SQL: &str = "
       AND ($2::timestamptz IS NULL OR s.updated_at >= $2) AND s.updated_at < $3
     ORDER BY s.updated_at, s.id";
 
+/// The profile's own history: kept whole, also for a show out of reach.
+const PAYMENTS_SQL: &str = "
+    SELECT v.id, v.podcast_id, v.episode_id, v.show_title, v.episode_title, v.action,
+           v.sats, v.paid, v.failed, v.unconfirmed, v.message, v.sent_at, v.updated_at
+    FROM value_payments v
+    WHERE v.profile_id = $1
+      AND ($2::timestamptz IS NULL OR v.updated_at >= $2) AND v.updated_at < $3
+    ORDER BY v.updated_at, v.id";
+
 /// A profile's own tombstones, and those of the libraries it can reach
 /// (an explicit show's only with D41's flag on).
 const TOMBSTONES_SQL: &str = "
@@ -692,6 +703,7 @@ async fn sync(
     let episodes: Vec<EpisodeEntry> = fetch(&app, EPISODES_SQL, profile_id, since, horizon).await?;
     let listening_sessions: Vec<SessionEntry> =
         fetch(&app, SESSIONS_SQL, profile_id, since, horizon).await?;
+    let payments = fetch(&app, PAYMENTS_SQL, profile_id, since, horizon).await?;
 
     let deleted = match since {
         None => Vec::new(),
@@ -745,6 +757,7 @@ async fn sync(
         shows,
         episodes,
         listening_sessions,
+        payments,
         stats,
         deleted,
     }))

@@ -441,6 +441,26 @@ paths:
         '200':
           description: This profile's listening, counted in that time zone
           content: {application/json: {schema: {$ref: '#/components/schemas/ListeningStats'}}}
+  /api/v1/value/payments:
+    get:
+      parameters:
+        - {name: podcast_id, in: query, schema: {type: string}}
+        - {name: before, in: query, description: "The last row's sent_at, for the next page.", schema: {type: string}}
+        - {name: before_id, in: query, description: "The last row's id. Sent with before.", schema: {type: string}}
+        - {name: limit, in: query, schema: {type: integer, maximum: 200}}
+      responses:
+        '200':
+          description: What this profile paid to podcasts, newest first
+          content: {application/json: {schema: {$ref: '#/components/schemas/Payments'}}}
+    post:
+      description: Reports a payment this device made (D54). The same id again changes nothing, unless it settles unconfirmed recipients.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/PaymentReport'}}}
+      responses:
+        '200': {description: Known already, content: {application/json: {schema: {$ref: '#/components/schemas/Payment'}}}}
+        '201': {description: Kept, content: {application/json: {schema: {$ref: '#/components/schemas/Payment'}}}}
+        '409': {description: The id is another profile's payment}
   /api/v1/audiobooks/{id}/download:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
@@ -1488,6 +1508,45 @@ components:
       properties:
         url: {type: string, description: Always https.}
         text: {type: string, nullable: true, description: "The publisher's words, as plain text."}
+    PaymentReport:
+      type: object
+      required: [id, podcast_id, show_title, action, sats, paid, failed, unconfirmed, sent_at]
+      properties:
+        id: {type: string, description: 'A UUID made by this device, kept until the report is accepted.'}
+        podcast_id: {type: string}
+        episode_id: {type: string, nullable: true}
+        show_title: {type: string}
+        episode_title: {type: string, nullable: true}
+        action: {type: string, enum: [boost, stream]}
+        sats: {type: integer, format: int64, description: The sum the wallet confirmed.}
+        paid: {type: integer}
+        failed: {type: integer}
+        unconfirmed: {type: integer, description: Recipients the wallet gave no answer about.}
+        message: {type: string, nullable: true, maxLength: 500}
+        sent_at: {type: string}
+    Payment:
+      type: object
+      required: [id, show_title, action, sats, paid, failed, unconfirmed, sent_at]
+      properties:
+        id: {type: string}
+        podcast_id: {type: string, nullable: true, description: Null once the show is gone.}
+        episode_id: {type: string, nullable: true}
+        show_title: {type: string}
+        episode_title: {type: string, nullable: true}
+        action: {type: string}
+        sats: {type: integer, format: int64}
+        paid: {type: integer}
+        failed: {type: integer}
+        unconfirmed: {type: integer}
+        message: {type: string, nullable: true}
+        sent_at: {type: string}
+    Payments:
+      type: object
+      required: [payments, total_sats, month_sats]
+      properties:
+        payments: {type: array, items: {$ref: '#/components/schemas/Payment'}}
+        total_sats: {type: integer, format: int64}
+        month_sats: {type: integer, format: int64, description: 'Since the start of this month, in UTC.'}
     Transcript:
       type: object
       required: [id, ready, timed]

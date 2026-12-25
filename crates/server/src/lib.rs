@@ -40,6 +40,7 @@ pub mod metadata;
 pub mod music;
 pub mod notices;
 pub mod offline;
+pub mod payments;
 pub mod playback;
 pub mod playlists;
 pub mod podcast_admin;

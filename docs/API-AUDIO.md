@@ -423,6 +423,13 @@ cut.
      "device_name": "Phone", "uploaded_at": null,
      "updated_at": "2026-11-28T21:04:10Z"}
   ],
+  "payments": [
+    {"id": "77aa…", "podcast_id": "c41f…", "episode_id": "b0c2…",
+     "show_title": "Calm Show", "episode_title": "Calm one", "action": "boost",
+     "sats": 1000, "paid": 3, "failed": 0, "unconfirmed": 0,
+     "message": "Lovely show", "sent_at": "2026-11-28T21:05:00Z",
+     "updated_at": "2026-11-28T21:05:02Z"}
+  ],
   "stats": {"time_zone": "UTC", "total_ms": 91800000, "sessions": 41,
             "days_listened": 19, "today_ms": 0,
             "days": [{"date": "2026-11-28", "listened_ms": 2600000}, "…"],

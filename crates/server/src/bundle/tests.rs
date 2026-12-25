@@ -447,13 +447,13 @@ fn a_newer_version_is_named_before_its_fields_are_read() {
     let newer = replace(
         fixture_documents(),
         MANIFEST_JSON,
-        br#"{"format": "parlour-export", "format_version": 6, "something_new": true}"#,
+        br#"{"format": "parlour-export", "format_version": 7, "something_new": true}"#,
     );
     let err = refusal(zip_of(&newer));
-    assert!(matches!(err, BundleError::UnsupportedVersion(6)), "{err}");
+    assert!(matches!(err, BundleError::UnsupportedVersion(7)), "{err}");
     assert_eq!(
         err.to_string(),
-        "the bundle is format version 6; this server reads versions 1 to 5"
+        "the bundle is format version 7; this server reads versions 1 to 6"
     );
     let older = replace(
         fixture_documents(),
@@ -511,7 +511,8 @@ fn a_version_1_bundle_still_reads() {
             && reads_version(3)
             && reads_version(4)
             && reads_version(5)
-            && !reads_version(6)
+            && reads_version(6)
+            && !reads_version(7)
             && !reads_version(0)
     );
 }

@@ -740,6 +740,37 @@ pub const SCHEMA: &[Table] = &[
         name: "_sqlx_migrations",
         why: "the new host keeps its own migration ledger",
     },
+    Table::Carried {
+        name: "value_payments",
+        columns: &[
+            ("id", Value("user_data.json profiles[].payments[].id")),
+            (
+                "profile_id",
+                Reference("user_data.json profiles[].username + .profile — format v6 (D54)"),
+            ),
+            (
+                "podcast_id",
+                Reference("user_data.json profiles[].payments[].show"),
+            ),
+            (
+                "episode_id",
+                Reference("user_data.json profiles[].payments[].show + .guid"),
+            ),
+            ("show_title", Value("user_data.json profiles[].payments[].show_title")),
+            ("episode_title", Value("user_data.json profiles[].payments[].episode_title")),
+            ("action", Value("user_data.json profiles[].payments[].action")),
+            ("sats", Value("user_data.json profiles[].payments[].sats")),
+            ("paid", Value("user_data.json profiles[].payments[].paid")),
+            ("failed", Value("user_data.json profiles[].payments[].failed")),
+            ("unconfirmed", Value("user_data.json profiles[].payments[].unconfirmed")),
+            ("message", Value("user_data.json profiles[].payments[].message")),
+            ("sent_at", Value("user_data.json profiles[].payments[].sent_at")),
+            (
+                "updated_at",
+                Left("the import's own time, so synced apps see the row (CL2)"),
+            ),
+        ],
+    },
 ];
 
 /// The closed value sets the format mirrors from CHECK constraints:

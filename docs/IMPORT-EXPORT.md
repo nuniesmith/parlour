@@ -46,8 +46,8 @@ them beside the sidecars, is XFER6 (§13.13–§13.14).
 - **D36(a) (decided 2026-12-07, owner): format version 3.** Each
   profile's audiobook and podcast-episode progress (`book_progress`,
   AB11's `hidden` and `client_updated_at` included) travels in
-  `user_data.json` (§3, §5.6, §9). The server writes version 5 and
-  reads 1 to 5. Listening sessions, chapters and the Live TV / radio
+  `user_data.json` (§3, §5.6, §9). The server writes version 6 and
+  reads 1 to 6. Listening sessions, chapters and the Live TV / radio
   tables (§17) are still not carried.
 - **D36(b) (decided 2026-12-07, owner; built 2026-12-24):** a sign-in's
   client IP stays on the server that recorded it. Exports and nightly
@@ -121,7 +121,7 @@ Rules for the zip itself:
   those sources.
 - **No database ids.** Every reference is by name. The one exception
   is ids that sit *inside* an Activity entry's `detail`, carried
-  as they are (§5.6).
+  as they are (§5.6). A payment's `id` isn't the database's: the phone made it.
 
 **How each thing is identified.** These are also the keys the import
 matches on, and no key repeats within a bundle:
@@ -138,6 +138,7 @@ matches on, and no key repeats within a bundle:
 | segment | (item, `kind`, `source`) |
 | image | (item, `kind`, `variant`) |
 | watch state row | (profile, `item`) |
+| payment | its `id`, made by the phone that paid |
 | recent search | (profile, `query` ignoring case) |
 | Activity entry | the whole entry (it has no key of its own) |
 
@@ -157,8 +158,14 @@ with `-` between words.
 ## 3. Versioning
 
 - **Identity:** `manifest.json` says `"format": "parlour-export"` and
-  `"format_version": 5`. That is the version this server writes.
-- **Versions read: 1 to 5** (D40, D36(a), D82, D147).
+  `"format_version": 6`. That is the version this server writes.
+- **Versions read: 1 to 6** (D40, D36(a), D82, D147, D54).
+  - **Version 6** adds `payments[]` to each profile in `user_data.json`, what
+    it paid to podcasts (D54, D154), nothing else. Each entry has the phone's
+    own `id`, its show as `{library, feed_url}` and episode `guid` while they
+    exist, the titles, `action`, `sats`, `paid`, `failed`, `unconfirmed`,
+    `message` and `sent_at`. The import links it to the show and episode if they
+    are here, keeps it by its titles if not, and leaves an `id` it already has.
   - **Version 5** adds two item kinds, `album` and `track`, nothing
     else. A track's `season_number` and `episode_number` are its disc
     and number, and its parent is its album. An older bundle that
@@ -504,6 +511,7 @@ functions, no table) came after:
 | `media_items`, `people`, `item_people`, `images` (rows with a `source_url`), `media_segments` | `catalog.json` |
 | `book_sidecars` (**v2**, D40) | `catalog.json` `items[].match` |
 | `user_data`, `activity` | `user_data.json` |
+| `value_payments` (**v6**, D54) | `user_data.json` `profiles[].payments[]` |
 | `book_progress` (**v3**, D36(a)) | `user_data.json` `profiles[].books[]` (a book's row) and `profiles[].episodes[]` (an episode's) |
 
 Columns of those tables that stay behind:
@@ -744,7 +752,7 @@ route):
     volume;
   - records the counts on the job's result: users, profiles,
     libraries, items, watch state rows, book and episode progress
-    rows (`book_progress`, `episode_progress`; v3), recent searches,
+    rows (`book_progress`, `episode_progress`; v3), payments (v6), recent searches,
     Activity rows, artwork files, artwork left out, duplicate images left
     out, the file's name and its bytes;
   - adds an `export.completed` or `export.failed` Activity row by the
