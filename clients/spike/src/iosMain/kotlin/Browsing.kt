@@ -97,7 +97,7 @@ private fun Cover(api: Phone, video: Video, enabled: Boolean, modifier: Modifier
     // An episode reads as its show first, as on the web.
     val show = video.seriesTitle
     val line = if (video.available == false) "Unavailable"
-        else if (show != null) listOfNotNull(video.episodeLabel, video.title).joinToString(" · ")
+        else if (show != null) video.named
         else video.year?.toString() ?: video.kind.replaceFirstChar { it.uppercase() }
     Column(modifier.clickable(enabled = enabled) { open(video) }) {
         Poster(api, video, Modifier.fillMaxWidth())
@@ -271,7 +271,7 @@ internal fun LazyListScope.detail(api: Phone, video: Video, context: String?, re
     video.overview?.let { overview -> item { Text(overview) } }
     items(video.children.orEmpty()) { child ->
         OutlinedButton({ open(child) }, Modifier.fillMaxWidth(), enabled = enabled, shape = RoundedCornerShape(10.dp)) {
-            Text(listOfNotNull(child.episodeNumbers, child.title).joinToString(". "), Modifier.weight(1f))
+            Text(child.listed, Modifier.weight(1f))
             if (child.available == false) Text("Unavailable", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
     }

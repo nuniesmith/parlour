@@ -3594,3 +3594,16 @@ with a word.
     reach the limit. The wallet's own limit covers both.
   - A failed payment is dropped. Saving it up would send a large sum later, when
     nobody expects it.
+- **D157. A date or a running number names an episode, in Shows libraries
+  only.** Decided 2026-12-25, from `docs/EDITIONS-AND-PARTS.md`.
+  - `Show - 2024-03-05` is season 2024, episode 305. The number only sorts it:
+    every screen shows "5 Mar 2024". Only year-first dates are read, because
+    05/03 is two different days.
+  - A provider's record is found by the day the episode aired. Two episodes on
+    one day can't be told apart: they share one entry, and only the first file
+    by path plays.
+  - `Show - 101 - Title` is episode 101 of the folder's season, or of season 1.
+    One digit isn't enough: it is more often part of a title.
+  - In a Movies library both still belong to a film's title.
+  - The date goes in its own column, `aired_on`. `air_date` is what a provider or
+    a sidecar says, and can be there for any episode.

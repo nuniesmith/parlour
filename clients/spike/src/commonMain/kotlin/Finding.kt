@@ -122,7 +122,16 @@ internal val Video.hasBackdrop get() =
 /** "2", or "1–2" for a file that holds several episodes (D134). */
 internal val Video.episodeNumbers get() = episodeNumber?.let { first -> episodeNumberEnd?.let { "$first–$it" } ?: "$first" }
 
-internal val Video.episodeLabel get() = episodeNumbers?.takeIf { kind == "episode" }?.let { episode ->
+/** The day a dated episode aired (D157). */
+private val Video.aired get() = airedOn?.let(::shortDate)
+
+/** "2. Pilot" in a season's list, or "5 Mar 2024 · Ann". */
+internal val Video.listed get() = aired?.let { named } ?: listOfNotNull(episodeNumbers, title).joinToString(". ")
+
+/** "S1:E2 · Pilot". A dated episode without a title of its own is called by its date, once. */
+internal val Video.named get() = listOfNotNull(episodeLabel, title).distinct().joinToString(" · ")
+
+internal val Video.episodeLabel get() = aired ?: episodeNumbers?.takeIf { kind == "episode" }?.let { episode ->
     listOfNotNull(seasonNumber?.let { "S$it" }, "E$episode").joinToString(":")
 }
 

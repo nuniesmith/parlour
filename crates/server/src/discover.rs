@@ -79,7 +79,7 @@ pub(crate) async fn next_episode(
 ) -> Result<Option<NextUpDto>, AppError> {
     sqlx::query_as::<_, NextUpDto>(
         "SELECT i.id, i.library_id, i.parent_id, i.kind, i.title, i.sort_title,
-                i.year, i.season_number, i.episode_number, i.episode_number_end, i.overview, i.content_rating,
+                i.year, i.season_number, i.episode_number, i.episode_number_end, i.aired_on, i.overview, i.content_rating,
                 i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider,
                 EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id AND im.kind = 'poster'
                         AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_poster,
@@ -144,7 +144,7 @@ async fn next_episodes(
     }
     let episodes = sqlx::query_as::<_, ItemDto>(
         "SELECT i.id, i.library_id, i.parent_id, i.kind, i.title, i.sort_title,
-                i.year, i.season_number, i.episode_number, i.episode_number_end, i.overview, i.content_rating,
+                i.year, i.season_number, i.episode_number, i.episode_number_end, i.aired_on, i.overview, i.content_rating,
                 i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider,
                 EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id AND im.kind = 'poster'
                         AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_poster,
@@ -246,7 +246,7 @@ async fn home(State(state): State<AppState>, user: AuthUser) -> Result<Json<Home
     };
     let continue_watching = sqlx::query_as::<_, ContinueDto>(
         "SELECT i.id, i.library_id, i.parent_id, i.kind, i.title, i.sort_title,
-                i.year, i.season_number, i.episode_number, i.episode_number_end, i.overview, i.content_rating,
+                i.year, i.season_number, i.episode_number, i.episode_number_end, i.aired_on, i.overview, i.content_rating,
                 i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider,
                 EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id AND im.kind = 'poster'
                         AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_poster,
@@ -275,7 +275,7 @@ async fn home(State(state): State<AppState>, user: AuthUser) -> Result<Json<Home
 
     let recently_added = sqlx::query_as::<_, ItemDto>(
         "SELECT i.id, i.library_id, i.parent_id, i.kind, i.title, i.sort_title,
-                i.year, i.season_number, i.episode_number, i.episode_number_end, i.overview, i.content_rating,
+                i.year, i.season_number, i.episode_number, i.episode_number_end, i.aired_on, i.overview, i.content_rating,
                 i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider,
                 EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id AND im.kind = 'poster'
                         AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_poster,
@@ -296,7 +296,7 @@ async fn home(State(state): State<AppState>, user: AuthUser) -> Result<Json<Home
     // first unwatched episode after the latest played one.
     let next_up_rows = sqlx::query_as::<_, NextUpDto>(
         "SELECT i.id, i.library_id, i.parent_id, i.kind, i.title, i.sort_title,
-                i.year, i.season_number, i.episode_number, i.episode_number_end, i.overview, i.content_rating,
+                i.year, i.season_number, i.episode_number, i.episode_number_end, i.aired_on, i.overview, i.content_rating,
                 i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider,
                 EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id AND im.kind = 'poster'
                         AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_poster,
@@ -386,12 +386,12 @@ async fn home(State(state): State<AppState>, user: AuthUser) -> Result<Json<Home
     // itself was first created.
     let latest_rows = sqlx::query_as::<_, LatestRow>(
         "SELECT r.id, r.library_id, r.parent_id, r.kind, r.title, r.sort_title,
-                r.year, r.season_number, r.episode_number, r.episode_number_end, r.overview, r.content_rating,
+                r.year, r.season_number, r.episode_number, r.episode_number_end, r.aired_on, r.overview, r.content_rating,
                 r.available, r.genres, r.vote_average, r.metadata_status, r.metadata_provider,
                 r.has_poster, r.created_at, r.updated_at, r.library_name, r.library_kind
          FROM (
            SELECT i.id, i.library_id, i.parent_id, i.kind, i.title, i.sort_title,
-                  i.year, i.season_number, i.episode_number, i.episode_number_end, i.overview, i.content_rating,
+                  i.year, i.season_number, i.episode_number, i.episode_number_end, i.aired_on, i.overview, i.content_rating,
                   i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider,
                   EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id AND im.kind = 'poster'
                           AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_poster,
@@ -505,7 +505,7 @@ async fn search(
     let like = format!("%{query}%");
     let items = sqlx::query_as::<_, ItemDto>(
         "SELECT i.id, i.library_id, i.parent_id, i.kind, i.title, i.sort_title,
-                i.year, i.season_number, i.episode_number, i.episode_number_end, i.overview, i.content_rating,
+                i.year, i.season_number, i.episode_number, i.episode_number_end, i.aired_on, i.overview, i.content_rating,
                 i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider,
                 EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id AND im.kind = 'poster'
                         AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_poster,
@@ -542,7 +542,7 @@ async fn search(
     for person in &mut people {
         person.items = sqlx::query_as::<_, ItemDto>(
             "SELECT i.id, i.library_id, i.parent_id, i.kind, i.title, i.sort_title,
-                i.year, i.season_number, i.episode_number, i.episode_number_end, i.overview, i.content_rating,
+                i.year, i.season_number, i.episode_number, i.episode_number_end, i.aired_on, i.overview, i.content_rating,
                 i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider,
                 EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id AND im.kind = 'poster'
                         AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_poster,
@@ -564,7 +564,7 @@ async fn search(
 
     let episodes = sqlx::query_as::<_, NextUpDto>(
         "SELECT i.id, i.library_id, i.parent_id, i.kind, i.title, i.sort_title,
-                i.year, i.season_number, i.episode_number, i.episode_number_end, i.overview, i.content_rating,
+                i.year, i.season_number, i.episode_number, i.episode_number_end, i.aired_on, i.overview, i.content_rating,
                 i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider,
                 EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id AND im.kind = 'poster'
                         AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_poster,
@@ -1053,6 +1053,7 @@ mod tests {
                 season_number: None,
                 episode_number: None,
                 episode_number_end: None,
+                aired_on: None,
                 overview: None,
                 content_rating: None,
                 genres: Vec::new(),

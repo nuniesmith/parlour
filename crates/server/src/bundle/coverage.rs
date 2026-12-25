@@ -253,6 +253,10 @@ pub const SCHEMA: &[Table] = &[
                 "episode_number_end",
                 Left("read from the file's name: the new host's scan sets it (D134)"),
             ),
+            (
+                "aired_on",
+                Left("read from the file's name: the new host's scan sets it (D157)"),
+            ),
             ("overview", Value("catalog.json items[].overview")),
             ("content_rating", Value("catalog.json items[].content_rating")),
             ("tmdb_id", Value("catalog.json items[].tmdb_id")),

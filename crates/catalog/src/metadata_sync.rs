@@ -26,6 +26,7 @@
 //! state downstream.
 
 use serde::Serialize;
+use std::collections::HashMap;
 use uuid::Uuid;
 
 use parlour_metadata::{
@@ -214,83 +215,123 @@ pub async fn apply_details<P: MetadataProvider>(
         .fetch_all(pool)
         .await?;
         for (season_id, season_number) in seasons {
-            let mut episodes = provider
-                .season_episodes(details.provider_id, season_number)
-                .await?;
-            let several: Vec<(i32, i32)> = sqlx::query_as(
-                "SELECT episode_number, episode_number_end FROM media_items
-                 WHERE parent_id = $1 AND kind = 'episode' AND episode_number_end IS NOT NULL",
+            let mut episodes = season_or_none(provider, details.provider_id, season_number).await?;
+            let items: Vec<(Uuid, i32, Option<i32>)> = sqlx::query_as(
+                "SELECT id, episode_number, episode_number_end FROM media_items
+                 WHERE parent_id = $1 AND kind = 'episode' AND episode_number IS NOT NULL
+                   AND aired_on IS NULL",
             )
             .bind(season_id)
             .fetch_all(pool)
             .await?;
-            for (first, last) in several {
-                join_episodes(&mut episodes, first, last);
-            }
-            for ep in episodes {
-                let air_date = ep
-                    .air_date
-                    .as_deref()
-                    .and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok());
-                if let Some(title) = &ep.title {
-                    sqlx::query(
-                        "UPDATE media_items SET
-                             title = $3, sort_title = $4,
-                             overview = COALESCE($5, overview),
-                             air_date = COALESCE($6, air_date),
-                             runtime_minutes = COALESCE($7, runtime_minutes),
-                             updated_at = now()
-                         WHERE parent_id = $1 AND kind = 'episode' AND episode_number = $2",
-                    )
-                    .bind(season_id)
-                    .bind(ep.episode)
-                    .bind(title)
-                    .bind(sort_title(title))
-                    .bind(&ep.overview)
-                    .bind(air_date)
-                    .bind(ep.runtime_minutes)
-                    .execute(pool)
-                    .await?;
-                } else {
-                    sqlx::query(
-                        "UPDATE media_items SET
-                             overview = COALESCE($3, overview),
-                             air_date = COALESCE($4, air_date),
-                             runtime_minutes = COALESCE($5, runtime_minutes),
-                             updated_at = now()
-                         WHERE parent_id = $1 AND kind = 'episode' AND episode_number = $2",
-                    )
-                    .bind(season_id)
-                    .bind(ep.episode)
-                    .bind(&ep.overview)
-                    .bind(air_date)
-                    .bind(ep.runtime_minutes)
-                    .execute(pool)
-                    .await?;
+            for &(_, first, last) in &items {
+                if let Some(last) = last {
+                    join_episodes(&mut episodes, first, last);
                 }
-                if let Some(still) = &ep.still_url {
-                    let ep_row: Option<(Uuid,)> = sqlx::query_as(
-                        "SELECT id FROM media_items
-                         WHERE parent_id = $1 AND kind = 'episode' AND episode_number = $2",
-                    )
-                    .bind(season_id)
-                    .bind(ep.episode)
-                    .fetch_optional(pool)
-                    .await?;
-                    if let Some((ep_id,)) = ep_row {
-                        sqlx::query(
-                            "INSERT INTO images (item_id, kind, variant, path, source_url)
-                             VALUES ($1, 'still', 'original', 'pending:still:original', $2)
-                             ON CONFLICT (item_id, kind, path) DO NOTHING",
-                        )
-                        .bind(ep_id)
-                        .bind(still)
-                        .execute(pool)
-                        .await?;
-                    }
+            }
+            for ep in &episodes {
+                if let Some((id, ..)) = items.iter().find(|(_, n, _)| *n == ep.episode) {
+                    save_episode(pool, *id, ep).await?;
                 }
             }
         }
+        match_dated_episodes(pool, provider, item_id, details.provider_id).await?;
+    }
+    Ok(())
+}
+
+/// The most seasons asked for when looking for dated episodes.
+const DATED_SEASONS: i32 = 80;
+
+/// D157: find a show's dated episodes by the day they aired. Some shows
+/// have a season for each year, so that is tried first; others count
+/// theirs from 1. One that isn't found keeps the title its file gave.
+async fn match_dated_episodes<P: MetadataProvider>(
+    pool: &parlour_db::PgPool,
+    provider: &P,
+    show: Uuid,
+    provider_id: i64,
+) -> Result<(), MatchError> {
+    let mut wanted: HashMap<String, Uuid> = sqlx::query_as::<_, (String, Uuid)>(
+        "SELECT e.aired_on::text, e.id FROM media_items e
+         JOIN media_items se ON se.id = e.parent_id
+         WHERE se.parent_id = $1 AND e.kind = 'episode' AND e.aired_on IS NOT NULL",
+    )
+    .bind(show)
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .collect();
+    let mut years: Vec<i32> = wanted.keys().filter_map(|d| d[..4].parse().ok()).collect();
+    years.sort_unstable();
+    years.dedup();
+    for season in years.into_iter().chain(1..=DATED_SEASONS) {
+        if wanted.is_empty() {
+            break;
+        }
+        let episodes = season_or_none(provider, provider_id, season).await?;
+        if episodes.is_empty() && season <= DATED_SEASONS {
+            break;
+        }
+        for ep in &episodes {
+            if let Some(id) = ep.air_date.as_ref().and_then(|d| wanted.remove(d)) {
+                save_episode(pool, id, ep).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A season's episodes: none when the provider has no such season, as with a
+/// `Season 2024` folder of a show it counts from 1.
+async fn season_or_none<P: MetadataProvider>(
+    provider: &P,
+    show: i64,
+    season: i32,
+) -> Result<Vec<EpisodeInfo>, ProviderError> {
+    match provider.season_episodes(show, season).await {
+        Err(ProviderError::Status(404)) => Ok(Vec::new()),
+        found => found,
+    }
+}
+
+/// Give an episode what the provider knows of it.
+async fn save_episode(
+    pool: &parlour_db::PgPool,
+    id: Uuid,
+    ep: &EpisodeInfo,
+) -> Result<(), sqlx::Error> {
+    let air_date = ep
+        .air_date
+        .as_deref()
+        .and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok());
+    sqlx::query(
+        "UPDATE media_items SET
+             title = COALESCE($2, title), sort_title = COALESCE($3, sort_title),
+             overview = COALESCE($4, overview),
+             air_date = COALESCE($5, air_date),
+             runtime_minutes = COALESCE($6, runtime_minutes),
+             updated_at = now()
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(&ep.title)
+    .bind(ep.title.as_deref().map(sort_title))
+    .bind(&ep.overview)
+    .bind(air_date)
+    .bind(ep.runtime_minutes)
+    .execute(pool)
+    .await?;
+    if let Some(still) = &ep.still_url {
+        sqlx::query(
+            "INSERT INTO images (item_id, kind, variant, path, source_url)
+             VALUES ($1, 'still', 'original', 'pending:still:original', $2)
+             ON CONFLICT (item_id, kind, path) DO NOTHING",
+        )
+        .bind(id)
+        .bind(still)
+        .execute(pool)
+        .await?;
     }
     Ok(())
 }

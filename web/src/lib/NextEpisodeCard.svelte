@@ -27,7 +27,7 @@
 
   const heading = $derived(next.series_title ?? next.title);
   const epLine = $derived(
-    episodeLabel(next.season_number, next.episode_number, next.series_title ? next.title : null, next.episode_number_end),
+    episodeLabel(next.season_number, next.episode_number, next.series_title ? next.title : null, next.episode_number_end, next.aired_on),
   );
   const artId = $derived(
     next.poster_item_id !== undefined ? next.poster_item_id : next.has_poster ? next.id : null,

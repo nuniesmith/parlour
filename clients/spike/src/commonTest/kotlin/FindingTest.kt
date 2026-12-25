@@ -110,6 +110,11 @@ class FindingTest {
         assertEquals("s", episode.posterId)
         assertEquals("S1:E2", episode.episodeLabel)
         assertEquals("S1:E2–3", episode.copy(episodeNumberEnd = 3).episodeLabel)
+        assertEquals("2. Pilot", episode.listed)
+        // D157: named by its day, and not twice.
+        val dated = episode.copy(seasonNumber = 2024, episodeNumber = 305, airedOn = "2024-03-05")
+        assertEquals("5 Mar 2024 · Pilot", dated.named)
+        assertEquals("5 Mar 2024", dated.copy(title = "5 Mar 2024").listed)
         assertFalse(found.foundNothing)
         assertTrue(found.copy(episodes = emptyList()).foundNothing)
     }

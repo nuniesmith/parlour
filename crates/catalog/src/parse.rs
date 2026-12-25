@@ -17,6 +17,8 @@
 //! stripping is a denylist of known tokens, so an unknown word is
 //! always treated as part of the title rather than swallowed.
 
+use chrono::{Datelike, NaiveDate};
+
 /// The parser's version, kept on each video file whose name it read
 /// (`media_files.parse_version`). A scan reads the name of an unchanged
 /// file again, once, while its version is below this one (D117). Bump it
@@ -26,7 +28,8 @@
 ///   `Show - 101 - Title`.
 /// - 2: titles that start with a number (`24 (2001)`), several episodes in
 ///   one file, `Specials` folders and four-digit episodes (D134).
-pub const PARSE_VERSION: i32 = 2;
+/// - 3: dates and running numbers in Shows libraries (D157).
+pub const PARSE_VERSION: i32 = 3;
 
 /// What a file name says about the item it belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +40,8 @@ pub struct ParsedName {
     pub episode: Option<i32>,
     /// The last episode, when the file holds several (D134).
     pub episode_end: Option<i32>,
+    /// The day it aired, when the name gives that instead of a number.
+    pub air_date: Option<NaiveDate>,
     pub episode_title: Option<String>,
     /// For episodes: the series title (from the file name when
     /// present, else the folder). For movies: same as `title`.
@@ -246,6 +251,53 @@ fn find_x_pattern(stem: &str) -> Option<(i32, i32, usize, usize)> {
     None
 }
 
+/// Find a date, year first (`2024-03-05`, `2024.03.05`), in a Shows
+/// library's file. Returns the date and its byte range.
+fn find_date(stem: &str) -> Option<(NaiveDate, usize, usize)> {
+    let b = stem.as_bytes();
+    (0..b.len()).find_map(|i| {
+        if i > 0 && b[i - 1].is_ascii_digit() {
+            return None;
+        }
+        let (year, a) = digits(b, i, 4).filter(|&(_, to)| to == i + 4)?;
+        let separator = *b
+            .get(a)
+            .filter(|c| matches!(c, b'-' | b'.' | b'_' | b' '))?;
+        let (month, c) = digits(b, a + 1, 2).filter(|&(_, to)| to == a + 3)?;
+        if b.get(c) != Some(&separator) {
+            return None;
+        }
+        let (day, end) = digits(b, c + 1, 2).filter(|&(_, to)| to == c + 3)?;
+        if !(1920..=2039).contains(&year) || b.get(end).is_some_and(u8::is_ascii_digit) {
+            return None;
+        }
+        let date = NaiveDate::from_ymd_opt(year, month as u32, day as u32)?;
+        Some((date, i, end))
+    })
+}
+
+/// Find a running number, ` - 101` or ` - 101v2`, of two to four digits,
+/// that ends the name or stands before ` - `, `[` or `(`. A year is never
+/// one. Returns (episode, byte range).
+fn find_running_number(stem: &str) -> Option<(i32, usize, usize)> {
+    const DASH: &str = " - ";
+    let b = stem.as_bytes();
+    stem.match_indices(DASH).find_map(|(i, _)| {
+        let start = i + DASH.len();
+        let (number, to) = digits(b, start, 4)?;
+        let end = match b.get(to) {
+            Some(b'v' | b'V') => digits(b, to + 1, 1)?.1,
+            _ => to,
+        };
+        let rest = &stem[end..];
+        let closed = rest.trim().is_empty()
+            || rest.starts_with(DASH)
+            || rest.trim_start().starts_with(['[', '(']);
+        (to - start >= 2 && number > 0 && closed && !(1920..=2039).contains(&number))
+            .then_some((number, start, end))
+    })
+}
+
 /// Parse a "Season 01" / "Season 1" / "S01" folder name.
 fn season_from_folder(name: &str) -> Option<i32> {
     let lower = name.to_lowercase();
@@ -339,6 +391,17 @@ pub fn is_extra(rel_path: &str) -> bool {
 /// outermost first — the series/movie folder is the fallback title
 /// source (TRaSH folders always carry the real title + year).
 pub fn parse_file_name(rel_path: &str) -> ParsedName {
+    parse(rel_path, false)
+}
+
+/// [`parse_file_name`] in a Shows library, where a date or a running number
+/// names an episode too (D157). A dated one is in its year's season, as
+/// episode month and day: 5 March 2024 is season 2024, episode 305.
+pub fn parse_show_file_name(rel_path: &str) -> ParsedName {
+    parse(rel_path, true)
+}
+
+fn parse(rel_path: &str, show: bool) -> ParsedName {
     let parts: Vec<&str> = rel_path.split('/').filter(|p| !p.is_empty()).collect();
     let file = parts.last().copied().unwrap_or("");
     let stem = file.rsplit_once('.').map(|(s, _)| s).unwrap_or(file);
@@ -360,13 +423,27 @@ pub fn parse_file_name(rel_path: &str) -> ParsedName {
         });
     let season_dir = (0..dirs.len()).rev().find_map(season_of);
 
-    if let Some((season, episode, start, end)) = find_episode_pattern(stem)
+    let numbered = find_episode_pattern(stem)
         .or_else(|| find_x_pattern(stem))
         .or_else(|| find_bare_episode(stem, season_dir))
-        .or_else(|| find_numbered_episode(stem, dirs.last()?))
+        .or_else(|| find_numbered_episode(stem, dirs.last()?));
+    let dated = find_date(stem).filter(|_| show && numbered.is_none());
+    if let Some((season, episode, start, end)) = numbered
+        .or_else(|| {
+            let (date, start, end) = dated?;
+            let day = (date.month() * 100 + date.day()) as i32;
+            Some((date.year(), day, start, end))
+        })
+        .or_else(|| {
+            let (number, start, end) = find_running_number(stem).filter(|_| show)?;
+            Some((season_dir.unwrap_or(1), number, start, end))
+        })
     {
         let before = &stem[..start];
-        let last = find_last_episode(stem, episode, end);
+        let last = match dated {
+            Some(_) => None,
+            None => find_last_episode(stem, episode, end),
+        };
         let after = &stem[last.map_or(end, |(_, to)| to)..];
         let (mut series_title, mut year) = name_title(before);
         if series_title.is_empty() {
@@ -386,12 +463,16 @@ pub fn parse_file_name(rel_path: &str) -> ParsedName {
             title: match last {
                 _ if !ep_title.is_empty() => ep_title.clone(),
                 Some((last, _)) => format!("Episodes {episode}–{last}"),
+                None if dated.is_some() => dated
+                    .map(|(date, ..)| date.format("%-d %b %Y").to_string())
+                    .unwrap_or_default(),
                 None => format!("Episode {episode}"),
             },
             year,
             season: Some(season),
             episode: Some(episode),
             episode_end: last.map(|(n, _)| n),
+            air_date: dated.map(|(date, ..)| date),
             episode_title: if ep_title.is_empty() {
                 None
             } else {
@@ -423,6 +504,7 @@ pub fn parse_file_name(rel_path: &str) -> ParsedName {
         season: None,
         episode: None,
         episode_end: None,
+        air_date: None,
         episode_title: None,
         series_title: None,
     }
@@ -648,6 +730,104 @@ mod tests {
                 (Some(first), last, title),
                 "{name}"
             );
+        }
+    }
+
+    /// D157: only in a Shows library.
+    #[test]
+    fn dates_and_running_numbers() {
+        let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d);
+        for (path, show, season, episode, title, aired) in [
+            (
+                "Daily (1996)/Season 2024/Daily - 2024-03-05 - Ann.mkv",
+                "Daily",
+                2024,
+                305,
+                "Ann",
+                day(2024, 3, 5),
+            ),
+            (
+                "Daily/Daily.2024.12.31.1080p.WEB.mkv",
+                "Daily",
+                2024,
+                1231,
+                "31 Dec 2024",
+                day(2024, 12, 31),
+            ),
+            (
+                "Daily/2024-03-05-1080p.mkv",
+                "Daily",
+                2024,
+                305,
+                "5 Mar 2024",
+                day(2024, 3, 5),
+            ),
+            // SxxExx wins, and a day that doesn't exist isn't a date.
+            (
+                "Daily/Daily - S02E03 - 2024-03-05.mkv",
+                "Daily",
+                2,
+                3,
+                "2024-03-05",
+                None,
+            ),
+            (
+                "Anime (2010)/Season 02/Anime - 101 - Far.mkv",
+                "Anime",
+                2,
+                101,
+                "Far",
+                None,
+            ),
+            (
+                "Anime/[Group] Anime - 101v2 [1080p].mkv",
+                "Anime",
+                1,
+                101,
+                "Episode 101",
+                None,
+            ),
+            (
+                "Anime/Anime - 1012 - Long.mkv",
+                "Anime",
+                1,
+                1012,
+                "Long",
+                None,
+            ),
+            (
+                "Anime - Season 1/Anime - 101 - Pilot.mkv",
+                "Anime",
+                1,
+                1,
+                "Pilot",
+                None,
+            ),
+        ] {
+            let p = parse_show_file_name(path);
+            assert_eq!(
+                (
+                    p.series_title.as_deref(),
+                    p.season,
+                    p.episode,
+                    p.title.as_str(),
+                    p.air_date
+                ),
+                (Some(show), Some(season), Some(episode), title, aired),
+                "{path}"
+            );
+        }
+        for path in [
+            "Daily/Daily - 2024-02-30.mkv",
+            "Daily/Daily - 2019 - Best Of.mkv",
+            "Daily/Daily - 12024-03-05.mkv",
+            "Daily/Room - 10 Things.mkv",
+            "Daily/Daily - 7 - Short.mkv",
+        ] {
+            assert_eq!(parse_show_file_name(path).episode, None, "{path}");
+        }
+        for path in ["Daily/Daily - 2024-03-05.mkv", "Hotel - 501 - Nights.mkv"] {
+            assert_eq!(parse_file_name(path).episode, None, "a film: {path}");
         }
     }
 }

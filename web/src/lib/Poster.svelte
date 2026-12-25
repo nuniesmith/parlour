@@ -16,7 +16,7 @@
   const isEpisode = $derived(item.kind === 'episode');
   const heading = $derived(item.series_title ?? item.title);
   const epLine = $derived(
-    isEpisode ? episodeLabel(item.season_number, item.episode_number, item.series_title ? item.title : null, item.episode_number_end) : null,
+    isEpisode ? episodeLabel(item.season_number, item.episode_number, item.series_title ? item.title : null, item.episode_number_end, item.aired_on) : null,
   );
   // Rail rows say which item's poster to use; everything else
   // uses the item's own when it has one.

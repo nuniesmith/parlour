@@ -16,10 +16,13 @@ internal fun List<Chapter>.endingAt(length: Long) =
 
 private val MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")
 
+/** "5 Mar 2024", from "2024-03-05" and whatever follows it. */
+internal fun shortDate(from: String) = from.take(10).split("-").mapNotNull { it.toIntOrNull() }
+    .takeIf { it.size == 3 && it[1] in 1..12 }?.let { "${it[2]} ${MONTHS[it[1] - 1]} ${it[0]}" }
+
 /** "27 Nov 2026 · 59 min · S2 · E5 · Bonus", with only what is known. */
 internal val Episode.facts: String get() {
-    val date = publishedAt?.take(10)?.split("-")?.mapNotNull { it.toIntOrNull() }
-        ?.takeIf { it.size == 3 && it[1] in 1..12 }?.let { "${it[2]} ${MONTHS[it[1] - 1]} ${it[0]}" }
+    val date = publishedAt?.let(::shortDate)
     val length = lengthMs?.let { length ->
         if (!progress.finished && progress.positionMs > 0) spokenLength(length - progress.positionMs) + " left" else spokenLength(length)
     }

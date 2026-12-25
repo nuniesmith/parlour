@@ -1,9 +1,10 @@
 # Editions, parts and episode numbering: design (2026-12-22)
 
-Review M7. **Editions, parts and dates are a proposal.** Build step 1 is
-built: the episode names below, several episodes in one file, titles that
-start with a number, and the correction of existing titles (questions 2 and
-4, D117, D134). Questions 1 and 3 wait for the owner. Base: `7a4d649` on main.
+Review M7. Build steps 1 and 2 are built: episode names, several episodes in
+one file, titles that start with a number, dates, running numbers, and the
+correction of existing titles (D116, D117, D134, D157). **Editions and parts
+come next.** The owner said to go ahead on 2026-12-25, so questions 1 and 3
+follow the recommendations here. Base: `7a4d649` on main.
 
 **Recommendation:** keep one title per film or episode and let it hold
 several files. A viewer picks an edition; the server picks between
@@ -40,21 +41,22 @@ below.
    Recommended: a choice on one title. *Blade Runner* appears once, with
    Final Cut and Director's Cut under Play. Watched state, favourites and
    requests then belong to the film. The alternative shows a poster per
-   edition, each with its own watched state.
+   edition, each with its own watched state. *Settled 2026-12-25: a choice
+   on one title.*
 2. **Is a file holding episodes 1 and 2 one entry or two?** Answered
    2026-12-23: one entry, "Episodes 1–2", which marks both watched. Two
    entries would share a file, a resume position and the skip times, and
    nearly every query that joins files to items would change.
 3. **What happens to a file in a Shows library that names no episode?**
-   Recommended: leave it out of the library and list it for the admin.
-   Today it becomes a film inside Shows.
+   *Settled 2026-12-25: it stays, as a film inside Shows.* Leaving it out
+   would hide something that plays.
 4. **May the next scan correct titles that already exist?** Answered
    2026-12-22: yes, moving their history (see "Existing titles").
 
 ## What happened before
 
 A scan of made-up files with these names, on a throwaway database, before
-D116 and D134. Rows 2, 3, 4 and 8 are fixed since:
+D116 and D134. Rows 1, 2, 3, 4 and 8 are fixed since:
 
 | Files | Result |
 |---|---|
@@ -79,8 +81,8 @@ as titles.
 
 ## Storage
 
-These columns, and no new tables. `parse_version` and
-`episode_number_end` exist; the others come with their build step.
+These columns, and no new tables. `parse_version`, `episode_number_end` and
+`aired_on` exist; the others come with their build step.
 
 | Column | Holds |
 |---|---|
@@ -89,7 +91,7 @@ These columns, and no new tables. `parse_version` and
 | `media_files.part_index` | 1, 2, …; null for a whole film |
 | `media_files.parse_version` | Which parser read the name, as `probe_version` does for ffprobe |
 | `media_items.episode_number_end` | The last episode in the file; null for one episode |
-| `media_items.numbering` | `season`, `absolute` or `date` |
+| `media_items.aired_on` | The date in the file's name; null for every other item |
 | `user_data.file_id` | The file last played, so resume returns to that version |
 
 The export format doesn't change. Files are already left out of
@@ -111,15 +113,16 @@ bundles, and the next scan reads the new item columns from file names.
   `S01E01-02`, when the second number is higher. `S01E05-1080p` stays one
   episode.
 - **Numbers over 999** (built, D134): episode numbers may have four digits.
-- **Dates**, in Shows libraries: season is the year and episode is month
-  and day, so 5 March 2024 is season 2024, episode 305. That sorts
-  correctly in Next Up without new rules. Screens show the date.
+- **Dates** (built, D157), in Shows libraries, year first: season is the year
+  and episode is month and day, so 5 March 2024 is season 2024, episode 305.
+  That sorts correctly in Next Up without new rules. Screens show the date.
+  `S01E02` in the name wins.
 - **Season and episode in one number** (built, D116): inside a `Season 1`
   folder, `Show - 101 - Title` is season 1, episode 1.
-- **Running numbers**, in Shows libraries: any other `Show - 101 - Title`,
-  and `[Group] Show - 101v2`, become episode 101 of the folder's season,
-  or of season 1. A year is never read as a running number. When the name
-  also has `S01E02`, that wins.
+- **Running numbers** (built, D157), in Shows libraries: any other
+  `Show - 101 - Title`, and `[Group] Show - 101v2`, become episode 101 of the
+  folder's season, or of season 1. They have two to four digits. A year is
+  never read as a running number. When the name also has `S01E02`, that wins.
 - **Folders** (built, D134): only `Season N`, `SN`, `Specials`, and a bare
   number inside a show's folder are seasons.
 
@@ -202,9 +205,7 @@ Each step is one PR with tests on a fresh database.
 
 1. **Read names again, and fix the plain errors.** Built (D116, D117,
    D134). The web and the apps show "1–2".
-2. **Dates and running numbers**, and the list of files left out. *Done
-   when* three dated files are three episodes, each plays, and Next Up
-   follows the dates.
+2. **Dates and running numbers.** Built (D157).
 3. **Editions** on the server and web. *Done when* each edition plays,
    resume returns to the one last played, and skip times from one never
    show on a longer one.

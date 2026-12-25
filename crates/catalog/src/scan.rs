@@ -44,7 +44,9 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::parse::{normalize_key, parse_file_name, sort_title, ParsedName, PARSE_VERSION};
+use crate::parse::{
+    normalize_key, parse_file_name, parse_show_file_name, sort_title, ParsedName, PARSE_VERSION,
+};
 use crate::probe::{probe_file, StreamProbe, SubtitleProbe, PROBE_LIMIT, PROBE_VERSION};
 use crate::walk::{walk_library, DiscoveredVideo, SidecarSubtitle};
 
@@ -104,6 +106,7 @@ struct ItemSpec<'a> {
     season: Option<i32>,
     episode: Option<i32>,
     episode_end: Option<i32>,
+    aired_on: Option<chrono::NaiveDate>,
 }
 
 /// The `stable_key`s an episode's name gives: its series, season and own.
@@ -148,14 +151,15 @@ async fn upsert_item(
     let row: (Uuid, bool) = sqlx::query_as(
         "INSERT INTO media_items
              (library_id, parent_id, kind, stable_key, title, sort_title, year,
-              season_number, episode_number, episode_number_end)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+              season_number, episode_number, episode_number_end, aired_on)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
          ON CONFLICT (library_id, stable_key) DO UPDATE
              SET title = EXCLUDED.title, sort_title = EXCLUDED.sort_title,
                  year = EXCLUDED.year, parent_id = EXCLUDED.parent_id,
                  season_number = EXCLUDED.season_number,
                  episode_number = EXCLUDED.episode_number,
-                 episode_number_end = EXCLUDED.episode_number_end, updated_at = now()
+                 episode_number_end = EXCLUDED.episode_number_end,
+                 aired_on = EXCLUDED.aired_on, updated_at = now()
          RETURNING id, (xmax = 0) AS inserted",
     )
     .bind(library_id)
@@ -168,6 +172,7 @@ async fn upsert_item(
     .bind(season)
     .bind(episode)
     .bind(spec.episode_end)
+    .bind(spec.aired_on)
     .fetch_one(pool)
     .await?;
     Ok(row)
@@ -207,6 +212,7 @@ async fn resolve_item(
                 season: None,
                 episode: None,
                 episode_end: None,
+                aired_on: None,
             },
         )
         .await?;
@@ -225,6 +231,7 @@ async fn resolve_item(
                 season: Some(season),
                 episode: None,
                 episode_end: None,
+                aired_on: None,
             },
         )
         .await?;
@@ -242,6 +249,7 @@ async fn resolve_item(
                 season: Some(season),
                 episode: parsed.episode,
                 episode_end: parsed.episode_end,
+                aired_on: parsed.air_date,
             },
         )
         .await?;
@@ -263,6 +271,7 @@ async fn resolve_item(
             season: None,
             episode: None,
             episode_end: None,
+            aired_on: None,
         },
     )
     .await?;
@@ -688,6 +697,7 @@ pub async fn scan_library_with(
         )
         .await;
     }
+    let shows = matches!(kind, Some((ref k,)) if k == "shows");
     let mut report = ScanReport::default();
 
     let paths: Vec<(String,)> =
@@ -782,7 +792,11 @@ pub async fn scan_library_with(
         .fetch_optional(pool)
         .await?;
         let unchanged = |f: &KnownFile| f.size_bytes == size && f.mtime == mtime;
-        let parsed = parse_file_name(&video.rel_path);
+        let parsed = if shows {
+            parse_show_file_name(&video.rel_path)
+        } else {
+            parse_file_name(&video.rel_path)
+        };
         // The item this file is under, when its name now gives another.
         let mut misfiled = None;
         if let Some(known) = existing
