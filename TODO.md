@@ -6,6 +6,43 @@ Check boxes off in the same PR that does the work. Sizes are
 T-shirt estimates (S = hours, M = a day or two, L = most of a week)
 for one developer with AI assistance, not promises.
 
+## 2026-12-25 review queue (the whole repository, at PR #257)
+
+[What was found, and how](docs/REVIEW-2026-12-25.md). Work top-down.
+
+- [ ] R25-01 P2 Next up: one tile a show, last watched first (D169).
+- [ ] R25-02 P3 Quicker lists and deletes in a large library.
+- [ ] R25-03 P1 Android: keep the screen when a remote connects or the theme changes.
+- [ ] R25-04 P1 Android: start without the saved sign-ins when their key is gone.
+- [ ] R25-05 P2 Android: tell the server what the decoder does at 10 bits.
+- [ ] R25-06 P1 Apps: closing a paused player doesn't send an old place.
+- [ ] R25-07 P1 iPhone: a profile switch that fails leaves no one's pages behind.
+- [ ] R25-08 P1 A report is saved for the profile that is playing.
+- [ ] R25-09 P2 Apps: an unsent newer place counts.
+- [ ] R25-10 P2 Apps: downloads open while the server answers with errors.
+- [ ] R25-11 P2 Apps: a damaged list of downloads doesn't lock the profile.
+- [ ] R25-12 P2 Downloads resume.
+- [ ] R25-13 P3 Apps: updating a download while it plays.
+- [ ] R25-14 P1 A cleaned-up copy is made again.
+- [ ] R25-15 P2 Converted films play to their end.
+- [ ] R25-16 P2 4K HDR channels keep up.
+- [ ] R25-17 P3 A channel's dead conversion says so.
+- [ ] R25-18 P1 Likes and playlists survive a corrected tag.
+- [ ] R25-19 P1 Marks survive a renamed folder.
+- [ ] R25-20 P2 A replaced file keeps its episode's title.
+- [ ] R25-21 P2 A file that couldn't be read is read again.
+- [ ] R25-22 P2 Titles leave with the folder a library drops.
+- [ ] R25-23 P2 Scans don't miss or undo each other's files.
+- [ ] R25-24 P2 Albums of one name by two artists stay apart.
+- [ ] R25-25 P2 Web: a lost connection is an answer.
+- [ ] R25-26 P2 Web: a library shows the titles its filter asks for.
+- [ ] R25-27 P2 Web: media keys follow the film.
+- [ ] R25-28 P3 Web: search says when it fails, and asks once.
+- [ ] R25-29 P2 An app's channel address ends with its access.
+- [ ] R25-30 P2 Guessing PINs and passwords is limited everywhere.
+- [ ] R25-31 P3 A made-up invitation costs nothing.
+- [ ] R25-32 P3 Profiles see no hidden names or server paths.
+
 ## 2026-12-21 review queue (PRs #63–145)
 
 Work top-down. [Acceptance criteria and evidence](docs/REVIEW-2026-12-21.md)
