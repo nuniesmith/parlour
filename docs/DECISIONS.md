@@ -3443,3 +3443,154 @@ with a word.
   too. On Android 10 and older, other apps with file access can see those files.
   The manifest lists the sounds in the file, so the player picks the right one
   in an original and can switch to the others.
+- **D145. Which episodes "Download next 3 episodes" takes.** Decided
+  2026-12-24, under D141. The server chooses, because only it knows what the
+  profile watched on every device. It starts at the furthest episode the
+  profile has started, or at the first, and takes the next three unwatched ones
+  that have a file, in order and on into later seasons. As in Next Up, episodes
+  skipped before that point aren't offered. Specials never are, because they
+  have no place in the running order. An episode that can't be kept yet still
+  counts as one of the three, and the show's page says why: taking the one after
+  it would leave a gap in the story. Pressing the button again before watching
+  any adds nothing. Downloads that run together share the free space: the ones
+  first in the list get it.
+- **D146. Films a phone can't keep as they are get converted.** Decided
+  2026-12-24, under D141, after the owner measured Oryx: the RTX 3080 converts
+  at 16 to 26 times playing speed, so a 43-minute episode takes about 2 minutes
+  and a 146-minute film about 8.
+  - The copy is made with the settings of a stream of that size: H.264, 720p at
+    most, 4.5 Mb/s at most, stereo AAC, and HDR mapped to SDR. Nothing is made
+    larger. It is the same for every phone, so one copy serves the household.
+  - One runs at a time, in a slot of its own. Plain copies don't wait behind it.
+  - It waits while any viewer's video is being converted, and stops when one
+    starts. It then begins again, because FFmpeg can't resume a file. At these
+    speeds that costs minutes.
+  - When the card fails on a file, the CPU tries once.
+  - The manifest says `converting` for all of this, so the apps already on
+    phones work with it. `needs_conversion` now means this server can't: no
+    working encoder, or HDR without a tone mapper.
+- **D147. How music is catalogued and played.** Decided 2026-12-24, after the
+  owner asked for full music support. `docs/MUSIC.md` describes it.
+  - Albums and songs are `media_items`, as films and books are, so grants,
+    likes, artwork, search and exports work the same way. Exports need format
+    version 5 for the two new kinds.
+  - Tags identify an album and a song, not the path. People rename and re-sort
+    music folders far more often than films, and likes must survive that. The
+    cost: retagging and moving a file between two scans makes it a new song.
+  - Artists are split only at `;` and "feat.". Splitting at commas, slashes or
+    "&" would break up more real names than it would separate.
+  - The player says which of FLAC, Opus and Vorbis it can play, so a song is
+    converted only when it must be. A copy has 128 kb/s per channel, twice a
+    book's.
+  - A song counts as played after half its length or 4 minutes. It has no resume
+    position and no Activity line: an evening of music would bury everything
+    else there.
+  - Albums stay out of Home and the older search lists, because the apps
+    already on phones can't open them.
+- **D148. Scrub pictures in the apps.** Decided 2026-12-24, after the platform
+  review ([gap G2](PLATFORMS.md)).
+  - Android and Fire TV show D90's sheets above the player's own time bar.
+    A sheet is unpacked whole, at two bytes a pixel (11 MB). Cutting out one
+    tile would read the JPEG again on every move.
+  - The iPhone gets none. Apple's player moves the video itself while the bar is
+    dragged, and doesn't tell the app that it is being dragged. Showing sheets
+    would take a player of our own, losing its picture-in-picture, AirPlay and
+    accessibility. On a slow connection the video can lag behind the finger.
+  - A download has no pictures: its manifest doesn't name them.
+- **D149. Albums kept on a phone.** Decided 2026-12-24, extending D135 and D136.
+  - An album is kept whole, as a book is, on any network. A song can't be kept
+    alone: a page of half-kept albums would be harder to follow than it is worth.
+  - Each song is the file the app would stream: the largest it can play as it
+    is, or else the AAC copy. A FLAC album therefore takes as much room on the
+    phone as on the server.
+  - A kept song plays from the phone everywhere, also in a playlist or a queue
+    with the server in reach.
+  - Plays and likes made without the server are lost. Places in books are worth
+    a queue of things to send; a play count isn't.
+  - Fire TV has no downloads (D136).
+- **D150. No gap between songs in the apps.** Decided 2026-12-24.
+  - The app gives the device's own player the next song early, and the player
+    goes on by itself. The app then moves its queue along and reports both songs.
+  - The next song is given only once its address and AAC copy are ready.
+    Otherwise it is loaded when the one before ends, with a short silence.
+  - After a failure the rest of that song plays without a next one lined up,
+    because the next one may be what failed.
+  - The web keeps its gap. A browser's audio element can't join two files, and
+    the ways around that decode whole songs in memory or rebuild the files.
+- **D151. Live channels a player can't decode are converted.** Decided
+  2026-12-24, ending D44's "no transcode" for live TV.
+  - The server makes H.264 and AAC when the web player, an iPhone or the
+    device's own decoder can't take the channel. What is already H.264, AAC or
+    MP3 is copied.
+  - The conversion reads the channel's own stream from the server's disk, not
+    the provider. A channel takes one tuner however many watch it, and in
+    whichever form.
+  - It counts as a viewer's conversion, beside films. With no room, the viewer
+    is told so at once: a live channel can't wait its turn.
+  - A graphics card makes up to 1080p with a frame for each field, so sport
+    stays smooth. The processor makes up to 720p, to keep up with the broadcast.
+    The picture is always decoded on the processor, which copes better with a
+    damaged broadcast.
+  - Android and Fire TV find out for themselves that they can't decode a
+    channel, and then ask for it converted, once.
+  - Vorbis and FLAC radio is made AAC for everyone, since the server's stream
+    can't hold it.
+- **D152. Songs play equally loud.** Decided 2026-12-24.
+  - The server measures every song itself (EBU R 128). It doesn't read loudness
+    tags: ReplayGain has two scales that a file doesn't tell apart, and a
+    library where some albums have tags and others don't would still be uneven.
+  - Players turn songs down to −18 LUFS and never up. A browser can't go above
+    full volume, and turning a song up can distort it. −18 is ReplayGain 2's
+    level, below almost all modern music.
+  - Songs of one album in a row share the album's gain, so an album sounds as it
+    was made. The player decides this when a song starts, not when the queue
+    changes, so the volume never moves in the middle of a song.
+  - It is on by default, with a switch on each device, as speed is (D35).
+  - Music only. Books, podcasts, radio and video keep their own level.
+- **D153. Lyrics come from the household's own files.** Decided 2026-12-24.
+  - An `.lrc` file beside the song comes first, then the song's tags. The file
+    is easier to correct, and the only one a read-only library can be given.
+  - The server reads them when asked and stores nothing. A scan does no more
+    work, and an edited file shows at once. Lyrics can't be searched for.
+  - No online lookup, as for titles and covers in music (D147). It would send
+    what the household plays to another service.
+  - They are shaped as a podcast's transcript, one passage for each line, so
+    that the players mark and follow them by the same rule.
+- **D154. How podcast payments are recorded.** Decided 2026-12-25, filling in
+  D54.
+  - The phone pays, then reports. The server can't check a report and doesn't
+    claim to.
+  - A recipient the wallet gave no answer about counts as unconfirmed, apart from
+    failed. The money may have gone, so nothing sends it again by itself.
+  - A payment outlives its show, and is kept when the profile has lost access to
+    the show, because the money was spent either way. It then shows in that
+    profile's own history only.
+  - Export format version 6 carries payments by the phone's id, so the same
+    payment never counts twice.
+- **D155. How the apps pay a podcast.** Decided 2026-12-25, filling in D53.
+  - The wallet's address is kept for one profile on one server, in the iPhone's
+    Keychain or under Android's own key. It is never shown again, synced, exported
+    or backed up, and goes when the saved server is forgotten.
+  - Only NIP-44 encryption. The older NIP-04 doesn't show when a message was
+    changed on its way, so a wallet that offers nothing else is refused.
+  - Each share is written down before it is sent, and a share without a clear
+    answer is never sent again. Paying a show twice is worse than leaving the
+    listener to look in their wallet.
+  - Every boost asks once more before it is sent, and one can't be over 1,000,000
+    sats, which is taken for a slip of the finger.
+  - A payment goes on when its page is closed.
+  - Fire TV gets no wallet: it has no way to paste an address, and anyone in the
+    room could spend.
+  - The curve is libsecp256k1 (`fr.acinq.secp256k1`). The rest is small enough to
+    keep here, and is checked against the 92 published NIP-44 vectors.
+- **D156. Sats while listening are paid every ten minutes, up to a limit.**
+  Decided 2026-12-25, filling in D53.
+  - It is off for every show until the listener turns it on there, because it pays
+    without asking.
+  - Ten minutes at a time. A payment each minute would cost more in network fees
+    than small shares are worth, and fill the history.
+  - The limit counts what this phone sent, before each payment is made. Asking the
+    server first would stop payments whenever it is slow, so two phones can each
+    reach the limit. The wallet's own limit covers both.
+  - A failed payment is dropped. Saving it up would send a large sum later, when
+    nobody expects it.

@@ -89,7 +89,7 @@ pub const START_TIMEOUT: Duration = Duration::from_secs(20);
 /// playlist, and the idle grace would never come.
 pub const STALL_TIMEOUT: Duration = Duration::from_secs(30);
 /// What is read of a body to tell HLS from a stream.
-const SNIFF_BYTES: usize = 16;
+const SNIFF_BYTES: usize = 64;
 
 // ------------------------------------------------------------- attempts
 
@@ -205,6 +205,13 @@ pub fn looks_like_hls(head: &[u8]) -> bool {
     head[start..].starts_with(b"#EXTM3U")
 }
 
+/// Whether a station's sound can't be copied into MPEG-TS: Vorbis or
+/// FLAC, by its first bytes. Of what Ogg carries, only Opus can be.
+fn needs_aac(head: &[u8]) -> bool {
+    head.starts_with(b"fLaC")
+        || (head.starts_with(b"OggS") && !head.windows(8).any(|w| w == b"OpusHead"))
+}
+
 // --------------------------------------------------------------- ffmpeg
 
 /// Where ffmpeg reads the channel from.
@@ -223,8 +230,9 @@ pub enum Input {
 /// audio stream into a sliding-window HLS stream of MPEG-TS segments in
 /// the current folder. `-loglevel info` so the input's codecs can be
 /// read; `-nostats` so the output is only what is needed. A radio
-/// station (`audio_only`, LTV10) copies its first audio stream alone.
-pub fn ffmpeg_args(input: &Input, audio_only: bool) -> Vec<String> {
+/// station (`audio_only`, LTV10) copies its first audio stream alone, or
+/// has it made AAC (`to_aac`, D151).
+pub fn ffmpeg_args(input: &Input, audio_only: bool, to_aac: bool) -> Vec<String> {
     let mut args: Vec<String> = ["-hide_banner", "-nostats", "-loglevel", "info"]
         .iter()
         .map(|a| a.to_string())
@@ -247,8 +255,6 @@ pub fn ffmpeg_args(input: &Input, audio_only: bool) -> Vec<String> {
             args.extend(["-i".to_string(), url.clone()]);
         }
     }
-    let hls_time = HLS_TIME_SECS.to_string();
-    let list_size = HLS_LIST_SIZE.to_string();
     if audio_only {
         args.extend(["-map", "0:a:0", "-vn"].iter().map(|a| a.to_string()));
     } else {
@@ -258,30 +264,38 @@ pub fn ffmpeg_args(input: &Input, audio_only: bool) -> Vec<String> {
                 .map(|a| a.to_string()),
         );
     }
-    args.extend(
-        [
-            "-c",
-            "copy",
-            "-sn",
-            "-dn",
-            "-f",
-            "hls",
-            "-hls_time",
-            &hls_time,
-            "-hls_list_size",
-            &list_size,
-            "-hls_flags",
-            "delete_segments",
-            "-hls_segment_type",
-            "mpegts",
-            "-hls_segment_filename",
-            "seg-%05d.ts",
-            PLAYLIST,
-        ]
-        .iter()
-        .map(|a| a.to_string()),
-    );
+    if to_aac {
+        args.extend(parlour_transcode::sound_args(
+            &parlour_core::ladder::H264_V1.audio,
+        ));
+    } else {
+        args.extend(["-c", "copy"].map(String::from));
+    }
+    args.extend(["-sn", "-dn"].map(String::from));
+    args.extend(hls_args());
     args
+}
+
+/// The sliding window a run writes into the current folder, and so does
+/// its conversion (`crate::live_convert`).
+pub fn hls_args() -> Vec<String> {
+    [
+        "-f",
+        "hls",
+        "-hls_time",
+        &HLS_TIME_SECS.to_string(),
+        "-hls_list_size",
+        &HLS_LIST_SIZE.to_string(),
+        "-hls_flags",
+        "delete_segments",
+        "-hls_segment_type",
+        "mpegts",
+        "-hls_segment_filename",
+        "seg-%05d.ts",
+        PLAYLIST,
+    ]
+    .map(String::from)
+    .to_vec()
 }
 
 /// The command as it is logged: the address and the Referer header
@@ -306,12 +320,15 @@ pub fn command_line(ffmpeg: &str, args: &[String], input: &Input) -> String {
 
 /// What ffmpeg said about its input: the container, and the first video
 /// and audio streams (the ones `-map` copies).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct InputFacts {
     pub container: Option<String>,
     pub video: Option<String>,
     pub width: Option<i32>,
     pub height: Option<i32>,
+    pub fps: Option<f64>,
+    /// An HDR picture's transfer.
+    pub hdr: Option<&'static str>,
     pub audio: Option<String>,
     pub audio_channels: Option<i32>,
     /// The input's stream list is over (the output's has begun).
@@ -343,6 +360,12 @@ impl InputFacts {
         if let Some((_, rest)) = line.split_once(": Video: ") {
             if self.video.is_none() {
                 self.video = codec_of(rest);
+                self.fps = rest
+                    .split(',')
+                    .find_map(|part| part.trim().strip_suffix(" fps")?.parse().ok());
+                self.hdr = ["smpte2084", "arib-std-b67"]
+                    .into_iter()
+                    .find(|t| rest.contains(t));
                 let size = rest.split(',').map(str::trim).find_map(|part| {
                     let wh = part.split_whitespace().next()?;
                     let (w, h) = wh.split_once('x')?;
@@ -823,7 +846,8 @@ impl LiveRuns {
         } else {
             Input::Pipe
         };
-        let args = ffmpeg_args(&input, attempt.radio);
+        let to_aac = attempt.radio && needs_aac(&head);
+        let args = ffmpeg_args(&input, attempt.radio, to_aac);
         tracing::info!(%channel_id, source = %attempt.source_name, stream_id = %attempt.stream_id,
             command = %command_line(&self.ffmpeg, &args, &input), "live runner starting ffmpeg");
         let mut cmd = tokio::process::Command::new(&self.ffmpeg);
@@ -936,6 +960,11 @@ impl LiveRuns {
             input.video = None;
             input.width = None;
             input.height = None;
+            if matches!(input.audio.as_deref(), Some("vorbis" | "flac")) {
+                // `needs_aac`: what the run makes of it.
+                input.audio = Some("aac".into());
+                input.audio_channels = Some(2);
+            }
         }
         tracing::info!(%channel_id, source = %attempt.source_name, stream_id = %attempt.stream_id,
             container = ?input.container, video = ?input.video, audio = ?input.audio,
@@ -1067,11 +1096,21 @@ mod tests {
     }
 
     #[test]
+    fn a_stations_sound_is_told_by_its_first_bytes() {
+        let ogg = |codec: &[u8]| [b"OggS\0\x02".as_slice(), &[0; 22], codec].concat();
+        assert!(needs_aac(b"fLaC\0\0\0\x22"));
+        assert!(needs_aac(&ogg(b"\x01vorbis")));
+        assert!(needs_aac(&ogg(b"\x7fFLAC")));
+        assert!(!needs_aac(&ogg(b"OpusHead")));
+        assert!(!needs_aac(b"ID3\x04"));
+    }
+
+    #[test]
     fn the_logged_command_never_holds_the_address() {
-        let piped = ffmpeg_args(&Input::Pipe, false);
+        let piped = ffmpeg_args(&Input::Pipe, false, false);
         assert!(piped.windows(2).any(|w| w == ["-map", "0:v:0?"]));
         // LTV10: a station copies its sound alone.
-        let radio = ffmpeg_args(&Input::Pipe, true);
+        let radio = ffmpeg_args(&Input::Pipe, true, false);
         assert!(
             radio.windows(3).any(|w| w == ["-map", "0:a:0", "-vn"]),
             "{radio:?}"
@@ -1087,7 +1126,7 @@ mod tests {
             user_agent: "Agent/1".into(),
             referrer: Some("http://ref.example.test/?k=fake-feed-token".into()),
         };
-        let args = ffmpeg_args(&input, false);
+        let args = ffmpeg_args(&input, false, false);
         assert!(args.iter().any(|a| a == ADDRESS), "ffmpeg is given it");
         let line = command_line("/usr/bin/ffmpeg", &args, &input);
         assert!(!line.contains("fake-feed-token"), "{line}");
@@ -1115,6 +1154,7 @@ mod tests {
             facts.read_line(line);
         }
         assert_eq!(facts.container.as_deref(), Some("mpegts"));
+        assert_eq!((facts.fps, facts.hdr), (Some(25.0), None));
         assert_eq!(facts.video.as_deref(), Some("h264"));
         assert_eq!((facts.width, facts.height), (Some(320), Some(180)));
         assert_eq!(facts.audio.as_deref(), Some("aac"));

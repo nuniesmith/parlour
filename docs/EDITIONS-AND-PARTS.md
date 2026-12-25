@@ -92,7 +92,7 @@ These columns, and no new tables. `parse_version` and
 | `media_items.numbering` | `season`, `absolute` or `date` |
 | `user_data.file_id` | The file last played, so resume returns to that version |
 
-The export format stays at version 4. Files are already left out of
+The export format doesn't change. Files are already left out of
 bundles, and the next scan reads the new item columns from file names.
 `bundle/coverage.rs` must list each new column as left out.
 

@@ -246,6 +246,9 @@ pub struct Report {
     /// Format v3 (D36a): podcast-episode progress, by show feed URL and
     /// episode guid; a row whose episode isn't here is skipped.
     pub episode_progress: Tally,
+    /// Format v6 (D54): payments to podcasts, by their own id. One whose
+    /// show isn't here is kept, by its title.
+    pub payments: Tally,
     pub recent_searches: Tally,
     pub activity: Tally,
     /// Plain sentences the admin should read before applying.
@@ -274,6 +277,7 @@ impl Report {
             watch_state: Tally::default(),
             book_progress: Tally::default(),
             episode_progress: Tally::default(),
+            payments: Tally::default(),
             recent_searches: Tally::default(),
             activity: Tally::default(),
             notes: Vec::new(),
@@ -462,6 +466,7 @@ pub async fn run(
     watch_state(conn, bundle, &mut report, &placed).await?;
     step(6).await;
     listening_progress(conn, bundle, &mut report, &placed).await?;
+    payments(conn, bundle, &mut report, &placed).await?;
     step(7).await;
     recent_searches(conn, bundle, &mut report, &placed).await?;
     step(8).await;
@@ -1613,6 +1618,67 @@ async fn listening_progress(
         report.notes.push(format!(
             "{unresolved_episodes} podcast-episode progress row(s) name an episode this server doesn't have. Shows don't travel in the bundle: add the show to the same podcasts library here, let its feed check list the episodes, and import again. Until then they are skipped, never attached to another episode."
         ));
+    }
+    Ok(())
+}
+
+/// Format v6 (D54): each profile's payments to podcasts. A payment is
+/// linked to its show and episode when they are here, and kept by its
+/// titles when they aren't. One already here stays as it is.
+async fn payments(
+    conn: &mut PgConnection,
+    bundle: &Bundle,
+    report: &mut Report,
+    placed: &Placed,
+) -> Result<(), String> {
+    for group in &bundle.user_data.profiles {
+        let rows = group.payments.as_deref().unwrap_or_default();
+        let key = ProfileRef {
+            username: group.username.clone(),
+            profile: group.profile.clone(),
+        };
+        let Some(&profile_id) = placed.profiles.get(&key) else {
+            report.payments.skipped += rows.len() as u64;
+            continue;
+        };
+        for row in rows {
+            let library_id = row
+                .show
+                .as_ref()
+                .and_then(|s| placed.libraries.get(&s.library))
+                .copied();
+            let returned: Option<(bool,)> = sqlx::query_as(
+                "INSERT INTO value_payments
+                     (id, profile_id, podcast_id, episode_id, show_title, episode_title,
+                      action, sats, paid, failed, unconfirmed, message, sent_at)
+                 VALUES ($1, $2,
+                         (SELECT id FROM podcasts WHERE library_id = $3 AND feed_url = $4),
+                         (SELECT e.id FROM podcast_episodes e
+                          JOIN podcasts p ON p.id = e.podcast_id
+                          WHERE p.library_id = $3 AND p.feed_url = $4 AND e.guid = $5),
+                         $6, $7, $8, $9, $10, $11, $12, $13, $14)
+                 ON CONFLICT (id) DO NOTHING
+                 RETURNING true",
+            )
+            .bind(row.id)
+            .bind(profile_id)
+            .bind(library_id)
+            .bind(row.show.as_ref().map(|s| &s.feed_url))
+            .bind(&row.guid)
+            .bind(&row.show_title)
+            .bind(&row.episode_title)
+            .bind(row.action.as_str())
+            .bind(row.sats)
+            .bind(row.paid)
+            .bind(row.failed)
+            .bind(row.unconfirmed)
+            .bind(&row.message)
+            .bind(row.sent_at)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(|e| format!("payment {}: {e}", row.id))?;
+            count(&mut report.payments, returned.map(|r| r.0));
+        }
     }
     Ok(())
 }

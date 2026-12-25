@@ -1,9 +1,17 @@
 package org.parlour.phone
 
+import BoostPage
+import PaymentsPage
 import DownloadLine
+import LyricsPage
+import NextDownloads
+import keptTitle
 import Finder
 import LIBRARY_PAGE
 import LibraryTitles
+import MusicLibrary
+import RecentSearches
+import offered
 import SIGNALS
 import TitleFilter
 import Wish
@@ -28,6 +36,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -66,7 +75,9 @@ internal class Page(val title: String, browse: Browse? = null, detail: Video? = 
                     val playlist: PlaylistPage? = null, val collection: CollectionPage? = null,
                     val series: SeriesPage? = null, val author: AuthorPage? = null, val listened: HeardPage? = null, val preferences: Boolean = false,
                     val discover: Boolean = false, val requests: Boolean = false, val wish: Wish? = null,
-                    val live: LivePage? = null, val programme: ProgrammePage? = null, val radio: RadioPage? = null, val downloads: Boolean = false) {
+                    val live: LivePage? = null, val programme: ProgrammePage? = null, val radio: RadioPage? = null, val downloads: Boolean = false,
+                    val music: MusicLibrary? = null, val album: Album? = null, val artist: MusicArtist? = null, val nowPlaying: Boolean = false, val lyrics: LyricsPage? = null,
+                    val boost: BoostPage? = null, val payments: PaymentsPage? = null) {
     var browse by mutableStateOf(browse)
     var detail by mutableStateOf(detail)
     /** More like [detail], once it is known. */
@@ -76,6 +87,8 @@ internal class Page(val title: String, browse: Browse? = null, detail: Video? = 
     val heard get() = book?.book?.id ?: episode?.episode?.id
     /** What was opened from here, so the remote comes back to it. */
     var left: String? = null
+    /** The search box. */
+    val field = FocusRequester()
 }
 
 /** Pictures shown lately, so scrolling back doesn't load them again: the
@@ -226,19 +239,19 @@ private fun Filters(titles: LibraryTitles, start: Boolean) = Column {
     } }
 }
 
-/** Loads [titles] as the list nears its end. It watches the list instead of
+/** Loads more of [list] as its end nears. [at] is how far it is. It watches the list instead of
  *  its last item: a remote stops on the last row, with nothing below in sight.
  *  Answers whether loading failed, and how to try again. */
 @Composable
-internal fun loadAhead(titles: LibraryTitles, scroll: LazyListState): Pair<Boolean, () -> Unit> {
-    var tries by remember(titles) { mutableIntStateOf(0) }
-    var failed by remember(titles) { mutableStateOf(false) }
-    LaunchedEffect(titles, titles.filter, titles.videos.size, tries) {
+internal fun loadAhead(list: Any, at: Any, done: () -> Boolean, scroll: LazyListState, more: suspend () -> Unit): Pair<Boolean, () -> Unit> {
+    var tries by remember(list) { mutableIntStateOf(0) }
+    var failed by remember(list) { mutableStateOf(false) }
+    LaunchedEffect(list, at, tries) {
         failed = false
-        if (titles.done) return@LaunchedEffect
-        withFrameNanos { } // The titles that just came have their place now.
+        if (done()) return@LaunchedEffect
+        withFrameNanos { } // The ones that just came have their place now.
         snapshotFlow { scroll.layoutInfo.run { (visibleItemsInfo.lastOrNull()?.index ?: 0) >= totalItemsCount - 3 } }.first { it }
-        try { titles.more() }
+        try { more() }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { failed = true }
     }
@@ -259,13 +272,13 @@ internal fun LazyListScope.library(api: Connection, page: Page, titles: LibraryT
 }
 
 internal fun LazyListScope.search(api: Connection, page: Page, finder: Finder, columns: Int, openShow: (Show) -> Unit,
-                                  openSaid: (TranscriptHit) -> Unit, watch: (Channel) -> Unit, listen: (Station) -> Unit, open: (Video) -> Unit) {
+                                  openSaid: (TranscriptHit) -> Unit, watch: (Channel) -> Unit, listen: (Station) -> Unit, music: MusicActs?, recent: RecentSearches?, change: (suspend () -> Unit) -> Unit, open: (Video) -> Unit) {
     item(key = "field") {
-        val focus = remember { FocusRequester() }
         val manager = LocalFocusManager.current
         var tries by remember { mutableIntStateOf(0) }
         var failed by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) { if (page.left == null) focus.requestFocus() }
+        LaunchedEffect(Unit) { if (page.left == null) page.field.requestFocus() }
+        if (recent != null) Refresh(recent) { recent.load() }
         LaunchedEffect(finder.query, tries) {
             failed = false
             try { finder.settle() }
@@ -273,7 +286,7 @@ internal fun LazyListScope.search(api: Connection, page: Page, finder: Finder, c
             catch (_: Exception) { failed = true }
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(finder.query, { finder.query = it; page.left = null }, Modifier.fillMaxWidth().focusRequester(focus).remoteField().remoteFocus(),
+            OutlinedTextField(finder.query, { finder.query = it; page.left = null }, Modifier.fillMaxWidth().focusRequester(page.field).remoteField().remoteFocus(),
                 label = { Text("Title, person or something said") }, singleLine = true,
                 trailingIcon = if (isTv || finder.query.isEmpty()) null else ({ TextButton({ finder.query = "" }) { Text("Clear") } }),
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
@@ -281,11 +294,34 @@ internal fun LazyListScope.search(api: Connection, page: Page, finder: Finder, c
             if (failed) Retry("Could not search.") { tries++ }
         }
     }
+    val offered = recent?.offered(finder).orEmpty()
+    if (offered.isNotEmpty()) item(key = "recent") { Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Recent searches", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+        TextButton({
+            // The list goes away, so the remote moves on first.
+            if (isTv) page.field.requestFocus()
+            change { recent?.forget(null) }
+        }, Modifier.remoteFocus()) { Text("Clear all") }
+    } }
+    items(offered, key = { it.id }) { search -> Row(verticalAlignment = Alignment.CenterVertically) {
+        val focus = LocalFocusManager.current
+        val keyboard = LocalSoftwareKeyboardController.current
+        Text(search.query, Modifier.weight(1f).remoteFocus().clickable {
+            // What it finds takes the list's place, and shouldn't be behind the keyboard.
+            if (isTv) { page.field.requestFocus(); keyboard?.hide() } else focus.clearFocus()
+            finder.query = search.query; page.left = null
+        }.padding(horizontal = if (isTv) 6.dp else 0.dp, vertical = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        TextButton({
+            if (isTv && !focus.moveFocus(FocusDirection.Down)) focus.moveFocus(FocusDirection.Up)
+            change { recent?.forget(search.id) }
+        }, Modifier.remoteFocus().semantics { contentDescription = "Forget ${search.query}" }) { Text("✕") }
+    } }
     val results = finder.results ?: return
     if (results.foundNothing && finder.said?.isEmpty() == true) item { Text("No matches for “${finder.answered}”.") }
     grid(api, page, results.items.orEmpty(), columns, open)
     shelf(api, page, "Episodes", results.episodes, open)
     tileShelf(page, "Podcasts", results.podcasts, Show::id, openShow) { show, modifier, click -> ShowTile(api, show, modifier, click) }
+    if (music != null) results.music?.let { musicFound(it, music) }
     liveFound(api, page, results, watch, listen)
     results.people.orEmpty().forEach { shelf(api, page, it.name, it.items, open) }
     saidInPodcasts(api, page, finder.said.orEmpty(), openSaid)
@@ -322,8 +358,9 @@ internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, sig
         }
     } }
     val keep = api.keep
-    if (keep != null && (video.kind == "movie" || video.kind == "episode") && video.available != false) item {
-        DownloadLine(keep, video.id, false, listOfNotNull(video.episodeLabel, video.title).joinToString(" · "), page.context.orEmpty(), remove, video = true)
+    if (keep != null && video.kind in listOf("movie", "episode", "series") && video.available != false) item {
+        if (video.kind == "series") NextDownloads(keep, video)
+        else DownloadLine(keep, video.id, false, video.keptTitle, page.context.orEmpty(), remove, video = true)
     }
     if (!api.offline && (video.kind == "movie" || video.kind == "episode")) item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         val played = video.userState?.played == true

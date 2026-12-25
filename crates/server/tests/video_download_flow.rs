@@ -4,8 +4,10 @@
 //! - a file the phone plays is handed over as it is; HEVC in Matroska
 //!   becomes an MP4 copy a phone opens, with the sound asked for and
 //!   nothing else in it; Opus is converted to AAC;
-//! - what is over the limit, or has a picture the phone can't show, says
-//!   it needs converting; a copy that fails says so;
+//! - what is over the limit, or has a picture the phone can't show, is
+//!   converted (D146): by the CPU when the card fails, never while a
+//!   viewer's video is being converted, and not at all for HDR without a
+//!   tone mapper; a copy that fails says so;
 //! - the bytes served match the manifest's size and SHA-256, with Range,
 //!   under a token alone, and stop when the device is signed out;
 //! - the text subtitles come along, picture ones are counted;
@@ -201,7 +203,12 @@ async fn video_download_flow() {
     let script = root.join("ffmpeg.sh");
     std::fs::write(
         &script,
-        "#!/bin/sh\ncase \"$*\" in *Broken*video.part.mp4*) exit 1 ;; esac\nexec ffmpeg \"$@\"\n",
+        format!(
+            "#!/bin/sh\ncase \"$*\" in\n*Broken*video.part.mp4*) exit 1 ;;\n\
+             *video.part.mp4*) echo \"$*\" >> {0}/runs\n\
+             while [ -e {0}/hold ]; do sleep 0.1; done ;;\nesac\nexec ffmpeg \"$@\"\n",
+            root.display()
+        ),
     )
     .unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -252,6 +259,8 @@ async fn video_download_flow() {
             "ultrafast",
             "-qp",
             "4",
+            "-vf",
+            "scale=1920:1080",
             "-c:a",
             "aac",
         ],
@@ -261,6 +270,25 @@ async fn video_download_flow() {
         "Old",
         "mkv",
         &["-c:v", "mpeg2video", "-b:v", "1M", "-c:a", "aac"],
+    );
+    film(
+        &media,
+        "Bright",
+        "mkv",
+        &[
+            "-pix_fmt",
+            "yuv420p10le",
+            "-c:v",
+            "libx265",
+            "-preset",
+            "ultrafast",
+            "-qp",
+            "4",
+            "-x265-params",
+            "colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:log-level=error",
+            "-c:a",
+            "aac",
+        ],
     );
     film(&media, "Missing", "mp4", &with(&["-c:a", "aac"]));
 
@@ -283,6 +311,7 @@ async fn video_download_flow() {
     std::sync::Arc::get_mut(&mut state.playback)
         .expect("fresh playback state")
         .configure(root.join("cache"), None);
+    let server = state.clone();
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
         .unwrap();
@@ -454,12 +483,97 @@ async fn video_download_flow() {
         ["video h264 avc1", "audio aac mp4a"]
     );
 
+    // ------------------------------------------------ converted (D146)
+    use parlour_transcode::{BackendKind, Mapper};
+    let (_, m) = phone.ask(&id("Large"), "").await;
+    assert_eq!(m["reason"], "converting", "the encoders aren't tested yet");
+    parlour_server::transcoding::probe_now(&server, "admin").await;
+    assert!(server.transcoding.software_works());
+    let runs = |title: &str| {
+        let all = std::fs::read_to_string(root.join("runs")).unwrap_or_default();
+        let mine = all.lines().filter(|l| l.contains(title));
+        mine.map(str::to_string).collect::<Vec<_>>()
+    };
+
+    // It stops for a viewer who needs the encoder, and starts again after.
+    std::fs::write(root.join("hold"), "").unwrap();
+    let (_, m) = phone.ask(&id("Large"), "").await;
+    assert_eq!(m["reason"], "converting");
+    for _ in 0..100 {
+        if runs("Large").len() == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(runs("Large").len(), 1);
+    let watching = format!("/api/v1/items/{}/playback-info?client=web", id("Old"));
+    let (s, viewer) = web.json(Method::GET, &watching, None).await;
+    assert_eq!(s, 200, "{viewer}");
+    assert!(!server.transcodes.is_empty(), "a viewer is converting");
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    std::fs::remove_file(root.join("hold")).unwrap();
+    // A plain copy needs no encoder, so it doesn't wait with it.
+    let third = phone.manifest(&id("Opus"), "").await;
+    assert_eq!(third["downloadable"], true);
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let (_, m) = phone.ask(&id("Large"), "").await;
+    assert_eq!(m["reason"], "converting", "it waits: {m}");
+    assert_eq!(runs("Large").len(), 1);
+    // The viewer goes: a session nobody asks about ends at the next request.
+    let long = Duration::from_secs(60);
+    server.transcodes.set_timings(Duration::ZERO, long);
+    let stream = format!("{}{}", web.base, viewer["stream_url"].as_str().unwrap());
+    web.http.get(stream).send().await.unwrap();
+    assert!(server.transcodes.is_empty());
+    server.transcodes.set_timings(long, long);
+    let large = phone.manifest(&id("Large"), "&audio=1").await;
+    assert_eq!(runs("Large").len(), 2);
+    let bytes = phone.fetch(&large).await;
+    let sizes = || {
+        let out = Command::new("ffprobe")
+            .args(["-v", "error", "-select_streams", "v"])
+            .args(["-show_entries", "stream=width,height", "-of", "csv=p=0"])
+            .arg(root.join("probe.mp4"))
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    assert_eq!(
+        streams(&root, &bytes),
+        ["video h264 avc1", "audio aac mp4a"],
+        "one picture, one sound"
+    );
+    assert_eq!(sizes(), "1280,720");
+    assert!(runs("Large")[1].contains("-maxrate:v:0 4500k"));
+    assert_eq!(large["files"][0]["codec"], "h264");
+    assert_eq!(large["files"][0]["name"], "Large (2020).mp4");
+    let sound = crossings(&root);
+    assert!((800..960).contains(&sound), "the 440 Hz sound: {sound}");
+
+    // A card that fails is followed by the CPU.
+    server.transcoding.fake_works(BackendKind::Nvenc);
+    let old = phone.manifest(&id("Old"), "").await;
+    let bytes = phone.fetch(&old).await;
+    assert_eq!(streams(&root, &bytes)[0], "video h264 avc1");
+    assert_eq!(sizes(), "320,240", "never made larger");
+    let tried = runs("Old");
+    assert_eq!(tried.len(), 2, "{tried:?}");
+    assert!(tried[0].contains("h264_nvenc") && tried[1].contains("libx264"));
+
+    // HDR only with a tone mapper.
+    server.transcoding.fake_tonemappers(&[]);
+    let m = phone.manifest(&id("Bright"), "").await;
+    assert_eq!(m["reason"], "needs_conversion", "{m}");
+    server.transcoding.fake_tonemappers(&[Mapper::Zscale]);
+    let bright = phone.manifest(&id("Bright"), "").await;
+    let bytes = phone.fetch(&bright).await;
+    assert_eq!(streams(&root, &bytes)[0], "video h264 avc1");
+    let mapped = runs("Bright");
+    assert!(mapped.last().unwrap().contains("tonemap="), "{mapped:?}");
+
     // ------------------------------------------------ not possible
-    for (title, why) in [
-        ("Large", "needs_conversion"),
-        ("Old", "needs_conversion"),
-        ("Broken", "conversion_failed"),
-    ] {
+    {
+        let (title, why) = ("Broken", "conversion_failed");
         let m = phone.manifest(&id(title), "").await;
         assert_eq!(
             (&m["downloadable"], &m["reason"], &m["files"], &m["version"]),

@@ -23,6 +23,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -188,13 +190,14 @@ internal fun LazyListScope.library(api: Phone, titles: LibraryTitles, columns: I
     }
 }
 
-internal fun LazyListScope.search(api: Phone, finder: Finder, columns: Int, enabled: Boolean, open: (Video) -> Unit, openShow: (String) -> Unit, openSaid: (TranscriptHit) -> Unit, showLive: () -> Unit) {
+internal fun LazyListScope.search(api: Phone, finder: Finder, columns: Int, enabled: Boolean, open: (Video) -> Unit, openShow: (String) -> Unit, openSaid: (TranscriptHit) -> Unit, recent: RecentSearches, change: (suspend () -> Unit) -> Unit, showLive: () -> Unit) {
     item(key = "field") {
         val focus = remember { FocusRequester() }
         val keyboard = LocalFocusManager.current
         var tries by remember { mutableStateOf(0) }
         var failed by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) { if (finder.query.isEmpty()) focus.requestFocus() }
+        Refresh(recent) { recent.load() }
         LaunchedEffect(finder.query, tries) {
             failed = false
             try { finder.settle() }
@@ -210,6 +213,16 @@ internal fun LazyListScope.search(api: Phone, finder: Finder, columns: Int, enab
             if (failed) Retry("Could not search.") { tries++ }
         }
     }
+    val offered = recent.offered(finder)
+    if (offered.isNotEmpty()) item(key = "recent") { Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Recent searches", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+        TextButton({ change { recent.forget(null) } }, enabled = enabled) { Text("Clear all") }
+    } }
+    items(offered, key = { it.id }) { search -> Row(verticalAlignment = Alignment.CenterVertically) {
+        val keyboard = LocalFocusManager.current
+        Text(search.query, Modifier.weight(1f).clickable { keyboard.clearFocus(); finder.query = search.query }.padding(vertical = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        TextButton({ change { recent.forget(search.id) } }, Modifier.semantics { contentDescription = "Forget ${search.query}" }, enabled = enabled) { Text("✕") }
+    } }
     val results = finder.results ?: return
     if (results.foundNothing && finder.said?.isEmpty() == true) item { Text("No matches for “${finder.answered}”.") }
     grid(api, results.items.orEmpty(), columns, enabled, open)
@@ -251,7 +264,7 @@ internal fun LazyListScope.detail(api: Phone, video: Video, context: String?, re
             FilterChip(favorite, { mark(null, !favorite) }, { Text(if (favorite) "★ Favourite" else "☆ Favourite") }, Modifier.align(Alignment.CenterVertically), enabled = enabled)
         }
     }
-    if (video.kind in listOf("movie", "episode") && video.available != false) item { download() }
+    if (video.kind in listOf("movie", "episode", "series") && video.available != false) item { download() }
     if (!offline && (video.kind == "movie" || video.kind == "series")) item { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         SIGNALS.forEach { (id, label) -> FilterChip(signal == id, { rate(id.takeIf { signal != id }) }, { Text(label) }, enabled = enabled) }
     } }

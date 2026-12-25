@@ -40,6 +40,7 @@ class KeepTest {
         var place = 10_000L
         var film = film("m1")
         var watched = 0L to false
+        var next = "[]"
         var replies = mutableListOf<String>()
         val sent = mutableListOf<Pair<String, JsonObject>>()
         val owner = Owner("srv", "me", "Jo", false, "https://h")
@@ -60,12 +61,16 @@ class KeepTest {
                 path == "profiles" -> "[]"
                 path == "items/f/download?client=ios" || path == "items/g/download?client=ios" -> film
                 path == "items/f" -> """{"id":"f","title":"Harbour","kind":"movie","has_poster":true,"user_state":{"position_ms":${watched.first},"played":${watched.second},"is_favorite":true}}"""
+                path == "items/s/next-episodes" -> next
                 path == "items/g" -> """{"id":"g","title":"Night","kind":"episode"}"""
                 path.startsWith("subtitles/") -> "WEBVTT"
                 method == "POST" && "/download" in path -> { if (refused) throw TransportError("Turned off."); manifest = none("downloading"); "" }
                 "/download" in path -> if (manifest == "gone") throw Gone() else manifest
                 path == "podcast-episodes/b?client=ios" -> """{"id":"b","podcast_id":"s","show_title":"Calm","title":"Tides","downloaded":true,
                     "stream_url":"/api/v1/one","delivery":"file","progress":{"position_ms":0,"finished":false}}"""
+                path == "music/albums/al?client=ios" -> """{"id":"al","library_id":"m","title":"Tidewater Songs","artists":[],"has_cover":true,"track_count":2,"duration_ms":120000,"is_favorite":false,
+                    "tracks":[${song("w")},${song("k")}]}"""
+                path.startsWith("music/tracks/") -> """{"passages":[{"text":"Words of ${path.split('/')[2]}"}]}"""
                 path.endsWith("/chapters") -> """{"chapters":[]}"""
                 path == "audiobooks/b?client=ios" -> """{"id":"b","title":"Tides","authors":["Ann"],"duration_ms":120000,"has_cover":true,
                     "progress":{"position_ms":$place,"finished":false},"tracks":[{"start_ms":0,"stream_url":"/api/v1/one"}],
@@ -101,6 +106,28 @@ class KeepTest {
         val local = rig.keep.local(rig.api.book("b"))!!
         assertEquals(listOf("srv-me/b/aa.mp3" to 0L, "srv-me/b/bb.mp3" to 60_000L), local.tracks!!.map { it.streamUrl to it.startMs })
         assertEquals(1, rig.folder.owners().size)
+    }
+
+    @Test fun anAlbumPlaysFromTheDeviceSongBySong() = runTest {
+        val rig = Rig(this); rig.signIn()
+        rig.manifest = """{"downloadable":true,"version":"v1","files":[${listOf("w" to "aa", "k" to "bb").joinToString(",") { (id, sha) ->
+            """{"file_id":"f$id","item_id":"$id","name":"$id.flac","start_ms":0,"size_bytes":100,"sha256":"$sha","url":"/api/v1/stream/$sha"}""" }}]}"""
+        rig.keep.download("al", false, "Tidewater Songs", "Mara Finch", album = true); rig.after(1)
+        val songs = rig.api.album("al").tracks!!
+        rig.folder.arrive("aa"); rig.after(1000)
+        assertNull(rig.keep.song(songs[0]), "half an album streams")
+        rig.folder.arrive("bb"); rig.after(1000)
+        rig.restartOffline()
+        val kept = rig.api.album("al").tracks!!
+        assertEquals("picture", rig.api.poster("al"))
+        assertEquals(listOf("Words of k"), rig.api.lyrics("k").map { it.text })
+        val output = BookPlayerTest.Output { testScheduler.currentTime }
+        val player = MusicPlayer(rig.api, "https://h", output, backgroundScope, clock = { testScheduler.currentTime }, local = { rig.keep.song(it) })
+        player.play(kept, 1)
+        assertEquals("srv-me/al/bb.flac @0", output.loads.single(), "at once, without asking for an address")
+        assertTrue(player.playsFrom("al"))
+        player.play(listOf(kept[0].copy(id = "new")))
+        assertFalse(player.playsFrom("al"), "a song added since isn't here")
     }
 
     @Test fun aFailedTransferAsksAgainThenGivesUp() = runTest {
@@ -295,7 +322,7 @@ class KeepTest {
         val ready = rig.film
         rig.film = none("converting")
         rig.keep.download("f", false, "Harbour", "", video = true); rig.after(1)
-        assertEquals("The server is preparing this for this device", rig.keep.line(rig.keep.find("f")!!))
+        assertEquals("The server is preparing this. You can close Parlour and open it again later.", rig.keep.line(rig.keep.find("f")!!))
         assertEquals("PLAYS", rig.sent.first { "items/f/download" in it.first }.second["caps"]!!.jsonPrimitive.content)
         rig.film = ready; rig.after(5000)
         rig.folder.arrive("mm"); rig.after(1000)
@@ -309,7 +336,7 @@ class KeepTest {
         rig.film = none("needs_conversion")
         rig.keep.download("f", false, "Harbour", "", video = true); rig.after(1)
         assertNull(rig.keep.find("f"))
-        assertTrue("small enough" in rig.keep.note("f")!!)
+        assertEquals("This server can't convert this video for a phone.", rig.keep.note("f"))
     }
 
     @Test fun aFullDeviceFetchesNothing() = runTest {
@@ -372,6 +399,39 @@ class KeepTest {
         assertEquals(2000, rig.keep.plan("g")!!.resumePositionMs)
     }
 
+    @Test fun theNextEpisodesAreKeptInOrderAndOnlyOnce() = runTest {
+        val rig = Rig(this); rig.signIn(); rig.keepFilm("g")
+        val show = parlour.api.Video(id = "s", title = "Lantern Bay", kind = "series")
+        rig.next = """[{"id":"g","title":"Night","kind":"episode","season_number":1,"episode_number":9},{"id":"f","title":"Harbour","kind":"episode","season_number":2,"episode_number":1}]"""
+        // Watched while away: the server must know before it says what is next.
+        rig.keep.at("g", false, 50_000, false)
+        rig.sent.clear(); rig.folder.fetched.clear()
+        rig.keep.downloadNext(show); rig.after(1)
+        assertEquals(listOf("POST sync/progress", "POST items/f/download?client=ios"), rig.sent.map { it.first }, "the kept one isn't fetched again")
+        assertEquals(listOf("g", "f"), rig.keep.chosen["s"]!!.map { it.id })
+        val kept = rig.keep.find("f")!!
+        assertEquals(listOf("S2:E1 · Harbour", "Lantern Bay · Season 2"), listOf(kept.title, kept.by))
+        assertTrue(kept.video && rig.folder.wifi.values.last(), "it waits for Wi-Fi")
+        rig.next = "[]"; rig.keep.downloadNext(show); rig.after(1)
+        assertEquals("No unwatched episodes left to download.", rig.keep.note("s"))
+        assertTrue(rig.keep.chosen["s"]!!.isEmpty())
+        rig.reachable = false; rig.keep.downloadNext(show); rig.after(1)
+        assertTrue(rig.keep.note("s")!!.startsWith("Could not reach Parlour"))
+    }
+
+    @Test fun downloadsTogetherShareTheFreeSpace() = runTest {
+        val rig = Rig(this); rig.signIn()
+        // Each needs 100 bytes, so there is room for one.
+        rig.folder.free = SPARE + 150
+        rig.keep.download("f", false, "Harbour", "", video = true); rig.keep.download("g", false, "Night", "", video = true); rig.after(1)
+        assertTrue(rig.keep.find("f")!!.wanted, "the first goes on")
+        assertFalse(rig.keep.find("g")!!.wanted)
+        assertTrue(rig.keep.note("g")!!.endsWith("is free beside the other downloads."), rig.keep.note("g"))
+        rig.folder.arrive("mm"); rig.after(1000)
+        rig.keep.download("g", false, "Night", "", video = true); rig.after(1)
+        assertTrue(rig.keep.find("g")!!.wanted, "what has arrived is no longer counted")
+    }
+
     @Test fun downloadsSavedByAnOlderAppStillOpen() {
         val folder = Folder()
         folder.held["srv-me/kept.json"] = """{"owner":{"server":"srv","viewer":"me","name":"Jo","hasPin":false,"address":"https://h"},
@@ -386,6 +446,8 @@ class KeepTest {
         fun film(version: String) = """{"downloadable":true,"reason":null,"version":"$version","files":[{"file_id":"ff","name":"Harbour.mkv","start_ms":0,"duration_ms":100000,
             "size_bytes":100,"sha256":"mm","url":"/api/v1/stream/mm"}],"video":{"audio_stream_index":1,"subtitles":[{"id":"s1","language":"en","url":"/api/v1/subtitles/s1?token=x"},{"id":"s2","url":null}],
             "default_subtitle_id":"s1","picture_subtitles_left_out":1,"segments":[],"segment_skip":"button","next_episode":{"id":"g","title":"Night","kind":"episode"},"autoplay_next":true}}"""
+        fun song(id: String) = """{"id":"$id","album_id":"al","album":"Tidewater Songs","title":"$id","artists":[],"has_cover":true,"is_favorite":false,"file_id":"f$id","duration_ms":60000,
+            "stream_url":"/api/v1/$id/aac.m4a","plan":{"action":"Transcode"}}"""
         fun none(why: String) = """{"downloadable":false,"reason":"$why","version":null,"files":[]}"""
         fun manifest(version: String, vararg shas: String) = """{"downloadable":true,"reason":null,"version":"$version","files":[""" +
             shas.withIndex().joinToString(",") { (i, sha) -> """{"name":"$i.MP3","start_ms":${i * 60_000},"size_bytes":100,"sha256":"$sha","url":"/api/v1/stream/$sha"}""" } + "]}"

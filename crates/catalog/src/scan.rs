@@ -618,7 +618,7 @@ pub struct ScanOptions {
 /// [`scan_library`] with options.
 /// Library kinds the schema accepts but Parlour doesn't catalogue yet
 /// (review/fix loop, sullivan finding A): a scan of one walks nothing.
-pub const UNCATALOGUED_KINDS: &[&str] = &["ebooks", "music"];
+pub const UNCATALOGUED_KINDS: &[&str] = &["ebooks"];
 
 /// Whether a library of this kind has no catalogue yet.
 pub fn is_uncatalogued_kind(kind: &str) -> bool {
@@ -627,9 +627,8 @@ pub fn is_uncatalogued_kind(kind: &str) -> bool {
 
 /// What a scan of such a library says, plainly, to the admin.
 pub fn uncatalogued_message(kind: &str) -> String {
-    let what = if kind == "music" { "music" } else { "ebooks" };
     format!(
-        "Parlour doesn't catalogue {what} yet, so this library's files are not read. \
+        "Parlour doesn't catalogue {kind} yet, so this library's files are not read. \
          Its folders and grants are kept for when it does."
     )
 }
@@ -653,11 +652,11 @@ pub async fn scan_library_with(
     if matches!(kind, Some((ref k,)) if k == "podcasts" || k == "livetv" || k == "radio") {
         return Ok(ScanReport::default());
     }
-    // Ebooks and music have no catalogue yet (ROADMAP, "Growth after
-    // that"): no item kind holds them. Walking them as videos found
-    // nothing (sullivan, 2026-11-27, finding A) — or, worse, would
-    // have catalogued a music video as a movie. Nothing is walked, and
-    // the report says why.
+    // Ebooks have no catalogue yet (ROADMAP, "Growth after that"): no
+    // item kind holds them. Walking them as videos found nothing
+    // (sullivan, 2026-11-27, finding A) — or, worse, would have
+    // catalogued a trailer as a movie. Nothing is walked, and the report
+    // says why.
     if let Some((k,)) = kind.as_ref().filter(|(k,)| is_uncatalogued_kind(k)) {
         let why = uncatalogued_message(k);
         if let Some(job) = job_id {
@@ -669,6 +668,16 @@ pub async fn scan_library_with(
         });
     }
     let probe_limit = options.probe_limit.unwrap_or(PROBE_LIMIT);
+    if matches!(kind, Some((ref k,)) if k == "music") {
+        return crate::music::scan_music(
+            pool,
+            library_id,
+            job_id,
+            options.artwork_dir.as_deref(),
+            probe_limit,
+        )
+        .await;
+    }
     if matches!(kind, Some((ref k,)) if k == "audiobooks") {
         return crate::audiobooks::scan_audiobooks(
             pool,
@@ -1204,20 +1213,19 @@ mod finding_tests {
     }
 
     #[test]
-    fn ebooks_and_music_are_not_catalogued() {
+    fn only_ebooks_are_not_catalogued() {
         assert!(is_uncatalogued_kind("ebooks"));
-        assert!(is_uncatalogued_kind("music"));
         for k in [
             "movies",
             "shows",
             "audiobooks",
+            "music",
             "podcasts",
             "livetv",
             "radio",
         ] {
             assert!(!is_uncatalogued_kind(k), "{k}");
         }
-        assert!(uncatalogued_message("music").contains("music"));
         assert!(uncatalogued_message("ebooks").contains("ebooks"));
     }
 }

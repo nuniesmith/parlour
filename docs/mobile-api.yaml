@@ -82,6 +82,28 @@ paths:
         '200':
           description: Profile-filtered results
           content: {application/json: {schema: {$ref: '#/components/schemas/Browse'}}}
+  /api/v1/search/recent:
+    get:
+      responses:
+        '200':
+          description: The active profile's last 10 searches, newest first
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/RecentSearch'}}}}
+    post:
+      requestBody:
+        content: {application/json: {schema: {type: object, required: [query], properties: {query: {type: string, minLength: 2, maxLength: 200}}}}}
+      responses:
+        '200':
+          description: The list with this search on top
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/RecentSearch'}}}}
+    delete:
+      responses:
+        '204': {description: All forgotten}
+  /api/v1/search/recent/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    delete:
+      responses:
+        '204': {description: Forgotten}
+        '404': {description: 'Another profile''s, or already gone'}
   /api/v1/libraries/{id}/items:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
@@ -215,11 +237,21 @@ paths:
     delete:
       responses:
         '204': {description: Progress cleared}
+  /api/v1/music/albums/{id}/download:
+    get:
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+        - {name: client, in: query, schema: {type: string, enum: [ios, android]}}
+        - {name: plays, in: query, description: As for songs, schema: {type: string}}
+      responses:
+        '200':
+          description: What to fetch to keep an album, a file for each song. Asking has the server make the AAC copies this device needs.
+          content: {application/json: {schema: {$ref: '#/components/schemas/DownloadManifest'}}}
   /api/v1/playlists:
     get:
       parameters:
         - {name: library_id, in: query, schema: {type: string, format: uuid}}
-        - {name: item_id, in: query, description: Marks the playlists that hold this book, schema: {type: string, format: uuid}}
+        - {name: item_id, in: query, description: Marks the playlists that hold this book or song, schema: {type: string, format: uuid}}
         - {name: episode_id, in: query, description: Marks the playlists that hold this episode, schema: {type: string, format: uuid}}
       responses:
         '200':
@@ -236,7 +268,9 @@ paths:
   /api/v1/playlists/{id}:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
-      parameters: [{name: client, in: query, schema: {type: string, enum: [ios, android]}}]
+      parameters:
+        - {name: client, in: query, schema: {type: string, enum: [ios, android]}}
+        - {name: plays, in: query, description: As for songs, schema: {type: string}}
       responses:
         '200':
           description: The playlist and its entries in order
@@ -257,10 +291,10 @@ paths:
     post:
       requestBody:
         required: true
-        content: {application/json: {schema: {type: object, properties: {item_id: {type: string, format: uuid}, episode_id: {type: string, format: uuid}}}}}
+        content: {application/json: {schema: {type: object, description: One of the three. item_id is a book or a song., properties: {item_id: {type: string, format: uuid}, episode_id: {type: string, format: uuid}, album_id: {type: string, format: uuid}}}}}
       responses:
         '201':
-          description: Added at the end
+          description: Added at the end. An album adds those of its songs that aren't in it.
           content: {application/json: {schema: {$ref: '#/components/schemas/Playlist'}}}
         '409': {description: Already in it}
     put:
@@ -328,6 +362,78 @@ paths:
         '200':
           description: The author's books by title, and the series they sit in
           content: {application/json: {schema: {$ref: '#/components/schemas/Author'}}}
+  /api/v1/music/albums:
+    get:
+      parameters:
+        - {name: library_id, in: query, schema: {type: string, format: uuid}}
+        - {name: genre, in: query, schema: {type: string}}
+        - {name: q, in: query, schema: {type: string}}
+        - {name: sort, in: query, schema: {type: string, enum: [title, artist, year, added, played]}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 500}}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0}}
+      responses:
+        '200':
+          description: Albums without their songs
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Album'}}}}
+  /api/v1/music/albums/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      parameters:
+        - {name: client, in: query, description: The player's audio profile, schema: {type: string}}
+        - {name: plays, in: query, description: 'Formats it tested beyond that: flac, opus, vorbis', schema: {type: string}}
+      responses:
+        '200':
+          description: The album and its songs in order
+          content: {application/json: {schema: {$ref: '#/components/schemas/Album'}}}
+  /api/v1/music/artists:
+    get:
+      parameters:
+        - {name: library_id, in: query, schema: {type: string, format: uuid}}
+        - {name: q, in: query, schema: {type: string}}
+      responses:
+        '200':
+          description: Everyone with an album, by name
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/MusicArtist'}}}}
+  /api/v1/music/artists/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      responses:
+        '200':
+          description: Their albums, and those they only appear on
+          content: {application/json: {schema: {$ref: '#/components/schemas/MusicArtist'}}}
+  /api/v1/music/genres:
+    get:
+      parameters:
+        - {name: library_id, in: query, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: The genres of the albums
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/MusicGenre'}}}}
+  /api/v1/music/tracks:
+    get:
+      parameters:
+        - {name: library_id, in: query, schema: {type: string, format: uuid}}
+        - {name: artist_id, in: query, schema: {type: string, format: uuid}}
+        - {name: genre, in: query, schema: {type: string}}
+        - {name: ids, in: query, description: Comma-separated; answered in this order, schema: {type: string}}
+        - {name: q, in: query, schema: {type: string}}
+        - {name: liked, in: query, schema: {type: boolean}}
+        - {name: sort, in: query, schema: {type: string, enum: [title, random, played, most_played]}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 500}}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0}}
+        - {name: client, in: query, description: The player's audio profile, schema: {type: string}}
+        - {name: plays, in: query, description: 'Formats it tested beyond that: flac, opus, vorbis', schema: {type: string}}
+      responses:
+        '200':
+          description: Songs, ready to play
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Song'}}}}
+  /api/v1/music/tracks/{id}/lyrics:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      responses:
+        '200':
+          description: The song's lyrics, a passage for each line, or none. A timed one without text is a part without words.
+          content: {application/json: {schema: {$ref: '#/components/schemas/TranscriptText'}}}
   /api/v1/listening/stats:
     get:
       parameters: [{name: tz, in: query, description: IANA name; an unknown one is a 400, schema: {type: string}}]
@@ -335,6 +441,26 @@ paths:
         '200':
           description: This profile's listening, counted in that time zone
           content: {application/json: {schema: {$ref: '#/components/schemas/ListeningStats'}}}
+  /api/v1/value/payments:
+    get:
+      parameters:
+        - {name: podcast_id, in: query, schema: {type: string}}
+        - {name: before, in: query, description: "The last row's sent_at, for the next page.", schema: {type: string}}
+        - {name: before_id, in: query, description: "The last row's id. Sent with before.", schema: {type: string}}
+        - {name: limit, in: query, schema: {type: integer, maximum: 200}}
+      responses:
+        '200':
+          description: What this profile paid to podcasts, newest first
+          content: {application/json: {schema: {$ref: '#/components/schemas/Payments'}}}
+    post:
+      description: Reports a payment this device made (D54). The same id again changes nothing, unless it settles unconfirmed recipients.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/PaymentReport'}}}
+      responses:
+        '200': {description: Known already, content: {application/json: {schema: {$ref: '#/components/schemas/Payment'}}}}
+        '201': {description: Kept, content: {application/json: {schema: {$ref: '#/components/schemas/Payment'}}}}
+        '409': {description: The id is another profile's payment}
   /api/v1/audiobooks/{id}/download:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
@@ -358,6 +484,15 @@ paths:
           description: One file, or the reason there is none. Ask again after a few seconds while it is converting.
           content: {application/json: {schema: {$ref: '#/components/schemas/DownloadManifest'}}}
         '400': {description: Invalid capability report}
+        '404': {description: Item unavailable to this profile}
+  /api/v1/items/{id}/next-episodes:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      description: What this profile has yet to watch of a show, for a phone to keep (D145).
+      responses:
+        '200':
+          description: Up to three episodes with files, in order; none when the last one was watched
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Video'}}}}
         '404': {description: Item unavailable to this profile}
   /api/v1/podcast-episodes/{id}/download:
     parameters: [{$ref: '#/components/parameters/Id'}]
@@ -564,15 +699,17 @@ paths:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
       description: Starts the channel or station, or joins it. Waits up to 45 seconds, so allow for a longer answer than usual.
-      parameters: [{name: client, in: query, schema: {type: string, enum: [ios, android, androidtv]}}]
+      parameters:
+        - {name: client, in: query, schema: {type: string, enum: [ios, android, androidtv]}}
+        - {name: convert, in: query, description: 'This device could not decode the channel as it is: give it in H.264 and AAC', schema: {type: boolean}}
       responses:
         '200':
-          description: A live HLS stream
+          description: A live HLS stream, converted by the server when this client can't play the channel as it is
           content: {application/json: {schema: {$ref: '#/components/schemas/LivePlan'}}}
         '409': {description: The channel has no stream. The message says so.}
-        '422': {description: This client can't play the channel. The message says why.}
+        '422': {description: 'This client can''t play the channel, and the server can''t convert it. The message says why.'}
         '502': {description: The provider could not be reached}
-        '503': {description: 'Every tuner is in use, or the channel is still starting. The message says which.'}
+        '503': {description: 'Every tuner is in use, the server is busy converting, or the channel is still starting. The message says which.'}
   /api/v1/livetv/guide:
     get:
       parameters:
@@ -923,6 +1060,76 @@ components:
         podcasts: {type: array, description: Search only, items: {$ref: '#/components/schemas/Show'}}
         channels: {type: array, description: Search only, items: {$ref: '#/components/schemas/Channel'}}
         stations: {type: array, description: Search only, items: {$ref: '#/components/schemas/Station'}}
+        music: {$ref: '#/components/schemas/MusicHits'}
+    RecentSearch:
+      type: object
+      required: [id, query]
+      properties:
+        id: {type: string}
+        query: {type: string}
+    MusicHits:
+      type: object
+      properties:
+        artists: {type: array, items: {$ref: '#/components/schemas/MusicArtist'}}
+        albums: {type: array, items: {$ref: '#/components/schemas/Album'}}
+        tracks: {type: array, description: 'Without a plan: ask again by id to play one.', items: {$ref: '#/components/schemas/Song'}}
+    ArtistRef:
+      type: object
+      required: [id, name]
+      properties:
+        id: {type: string}
+        name: {type: string}
+    MusicArtist:
+      type: object
+      required: [id, name]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        album_count: {type: integer, description: In a list only}
+        cover_item_id: {type: string, nullable: true}
+        albums: {type: array, description: Artist page only, items: {$ref: '#/components/schemas/Album'}}
+        appears_on: {type: array, description: Artist page only, items: {$ref: '#/components/schemas/Album'}}
+    MusicGenre:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+        album_count: {type: integer}
+    Album:
+      type: object
+      required: [id, library_id, title, artists, has_cover, track_count, duration_ms, is_favorite]
+      properties:
+        id: {type: string}
+        library_id: {type: string}
+        title: {type: string}
+        artists: {type: array, items: {$ref: '#/components/schemas/ArtistRef'}}
+        year: {type: integer, nullable: true}
+        genres: {type: array, items: {type: string}}
+        has_cover: {type: boolean}
+        track_count: {type: integer}
+        duration_ms: {type: integer, format: int64}
+        is_favorite: {type: boolean}
+        tracks: {type: array, description: Album page only, items: {$ref: '#/components/schemas/Song'}}
+    Song:
+      type: object
+      required: [id, album_id, album, title, artists, has_cover, is_favorite, file_id, stream_url]
+      properties:
+        id: {type: string}
+        library_id: {type: string}
+        album_id: {type: string, description: Its cover is this item's poster}
+        album: {type: string}
+        title: {type: string}
+        artists: {type: array, items: {$ref: '#/components/schemas/ArtistRef'}}
+        disc: {type: integer, nullable: true}
+        number: {type: integer, nullable: true}
+        has_cover: {type: boolean}
+        is_favorite: {type: boolean}
+        file_id: {type: string}
+        duration_ms: {type: integer, format: int64, nullable: true}
+        stream_url: {type: string, description: 'Signed for 6 hours. An AAC copy answers 503 until it is made.'}
+        gain_db: {type: number, format: double, nullable: true, description: 'How far to turn the song down among other albums'' songs, 0 or less. Null until measured.'}
+        album_gain_db: {type: number, format: double, nullable: true, description: The same for a song played along with its album}
+        plan: {$ref: '#/components/schemas/TrackPlan'}
     Channel:
       type: object
       required: [id, name]
@@ -1007,6 +1214,21 @@ components:
         segment_skip: {type: string, description: 'button, auto or off: the profile preference.'}
         next_episode: {$ref: '#/components/schemas/Video'}
         autoplay_next: {type: boolean}
+        trickplay: {$ref: '#/components/schemas/Thumbnails'}
+    Thumbnails:
+      type: object
+      description: >-
+        Pictures for the time bar, once made (D90). One every interval_ms, the first at 0,
+        tiled columns by rows to a JPEG sheet, left to right then down.
+      required: [interval_ms, width, height, columns, rows, count, sheets]
+      properties:
+        interval_ms: {type: integer, format: int64}
+        width: {type: integer}
+        height: {type: integer}
+        columns: {type: integer}
+        rows: {type: integer}
+        count: {type: integer}
+        sheets: {type: array, items: {type: string}, description: 'The address of each sheet, in order, with its own token.'}
     AudioTrack:
       type: object
       required: [stream_index]
@@ -1175,7 +1397,7 @@ components:
       required: [downloadable, files]
       properties:
         downloadable: {type: boolean}
-        reason: {type: string, nullable: true, description: 'Why not: unavailable, not_downloaded, downloading, changing, converting or conversion_failed. For a film or an episode also needs_conversion (too large, or a picture the device cannot show) or no_room.'}
+        reason: {type: string, nullable: true, description: 'Why not: unavailable, not_downloaded, downloading, changing, converting or conversion_failed. For a film or an episode also needs_conversion (this server cannot convert it) or no_room.'}
         version: {type: string, nullable: true, description: Changes when any file does.}
         files: {type: array, items: {$ref: '#/components/schemas/DownloadFile'}}
         video: {$ref: '#/components/schemas/OfflineVideo'}
@@ -1197,6 +1419,7 @@ components:
       required: [name, start_ms, size_bytes, sha256, url]
       properties:
         file_id: {type: string}
+        item_id: {type: string, description: 'The song it is, of an album.'}
         name: {type: string}
         duration_ms: {type: integer, format: int64, nullable: true}
         start_ms: {type: integer, format: int64}
@@ -1255,6 +1478,8 @@ components:
         genres: {type: array, items: {type: string}}
         explicit: {type: boolean}
         funding: {type: array, items: {$ref: '#/components/schemas/FundingLink'}}
+        podcast_guid: {type: string, nullable: true, description: "The feed's podcast:guid."}
+        value: {$ref: '#/components/schemas/ValueBlock'}
         episodes: {type: array, description: 'Show detail only, in the order to list them.', items: {$ref: '#/components/schemas/Episode'}}
     Episode:
       type: object
@@ -1279,12 +1504,71 @@ components:
         progress: {$ref: '#/components/schemas/BookProgress'}
         transcripts: {type: array, description: Episode detail only., items: {$ref: '#/components/schemas/Transcript'}}
         funding: {type: array, description: "Episode detail only; the show's.", items: {$ref: '#/components/schemas/FundingLink'}}
+        value: {$ref: '#/components/schemas/ValueBlock'}
+    ValueBlock:
+      type: object
+      nullable: true
+      description: Who a listener can pay (D52). In detail answers only. Without recipients there is nobody to pay.
+      required: [recipients]
+      properties:
+        suggested: {type: string, nullable: true, description: "The amount the feed suggests, as it writes it."}
+        recipients: {type: array, items: {$ref: '#/components/schemas/ValueRecipient'}}
+    ValueRecipient:
+      type: object
+      required: [type, address, split, fee]
+      properties:
+        name: {type: string, nullable: true}
+        type: {type: string, description: node or lnaddress}
+        address: {type: string}
+        custom_key: {type: string, nullable: true}
+        custom_value: {type: string, nullable: true}
+        split: {type: integer, format: int64, description: 'Its share of the sum of all shares, or with fee a percentage taken first.'}
+        fee: {type: boolean}
     FundingLink:
       type: object
       required: [url]
       properties:
         url: {type: string, description: Always https.}
         text: {type: string, nullable: true, description: "The publisher's words, as plain text."}
+    PaymentReport:
+      type: object
+      required: [id, podcast_id, show_title, action, sats, paid, failed, unconfirmed, sent_at]
+      properties:
+        id: {type: string, description: 'A UUID made by this device, kept until the report is accepted.'}
+        podcast_id: {type: string}
+        episode_id: {type: string, nullable: true}
+        show_title: {type: string}
+        episode_title: {type: string, nullable: true}
+        action: {type: string, enum: [boost, stream]}
+        sats: {type: integer, format: int64, description: The sum the wallet confirmed.}
+        paid: {type: integer}
+        failed: {type: integer}
+        unconfirmed: {type: integer, description: Recipients the wallet gave no answer about.}
+        message: {type: string, nullable: true, maxLength: 500}
+        sent_at: {type: string}
+    Payment:
+      type: object
+      required: [id, show_title, action, sats, paid, failed, unconfirmed, sent_at]
+      properties:
+        id: {type: string}
+        podcast_id: {type: string, nullable: true, description: Null once the show is gone.}
+        episode_id: {type: string, nullable: true}
+        show_title: {type: string}
+        episode_title: {type: string, nullable: true}
+        action: {type: string}
+        sats: {type: integer, format: int64}
+        paid: {type: integer}
+        failed: {type: integer}
+        unconfirmed: {type: integer}
+        message: {type: string, nullable: true}
+        sent_at: {type: string}
+    Payments:
+      type: object
+      required: [payments, total_sats, month_sats]
+      properties:
+        payments: {type: array, items: {$ref: '#/components/schemas/Payment'}}
+        total_sats: {type: integer, format: int64}
+        month_sats: {type: integer, format: int64, description: 'Since the start of this month, in UTC.'}
     Transcript:
       type: object
       required: [id, ready, timed]
@@ -1342,12 +1626,12 @@ components:
       properties:
         id: {type: string}
         library_id: {type: string}
-        library_kind: {type: string, description: 'audiobooks or podcasts. It holds only that kind.'}
+        library_kind: {type: string, description: 'audiobooks, podcasts or music. It holds only that kind.'}
         name: {type: string}
         description: {type: string, nullable: true}
         item_count: {type: integer}
         duration_ms: {type: integer, format: int64}
-        contains: {type: boolean, description: Whether it holds the book or episode asked about.}
+        contains: {type: boolean, description: 'Whether it holds the book, song or episode asked about.'}
         covers: {type: array, items: {type: string}}
         items: {type: array, description: Playlist detail only, items: {$ref: '#/components/schemas/PlaylistEntry'}}
     PlaylistEntry:
@@ -1357,6 +1641,7 @@ components:
         id: {type: string, description: "The entry's own id, for moving and removing it."}
         book: {$ref: '#/components/schemas/Book'}
         episode: {$ref: '#/components/schemas/Episode'}
+        track: {$ref: '#/components/schemas/Song'}
     EntryRemoved:
       type: object
       required: [playlist_deleted]

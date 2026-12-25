@@ -45,9 +45,9 @@ use crate::bundle::{
     artwork_file_name, without_sign_in_ip, AccessGrant, ActivityEntry, BookMatch, BookProgress,
     Bundle, BundleWriter, CatalogFile, Credit, EpisodeProgress, Image, ImageKind, Item, ItemKind,
     ItemRef, ItemUserData, LibrariesFile, Library, LibraryKind, Manifest, MatchMode,
-    MetadataStatus, Preferences, Profile, ProfileRef, ProfileUserData, ProfilesFile, RecentSearch,
-    Segment, SegmentKind, SegmentSkip, SegmentSource, ShowRef, SubtitleMode, User, UserDataFile,
-    UsersFile,
+    MetadataStatus, Payment, PaymentAction, Preferences, Profile, ProfileRef, ProfileUserData,
+    ProfilesFile, RecentSearch, Segment, SegmentKind, SegmentSkip, SegmentSource, ShowRef,
+    SubtitleMode, User, UserDataFile, UsersFile,
 };
 use crate::error::AppError;
 use crate::http::AppState;
@@ -265,6 +265,26 @@ struct EpisodeProgressRow {
     client_updated_at: Option<DateTime<Utc>>,
 }
 
+/// A `value_payments` row, format v6 (D54), with its show and episode by
+/// name while they exist.
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct PaymentRow {
+    id: Uuid,
+    profile_id: Uuid,
+    library_id: Option<Uuid>,
+    feed_url: Option<String>,
+    guid: Option<String>,
+    show_title: String,
+    episode_title: Option<String>,
+    action: String,
+    sats: i64,
+    paid: i32,
+    failed: i32,
+    unconfirmed: i32,
+    message: Option<String>,
+    sent_at: DateTime<Utc>,
+}
+
 #[derive(Debug, Clone, sqlx::FromRow)]
 struct ActivityRow {
     id: Uuid,
@@ -298,6 +318,7 @@ struct Snapshot {
     book_matches: Vec<BookMatchRow>,
     book_progress: Vec<BookProgressRow>,
     episode_progress: Vec<EpisodeProgressRow>,
+    payments: Vec<PaymentRow>,
 }
 
 /// Read every `Value` column of `bundle::coverage::SCHEMA`, plus the
@@ -403,6 +424,16 @@ async fn read_snapshot(pool: &parlour_db::PgPool) -> Result<Snapshot, sqlx::Erro
     )
     .fetch_all(&mut *tx)
     .await?;
+    let payments = sqlx::query_as::<_, PaymentRow>(
+        "SELECT v.id, v.profile_id, p.library_id, p.feed_url, e.guid, v.show_title,
+                v.episode_title, v.action, v.sats, v.paid, v.failed, v.unconfirmed,
+                v.message, v.sent_at
+         FROM value_payments v
+         LEFT JOIN podcasts p ON p.id = v.podcast_id
+         LEFT JOIN podcast_episodes e ON e.id = v.episode_id",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(Snapshot {
         taken_at,
@@ -421,6 +452,7 @@ async fn read_snapshot(pool: &parlour_db::PgPool) -> Result<Snapshot, sqlx::Erro
         book_matches,
         book_progress,
         episode_progress,
+        payments,
     })
 }
 
@@ -797,12 +829,13 @@ fn build(
     });
 
     // user_data.json — one group per profile with watch state or
-    // listening progress (format v3, D36a).
+    // listening progress (format v3, D36a) or payments (v6, D54).
     #[derive(Default)]
     struct Group {
         items: Vec<ItemUserData>,
         books: Vec<BookProgress>,
         episodes: Vec<EpisodeProgress>,
+        payments: Vec<Payment>,
     }
     let mut groups: BTreeMap<ProfileRef, Group> = BTreeMap::new();
     for row in &snapshot.user_data {
@@ -862,6 +895,33 @@ fn build(
                 client_updated_at: row.client_updated_at,
             });
     }
+    for row in &snapshot.payments {
+        let show = match (row.library_id, &row.feed_url) {
+            (Some(library_id), Some(feed_url)) => Some(ShowRef {
+                library: library_name(library_id)?,
+                feed_url: feed_url.clone(),
+            }),
+            _ => None,
+        };
+        groups
+            .entry(profile_ref(row.profile_id)?)
+            .or_default()
+            .payments
+            .push(Payment {
+                id: row.id,
+                show,
+                guid: row.guid.clone(),
+                show_title: row.show_title.clone(),
+                episode_title: row.episode_title.clone(),
+                action: closed(PaymentAction::parse, "payment action", &row.action)?,
+                sats: row.sats,
+                paid: row.paid,
+                failed: row.failed,
+                unconfirmed: row.unconfirmed,
+                message: row.message.clone(),
+                sent_at: row.sent_at,
+            });
+    }
     let watch = groups
         .into_iter()
         .map(|(profile, mut group)| {
@@ -870,12 +930,14 @@ fn build(
             group
                 .episodes
                 .sort_by(|a, b| a.show.cmp(&b.show).then_with(|| a.guid.cmp(&b.guid)));
+            group.payments.sort_by_key(|p| (p.sent_at, p.id));
             ProfileUserData {
                 username: profile.username,
                 profile: profile.profile,
                 items: group.items,
                 books: Some(group.books),
                 episodes: Some(group.episodes),
+                payments: Some(group.payments),
             }
         })
         .collect();
@@ -989,6 +1051,8 @@ struct ExportSummary {
     /// Format v3 (D36a): audiobook and podcast-episode progress rows.
     book_progress: usize,
     episode_progress: usize,
+    /// Format v6 (D54): payments to podcasts.
+    payments: usize,
     recent_searches: usize,
     activity: usize,
     artwork_files: usize,
@@ -1130,6 +1194,12 @@ async fn export(
             .profiles
             .iter()
             .map(|p| p.episodes.as_ref().map_or(0, Vec::len))
+            .sum(),
+        payments: bundle
+            .user_data
+            .profiles
+            .iter()
+            .map(|p| p.payments.as_ref().map_or(0, Vec::len))
             .sum(),
         recent_searches: bundle
             .profiles

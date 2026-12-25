@@ -87,9 +87,9 @@ final class Connection: NSObject, Transport {
     func files() -> KeptFiles { Downloads.shared }
 
     /// D120: the web UI's own pages for admins, signed in separately.
-    func admin(origin: String, page: String) {
+    func admin(origin: String, page: String, closed: @escaping () -> Void) {
         guard let root, let url = URL(string: origin) else { return }
-        let screen = UINavigationController(rootViewController: Admin(origin: url, page: page))
+        let screen = UINavigationController(rootViewController: Admin(origin: url, page: page, closed: closed))
         screen.modalPresentationStyle = .fullScreen
         screen.overrideUserInterfaceStyle = .dark
         root.present(screen, animated: true)
@@ -101,6 +101,59 @@ final class Connection: NSObject, Transport {
         session.dataTask(with: URLRequest(url: url, timeoutInterval: 20)) { data, response, _ in
             done((response as? HTTPURLResponse)?.statusCode == 200 ? data?.base64EncodedString() : nil)
         }.resume()
+    }
+
+    /// A payment address's server (D53). Never sends the sign-in. Follows it to another https address, as shows with their own domain ask.
+    private let outside = URLSession(configuration: .ephemeral)
+    func fetch(address: String, done: @escaping (String?) -> Void) {
+        guard let url = URL(string: address), url.scheme == "https" else { done(nil); return }
+        outside.dataTask(with: URLRequest(url: url, timeoutInterval: 20)) { data, response, _ in
+            let good = (response as? HTTPURLResponse)?.statusCode == 200 && response?.url?.scheme == "https"
+            DispatchQueue.main.async { done(good ? data.map { String(decoding: $0, as: UTF8.self) } : nil) }
+        }.resume()
+    }
+
+    func line(address: String, done: @escaping (Line?) -> Void) {
+        guard let url = URL(string: address), url.scheme == "wss" else { done(nil); return }
+        done(WalletLine(outside.webSocketTask(with: url)))
+    }
+
+    /// Wallets, apart from the sign-ins that `entries` lists.
+    private func wallet(_ name: String?) -> [String: Any] {
+        var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "org.parlour.wallet"]
+        if let name { query[kSecAttrAccount as String] = name }
+        return query
+    }
+
+    func secret(name: String) -> String? {
+        var query = wallet(name)
+        query[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    func keepSecret(name: String, text: String?) -> Bool {
+        var query = wallet(name)
+        guard let text else {
+            let status = SecItemDelete(query as CFDictionary)
+            return status == errSecSuccess || status == errSecItemNotFound
+        }
+        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: Data(text.utf8)] as CFDictionary)
+        guard status == errSecItemNotFound else { return status == errSecSuccess }
+        // A payment can finish just after the phone locks.
+        query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        query[kSecValueData as String] = Data(text.utf8)
+        return SecItemAdd(query as CFDictionary, nil) == errSecSuccess
+    }
+
+    func forgetSecrets(prefix: String) {
+        var query = wallet(nil)
+        query[kSecMatchLimit as String] = kSecMatchLimitAll
+        query[kSecReturnAttributes as String] = true
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let rows = result as? [[String: Any]] else { return }
+        rows.compactMap { $0[kSecAttrAccount as String] as? String }.filter { $0.hasPrefix(prefix) }.forEach { _ = keepSecret(name: $0, text: nil) }
     }
 
     /// R21-04: an admin stopped the session; close the player as if Done.
@@ -157,6 +210,36 @@ final class Connection: NSObject, Transport {
             default: done(nil, "Could not reach Parlour. Check the address and connection.")
             }
         }.resume()
+    }
+}
+
+/// A wallet's relay (D53). Keeps the app awake for a payment that was begun.
+private final class WalletLine: NSObject, Line {
+    private let task: URLSessionWebSocketTask
+    private var awake = UIBackgroundTaskIdentifier.invalid
+
+    init(_ task: URLSessionWebSocketTask) {
+        self.task = task
+        super.init()
+        awake = UIApplication.shared.beginBackgroundTask { [weak self] in self?.close() }
+        task.resume()
+    }
+
+    func send(text: String, done: @escaping (KotlinBoolean) -> Void) {
+        task.send(.string(text)) { error in DispatchQueue.main.async { done(KotlinBoolean(bool: error == nil)) } }
+    }
+
+    func next(done: @escaping (String?) -> Void) {
+        task.receive { result in
+            var text: String?
+            if case .success(.string(let said)) = result { text = said }
+            DispatchQueue.main.async { done(text) }
+        }
+    }
+
+    func close() {
+        task.cancel(with: .normalClosure, reason: nil)
+        if awake != .invalid { UIApplication.shared.endBackgroundTask(awake); awake = .invalid }
     }
 }
 
@@ -311,10 +394,13 @@ private struct Stall {
     }
 }
 
-/// Plays audiobooks and podcasts, one file at a time, and radio, with the lock
-/// screen's controls. `BookPlayer` and `RadioPlayer` (shared Kotlin) decide what plays.
+/// Plays audiobooks, podcasts, music and radio, one after another, with the lock
+/// screen's controls. `BookPlayer`, `MusicPlayer` and `RadioPlayer` (shared Kotlin) decide what plays.
 private final class Narration: NSObject, Speaker {
-    private let player = AVPlayer()
+    private let player = AVQueuePlayer()
+    /// The song that follows the current one by itself.
+    private var following: AVPlayerItem?
+    private var followingStatus: NSKeyValueObservation?
     private var events: SpeakerEvents?
     private var watches = [NSKeyValueObservation]()
     private var status: NSKeyValueObservation?
@@ -331,6 +417,8 @@ private final class Narration: NSObject, Speaker {
     private var opening: URLSessionTask?
     /// A radio station: no place, no speed, and nothing to skip.
     private var live = false
+    /// Songs: next and previous in place of the skips.
+    private var music: Bool { back == 0 && !live }
     private var stall = Stall()
     private var checks: Timer?
     private var pausedAt = Date.distantPast
@@ -341,6 +429,9 @@ private final class Narration: NSObject, Speaker {
         watches.append(player.observe(\.timeControlStatus) { [weak self] player, _ in
             DispatchQueue.main.async { self?.changed() }
         })
+        watches.append(player.observe(\.currentItem) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.moved() }
+        })
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(interruption), name: AVAudioSession.interruptionNotification, object: nil)
         center.addObserver(self, selector: #selector(finished), name: AVPlayerItem.didPlayToEndTimeNotification, object: nil)
@@ -348,7 +439,8 @@ private final class Narration: NSObject, Speaker {
     }
 
     private func changed() {
-        let playing = player.timeControlStatus != .paused
+        // Between two songs the player rests, but the music doesn't.
+        let playing = player.timeControlStatus != .paused || music && wanted && target != nil
         if !playing {
             // Time to save the place before iOS suspends a locked phone's app.
             stayAwake(10)
@@ -356,11 +448,17 @@ private final class Narration: NSObject, Speaker {
         events?.playing(now: playing)
     }
 
-    func listen(events: SpeakerEvents?, back: Int32) { self.events = events; self.back = Int(back) }
+    func listen(events: SpeakerEvents?, back: Int32) {
+        self.events = events
+        self.back = Int(back)
+        player.volume = 1
+    }
+
+    func volume(share: Double) { player.volume = Float(share) }
 
     func load(url: String, position: Int64, play: Bool, speed: Double) {
         // Without a scheme, it is a file in the download folder.
-        guard let url = url.contains("://") ? URL(string: url) : Downloads.shared.root.appendingPathComponent(url) else { events?.failed(); return }
+        guard let url = address(url) else { events?.failed(); return }
         live = false
         opening?.cancel()
         opening = nil
@@ -368,9 +466,11 @@ private final class Narration: NSObject, Speaker {
         ready = false
         wanted = false
         target = position
-        player.replaceCurrentItem(with: nil)
+        // At a song's end the next one follows without a pause between.
+        player.actionAtItemEnd = music ? .none : .pause
+        empty()
         if play { self.play(speed: speed) }
-        guard !url.isFileURL, url.path.contains("/podcast-episodes/"), url.lastPathComponent == "stream" else { open(url, at: position); return }
+        guard !url.isFileURL, url.path.contains("/podcast-episodes/"), url.lastPathComponent == "stream" else { open(url); return }
         // An episode the server doesn't have redirects to its publisher. iOS refuses
         // plain HTTP, so ask for the same address over HTTPS, as browsers do.
         var request = URLRequest(url: url, timeoutInterval: 20)
@@ -381,10 +481,72 @@ private final class Narration: NSObject, Speaker {
             let away = (300...399).contains(answer?.statusCode ?? 0) ? answer?.value(forHTTPHeaderField: "Location") : nil
             var target = away.flatMap { URLComponents(string: $0) }
             if target?.scheme?.lowercased() == "http" { target?.scheme = "https" }
-            self?.open(target?.url ?? url, at: position)
+            self?.open(target?.url ?? url)
         }
         opening = task
         task.resume()
+    }
+
+    private func address(_ url: String) -> URL? {
+        url.contains("://") ? URL(string: url) : Downloads.shared.root.appendingPathComponent(url)
+    }
+
+    private func empty() {
+        following = nil
+        followingStatus = nil
+        player.removeAllItems()
+    }
+
+    func next(url: String?) -> Bool {
+        if let following {
+            if player.currentItem === following { return false }
+            leaveOut(following)
+        }
+        guard let url, let url = address(url), player.currentItem != nil else { return url == nil }
+        let item = AVPlayerItem(url: url)
+        item.audioTimePitchAlgorithm = .timeDomain
+        followingStatus = item.observe(\.status) { [weak self] item, _ in
+            DispatchQueue.main.async {
+                guard let self, self.following === item, self.player.currentItem !== item, item.status == .failed else { return }
+                // It is loaded again when it is due, and says then what is wrong.
+                self.leaveOut(item)
+            }
+        }
+        following = item
+        player.insert(item, after: nil)
+        player.actionAtItemEnd = .advance
+        return true
+    }
+
+    private func leaveOut(_ item: AVPlayerItem) {
+        following = nil
+        followingStatus = nil
+        player.actionAtItemEnd = .none
+        player.remove(item)
+    }
+
+    private func moved() {
+        guard let item = following, player.currentItem === item else { return }
+        following = nil
+        followingStatus = nil
+        player.actionAtItemEnd = .none
+        target = nil
+        ready = false
+        // It may still have to load, in silence.
+        stayAwake(30)
+        watch(item)
+        events?.moved()
+    }
+
+    /// Learns when the current item can play, and goes to where it should start.
+    private func watch(_ item: AVPlayerItem) {
+        status = item.observe(\.status, options: .initial) { [weak self] item, _ in
+            DispatchQueue.main.async {
+                guard let self, self.player.currentItem === item, !self.ready else { return }
+                if item.status == .failed { self.events?.failed() }
+                if item.status == .readyToPlay { self.ready = true; if let target = self.target { self.seek(position: target) } }
+            }
+        }
     }
 
     func live(url: String) {
@@ -393,6 +555,8 @@ private final class Narration: NSObject, Speaker {
         speed = 1
         ready = false
         target = nil
+        empty()
+        player.actionAtItemEnd = .pause
         stall = Stall()
         let item = AVPlayerItem(url: url)
         status = item.observe(\.status) { [weak self] item, _ in
@@ -416,18 +580,12 @@ private final class Narration: NSObject, Speaker {
         events?.failed()
     }
 
-    private func open(_ url: URL, at position: Int64) {
+    private func open(_ url: URL) {
         opening = nil
         let item = AVPlayerItem(url: url)
         item.audioTimePitchAlgorithm = .timeDomain
-        status = item.observe(\.status) { [weak self] item, _ in
-            DispatchQueue.main.async {
-                guard let self, self.player.currentItem === item, !self.ready else { return }
-                if item.status == .failed { self.events?.failed() }
-                if item.status == .readyToPlay { self.ready = true; self.seek(position: self.target ?? position) }
-            }
-        }
         player.replaceCurrentItem(with: item)
+        watch(item)
     }
 
     func play(speed: Double) {
@@ -435,7 +593,7 @@ private final class Narration: NSObject, Speaker {
         wanted = true
         takeCommands()
         do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: live ? .default : .spokenAudio, policy: .longFormAudio)
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: live || music ? .default : .spokenAudio, policy: .longFormAudio)
             try AVAudioSession.sharedInstance().setActive(true)
         } catch { events?.failed(); return }
         if target == nil { go() }
@@ -503,9 +661,22 @@ private final class Narration: NSObject, Speaker {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
-    func cover(data: String) {
-        guard let bytes = Data(base64Encoded: data), let image = UIImage(data: bytes) else { return }
-        artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+    func song(title: String, artist: String, album: String, elapsed: Int64, length: Int64, playing: Bool) {
+        guard !commands.isEmpty else { return }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: title,
+            MPMediaItemPropertyAlbumTitle: album,
+            MPMediaItemPropertyArtist: artist,
+            MPMediaItemPropertyPlaybackDuration: Double(length) / 1000,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: Double(elapsed) / 1000,
+            MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0]
+        info[MPMediaItemPropertyArtwork] = artwork
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    func cover(data: String?) {
+        let image = data.flatMap { Data(base64Encoded: $0) }.flatMap { UIImage(data: $0) }
+        artwork = image.map { image in MPMediaItemArtwork(boundsSize: image.size) { _ in image } }
         MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] = artwork
     }
 
@@ -516,7 +687,7 @@ private final class Narration: NSObject, Speaker {
         status = nil
         target = nil
         artwork = nil
-        player.replaceCurrentItem(with: nil)
+        empty()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
@@ -531,7 +702,7 @@ private final class Narration: NSObject, Speaker {
     private func takeCommands() {
         guard commands.isEmpty else { return }
         let center = MPRemoteCommandCenter.shared()
-        if !live { center.skipBackwardCommand.preferredIntervals = [NSNumber(value: back)] }
+        if !live && !music { center.skipBackwardCommand.preferredIntervals = [NSNumber(value: back)] }
         center.skipForwardCommand.preferredIntervals = [30]
         func on(_ command: MPRemoteCommand, _ act: @escaping (SpeakerEvents, MPRemoteCommandEvent) -> Void) {
             commands.append((command, command.addTarget { [weak self] event in
@@ -546,8 +717,13 @@ private final class Narration: NSObject, Speaker {
             if self?.player.timeControlStatus == .paused { stayAwake(30); events.remotePlay() } else { events.remotePause() }
         }
         guard !live else { return }
-        on(center.skipBackwardCommand) { [weak self] events, _ in events.remoteSkip(seconds: -Int32(self?.back ?? 30)) }
-        on(center.skipForwardCommand) { events, _ in events.remoteSkip(seconds: 30) }
+        if music {
+            on(center.previousTrackCommand) { events, _ in stayAwake(30); events.remotePrevious() }
+            on(center.nextTrackCommand) { events, _ in stayAwake(30); events.remoteNext() }
+        } else {
+            on(center.skipBackwardCommand) { [weak self] events, _ in events.remoteSkip(seconds: -Int32(self?.back ?? 30)) }
+            on(center.skipForwardCommand) { events, _ in events.remoteSkip(seconds: 30) }
+        }
         on(center.changePlaybackPositionCommand) { events, event in
             guard let event = event as? MPChangePlaybackPositionCommandEvent else { return }
             events.remoteSeek(position: Int64(event.positionTime * 1000))
@@ -555,7 +731,17 @@ private final class Narration: NSObject, Speaker {
     }
 
     @objc private func finished(_ note: Notification) {
-        DispatchQueue.main.async { if note.object as? AVPlayerItem === self.player.currentItem { self.events?.ended() } }
+        DispatchQueue.main.async {
+            guard let item = note.object as? AVPlayerItem, item === self.player.currentItem else { return }
+            if self.following != nil {
+                // `moved` tells of the next song, unless it was lined up too late to follow.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { if item === self.player.currentItem, self.target == nil { stayAwake(30); self.events?.ended() } }
+                return
+            }
+            // The next song has to load before a locked phone would suspend the app.
+            if self.music { stayAwake(30) }
+            self.events?.ended()
+        }
     }
 
     @objc private func broke(_ note: Notification) {
@@ -1264,14 +1450,16 @@ private final class LiveWatch: UIViewController, LiveScreen, AVPlayerViewControl
 private final class Admin: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     private let origin: URL
     private let page: String
+    private let closed: () -> Void
     private let web = WKWebView()
     private var address: NSKeyValueObservation?
     private var signingIn = false
     private var saved = [ObjectIdentifier: URL]()
 
-    init(origin: URL, page: String) {
+    init(origin: URL, page: String, closed: @escaping () -> Void) {
         self.origin = origin
         self.page = page
+        self.closed = closed
         super.init(nibName: nil, bundle: nil)
     }
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -1282,6 +1470,7 @@ private final class Admin: UIViewController, WKNavigationDelegate, WKUIDelegate,
         view.backgroundColor = .black
         navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
             self?.dismiss(animated: true)
+            self?.closed()
         })
         navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .refresh, primaryAction: UIAction { [weak self] _ in
             guard let self else { return }
@@ -1305,7 +1494,10 @@ private final class Admin: UIViewController, WKNavigationDelegate, WKUIDelegate,
         open()
     }
 
-    private func open() { web.load(URLRequest(url: origin.appendingPathComponent(page))) }
+    private func open() {
+        // As a whole address: a page may carry a query.
+        if let url = URL(string: "/" + page, relativeTo: origin) { web.load(URLRequest(url: url)) }
+    }
 
     private func tell(_ message: String) {
         let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)

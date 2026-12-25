@@ -1,6 +1,6 @@
-//! The export bundle format, `parlour-export` version 4 (Phase 8,
+//! The export bundle format, `parlour-export` version 6 (Phase 8,
 //! XFER1; D14, D25; version 2 by D40, review/fix loop 2026-12-02;
-//! version 3 by D36(a), version 4 by D82). Spec: `docs/IMPORT-EXPORT.md`.
+//! version 3 by D36(a), version 4 by D82, version 5 by D147, version 6 by D54). Spec: `docs/IMPORT-EXPORT.md`.
 //!
 //! Version 2 adds three things to version 1, nothing else: a book's
 //! match (`catalog.json` `items[].match`, the server's copy of its
@@ -15,7 +15,12 @@
 //! episode, whose show and catalog row stay behind, by its show's
 //! library and feed URL and its own `guid`.
 //!
-//! This server writes version 4 and reads 1 to 4: an older bundle
+//! Version 5 adds two item kinds, `album` and `track`, nothing else.
+//!
+//! Version 6 adds `user_data.json` `profiles[].payments`, what a profile
+//! paid to podcasts (D54), nothing else.
+//!
+//! This server writes version 6 and reads 1 to 6: an older bundle
 //! simply lacks the newer fields, and carrying a field under a version
 //! older than the one that added it is a problem.
 //!
@@ -51,6 +56,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 pub use archive::{
     artwork_file_name, parse_artwork_name, BundleReader, BundleWriter, MAX_DOCUMENT_BYTES,
@@ -61,9 +67,9 @@ pub use check::Problem;
 pub const FORMAT_NAME: &str = "parlour-export";
 /// The format version this server writes, and the newest it reads.
 /// Version 4 (T6, D82) drops `preferences.remote_bitrate_cap_kbps`.
-pub const FORMAT_VERSION: u32 = 4;
-/// The oldest format version this server still reads (version 1 to 4
-/// bundles import on a version-4 server: D40, D36(a), D82).
+pub const FORMAT_VERSION: u32 = 6;
+/// The oldest format version this server still reads (version 1 to 6
+/// bundles import on a version-6 server: D40, D36(a), D82, D147, D54).
 pub const OLDEST_READABLE_VERSION: u32 = 1;
 
 /// Whether this server reads bundles of this format version.
@@ -122,6 +128,14 @@ macro_rules! wire_enum {
 }
 
 wire_enum!(
+    /// `value_payments.action`.
+    PaymentAction {
+        Boost => "boost",
+        Stream => "stream",
+    }
+);
+
+wire_enum!(
     /// `libraries.kind` (its CHECK constraint).
     LibraryKind {
         Movies => "movies",
@@ -143,6 +157,8 @@ wire_enum!(
         Season => "season",
         Episode => "episode",
         Audiobook => "audiobook",
+        Album => "album",
+        Track => "track",
     }
 );
 
@@ -582,6 +598,10 @@ pub struct ProfileUserData {
     /// from a version-1 or version-2 bundle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub episodes: Option<Vec<EpisodeProgress>>,
+    /// Format v6 (D54): what the profile paid to podcasts. Absent from an
+    /// older bundle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payments: Option<Vec<Payment>>,
 }
 
 /// One `user_data` row.
@@ -649,6 +669,27 @@ pub struct EpisodeProgress {
     pub updated_at: DateTime<Utc>,
     pub hidden: bool,
     pub client_updated_at: Option<DateTime<Utc>>,
+}
+
+/// Format v6 (D54): one `value_payments` row. Its id was made by the
+/// phone that paid, so it travels: the same payment never counts twice.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Payment {
+    pub id: Uuid,
+    /// Null when the show is gone from the exporting server.
+    pub show: Option<ShowRef>,
+    /// The episode's; null for a payment to the show, or when it is gone.
+    pub guid: Option<String>,
+    pub show_title: String,
+    pub episode_title: Option<String>,
+    pub action: PaymentAction,
+    pub sats: i64,
+    pub paid: i32,
+    pub failed: i32,
+    pub unconfirmed: i32,
+    pub message: Option<String>,
+    pub sent_at: DateTime<Utc>,
 }
 
 /// One `activity` row as the server holds it (D25), with names in

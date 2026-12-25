@@ -1,6 +1,10 @@
 package org.parlour.phone
 
+import Lists
+import BoostButton
 import DownloadLine
+import Payee
+import payee
 import keepable
 import android.content.SharedPreferences
 import androidx.compose.foundation.*
@@ -29,7 +33,7 @@ import resumePosition
 /** A podcasts library. Current leaves out shows with nothing left to hear. */
 @Stable
 internal class ShowLibrary(private val id: String, private val settings: SharedPreferences) {
-    val lists = Lists(id, books = false)
+    val lists = Lists(id, "podcasts")
     var shows by mutableStateOf<List<Show>?>(null)
     var query by mutableStateOf("")
     var current by mutableStateOf(settings.getBoolean("podcasts.current", false))
@@ -133,7 +137,7 @@ private fun Top(api: Connection, artwork: String?, title: String, facts: @Compos
     Column(verticalArrangement = Arrangement.spacedBy(6.dp), content = facts)
 }
 
-internal fun LazyListScope.show(api: Connection, page: Page, open: ShowPage, enabled: Boolean, openEpisode: (Episode) -> Unit, change: (suspend () -> Unit) -> Unit) {
+internal fun LazyListScope.show(api: Connection, page: Page, open: ShowPage, enabled: Boolean, openEpisode: (Episode) -> Unit, boost: ((Payee) -> Unit)?, change: (suspend () -> Unit) -> Unit) {
     val show = open.show
     item(key = "show") {
         // Again on coming back, so the list follows what was heard.
@@ -155,6 +159,7 @@ internal fun LazyListScope.show(api: Connection, page: Page, open: ShowPage, ena
         TextButton({ open.whole = !open.whole }, Modifier.remoteFocus()) { Text(if (open.whole) "Less" else "More") }
     } }
     if (!show.funding.isNullOrEmpty()) item(key = "support") { SupportLinks(show.funding) }
+    show.payee?.let { to -> if (boost != null) item(key = "boost") { BoostButton(enabled) { boost(to) } } }
     val episodes = show.episodes.orEmpty()
     if (episodes.isEmpty()) item { Text("The feed lists no episodes yet.") }
     itemsIndexed(episodes, key = { _, it -> it.id }) { i, episode ->
@@ -182,7 +187,7 @@ internal fun LazyListScope.show(api: Connection, page: Page, open: ShowPage, ena
 
 @OptIn(ExperimentalLayoutApi::class)
 internal fun LazyListScope.episode(api: Connection, page: Page, open: EpisodePage, listening: Listening, enabled: Boolean, openShow: (String) -> Unit, openTranscript: () -> Unit,
-                                   play: (Long?) -> Unit, change: (suspend () -> Unit) -> Unit) {
+                                   play: (Long?) -> Unit, boost: ((Payee) -> Unit)?, change: (suspend () -> Unit) -> Unit) {
     val episode = open.episode
     val player = listening.player?.takeIf { it.book.id == episode.id }
     val book = player?.book ?: episode.asBook(open.chapters.orEmpty())
@@ -229,6 +234,7 @@ internal fun LazyListScope.episode(api: Connection, page: Page, open: EpisodePag
         OutlinedButton({ page.left = "transcript"; openTranscript() }, Modifier.fillMaxWidth().remoteFocus(page.left == "transcript"), enabled = enabled) { Text("Transcript") }
     } else if (transcripts.isNotEmpty()) item(key = "transcript") { Quiet("The feed lists a transcript for this episode, but Parlour doesn't have it yet.") }
     if (!episode.funding.isNullOrEmpty()) item(key = "support") { SupportLinks(episode.funding) }
+    episode.payee?.let { to -> if (boost != null) item(key = "boost") { BoostButton(enabled) { boost(to) } } }
     if (!episode.description.isNullOrBlank()) item(key = "notes") { Notes(episode.description) }
     chapters(book, enabled, { player?.position ?: book.resumePosition }, play)
 }

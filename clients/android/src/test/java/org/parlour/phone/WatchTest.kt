@@ -4,6 +4,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Looper
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
@@ -54,13 +55,14 @@ internal class Screenless : SimpleBasePlayer(Looper.getMainLooper()) {
     private var error: PlaybackException? = null
     private var at = 0L
     private var pace = PlaybackParameters.DEFAULT
+    private var loudness = 1f
 
     override fun getState(): State = State.Builder()
         .setAvailableCommands(Player.Commands.Builder().addAllCommands().build())
         .setPlaylist(opened.takeLast(1).map { MediaItemData.Builder(opened.size).setMediaItem(it).setTracks(if (status == STATE_IDLE) Tracks.EMPTY else tracks)
             .setIsSeekable(true).setDurationUs(100_000_000).build() })
         .setPlayWhenReady(on, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST).setPlaybackState(status).setPlayerError(error)
-        .setPlaybackParameters(pace).setTrackSelectionParameters(parameters).setContentPositionMs { at }.build()
+        .setPlaybackParameters(pace).setVolume(loudness).setTrackSelectionParameters(parameters).setContentPositionMs { at }.build()
 
     fun move(ms: Long, ended: Boolean = false) { at = ms; status = if (ended) STATE_ENDED else STATE_READY; invalidateState() }
     fun fail(code: Int) { error = PlaybackException("", null, code); status = STATE_IDLE; invalidateState() }
@@ -71,6 +73,7 @@ internal class Screenless : SimpleBasePlayer(Looper.getMainLooper()) {
     override fun handleSetPlayWhenReady(play: Boolean) = done().also { on = play }
     override fun handleSeek(index: Int, position: Long, command: Int) = done().also { at = position; if (error == null) status = STATE_READY }
     override fun handleSetPlaybackParameters(value: PlaybackParameters) = done().also { pace = value }
+    override fun handleSetVolume(value: Float) = done().also { loudness = value }
     override fun handleSetAudioAttributes(value: AudioAttributes, focus: Boolean) = done()
     override fun handleStop() = done().also { status = STATE_IDLE }
     override fun handleSetTrackSelectionParameters(value: TrackSelectionParameters) = done().also {
@@ -110,10 +113,21 @@ class WatchTest {
         put("audio_streams", Json.parseToJsonElement("""[{"stream_index":1,"codec":"aac","language":"de"},{"stream_index":2,"codec":"aac","language":"en"},{"stream_index":3,"codec":"dts","language":"en"},{"stream_index":4,"codec":"aac","language":"en"}]"""))
         put("segments", Json.parseToJsonElement("""[{"kind":"intro","start_ms":5000,"end_ms":15000},{"kind":"credits","start_ms":80000,"end_ms":100000}]"""))
         put("segment_skip", skip); put("autoplay_next", true)
+        put("trickplay", Json.parseToJsonElement("""{"interval_ms":10000,"width":32,"height":18,"columns":3,"rows":2,"count":10,
+            "sheets":["/api/v1/trickplay/f/k/sheet-000.jpg?token=a","/api/v1/trickplay/f/k/sheet-001.jpg?token=a"]}"""))
         if (number < 9) putJsonObject("next_episode") {
             put("id", "e${number + 1}"); put("title", "Low Tide"); put("kind", "episode"); put("season_number", 1); put("episode_number", number + 1)
         }
     }
+
+    /** Six tiles of one colour each, a shade apart. */
+    private fun sheet(second: Boolean): ByteArray {
+        val image = Bitmap.createBitmap(96, 36, Bitmap.Config.ARGB_8888)
+        for (n in 0..5) android.graphics.Canvas(image).drawRect(android.graphics.Rect(n % 3 * 32, n / 3 * 18, n % 3 * 32 + 32, n / 3 * 18 + 18),
+            android.graphics.Paint().apply { color = shade(if (second) n + 6 else n) })
+        return java.io.ByteArrayOutputStream().also { image.compress(Bitmap.CompressFormat.JPEG, 100, it) }.toByteArray()
+    }
+    private fun shade(n: Int) = android.graphics.Color.rgb(20 + n * 20, 255 - n * 20, 128)
 
     private fun watch(first: String = "e1") {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
@@ -129,6 +143,10 @@ class WatchTest {
                     request.url.queryParameter("audio")?.let { "audio=$it" }, at, session).joinToString(" ")
             }
             if (status == 0) throw IOException()
+            if (path.startsWith("trickplay/")) {
+                assertNull("a sheet has its own token", request.header("Authorization"))
+                return@addInterceptor Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(status).message("").body(sheet(path.endsWith("1.jpg")).toResponseBody()).build()
+            }
             val answer = when {
                 path == "server/identity" -> """{"server_id":"test"}"""
                 path == "playback/start" -> """{"session_id":"s${calls.count { " start " in it }}"}"""
@@ -371,5 +389,57 @@ class WatchTest {
         assertEquals(C.TIME_UNSET, delay(status(503), 121))
         assertEquals("other failures move on after three tries", C.TIME_UNSET, delay(status(500), 4))
         assertNotEquals(C.TIME_UNSET, delay(status(500), 3))
+    }
+
+    /** D90: the sheets hold tiles 0 to 5 and 6 to 9, one for every ten seconds. */
+    @Test fun theTimeBarShowsThePictureItIsMovedTo() {
+        watch()
+        called("home start 6000")
+        val bar = ui.activity.findViewById<androidx.media3.ui.DefaultTimeBar>(androidx.media3.ui.R.id.exo_progress)
+        ui.runOnIdle { (generateSequence<Any>(bar) { (it as View).parent }.first { it is androidx.media3.ui.PlayerView } as androidx.media3.ui.PlayerView).showController() }
+        ui.mainClock.advanceTimeBy(1_000)
+        until("no time bar") { bar.width > 0 && bar.isShown }
+        fun seen(time: String, tile: Int) {
+            until("no picture at $time but ${ui.onAllNodes(hasContentDescription("Picture at", substring = true)).fetchSemanticsNodes().map { it.config }}") { ui.onAllNodesWithContentDescription("Picture at $time").fetchSemanticsNodes().isNotEmpty() }
+            until("not tile $tile") {
+                val place = ui.onNodeWithContentDescription("Picture at $time").fetchSemanticsNode().boundsInWindow.center
+                val at = ui.runOnIdle { ui.activity.window.decorView.drawToBitmap() }.getPixel(place.x.toInt(), place.y.toInt())
+                val want = shade(tile)
+                listOf(android.graphics.Color.red(at) - android.graphics.Color.red(want), android.graphics.Color.green(at) - android.graphics.Color.green(want)).all { kotlin.math.abs(it) < 8 }
+            }
+        }
+        if (isTv) {
+            ui.runOnIdle { player.move(30_000); bar.setKeyTimeIncrement(10_000); bar.requestFocus() }
+            ui.mainClock.advanceTimeBy(1_000)
+            ui.runOnIdle { bar.setPosition(30_000) }
+            repeat(4) { press(KeyEvent.KEYCODE_DPAD_RIGHT) }
+            seen("1:10", 7)
+            ui.runOnIdle { (bar.rootView.findViewById<View>(androidx.media3.ui.R.id.exo_controller) as androidx.media3.ui.PlayerControlView).show(); bar.requestFocus() }
+            ui.mainClock.advanceTimeBy(500)
+            press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            ui.mainClock.advanceTimeByFrame()
+            picture("player-thumbnail")
+            press(KeyEvent.KEYCODE_DPAD_CENTER)
+        } else {
+            var began = 0L
+            fun touch(action: Int, part: Float) = ui.runOnIdle {
+                val now = android.os.SystemClock.uptimeMillis().also { if (action == MotionEvent.ACTION_DOWN) began = it }
+                MotionEvent.obtain(began, now, action, bar.width * part, bar.height / 2f, 0).let { bar.dispatchTouchEvent(it); it.recycle() }
+            }
+            touch(MotionEvent.ACTION_DOWN, .45f)
+            seen("0:44", 4)
+            touch(MotionEvent.ACTION_MOVE, .75f)
+            seen("1:15", 7)
+            picture("player-thumbnail")
+            touch(MotionEvent.ACTION_MOVE, 1f)
+            seen("1:40", 9)
+            touch(MotionEvent.ACTION_UP, 1f)
+            until("the picture stays") { ui.onAllNodes(hasContentDescription("Picture at", substring = true)).fetchSemanticsNodes().isEmpty() }
+            touch(MotionEvent.ACTION_DOWN, .45f)
+            seen("0:44", 4)
+            touch(MotionEvent.ACTION_UP, .45f)
+        }
+        until("the picture stays") { ui.onAllNodes(hasContentDescription("Picture at", substring = true)).fetchSemanticsNodes().isEmpty() }
+        assertEquals("a sheet is loaded once", 2, calls.count { "trickplay" in it })
     }
 }

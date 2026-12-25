@@ -1,6 +1,7 @@
 // Shared API types (mirror the server DTOs).
 
 import type { ListedTranscript } from './transcripts';
+import type { Track } from './music';
 import type { Trickplay } from './trickplay';
 
 export interface User {
@@ -369,6 +370,8 @@ export interface PlaybackSession {
   episode_number: number | null;
   /** The last episode, when the file holds several (D134). */
   episode_number_end: number | null;
+  /** A song's album (D147). */
+  album_id: string | null;
   poster_item_id: string | null;
   /** POD6: a podcast episode's show, and its cached artwork (LTV6: a
    *  live channel's cached logo). */
@@ -722,6 +725,8 @@ export interface ImportReport {
   /** Format v3 (D36a): podcast-episode progress, by show feed URL + guid.
    * Absent from a report a server older than D36(a) stored. */
   episode_progress?: ImportTally;
+  /** Format v6 (D54): payments to podcasts. Absent from an older report. */
+  payments?: ImportTally;
   recent_searches: ImportTally;
   activity: ImportTally;
   notes: string[];
@@ -777,6 +782,7 @@ export const JOB_KIND_LABELS: Record<string, string> = {
   import_bundle: 'Server import',
   refresh_podcasts: 'Podcast check and download',
   fetch_transcripts: 'Podcast transcripts',
+  measure_loudness: 'Song loudness',
   refresh_livetv: 'Live TV refresh',
   refresh_livetv_guide: 'Live TV guide refresh',
   pretranscode: 'Off-peak video conversion',
@@ -1597,13 +1603,22 @@ export function chapterIndexAt(chapters: { start_ms: number }[], positionMs: num
 
 // ---------------------------------------------------------------- POD8
 
+export type PlaylistKind = 'audiobooks' | 'podcasts' | 'music';
+
+/** What a playlist of each kind holds, one and many of them. */
+export const PLAYLIST_HOLDS: Record<PlaylistKind, { one: string; many: string; a: string }> = {
+  audiobooks: { one: 'book', many: 'books', a: 'a book' },
+  podcasts: { one: 'episode', many: 'episodes', a: 'an episode' },
+  music: { one: 'song', many: 'songs', a: 'a song' },
+};
+
 /** POD8 (D35): one of this profile's playlists, as `GET /api/v1/playlists` lists it. */
 export interface PlaylistSummary {
   id: string;
   library_id: string;
   library_name: string;
-  /** `audiobooks` (a playlist of books) or `podcasts` (of episodes). */
-  library_kind: 'audiobooks' | 'podcasts';
+  /** `audiobooks` (a playlist of books), `podcasts` (of episodes) or `music` (of songs). */
+  library_kind: PlaylistKind;
   name: string;
   description: string | null;
   created_at: string;
@@ -1617,14 +1632,15 @@ export interface PlaylistSummary {
   covers: string[];
 }
 
-/** One entry of a playlist: a book or an episode, never both. */
+/** One entry of a playlist: a book, an episode or a song. */
 export interface PlaylistEntry {
   /** The entry's own id: what reorder and remove name. */
   id: string;
-  kind: 'book' | 'episode';
+  kind: 'book' | 'episode' | 'track';
   added_at: string;
   book?: Book;
   episode?: ListenerEpisode;
+  track?: Track;
 }
 
 export interface PlaylistDetail extends PlaylistSummary {
@@ -1997,6 +2013,8 @@ export interface LivePlaybackInfo {
   stream_kind: 'hls';
   stream_url: string;
   live: boolean;
+  /** Made for this player, because it can't show the channel as it is (D151). */
+  converted: boolean;
   window_secs: number;
   video: { codec: string | null; width: number | null; height: number | null } | null;
   audio: { codec: string | null; channels: number | null } | null;

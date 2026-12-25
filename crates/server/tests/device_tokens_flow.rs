@@ -558,7 +558,6 @@ async fn device_tokens_flow() {
         (Method::GET, "/api/v1/auth/sessions".to_string()),
         (Method::GET, "/api/v1/auth/devices".to_string()),
         (Method::DELETE, format!("/api/v1/auth/devices/{tablet_id}")),
-        (Method::GET, "/api/v1/search/recent".to_string()),
     ] {
         assert_eq!(
             app_phone.status(method.clone(), &path).await,
@@ -588,6 +587,18 @@ async fn device_tokens_flow() {
     select(&app_phone, &main_profile, None).await;
     assert!(app_phone.get("/api/v1/home").await["libraries"].is_array());
     assert!(app_phone.get("/api/v1/search?q=Dune").await["items"].is_array());
+    // Recent searches are the active profile's, the same on the web.
+    let recent = "/api/v1/search/recent";
+    let (s, v) = app_phone.post(recent, json!({"query": "Dune"})).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(admin.get(recent).await[0]["query"], "Dune");
+    select(&app_phone, &kid_profile, Some(&kid_pin)).await;
+    assert_eq!(app_phone.get(recent).await, json!([]));
+    let theirs = format!("{recent}/{}", v[0]["id"].as_str().unwrap());
+    assert_eq!(app_phone.status(Method::DELETE, &theirs).await, 404);
+    select(&app_phone, &main_profile, None).await;
+    assert_eq!(app_phone.status(Method::DELETE, &theirs).await, 204);
+    assert_eq!(admin.get(recent).await, json!([]));
     let identity = anon.get("/api/v1/server/identity").await;
     Uuid::parse_str(identity["server_id"].as_str().unwrap()).unwrap();
     assert_eq!(identity, anon.get("/api/v1/server/identity").await);

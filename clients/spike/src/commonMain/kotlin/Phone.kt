@@ -2,6 +2,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.*
 import parlour.api.*
 
+/** How many albums or songs one page of a list has. */
+internal const val MUSIC_PAGE = 100
+
 private val phoneWire = Json { ignoreUnknownKeys = true }
 
 internal fun phoneOrigin(input: String): String {
@@ -12,8 +15,10 @@ internal fun phoneOrigin(input: String): String {
 internal fun List<Viewer>.automaticViewer() = singleOrNull()?.takeUnless { it.hasPin }
 
 /** [client]: the server's name for the kind of device, which decides the formats it sends. */
-class Phone(private val client: String = "ios", private var token: String? = null,
+/** [plays]: formats this device was found to play, beyond what every one of its [client]s does. Only music asks. */
+class Phone(private val client: String = "ios", private var token: String? = null, private val plays: () -> String = { "" },
             private val request: suspend (method: String, path: String, body: String?, token: String?) -> String) {
+    private val musician get() = "client=$client" + plays().let { if (it.isEmpty()) "" else "&plays=$it" }
     private val app = if (client == "ios") "Parlour iOS" else "Parlour Android"
 
     private suspend fun send(path: String, body: String?, token: String?) =
@@ -145,8 +150,21 @@ class Phone(private val client: String = "ios", private var token: String? = nul
     suspend fun search(query: String) = phoneWire.decodeFromString<Browse>(
         send("search?q=${queryValue(query)}", null, checkNotNull(token)))
 
+    suspend fun recentSearches() = phoneWire.decodeFromString<List<RecentSearch>>(send("search/recent", null, checkNotNull(token)))
+
+    /** Puts [query] on top, and answers the list. */
+    suspend fun searched(query: String) = phoneWire.decodeFromString<List<RecentSearch>>(
+        send("search/recent", buildJsonObject { put("query", query) }.toString(), checkNotNull(token)))
+
+    /** A null [id] forgets them all. */
+    suspend fun forgetSearch(id: String?) { request("DELETE", "search/recent" + id?.let { "/$it" }.orEmpty(), null, checkNotNull(token)) }
+
     suspend fun detail(id: String) = phoneWire.decodeFromString<Video>(
         send("items/$id", null, checkNotNull(token)))
+
+    /** The few episodes of a show this profile has yet to watch (D145). */
+    internal suspend fun nextEpisodes(series: String) = phoneWire.decodeFromString<List<Video>>(
+        send("items/$series/next-episodes", null, checkNotNull(token)))
 
     /** [audio]: the `stream_index` of the track to play (D121). */
     suspend fun plan(id: String, audio: Int? = null): Plan {
@@ -180,15 +198,30 @@ class Phone(private val client: String = "ios", private var token: String? = nul
     suspend fun transcript(id: String) = phoneWire.decodeFromString<TranscriptText>(
         send("podcast-transcripts/$id", null, checkNotNull(token))).passages
 
+    /** Reports a payment this phone made (D54). */
+    internal suspend fun paid(boost: Boost) {
+        send("value/payments", buildJsonObject {
+            put("id", boost.id); put("podcast_id", boost.show); put("episode_id", boost.episode)
+            put("show_title", boost.showTitle); put("episode_title", boost.episodeTitle); put("action", boost.action)
+            put("sats", boost.paid); put("paid", boost.count(Share.PAID)); put("failed", boost.count(Share.FAILED))
+            put("unconfirmed", boost.count(Share.UNCONFIRMED)); put("message", boost.message)
+            put("sent_at", isoTime(boost.at * 1000))
+        }.toString(), checkNotNull(token))
+    }
+
+    /** What the profile paid, newest first. [after]: the last one shown. */
+    suspend fun payments(after: Payment? = null) = phoneWire.decodeFromString<Payments>(
+        send("value/payments" + (after?.let { "?before=${queryValue(it.sentAt)}&before_id=${it.id}" } ?: ""), null, checkNotNull(token)))
+
     /** The episodes whose transcripts say [query]. */
     suspend fun said(query: String) = phoneWire.decodeFromString<List<TranscriptHit>>(
         send("podcasts/transcript-search?q=${queryValue(query)}", null, checkNotNull(token)))
 
-    /** The profile's playlists, marking those that hold [book] or [episode]. */
-    suspend fun playlists(library: String, book: String? = null, episode: String? = null) = phoneWire.decodeFromString<List<Playlist>>(
-        send("playlists?library_id=$library" + (book?.let { "&item_id=$it" } ?: "") + (episode?.let { "&episode_id=$it" } ?: ""), null, checkNotNull(token)))
+    /** The profile's playlists, marking those that hold [item] or [episode]. */
+    suspend fun playlists(library: String, item: String? = null, episode: String? = null) = phoneWire.decodeFromString<List<Playlist>>(
+        send("playlists?library_id=$library" + (item?.let { "&item_id=$it" } ?: "") + (episode?.let { "&episode_id=$it" } ?: ""), null, checkNotNull(token)))
 
-    suspend fun playlist(id: String) = phoneWire.decodeFromString<Playlist>(send("playlists/$id?client=$client", null, checkNotNull(token)))
+    suspend fun playlist(id: String) = phoneWire.decodeFromString<Playlist>(send("playlists/$id?$musician", null, checkNotNull(token)))
 
     suspend fun createPlaylist(library: String, name: String) = phoneWire.decodeFromString<Playlist>(
         send("playlists", buildJsonObject { put("library_id", library); put("name", name) }.toString(), checkNotNull(token)))
@@ -200,8 +233,9 @@ class Phone(private val client: String = "ios", private var token: String? = nul
 
     suspend fun deletePlaylist(id: String) { request("DELETE", "playlists/$id", null, checkNotNull(token)) }
 
-    suspend fun addToPlaylist(id: String, book: String?, episode: String?) {
-        send("playlists/$id/items", buildJsonObject { book?.let { put("item_id", it) }; episode?.let { put("episode_id", it) } }.toString(), checkNotNull(token))
+    /** [item]: a book or a song. An [album] adds those of its songs that aren't in it yet. */
+    suspend fun addToPlaylist(id: String, item: String?, episode: String?, album: String? = null) {
+        send("playlists/$id/items", buildJsonObject { item?.let { put("item_id", it) }; episode?.let { put("episode_id", it) }; album?.let { put("album_id", it) } }.toString(), checkNotNull(token))
     }
 
     /** [entries]: every entry's id, in the new order. */
@@ -230,6 +264,47 @@ class Phone(private val client: String = "ios", private var token: String? = nul
     suspend fun author(id: String, library: String?) = phoneWire.decodeFromString<Author>(
         send("authors/$id" + (library?.let { "?library_id=$it" } ?: ""), null, checkNotNull(token)))
 
+    suspend fun albums(library: String, query: String = "", sort: String = "title", genre: String? = null, offset: Int = 0) = phoneWire.decodeFromString<List<Album>>(
+        send("music/albums?library_id=$library&sort=$sort&limit=$MUSIC_PAGE&offset=$offset" + about(query) + (genre?.let { "&genre=${queryValue(it)}" } ?: ""), null, checkNotNull(token)))
+
+    internal fun albumPath(id: String) = "music/albums/$id?$musician"
+
+    suspend fun album(id: String) = phoneWire.decodeFromString<Album>(send(albumPath(id), null, checkNotNull(token)))
+
+    suspend fun artists(library: String, query: String = "") = phoneWire.decodeFromString<List<MusicArtist>>(
+        send("music/artists?library_id=$library" + about(query), null, checkNotNull(token)))
+
+    suspend fun artist(id: String) = phoneWire.decodeFromString<MusicArtist>(send("music/artists/$id", null, checkNotNull(token)))
+
+    suspend fun musicGenres(library: String) = phoneWire.decodeFromString<List<MusicGenre>>(send("music/genres?library_id=$library", null, checkNotNull(token)))
+
+    /** Songs ready to play. [sort]: "title", "random", "played" or "most_played". */
+    suspend fun songs(library: String, query: String = "", sort: String = "title", liked: Boolean = false, genre: String? = null, offset: Int = 0) =
+        songs("library_id=$library&sort=$sort&limit=$MUSIC_PAGE&offset=$offset" + about(query) + (if (liked) "&liked=true" else "") + (genre?.let { "&genre=${queryValue(it)}" } ?: ""))
+
+    /** An artist's songs, album by album, or [shuffled]. */
+    suspend fun songsBy(artist: String, shuffled: Boolean) = songs("artist_id=$artist" + if (shuffled) "&sort=random" else "")
+
+    /** The same song again, with a new address. */
+    suspend fun song(id: String) = songs("ids=$id").firstOrNull() ?: throw Gone()
+
+    suspend fun lyrics(song: String) = phoneWire.decodeFromString<TranscriptText>(send(lyricsPath(song), null, checkNotNull(token))).passages
+
+    private suspend fun songs(which: String) = phoneWire.decodeFromString<List<Song>>(send("music/tracks?$which&$musician", null, checkNotNull(token)))
+
+    private fun about(query: String) = if (query.isBlank()) "" else "&q=${queryValue(query.trim())}"
+
+    /** One report of a song. The server counts the play when it stops. */
+    suspend fun heard(song: Song, position: Long, length: Long, session: String?, stopped: Boolean = false): String {
+        val event = if (session == null) "start" else if (stopped) "stopped" else "progress"
+        val answer = send("playback/$event", buildJsonObject {
+            put("item_id", song.id); put("file_id", song.fileId); put("position_ms", position)
+            if (length > 0) put("duration_ms", length)
+            if (session == null) put("client_name", app) else put("session_id", session)
+        }.toString(), checkNotNull(token))
+        return session ?: phoneWire.decodeFromString<Started>(answer).sessionId
+    }
+
     /** Days are counted in [zone], such as "America/Toronto". */
     suspend fun listening(zone: String) = phoneWire.decodeFromString<ListeningStats>(
         send("listening/stats?tz=${queryValue(zone)}", null, checkNotNull(token)))
@@ -250,9 +325,10 @@ class Phone(private val client: String = "ios", private var token: String? = nul
 
     suspend fun programme(id: String) = phoneWire.decodeFromString<Programme>(send("livetv/programmes/$id", null, checkNotNull(token)))
 
-    /** Starts a channel or a station. This can take the server 45 s. */
-    suspend fun live(channel: String): LivePlan {
-        val plan = phoneWire.decodeFromString<LivePlan>(send("livetv/channels/$channel/playback-info?client=$client", null, checkNotNull(token)))
+    /** Starts a channel or a station. This can take the server 45 s. [convert]: this device
+     *  can't decode it as it is (D151). */
+    suspend fun live(channel: String, convert: Boolean = false): LivePlan {
+        val plan = phoneWire.decodeFromString<LivePlan>(send("livetv/channels/$channel/playback-info?client=$client" + if (convert) "&convert=true" else "", null, checkNotNull(token)))
         require(plan.channelId == channel && plan.streamUrl.startsWith("/api/v1/"))
         return plan
     }
@@ -291,9 +367,9 @@ class Phone(private val client: String = "ios", private var token: String? = nul
     /** An answer as the server gave it. */
     internal suspend fun text(path: String) = send(path, null, checkNotNull(token))
 
-    /** What to fetch to keep a book or an episode on this device (API-AUDIO §7.2). */
-    suspend fun manifest(id: String, episode: Boolean) = phoneWire.decodeFromString<DownloadManifest>(
-        send("${heard(id, episode)}/download?client=$client", null, checkNotNull(token)))
+    /** What to fetch to keep a book, an episode or an [album] on this device (API-AUDIO §7.2). */
+    suspend fun manifest(id: String, episode: Boolean, album: Boolean = false) = phoneWire.decodeFromString<DownloadManifest>(
+        send(if (album) "music/albums/$id/download?$musician" else "${heard(id, episode)}/download?client=$client", null, checkNotNull(token)))
 
     /** The same for a film or an episode of a show (D141). [plays] is the device's report of the
      *  files it plays. Asking can have the server start a copy. */
@@ -486,3 +562,5 @@ suspend fun resolvePhone(initial: String, record: String, probe: suspend (String
         catch (_: Exception) { null }
     }
 }
+
+internal fun lyricsPath(song: String) = "music/tracks/$song/lyrics"

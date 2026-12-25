@@ -4,8 +4,8 @@
 //!
 //! 1. **Export on v3.** A source server with a book's progress (hidden
 //!    from Continue Listening, with a client clock) and two episodes'
-//!    progress: the bundle says `format_version: 4` (D82 keeps
-//!    version 3's lists), and Jordan's group
+//!    progress: the bundle says `format_version: 6` (D82,
+//!    D147 and D54 keep version 3's lists), and Jordan's group
 //!    in `user_data.json` names the book by (library, `stable_key`) and
 //!    each episode by its show's (library, feed URL) and its `guid`.
 //! 2. **Import into a fresh install** (a database the test creates
@@ -24,7 +24,7 @@
 //! 4. **Older bundles.** The v1 fixtures still import (no progress, a
 //!    note says so); the same export turned into a v2 bundle still
 //!    imports; a v2 bundle carrying the progress lists is refused as
-//!    inconsistent; a version-4 bundle is refused, naming 1 to 3.
+//!    inconsistent; a version-7 bundle is refused, naming 1 to 6.
 //!
 //! Ignored by default; needs PARLOUR_TEST_DATABASE_URL (a fresh
 //! database whose role may create databases) and ffmpeg on the PATH.
@@ -521,10 +521,32 @@ async fn format_v3_flow() {
         .unwrap();
     }
 
+    // D54: a payment to an episode the target has, one to an episode it
+    // lacks, and one whose show is gone from the source.
+    for (sats, show, guid) in [(100, true, "ep-42"), (200, true, "ep-41"), (300, false, "")] {
+        sqlx::query(
+            "INSERT INTO value_payments
+                 (id, profile_id, podcast_id, episode_id, show_title, episode_title, action,
+                  sats, paid, failed, unconfirmed, message, sent_at)
+             VALUES (gen_random_uuid(), $1,
+                     (SELECT id FROM podcasts WHERE $3 LIMIT 1),
+                     (SELECT id FROM podcast_episodes WHERE guid = $4),
+                     'Night Signals', NULLIF($4, ''), 'boost', $2, 1, 0, 0, 'hello',
+                     '2026-12-01T10:00:00Z')",
+        )
+        .bind(me)
+        .bind(sats as i64)
+        .bind(show)
+        .bind(guid)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
     // ------------------------------------------------ 1. export on v3
     let bytes = source.export().await;
     let (_, bundle) = BundleReader::open(Cursor::new(bytes.clone())).expect("reads back");
-    assert_eq!(bundle.manifest.format_version, 4);
+    assert_eq!(bundle.manifest.format_version, 6);
     let group = bundle
         .user_data
         .profiles
@@ -651,10 +673,33 @@ async fn format_v3_flow() {
         .is_empty());
     assert_eq!(progress_rows(&target_pool).await, 2);
 
+    // Every payment arrives, linked to what is here (never the decoy).
+    assert_eq!(tally(&report, "payments"), (3, 0, 0, 0));
+    let held: Vec<(i64, Option<Uuid>, bool, String)> = sqlx::query_as(
+        "SELECT v.sats, v.episode_id, v.podcast_id IS NOT NULL
+                    AND (SELECT library_id FROM podcasts WHERE id = v.podcast_id) = $1,
+                v.message
+         FROM value_payments v ORDER BY v.sats",
+    )
+    .bind(t_pods)
+    .fetch_all(&target_pool)
+    .await
+    .unwrap();
+    let hello = || "hello".to_string();
+    assert_eq!(
+        held,
+        [
+            (100, Some(ep42), true, hello()),
+            (200, None, true, hello()),
+            (300, None, false, hello())
+        ]
+    );
+
     // ------------------------------------------------ 3. again; newer wins
     let (_, again) = target.import(bytes.clone()).await;
     assert_eq!(tally(&again, "book_progress"), (0, 0, 1, 1));
     assert_eq!(tally(&again, "episode_progress"), (0, 0, 1, 1));
+    assert_eq!(tally(&again, "payments"), (0, 0, 3, 0));
     assert_eq!(book_held(&target_pool, "Books").await[0], *imported);
 
     // The target listened on after the export: its row is newer.
@@ -716,6 +761,9 @@ async fn format_v3_flow() {
     // This export as version 2: no lists, so it reads and imports.
     let mut v3 = bundle.clone();
     v3.manifest.format_version = 3;
+    for group in &mut v3.user_data.profiles {
+        group.payments = None;
+    }
     v3.profiles.profiles[0].preferences.remote_bitrate_cap_kbps = Some(Some(4000));
     let (_, report) = target.import(raw_zip(&v3)).await;
     assert_eq!(report["manifest"]["format_version"], 3);
@@ -726,6 +774,7 @@ async fn format_v3_flow() {
     for group in &mut v2.user_data.profiles {
         group.books = None;
         group.episodes = None;
+        group.payments = None;
     }
     let (_, v2_report) = target.import(raw_zip(&v2)).await;
     assert_eq!(v2_report["manifest"]["format_version"], 2);
@@ -743,15 +792,15 @@ async fn format_v3_flow() {
             .contains("books is a format-version-3 field, but the manifest says version 2"),
         "{refused}"
     );
-    // Version 5: refused, naming what this server reads.
+    // Version 7: refused, naming what this server reads.
     let mut newer = bundle.clone();
-    newer.manifest.format_version = 5;
+    newer.manifest.format_version = 7;
     let (s, refused) = target.upload(raw_zip(&newer)).await;
     assert_eq!(s, 400, "{refused}");
     assert!(
         refused
             .to_string()
-            .contains("the bundle is format version 5; this server reads versions 1 to 4"),
+            .contains("the bundle is format version 7; this server reads versions 1 to 6"),
         "{refused}"
     );
     assert_eq!(progress_rows(&target_pool).await, 2);

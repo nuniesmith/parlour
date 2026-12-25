@@ -314,7 +314,7 @@ struct BookmarkEntry {
 struct PlaylistEntryRef {
     /// The entry's own id (what reorder and remove name).
     id: Uuid,
-    /// `book` or `episode`.
+    /// `book`, `episode` or `track`.
     kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     item_id: Option<Uuid>,
@@ -441,6 +441,8 @@ struct SyncDto {
     shows: Vec<ShowEntry>,
     episodes: Vec<EpisodeEntry>,
     listening_sessions: Vec<SessionEntry>,
+    /// What the profile paid to podcasts (D54). Never deleted.
+    payments: Vec<crate::payments::PaymentDto>,
     /// The listening stats as `GET /api/v1/listening/stats?tz=` answers
     /// them, when a session changed (or on a reset); `null` otherwise.
     stats: Option<crate::listening::StatsDto>,
@@ -492,7 +494,8 @@ const PLAYLISTS_SQL: &str = "
            COALESCE((
                SELECT json_agg(json_build_object(
                           'id', pi.id,
-                          'kind', CASE WHEN pi.item_id IS NOT NULL THEN 'book' ELSE 'episode' END,
+                          'kind', CASE WHEN i.kind = 'track' THEN 'track'
+                                       WHEN pi.item_id IS NOT NULL THEN 'book' ELSE 'episode' END,
                           'item_id', pi.item_id, 'episode_id', pi.episode_id,
                           'added_at', pi.added_at)
                       ORDER BY pi.position, pi.added_at, pi.id)
@@ -501,7 +504,10 @@ const PLAYLISTS_SQL: &str = "
                LEFT JOIN podcast_episodes e ON e.id = pi.episode_id
                LEFT JOIN podcasts p ON p.id = e.podcast_id
                WHERE pi.playlist_id = pl.id
-                 AND ((i.id IS NOT NULL AND i.kind = 'audiobook'
+                 AND (((i.kind = 'audiobook'
+                        OR (i.kind = 'track' AND i.available
+                            AND EXISTS (SELECT 1 FROM media_files f
+                                        WHERE f.item_id = i.id AND f.available)))
                        AND EXISTS (SELECT 1 FROM library_access a2
                                    WHERE a2.library_id = i.library_id AND a2.profile_id = $1))
                       OR (e.id IS NOT NULL AND (NOT p.explicit OR pr.allow_explicit)
@@ -569,6 +575,15 @@ const SESSIONS_SQL: &str = "
     WHERE s.profile_id = $1 AND (pc.id IS NULL OR NOT pc.explicit OR pr.allow_explicit)
       AND ($2::timestamptz IS NULL OR s.updated_at >= $2) AND s.updated_at < $3
     ORDER BY s.updated_at, s.id";
+
+/// The profile's own history: kept whole, also for a show out of reach.
+const PAYMENTS_SQL: &str = "
+    SELECT v.id, v.podcast_id, v.episode_id, v.show_title, v.episode_title, v.action,
+           v.sats, v.paid, v.failed, v.unconfirmed, v.message, v.sent_at, v.updated_at
+    FROM value_payments v
+    WHERE v.profile_id = $1
+      AND ($2::timestamptz IS NULL OR v.updated_at >= $2) AND v.updated_at < $3
+    ORDER BY v.updated_at, v.id";
 
 /// A profile's own tombstones, and those of the libraries it can reach
 /// (an explicit show's only with D41's flag on).
@@ -688,6 +703,7 @@ async fn sync(
     let episodes: Vec<EpisodeEntry> = fetch(&app, EPISODES_SQL, profile_id, since, horizon).await?;
     let listening_sessions: Vec<SessionEntry> =
         fetch(&app, SESSIONS_SQL, profile_id, since, horizon).await?;
+    let payments = fetch(&app, PAYMENTS_SQL, profile_id, since, horizon).await?;
 
     let deleted = match since {
         None => Vec::new(),
@@ -741,6 +757,7 @@ async fn sync(
         shows,
         episodes,
         listening_sessions,
+        payments,
         stats,
         deleted,
     }))

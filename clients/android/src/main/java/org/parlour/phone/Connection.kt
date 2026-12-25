@@ -72,7 +72,7 @@ class Connection(val base: String, val token: String? = null, private val client
     internal var keep: Keep? = null
 
     /** The shared calls, for the screens that use them. */
-    internal val phone by lazy { Phone("android", if (offline) "offline" else token) { method, path, body, _ ->
+    internal val phone by lazy { Phone("android", if (offline) "offline" else token, { if (playsFlac) "flac" else "" }) { method, path, body, _ ->
         val ask = suspend { ask(method, path, body) }
         keep?.answer(method, path, ask.takeUnless { offline }) ?: ask()
     } }

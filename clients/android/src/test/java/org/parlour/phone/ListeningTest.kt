@@ -1,5 +1,10 @@
 package org.parlour.phone
 
+import Boosts
+import Purse
+import Relay
+import NostrEvent
+import Sealed
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.KeyEvent
@@ -49,10 +54,14 @@ class ListeningTest {
     /** How long the server takes to save a place. */
     private var slow = 0L
 
-    /** The server's playlists: entry id to the book or episode it holds. */
+    /** The server's playlists: entry id to the book, episode or song it holds. */
     private class Kept(val id: String, val library: String, var name: String, var description: String = "", val entries: MutableList<Pair<String, String>> = mutableListOf())
     private val kept = CopyOnWriteArrayList<Kept>()
     private var collections = "[]"
+    /** Whether the server has a music library too. */
+    private var musical = false
+    /** What the phone told the server it paid. */
+    private var paid = ""
     /** One request to refuse, as "METHOD path", and the status it gets. */
     private var refusal: Pair<String, Int>? = null
 
@@ -75,7 +84,13 @@ class ListeningTest {
         "description":"<p>From the publisher.</p><p>See <a href=\"https://calm.example.test/\">our site</a>.</p><script>alert(1)</script>","funding":[{"url":"https://www.tips.example.test/calm","text":"Buy Ann a tea"}],
         "transcripts":[{"id":"es","language":"es","ready":true,"timed":false},{"id":"en","language":"en-GB","ready":true,"timed":true},{"id":"fr","language":"fr","ready":false,"timed":false}]""")
     private val unknown = episode("e2", "No length given", """"delivery":"enclosure","progress":{"position_ms":0,"finished":false}""")
-    private val calm = """{"id":"c","title":"Calm Show","author":"Ann Field","artwork_url":"/api/v1/podcasts/c/artwork","episode_count":2,"finished_count":0,"in_progress_count":1,"description":"Long talks."}"""
+    private val calm = """{"id":"c","title":"Calm Show","author":"Ann Field","artwork_url":"/api/v1/podcasts/c/artwork","episode_count":2,"finished_count":0,"in_progress_count":1,"description":"Long talks.",
+        "value":{"type":"lightning","method":"keysend","suggested":null,"recipients":[{"name":"Ann Field","type":"node","address":"02ab","split":90,"fee":false},{"name":"Bo","type":"node","address":"02cd","split":10,"fee":false}]}}"""
+
+    private fun song(id: String, title: String, disc: Int, number: Int, artists: String = """{"id":"a","name":"Mara Finch"}""") = """{"id":"$id","library_id":"m","album_id":"al","album":"Tidewater Songs","title":"$title","artists":[$artists],
+        "disc":$disc,"number":$number,"has_cover":true,"is_favorite":false,"file_id":"f$id","duration_ms":60000,"stream_url":"/api/v1/stream/$id","gain_db":-20.0,"album_gain_db":-6.0,"plan":{"action":"DirectPlay"}}"""
+    private val songs = listOf(song("w", "Low Water", 1, 1), song("k", "Kelp", 1, 2, """{"id":"a","name":"Mara Finch"},{"id":"i","name":"Ivo Kerr"}"""), song("u", "Undertow", 2, 1))
+    private fun album(more: String = "") = """{"id":"al","library_id":"m","title":"Tidewater Songs","artists":[{"id":"a","name":"Mara Finch"}],"year":2021,"genres":["Folk"],"has_cover":true,"track_count":3,"duration_ms":180000,"is_favorite":false$more}"""
 
     /** Thirteen passages, five seconds each but the last. */
     private val spoken = """{"passages":[${(0..12).joinToString(",") { """{"start_ms":${it * 5000},"speaker":"${if (it < 7) "Ann" else "Bo"}","text":"Passage $it is about the lamp, and about who lit it."}""" }}]}"""
@@ -90,25 +105,28 @@ class ListeningTest {
         "shows":[{"podcast_id":"c","title":"Calm Show","listened_ms":60000,"episodes":1,"last_listened_at":"2026-12-20T12:00:00Z"}]}"""
     private fun session(id: String, more: String) = """{"id":"$id","started_at":"2026-12-23T03:30:00.123456Z","start_position_ms":0,"position_ms":60000,"duration_ms":120000,"listened_ms":55900,"client_name":"Parlour Web",$more}"""
 
+    private val kinds = mapOf("b" to ("audiobooks" to "book"), "o" to ("podcasts" to "episode"), "m" to ("music" to "track"))
+
     private fun Kept.json(detail: Boolean, asked: String?) = buildJsonObject {
-        put("id", id); put("library_id", library); put("library_kind", if (library == "o") "podcasts" else "audiobooks")
+        put("id", id); put("library_id", library); put("library_kind", kinds.getValue(library).first)
         put("name", name); if (description.isNotEmpty()) put("description", description)
         put("item_count", entries.size); put("duration_ms", entries.size * 120_000L); putJsonArray("covers") { }
         asked?.let { put("contains", entries.any { (_, title) -> title == it }) }
         if (detail) putJsonArray("items") { entries.forEach { (entry, title) -> addJsonObject {
-            put("id", entry); put(if (library == "o") "episode" else "book", Json.parseToJsonElement(mapOf("t" to tidewater, "h" to harbour, "e1" to cut, "e2" to unknown).getValue(title)))
+            put("id", entry); put(kinds.getValue(library).second, Json.parseToJsonElement(mapOf("t" to tidewater, "h" to harbour, "e1" to cut, "e2" to unknown, "w" to songs[0], "k" to songs[1], "u" to songs[2]).getValue(title)))
         } } }
     }
 
     private fun playlists(request: Request, path: String, sent: JsonObject?): String {
         val parts = path.split("/")
         val one = parts.getOrNull(1)?.let { id -> kept.single { it.id == id } }
-        val title = sent?.let { it["item_id"] ?: it["episode_id"] }?.jsonPrimitive?.content
+        val title = sent?.let { it["item_id"] ?: it["episode_id"] ?: it["album_id"] }?.jsonPrimitive?.content
         when {
             one == null && request.method == "POST" -> return Kept("l${kept.size + 1}", sent!!["library_id"]!!.jsonPrimitive.content, sent["name"]!!.jsonPrimitive.content).also { kept += it }.json(false, null).toString()
             one == null -> return buildJsonArray { kept.filter { it.library == request.url.queryParameter("library_id") }
                 .forEach { add(it.json(false, request.url.queryParameter("item_id") ?: request.url.queryParameter("episode_id"))) } }.toString()
             request.method == "PATCH" -> { one.name = sent!!["name"]!!.jsonPrimitive.content; one.description = sent["description"]!!.jsonPrimitive.content }
+            request.method == "POST" && title == "al" -> listOf("w", "k", "u").filter { id -> one.entries.none { it.second == id } }.forEach { one.entries += "n${one.entries.size}" to it }
             request.method == "POST" -> one.entries += "n${one.entries.size}" to title!!
             request.method == "PUT" -> { val order = sent!!["items"]!!.jsonArray.map { it.jsonPrimitive.content }; one.entries.sortBy { order.indexOf(it.first) } }
             request.method == "DELETE" && parts.size == 4 -> { one.entries.removeIf { it.first == parts[3] }; if (one.entries.isEmpty()) kept -= one
@@ -124,7 +142,7 @@ class ListeningTest {
         if (request.method != "GET") {
             if (path == "audiobooks/t/progress") Thread.sleep(slow)
             writes += listOfNotNull(request.method, path, sent?.get("position_ms"), sent?.get("finished"), sent?.get("title"), sent?.get("client_name"),
-                sent?.get("name"), sent?.get("description"), sent?.get("item_id"), sent?.get("episode_id"), sent?.get("items")).joinToString(" ")
+                sent?.get("name"), sent?.get("description"), sent?.get("item_id"), sent?.get("episode_id"), sent?.get("album_id"), sent?.get("items")).joinToString(" ")
         } else reads += path + request.url.encodedQuery?.let { "?$it" }.orEmpty()
         return when {
             path == "server/identity" -> """{"server_id":"test"}"""
@@ -132,7 +150,15 @@ class ListeningTest {
             path == "auth/me" -> """{"active_profile":{"id":"p","name":"Alex","has_pin":false}}"""
             path == "feedback" -> "{}"
             path.startsWith("recommendations") || path.startsWith("requests") -> "[]"
-            path == "home" -> """{"libraries":[{"name":"Books","id":"b","kind":"audiobooks"},{"name":"Podcasts","id":"o","kind":"podcasts"}]}"""
+            path == "home" -> """{"libraries":[${if (musical) """{"name":"Music","id":"m","kind":"music"},""" else ""}{"name":"Books","id":"b","kind":"audiobooks"},{"name":"Podcasts","id":"o","kind":"podcasts"}]}"""
+            path == "music/albums" -> "[${album()}]"
+            path == "music/albums/al" -> album(""","tracks":${songs}""")
+            path == "music/artists/i" -> """{"id":"i","name":"Ivo Kerr","albums":[],"appears_on":[${album()}]}"""
+            path == "music/genres" -> """[{"name":"Folk","album_count":1}]"""
+            path == "music/tracks" -> songs.toString()
+            path == "music/tracks/k/lyrics" -> """{"passages":[]}"""
+            path.endsWith("/lyrics") -> """{"passages":[{"start_ms":0,"text":""},{"start_ms":20000,"text":"The tide went out"},{"start_ms":40000,"text":"And left the boats"}]}"""
+            path.endsWith("/mark") -> """{"is_favorite":${sent!!["favorite"]},"played":false,"position_ms":0,"play_count":0}"""
             path == "audiobooks/home" -> """{"continue_listening":[$tidewater],"recently_added":[$harbour],"continue_series":[{"book":$harbour,"series_name":"The Coast","series_id":"s"}],
                 "recent_series":[${coast(""""book_count":2""")}],"newest_authors":[$mara}]}"""
             path == "audiobooks" -> if (request.url.queryParameter("q") == "zzz") "[]" else "[$harbour,$tidewater]"
@@ -161,12 +187,13 @@ class ListeningTest {
             path == "audiobooks/h" -> harbour
             path.endsWith("/bookmarks") -> if (request.method == "POST") "{}".also { bookmarks = """[{"id":"m","position_ms":${sent!!["position_ms"]},"title":${sent["title"]},"created_at":"2026-12-23T00:00:00Z"}]""" } else bookmarks
             path.endsWith("/progress") && request.method == "PUT" -> """{"position_ms":${sent!!["position_ms"] ?: 0},"finished":${sent["finished"] ?: false}}"""
+            path == "value/payments" -> if (request.method == "GET") """{"payments":[$paid],"total_sats":4500,"month_sats":900}""" else "{}".also { paid = sent.toString().dropLast(1) + ""","updated_at":"x"}""" }
             path.startsWith("playback/") -> """{"session_id":"s"}"""
             else -> "{}"
         }
     }
 
-    private fun start() {
+    private fun start(admin: Boolean = false) {
         androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(!isTv)
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val asked = chain.request().run { "$method ${url.encodedPath.substringAfter("/api/v1/")}" }
@@ -175,15 +202,95 @@ class ListeningTest {
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(refused ?: 200).message("").body(body).build()
         }.build()
         val store = RuntimeEnvironment.getApplication().getSharedPreferences("listening", 0)
-        store.edit().putString("https://home.example.com", """{"identity":{"server_id":"test"},"addresses":{},"token":"t","admin":false}""").commit()
+        store.edit().putString("https://home.example.com", """{"identity":{"server_id":"test"},"addresses":{},"token":"t","admin":$admin}""").commit()
         ui.setContent {
             val input = androidx.compose.ui.platform.LocalInputModeManager.current
             LaunchedEffect(Unit) { if (isTv) input.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard) }
-            ParlourPhone(Accounts(store, client), listening)
+            ParlourPhone(Accounts(store, client), listening, purse)
         }
         click("home.example.com")
         click("Alex")
         shown("Books")
+    }
+
+    private var purse: Purse? = null
+
+    /** A wallet, its relay, and the phone's storage. Pays Ann, and has nothing left for Bo. */
+    private class Pretend(private val held: MutableMap<String, String> = mutableMapOf()) : Purse {
+        private val key = ByteArray(32) { 7 }
+        private var dice = 0
+        val link = "nostr+walletconnect://${NostrEvent.key(key)}?relay=wss://relay.example.test&secret=${"09".repeat(32)}"
+        val asked = CopyOnWriteArrayList<String>()
+        override suspend fun fetch(address: String) = error(address)
+        override fun random(size: Int) = ByteArray(size) { (++dice).toByte() }
+        override fun now() = 1_798_160_000L
+        override fun load(name: String) = held[name]
+        override fun store(name: String, text: String?): Boolean { if (text == null) held.remove(name) else held[name] = text; return true }
+        override fun forget(prefix: String) { held.keys.removeAll { it.startsWith(prefix) } }
+        override suspend fun relay(address: String) = object : Relay {
+            private val out = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+            private fun say(kind: Int, tags: List<List<String>>, text: String) { out.trySend(buildJsonArray { add("EVENT"); add("info"); add(NostrEvent.signed(key, now(), kind, tags, text, random(32)).json) }.toString()) }
+            override suspend fun next() = out.receive()
+            override fun close() {}
+            override suspend fun send(text: String) {
+                val message = Json.parseToJsonElement(text).jsonArray
+                if (message[1].toString() == "\"info\"") say(13194, listOf(listOf("encryption", "nip44_v2")), "pay_keysend")
+                if (message[0].toString() != "\"EVENT\"") return
+                val request = NostrEvent.read(message[1], NostrEvent.key(ByteArray(32) { 9 }))!!
+                val seal = Sealed(key, request.author)
+                val wanted = Json.parseToJsonElement(seal.open(request.content)).jsonObject.getValue("params").jsonObject
+                asked += "${wanted["pubkey"]} ${wanted["amount"]}"
+                say(23195, listOf(listOf("e", request.id)), seal.seal(if ("ab" in asked.last()) """{"result":{"preimage":"00"}}""" else """{"error":{"code":"INSUFFICIENT_BALANCE","message":""}}""", random(32)))
+            }
+        }
+    }
+
+    @Test fun aBoostIsConfirmedPaidAndKept() {
+        assumeFalse(isTv)
+        // The app keeps one for each profile, also from the tests before this one.
+        val wallet = Pretend().also { purse = it; Boosts.forget(it, "test") }
+        start()
+        click("Podcasts")
+        click("Calm Show")
+        click("Boost this show")
+        ui.onNode(hasSetTextAction()).performTextInput("https://example.com")
+        click("Connect")
+        shown("That isn't a wallet address. It starts with nostr+walletconnect://")
+        ui.onNode(hasSetTextAction()).performTextInput(wallet.link)
+        ui.onAllNodesWithText(wallet.link).assertCountEquals(0)
+        click("Connect")
+        shown("Sats")
+        ui.onAllNodes(hasSetTextAction()).onFirst().performTextReplacement("900")
+        shown("810 sats")
+        click("Boost")
+        shown("Send 900 sats now? It can't be taken back. Your wallet may add a network fee.")
+        picture("boost-confirm")
+        assertEquals(emptyList<String>(), wallet.asked)
+        click("Send")
+        shown("Sent 810 sats of 900 sats")
+        shown("Not paid. Your wallet doesn't hold enough.")
+        picture("boost-sent")
+        assertEquals(listOf("\"02ab\" 810000", "\"02cd\" 90000"), wallet.asked)
+        click("What you've sent")
+        shown("900 sats this month · 4,500 sats in all")
+        shown("2026-12-25 · 1 not paid")
+        // Another profile has its own wallet, or none.
+        repeat(4) { back() }
+        click("Profiles")
+        click("Sam")
+        click("Podcasts")
+        click("Calm Show")
+        click("Boost this show")
+        shown("Connect your wallet")
+    }
+
+    @Test fun aTelevisionOffersNoBoost() {
+        assumeTrue(isTv)
+        start()
+        click("Podcasts")
+        click("Calm Show")
+        shown("The longer cut")
+        ui.onAllNodesWithText("Boost this show").assertCountEquals(0)
     }
 
     @After fun quiet() { ui.runOnIdle { listening.close() } }
@@ -607,6 +714,7 @@ class ListeningTest {
         shown("Sea stories")
         click("Sea stories")
         shown("2 books · shared with everyone who has this library")
+        ui.onNodeWithText("Edit collection").assertDoesNotExist()
         picture("lists-collection")
         click("Harbour Lights")
         shown("Play")
@@ -644,6 +752,36 @@ class ListeningTest {
         click("Remove")
         wrote("DELETE playlists/l/items/x")
         shown("None yet. Make one here, or from a book. Only this profile sees them.")
+    }
+
+    @Test @Config(qualifiers = "w320dp-h820dp-xhdpi") fun anAdminChangesCollectionsOnTheWebsPages() {
+        assumeFalse(isTv)
+        collections = """[{"id":"k","name":"Sea stories","book_count":2,"covers":[]}]"""
+        start(admin = true)
+        fun find(view: android.view.View): android.webkit.WebView? = view as? android.webkit.WebView
+            ?: (view as? android.view.ViewGroup)?.let { group -> (0 until group.childCount).firstNotNullOfOrNull { find(group.getChildAt(it)) } }
+        fun opens(button: String, page: String, there: () -> Unit = {}) {
+            click(button)
+            shown("Server admin")
+            assertEquals("https://home.example.com/$page", ui.runOnIdle { find(ui.activity.window.decorView)?.url })
+            there()
+            click("Done")
+        }
+        click("Books")
+        click("Playlists and collections")
+        shown("Sea stories")
+        opens("New collection", "library/b?view=collections")
+        click("Sea stories")
+        shown("Edit collection")
+        picture("collections-admin")
+        click("Harbour Lights")
+        opens("Add to collection", "book/h")
+        shown("Add to collection")
+        back()
+        // Deleted on the web's page: the app leaves it too.
+        opens("Edit collection", "collection/k") { refusal = "GET collections/k" to 404 }
+        shown("New collection")
+        gone("Edit collection")
     }
 
     @Test fun aDeletedPlaylistLeavesItsBooks() {
@@ -966,5 +1104,223 @@ class ListeningTest {
         back()
         focused("Tidewater")
         picture("listen-home")
+    }
+
+    private fun more(title: String, act: String) {
+        until("no menu for $title") { ui.onAllNodes(hasContentDescription("More for $title")).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNode(hasContentDescription("More for $title")).performSemanticsAction(SemanticsActions.OnClick)
+        click(act)
+    }
+
+    @Test fun songsFollowEachOtherAndTheLockScreenSkipsThem() {
+        assumeFalse(isTv)
+        musical = true
+        start()
+        click("Music")
+        shown("Tidewater Songs")
+        picture("music-albums")
+        click("Tidewater Songs")
+        shown("Disc 2")
+        picture("music-album")
+        click("Low Water")
+        loaded("/api/v1/stream/w", 0)
+        wrote("""POST playback/start 0 "Parlour Android" "w"""")
+        more("Undertow", "Play next")
+        // The song ends by itself, and what was put next follows.
+        ui.runOnIdle { decoder.move(60_000, ended = true) }
+        loaded("/api/v1/stream/u", 0)
+        wrote("""POST playback/stopped 100000 "w"""")
+        val service = Robolectric.buildService(ListeningService::class.java).create()
+        val remote = service.get().sessions.single().player
+        until("not shown") { ui.runOnIdle { remote.isPlaying && remote.mediaMetadata.title.toString() == "Undertow" } }
+        ui.runOnIdle {
+            assertEquals("Tidewater Songs", remote.mediaMetadata.albumTitle.toString())
+            assertFalse(remote.isCommandAvailable(Player.COMMAND_SEEK_FORWARD))
+            remote.seekToNext()
+        }
+        loaded("/api/v1/stream/k", 0)
+        until("no names") { ui.runOnIdle { remote.mediaMetadata.artist.toString() == "Mara Finch, Ivo Kerr" } }
+        ui.runOnIdle { remote.seekTo(40_000) }
+        loaded("/api/v1/stream/k", 40_000)
+        until("not at 40 s") { ui.runOnIdle { listening.music!!.position >= 40_000 } }
+        ui.runOnIdle { remote.seekToPrevious() }
+        loaded("/api/v1/stream/k", 0)
+        ui.runOnIdle { listening.music!!.seek(0); remote.seekToPrevious() }
+        loaded("/api/v1/stream/u", 0)
+        ui.onAllNodesWithText("Undertow").onLast().performSemanticsAction(SemanticsActions.OnClick)
+        shown("Queue")
+        click("♡ Like")
+        shown("♥ Liked")
+        wrote("POST items/u/mark")
+        picture("music-playing")
+        click("Lyrics")
+        shown("The tide went out")
+        heardTo(20_000)
+        until("no line is marked") { ui.onAllNodes(isSelected() and hasText("The tide went out")).fetchSemanticsNodes().isNotEmpty() }
+        picture("music-lyrics")
+        click("And left the boats")
+        ui.runOnIdle { assertEquals(40_000, decoder.currentPosition) }
+        back()
+        shown("Queue")
+        // The queue's end stops it. Play starts the last song again.
+        ui.runOnIdle { listening.music!!.run { jump(queue.songs.last().key) } }
+        ui.runOnIdle { decoder.move(60_000, ended = true) }
+        until("still on") { ui.runOnIdle { !listening.music!!.on && !remote.isPlaying } }
+        click("Play")
+        loaded("/api/v1/stream/u", 0)
+    }
+
+    @Test @Config(qualifiers = "w320dp-h820dp-xhdpi") fun songsGoIntoPlaylistsAndPlayOnThroughThem() {
+        assumeFalse(isTv)
+        musical = true
+        kept += Kept("l", "m", "Evening")
+        start()
+        click("Music"); click("Songs")
+        more("Kelp", "Add to playlist")
+        click("Evening")
+        wrote("""POST playlists/l/items "k"""")
+        shown("✓ Evening")
+        assertTrue("$reads", "playlists?library_id=m&item_id=k" in reads)
+        click("Done")
+        click("Albums"); click("Tidewater Songs"); click("Add to playlist")
+        refusal = "POST playlists/l/items" to 409
+        click("Evening")
+        shown("Could not add it. Its songs may all be in there already.")
+        refusal = null
+        click("Evening")
+        wrote("""POST playlists/l/items "al"""")
+        shown("✓ Evening")
+        dialogPicture("music-lists-add")
+        click("Done")
+        back()
+        click("Playlists")
+        picture("music-lists")
+        click("Evening")
+        shown("3 songs · 6 min")
+        picture("music-playlist")
+        // Kelp was added first, so it starts, and what follows is the list's order.
+        click("Play")
+        loaded("/api/v1/stream/k", 0)
+        ui.runOnIdle { decoder.move(60_000, ended = true) }
+        loaded("/api/v1/stream/w", 0)
+        more("Undertow", "Move up")
+        wrote("""PUT playlists/l/items ["n0","n2","n1"]""")
+        more("Kelp", "Remove")
+        wrote("DELETE playlists/l/items/n0")
+        shown("2 songs · 4 min")
+        ui.onAllNodesWithText("Undertow").onFirst().performSemanticsAction(SemanticsActions.OnClick)
+        loaded("/api/v1/stream/u", 0)
+        ui.runOnIdle { assertEquals(listOf("u", "w"), listening.music!!.queue.songs.map { it.song.id }) }
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun theRemotePlaysAPlaylistAndTakesASongOut() {
+        assumeTrue(isTv)
+        musical = true
+        kept += Kept("l", "m", "Evening", entries = mutableListOf("x" to "k", "y" to "w", "z" to "u"))
+        start()
+        focused("Music")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Albums")
+        click("Playlists")
+        picture("music-lists")
+        shown("Evening")
+        ui.onAllNodesWithText("Evening", useUnmergedTree = false).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Play")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        loaded("/api/v1/stream/k", 0)
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("Kelp")
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("Low Water")
+        picture("music-playlist")
+        more("Low Water", "Remove")
+        wrote("DELETE playlists/l/items/y")
+        until("the remote isn't on Undertow") { ui.onAllNodes(isFocused() and hasContentDescription("More for Undertow")).fetchSemanticsNodes().isNotEmpty() }
+        back()
+        focused("Evening")
+    }
+
+    @Test fun aBookTakesThePlaceOfMusicAndAProfileLeavesIt() {
+        assumeFalse(isTv)
+        musical = true
+        start()
+        click("Music")
+        click("Songs")
+        more("Kelp", "Go to Ivo Kerr")
+        shown("Appears on")
+        picture("music-artist")
+        back()
+        click("Shuffle")
+        until("no music") { ui.runOnIdle { listening.music?.playing == true } }
+        assertTrue("$reads", "music/tracks?library_id=m&sort=random&limit=100&offset=0&client=android" in reads)
+        ui.onAllNodesWithText("Pause").onFirst().assertExists()
+        ui.runOnIdle { assertEquals("songs of one album in a row", 0.5f, decoder.volume, 0.01f) }
+        back()
+        click("Tidewater")
+        click("Resume at 1:10")
+        loaded("/api/v1/t/two", 10_000)
+        ui.runOnIdle { assertNull(listening.music); assertEquals("a book isn't turned down", 1f, decoder.volume) }
+        back()
+        click("Music"); click("Songs"); click("Low Water")
+        loaded("/api/v1/stream/w", 0)
+        ui.runOnIdle { assertNull(listening.player); listening.rest(); assertFalse(decoder.playWhenReady) }
+        click("Profiles")
+        click("Sam")
+        wrote("POST profiles/q/select")
+        ui.runOnIdle { assertNull(listening.music) }
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun theRemotePlaysAnAlbumAndItsQueue() {
+        assumeTrue(isTv)
+        musical = true
+        start()
+        focused("Music")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Albums")
+        shown("Tidewater Songs")
+        picture("music-albums")
+        click("Tidewater Songs")
+        focused("Play")
+        picture("music-album")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        loaded("/api/v1/stream/w", 0)
+        focused("Pause")
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("Low Water")
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("Kelp")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        loaded("/api/v1/stream/k", 0)
+        focused("Kelp")
+        // The bar at the bottom opens the player.
+        ui.onAllNodesWithText("Kelp").onLast().performSemanticsAction(SemanticsActions.OnClick)
+        focused("Pause")
+        picture("music-playing")
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        focused("Next")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        loaded("/api/v1/stream/u", 0)
+        focused("Next")
+        click("Lyrics")
+        focused("Follow the song")
+        press(KeyEvent.KEYCODE_DPAD_DOWN); press(KeyEvent.KEYCODE_DPAD_DOWN); press(KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("And left the boats")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        ui.runOnIdle { assertEquals(40_000, decoder.currentPosition) }
+        picture("music-lyrics")
+        back()
+        focused("Lyrics")
+        ui.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(3)
+        until("no way to remove it") { ui.onAllNodes(hasContentDescription("Remove Kelp from the queue")).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNode(hasContentDescription("Remove Kelp from the queue")).performSemanticsAction(SemanticsActions.RequestFocus)
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        until("Kelp is still there") { ui.onAllNodes(hasContentDescription("Remove Kelp from the queue")).fetchSemanticsNodes().isEmpty() }
+        until("the remote is nowhere") { ui.onAllNodes(isFocused()).fetchSemanticsNodes().isNotEmpty() }
+        picture("music-queue")
+        back()
+        focused("Kelp")
     }
 }

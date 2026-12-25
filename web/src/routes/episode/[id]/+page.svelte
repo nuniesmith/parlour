@@ -25,12 +25,15 @@
   // publisher for anything but the audio itself. So are transcripts
   // (P2.0-2); a search result opens this page at `?t=` milliseconds,
   // naming the transcript and passage it found.
+  //
+  // Speed, the sleep timer and the media keys are ListenControls (D35).
   import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { api } from '$lib/api';
   import EpisodeMark from '$lib/EpisodeMark.svelte';
   import { feedHtml } from '$lib/feedHtml';
   import AddToPlaylist from '$lib/AddToPlaylist.svelte';
+  import ListenControls from '$lib/ListenControls.svelte';
   import { session } from '$lib/session.svelte';
   import ShowArt from '$lib/ShowArt.svelte';
   import SupportLinks from '$lib/SupportLinks.svelte';
@@ -61,6 +64,7 @@
   let notice = $state<string | null>(null);
   let chapters = $state<EpisodeChapters | null>(null);
   let audio = $state<HTMLAudioElement | null>(null);
+  let controls = $state<ListenControls | null>(null);
   let position = $state(0);
   let mediaMs = $state(0);
   let playing = $state(false);
@@ -188,8 +192,11 @@
   }
 
   function onTimeUpdate() {
-    if (!audio || pendingMs !== null) return;
+    // The end of the audio is onEnded's.
+    if (!audio || audio.ended || pendingMs !== null) return;
+    const end = chapterEnd(chapterIndex);
     position = Math.round(audio.currentTime * 1000);
+    if (controls?.heard(position, end)) audio.pause();
     if (playing && Date.now() - lastSavedAt >= SAVE_EVERY_MS) void save();
   }
 
@@ -566,6 +573,25 @@
       >
       <button class="btn" onclick={() => skip(FORWARD_MS)} aria-label="Forward 30 seconds">+30 s</button>
     </div>
+    <ListenControls
+      bind:this={controls}
+      {audio}
+      keptBy={ep.podcast_id}
+      {playing}
+      {position}
+      start={list[chapterIndex]?.start_ms ?? 0}
+      end={chapterEnd(chapterIndex)}
+      chaptered={list.length > 0}
+      back={BACK_MS / 1000}
+      title={list[chapterIndex]?.title ?? ep.title}
+      subtitle={list.length > 0 ? `${ep.title} · ${ep.show_title}` : ep.show_title}
+      artwork={ep.artwork_url}
+      ontoggle={toggle}
+      onseek={(ms) => {
+        seek(ms);
+        void save();
+      }}
+    />
     <div class="controls secondary">
       {#if ep.progress.finished}
         <button class="btn" onclick={() => setFinished(false)}>Mark as unplayed</button>

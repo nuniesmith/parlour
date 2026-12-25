@@ -84,6 +84,8 @@ pub const BEARER_ROUTES: &[(&str, &[&str])] = &[
     ("/api/v1/recommendations/{id}/open", &["POST"]),
     ("/api/v1/recommendations/genres", &["GET", "PUT"]),
     ("/api/v1/profiles/{id}", &["PATCH"]),
+    ("/api/v1/search/recent", &["GET", "POST", "DELETE"]),
+    ("/api/v1/search/recent/{id}", &["DELETE"]),
     // Asking for titles (D125). Approving them stays with the web admin.
     ("/api/v1/discover/{kind}", &["GET"]),
     ("/api/v1/requests", &["GET", "POST"]),
@@ -120,6 +122,14 @@ pub const BEARER_ROUTES: &[(&str, &[&str])] = &[
     ("/api/v1/series/{id}", &["GET"]),
     ("/api/v1/authors", &["GET"]),
     ("/api/v1/authors/{id}", &["GET"]),
+    // Music (D147).
+    ("/api/v1/music/albums", &["GET"]),
+    ("/api/v1/music/albums/{id}", &["GET"]),
+    ("/api/v1/music/artists", &["GET"]),
+    ("/api/v1/music/artists/{id}", &["GET"]),
+    ("/api/v1/music/genres", &["GET"]),
+    ("/api/v1/music/tracks", &["GET"]),
+    ("/api/v1/music/tracks/{id}/lyrics", &["GET"]),
     ("/api/v1/items/{id}/artwork/{kind}", &["GET"]),
     ("/api/v1/stream/{file_id}", &["GET"]),
     ("/api/v1/stream/{file_id}/aac.m4a", &["GET"]),
@@ -150,6 +160,8 @@ pub const BEARER_ROUTES: &[(&str, &[&str])] = &[
     // CL3: sessions an app recorded offline, uploaded later.
     ("/api/v1/listening/sessions", &["GET", "POST"]),
     ("/api/v1/listening/stats", &["GET"]),
+    // What the profile paid to podcasts (D54).
+    ("/api/v1/value/payments", &["GET", "POST"]),
     // Playlists (the profile's own) and collections (read only) (POD8).
     ("/api/v1/playlists", &["GET", "POST"]),
     ("/api/v1/playlists/{id}", &["GET", "PATCH", "DELETE"]),
@@ -162,8 +174,10 @@ pub const BEARER_ROUTES: &[(&str, &[&str])] = &[
     // Offline (CL4): download manifests, and the replay of progress
     // recorded offline.
     ("/api/v1/audiobooks/{id}/download", &["GET"]),
+    ("/api/v1/music/albums/{id}/download", &["GET"]),
     ("/api/v1/podcast-episodes/{id}/download", &["GET", "POST"]),
     ("/api/v1/items/{id}/download", &["POST"]),
+    ("/api/v1/items/{id}/next-episodes", &["GET"]),
     ("/api/v1/sync/progress", &["POST"]),
 ];
 

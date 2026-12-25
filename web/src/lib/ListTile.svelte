@@ -29,6 +29,7 @@
 <style>
   .tile-link {
     display: grid;
+    align-content: start;
     gap: 0.2rem;
     color: inherit;
     text-decoration: none;

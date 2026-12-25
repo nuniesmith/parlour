@@ -24,6 +24,8 @@
 //!   hidden; a grant-less profile sees nothing; a revoked token and a
 //!   disabled user get 401;
 //! - **read only**: a sync writes nothing;
+//! - **payments** (D54): a report counts once, settles later, belongs to
+//!   its profile, and is in the feed;
 //! - **pruning**: old and orphaned tombstones go;
 //! - no device token value and no feed token in any answer.
 //!
@@ -145,6 +147,7 @@ impl Client {
                 "episode_progress",
                 "episodes",
                 "listening_sessions",
+                "payments",
                 "playlists",
                 "reset",
                 "reset_reason",
@@ -378,6 +381,7 @@ fn assert_quiet(v: &Value, what: &str) {
         "shows",
         "episodes",
         "listening_sessions",
+        "payments",
         "deleted",
     ] {
         assert_eq!(v[list], json!([]), "{what}: {list} in {v}");
@@ -1058,6 +1062,89 @@ async fn sync_flow() {
     let sam_cursor = cursor_of(&sam_feed);
     settle().await;
     assert_quiet(&sam_phone.sync(Some(&sam_cursor)).await, "sam again");
+
+    // ------------------------------------------------ payments (D54)
+    let start = cursor_of(&phone.sync(None).await);
+    let paid = Uuid::new_v4().to_string();
+    let report = json!({
+        "id": paid, "podcast_id": calm, "episode_id": calm1, "show_title": "the phone's title",
+        "action": "boost", "sats": 700, "paid": 2, "failed": 1, "unconfirmed": 1,
+        "message": "  Lovely show  ", "sent_at": "2026-12-20T10:00:00Z",
+    });
+    let with = |changes: Value| {
+        let mut body = report.clone();
+        for (k, v) in changes.as_object().unwrap() {
+            body[k] = v.clone();
+        }
+        body
+    };
+    let route = "/api/v1/value/payments";
+    let (s, kept) = phone.post(route, report.clone()).await;
+    assert_eq!(s, 201, "{kept}");
+    assert_eq!(kept["show_title"], "Calm Show", "the server's title");
+    assert_eq!(kept["message"], "Lovely show");
+    // The same report again changes nothing.
+    let (s, again) = phone.post(route, report.clone()).await;
+    assert_eq!((s, &again), (200, &kept));
+    settle().await;
+    let seen = phone.sync(Some(&start)).await;
+    assert_eq!(seen["payments"], json!([kept]), "{seen}");
+    // The wallet answered late: the open recipient is settled. An older
+    // report that arrives afterwards doesn't undo it.
+    let settled = with(json!({"sats": 1000, "paid": 3, "unconfirmed": 0}));
+    let (s, now_paid) = phone.post(route, settled).await;
+    assert_eq!((s, &now_paid["sats"]), (200, &json!(1000)));
+    let (s, late) = phone.post(route, report.clone()).await;
+    assert_eq!((s, &late), (200, &now_paid));
+    settle().await;
+    let seen = phone.sync(Some(&cursor_of(&seen))).await;
+    assert_eq!(seen["payments"][0]["sats"], 1000, "{seen}");
+    // Another profile can't see it, or take its id.
+    let (s, v) = tablet.post(route, report.clone()).await;
+    assert_eq!(s, 409, "{v}");
+    let (_, v) = tablet.req(Method::GET, route, None).await;
+    assert_eq!((&v["payments"], &v["total_sats"]), (&json!([]), &json!(0)));
+    // What isn't a payment is refused.
+    for bad in [
+        json!({"action": "gift"}),
+        json!({"sats": -1}),
+        json!({"sats": 0}),
+        json!({"paid": 0, "unconfirmed": 0}),
+        json!({"message": "x".repeat(501)}),
+        json!({"sent_at": "2099-01-01T00:00:00Z"}),
+    ] {
+        let mut body = with(bad.clone());
+        body["id"] = json!(Uuid::new_v4());
+        assert_eq!(phone.post(route, body).await.0, 400, "{bad}");
+    }
+    // The money has gone: a show the profile can't reach is still kept, by
+    // the phone's title and without a link.
+    let lost = with(json!({"id": Uuid::new_v4(), "podcast_id": Uuid::new_v4(),
+                           "sats": 5, "sent_at": Utc::now()}));
+    let (s, v) = phone.post(route, lost).await;
+    assert_eq!(s, 201, "{v}");
+    assert_eq!(v["podcast_id"], Value::Null);
+    assert_eq!(v["show_title"], "the phone's title");
+    // The history: newest first, one page at a time, sums over all of it.
+    let (_, first) = phone
+        .req(Method::GET, &format!("{route}?limit=1"), None)
+        .await;
+    assert_eq!(first["payments"][0]["sats"], 5);
+    assert_eq!(first["total_sats"], 1005);
+    let at = first["payments"][0]["sent_at"].as_str().unwrap();
+    let id = first["payments"][0]["id"].as_str().unwrap();
+    let (_, second) = phone
+        .req(
+            Method::GET,
+            &format!("{route}?limit=1&before={at}&before_id={id}"),
+            None,
+        )
+        .await;
+    assert_eq!(second["payments"][0]["id"], json!(paid));
+    let (_, one) = phone
+        .req(Method::GET, &format!("{route}?podcast_id={calm}"), None)
+        .await;
+    assert_eq!(one["total_sats"], 1000);
 
     // ------------------------------------------------ revoked, disabled
     assert_eq!(

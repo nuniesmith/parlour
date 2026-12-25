@@ -34,6 +34,7 @@ digest) and what you did.
 | TMDB answers from the server | Sullivan | Passed | 2026-12-21: a movie search returned Big Buck Bunny (2008). |
 | Saved request connections answer | Sullivan | Not applicable | 2026-12-21: none are saved. Check when one is added. |
 | NVENC (GeForce) | Sullivan | Deferred (D109) | 2026-12-21: the card is a GeForce GT 710 (GK208B, Kepler) on `nouveau`. NVIDIA's last Kepler driver is 470; the offered 580–595 drivers don't support it, and the image's FFmpeg 7.1 needs a newer NVENC API than 470 provides. Needs a newer card. |
+| NVENC (GeForce) | Oryx | Partly passed | 2026-12-24: RTX 3080 Laptop, driver 595.112.07. FFmpeg in Parlour's container decoded, scaled and encoded six real files on the card at 16.2 to 25.8 times playing speed ([table](OFFLINE-VIDEO.md)). Still owed: Parlour's own test encode under Server → Streaming, and a real session. |
 | VA-API (Intel) | Sullivan | Deferred (D109) | 2026-12-21: no Intel GPU; `/dev/dri` belongs to the GT 710 and is not passed to the container. |
 | QSV (Intel, Tiger Lake or newer) | Sullivan | Deferred (D109) | 2026-12-21: no Intel GPU. |
 | VA-API (AMD) | Sullivan | Deferred (D109) | 2026-12-21: no AMD GPU. |

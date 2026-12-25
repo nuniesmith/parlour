@@ -16,6 +16,7 @@
 pub mod budget;
 pub mod ffmpeg;
 pub mod hls;
+pub mod live;
 pub mod probe;
 pub mod trickplay;
 
@@ -76,10 +77,25 @@ pub trait HwBackend: Send + Sync {
     fn test_size(&self) -> (u32, u32) {
         (1280, 720)
     }
+    /// Where `job`'s picture is decoded, scaled and encoded.
+    fn pipeline(&self, job: &Job) -> Pipeline<'_>;
     /// A transcode's arguments (T3), after [`ffmpeg::PROGRESS_ARGS`]:
     /// one FFmpeg that decodes once and writes every rung, and the
     /// sound, as fMP4 HLS into the current folder. Arguments only.
-    fn build_args(&self, job: &Job) -> Vec<String>;
+    fn build_args(&self, job: &Job) -> Vec<String> {
+        let mut args = encode_args(job, self.pipeline(job));
+        args.extend(hls_args(job));
+        args
+    }
+    /// The same encode of `job`'s one rung, as one MP4 file named `name`
+    /// in the current folder (D146). Its index stays at the end, as in
+    /// every download's copy (D141).
+    fn file_args(&self, job: &Job, name: &str) -> Vec<String> {
+        let mut args = encode_args(job, self.pipeline(job));
+        // A source's chapters would become a text track of their own.
+        args.extend(["-map_chapters", "-1", "-y", "-f", "mp4", name].map(String::from));
+        args
+    }
 }
 
 /// One run of a transcode (T3): the file, what to make of it, the
@@ -162,7 +178,7 @@ pub fn vaapi_device() -> String {
 
 /// How a run's picture is decoded, scaled and encoded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Pipeline<'a> {
+pub enum Pipeline<'a> {
     /// All on the CPU: libx264.
     Cpu,
     /// NVENC, with NVDEC decoding when `card_decodes`; otherwise the
@@ -220,7 +236,7 @@ fn keyframe_args(idr: Option<&str>) -> Vec<String> {
 }
 
 /// The ladder's sound (D68): AAC-LC, stereo.
-fn sound_args(audio: &parlour_core::ladder::AudioSpec) -> Vec<String> {
+pub fn sound_args(audio: &parlour_core::ladder::AudioSpec) -> Vec<String> {
     vec![
         "-c:a".into(),
         "aac".into(),
@@ -380,15 +396,12 @@ impl HwBackend for Nvenc {
     /// can (`-hwaccel cuda`, frames kept on the card); otherwise the CPU
     /// decodes and `hwupload_cuda` moves each frame to the card once,
     /// before the split. `scale_cuda` sizes each rung as 8-bit NV12.
-    fn build_args(&self, job: &Job) -> Vec<String> {
-        transcode_args(
-            job,
-            Pipeline::Nvenc {
-                card_decodes: card_decodes(job.source)
-                    && job.out.burn.is_none()
-                    && job.out.tonemap.is_none(),
-            },
-        )
+    fn pipeline(&self, job: &Job) -> Pipeline<'_> {
+        Pipeline::Nvenc {
+            card_decodes: card_decodes(job.source)
+                && job.out.burn.is_none()
+                && job.out.tonemap.is_none(),
+        }
     }
 }
 
@@ -441,16 +454,13 @@ impl HwBackend for Vaapi {
     /// (`-hwaccel vaapi`, frames kept there); otherwise the CPU decodes
     /// and `hwupload` moves each frame to the GPU once, before the split.
     /// `scale_vaapi` sizes each rung as 8-bit NV12.
-    fn build_args(&self, job: &Job) -> Vec<String> {
-        transcode_args(
-            job,
-            Pipeline::Vaapi {
-                device: &self.device,
-                card_decodes: vaapi_decodes(job.source)
-                    && job.out.burn.is_none()
-                    && job.out.tonemap.is_none(),
-            },
-        )
+    fn pipeline(&self, job: &Job) -> Pipeline<'_> {
+        Pipeline::Vaapi {
+            device: &self.device,
+            card_decodes: vaapi_decodes(job.source)
+                && job.out.burn.is_none()
+                && job.out.tonemap.is_none(),
+        }
     }
 }
 
@@ -504,16 +514,13 @@ impl HwBackend for Qsv {
     /// can and `hwmap` hands the frames to QSV without a copy; otherwise
     /// the CPU decodes and they are uploaded once, before the split.
     /// `scale_qsv` sizes each rung as 8-bit NV12.
-    fn build_args(&self, job: &Job) -> Vec<String> {
-        transcode_args(
-            job,
-            Pipeline::Qsv {
-                device: &self.device,
-                card_decodes: vaapi_decodes(job.source)
-                    && job.out.burn.is_none()
-                    && job.out.tonemap.is_none(),
-            },
-        )
+    fn pipeline(&self, job: &Job) -> Pipeline<'_> {
+        Pipeline::Qsv {
+            device: &self.device,
+            card_decodes: vaapi_decodes(job.source)
+                && job.out.burn.is_none()
+                && job.out.tonemap.is_none(),
+        }
     }
 }
 
@@ -646,12 +653,14 @@ impl HwBackend for Software {
     ///   as `init.mp4` once whole. FFmpeg's own playlists
     ///   (`ffmpeg.m3u8`) aren't served: the server writes its own
     ///   ([`hls`]).
-    fn build_args(&self, job: &Job) -> Vec<String> {
-        transcode_args(job, Pipeline::Cpu)
+    fn pipeline(&self, _: &Job) -> Pipeline<'_> {
+        Pipeline::Cpu
     }
 }
 
-fn transcode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
+/// What every output shares: the input, the filters, the encoder and the
+/// sound.
+fn encode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
     let out = job.out;
     let start_secs = job.start_segment * hls::SEGMENT_SECS;
     let mut args: Vec<String> = ["-hide_banner", "-v", "error"].map(String::from).to_vec();
@@ -860,6 +869,12 @@ fn transcode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
     if let Some((audio, _)) = &out.audio {
         args.extend(sound_args(audio));
     }
+    args
+}
+
+/// fMP4 HLS, one folder per rendition.
+fn hls_args(job: &Job) -> Vec<String> {
+    let out = job.out;
     let group = if out.audio.is_some() {
         ",agroup:aud"
     } else {
@@ -874,7 +889,7 @@ fn transcode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
     if out.audio.is_some() {
         map.push(format!("a:0{group},name:{}", hls::AUDIO_FOLDER));
     }
-    args.extend([
+    vec![
         // B-frame decode times and AAC priming can be negative. Do
         // not shift the first displayed frame away from time zero.
         "-avoid_negative_ts".into(),
@@ -898,8 +913,7 @@ fn transcode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
         "-var_stream_map".into(),
         map.join(" "),
         "%v/ffmpeg.m3u8".into(),
-    ]);
-    args
+    ]
 }
 
 /// The backends this build knows, in the order they are tried: the

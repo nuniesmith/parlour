@@ -2,6 +2,9 @@ package org.parlour.phone
 
 import android.app.PictureInPictureParams
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Rect
 import android.media.MediaCodecList
 import android.net.ConnectivityManager
 import android.net.Network
@@ -16,6 +19,7 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,8 +30,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.PictureInPictureModeChangedInfo
@@ -40,11 +50,15 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import androidx.media3.ui.DefaultTimeBar
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.TimeBar
+import clockTime
 import java.util.Locale
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import parlour.api.AudioTrack
+import parlour.api.Thumbnails
 import parlour.api.Video
 
 internal fun capabilities(): Pair<JsonObject, Pair<Int, Int>?> {
@@ -70,6 +84,9 @@ internal fun capabilities(): Pair<JsonObject, Pair<Int, Int>?> {
         }
     } to size
 }
+
+/** Android 8.1 and later must play FLAC. Older ones, such as Fire OS 5 and 6, may not. */
+internal val playsFlac by lazy { MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { !it.isEncoder && "audio/flac" in it.supportedTypes } }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun phoneBuffer() = DefaultLoadControl.Builder()
@@ -171,6 +188,7 @@ internal fun Screen(viewing: Viewing, player: Player, exit: () -> Unit) {
 
     var controls by remember { mutableStateOf(false) }
     var choosing by remember { mutableStateOf(false) }
+    var scrub by remember { mutableStateOf<Scrub?>(null) }
     val audio = remember { android.widget.Button(context, null, android.R.attr.borderlessButtonStyle).apply {
         text = "Audio"
         isAllCaps = false
@@ -188,6 +206,16 @@ internal fun Screen(viewing: Viewing, player: Player, exit: () -> Unit) {
             setShowPreviousButton(false)
             setShowNextButton(false)
             setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
+            val view = this
+            findViewById<DefaultTimeBar>(androidx.media3.ui.R.id.exo_progress).addListener(object : TimeBar.OnScrubListener {
+                override fun onScrubStart(bar: TimeBar, position: Long) = onScrubMove(bar, position)
+                override fun onScrubMove(bar: TimeBar, position: Long) {
+                    val box = Rect().also { (bar as View).getDrawingRect(it); view.offsetDescendantRectToMyCoords(bar, it) }
+                    val length = player.contentDuration
+                    scrub = if (length <= 0) null else Scrub(position, box.left + (box.width() * position / length).toInt(), view.height - box.top)
+                }
+                override fun onScrubStop(bar: TimeBar, position: Long, canceled: Boolean) { scrub = null }
+            })
             setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { controls = it == View.VISIBLE })
             findViewById<ViewGroup>(androidx.media3.ui.R.id.exo_basic_controls).addView(audio, 0)
             if (isTv) {
@@ -241,7 +269,8 @@ internal fun Screen(viewing: Viewing, player: Player, exit: () -> Unit) {
         if (viewing.loading) CircularProgressIndicator(Modifier.align(Alignment.Center))
         // Above the player's own time bar.
         val corner = Modifier.align(Alignment.BottomEnd).padding(end = if (isTv) 48.dp else 16.dp, bottom = 112.dp)
-        if (skip) Button(viewing::skip, corner.remoteToPlayer(false).focusRequester(target).remoteFocus()) { Text(step.offer.orEmpty()) }
+        scrub?.let { at -> viewing.plan?.trickplay?.let { Thumbnail(viewing, it, at) } }
+        if (skip && scrub == null) Button(viewing::skip, corner.remoteToPlayer(false).focusRequester(target).remoteFocus()) { Text(step.offer.orEmpty()) }
         if (card) Surface(corner.width(300.dp).remoteToPlayer(true), RoundedCornerShape(12.dp), Color(0xeb0b0e14), Color.White) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), Arrangement.spacedBy(6.dp)) {
                 Text("Next episode", style = MaterialTheme.typography.labelMedium)
@@ -265,6 +294,41 @@ internal fun Screen(viewing: Viewing, player: Player, exit: () -> Unit) {
         viewing.listen(tracks[it].streamIndex)
     }
 }
+
+/** A finger or the remote on the time bar: the time it is at, and where that is, in px from the left and the bottom. */
+private class Scrub(val at: Long, val x: Int, val above: Int)
+
+/** The place of the picture for [at] in all of them. A time between two shows the earlier. */
+internal fun Thumbnails.tile(at: Long) = (at / intervalMs).toInt().coerceIn(0, count - 1)
+
+/** The picture at the place being scrubbed to, with its time. */
+@Composable
+private fun Thumbnail(viewing: Viewing, all: Thumbnails, scrub: Scrub) {
+    val tile = all.tile(scrub.at)
+    val sheet = all.sheets.getOrNull(tile / (all.columns * all.rows)) ?: return
+    // Moving on within a sheet neither loads nor unpacks it again.
+    val picture by key(sheet) { produceState<ImageBitmap?>(null) {
+        try { value = viewing.sheet(sheet)?.let { withContext(Dispatchers.Default) { unpacked(it) } } }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* Scrubbing works without pictures. */ }
+    } }
+    val shown = picture ?: return
+    val place = (tile % (all.columns * all.rows)).let { IntOffset(it % all.columns * all.width, it / all.columns * all.height) }
+    val time = clockTime(scrub.at)
+    Column(Modifier.layout { measurable, room ->
+        val card = measurable.measure(room.copy(minWidth = 0, minHeight = 0))
+        layout(room.maxWidth, room.maxHeight) {
+            card.place((scrub.x - card.width / 2).coerceIn(0, (room.maxWidth - card.width).coerceAtLeast(0)), room.maxHeight - scrub.above - card.height)
+        }
+    }.background(Color(0xeb0b0e14), RoundedCornerShape(8.dp)).padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Image(BitmapPainter(shown, place, IntSize(all.width, all.height)), "Picture at $time", Modifier.width(if (isTv) 240.dp else 160.dp).aspectRatio(all.width.toFloat() / all.height))
+        Text(time, color = Color.White, style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+/** A whole sheet at two bytes a pixel, 11 MB: a Fire TV stick has little memory. */
+private fun unpacked(sheet: ByteArray) = BitmapFactory.decodeByteArray(sheet, 0, sheet.size,
+    BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 })?.asImageBitmap()
 
 @Composable
 private fun Note(text: String) = Text(text, Modifier.background(Color(0xbf000000)).padding(horizontal = 8.dp, vertical = 4.dp), Color.White)

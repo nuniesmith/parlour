@@ -263,7 +263,7 @@ only. All paths are under `/api/v1`.
 | playlists | `GET`/`POST /playlists`; `GET`/`PATCH`/`DELETE /playlists/{id}`; `POST`/`PUT /playlists/{id}/items`; `DELETE /playlists/{id}/items/{entry}` |
 | collections | `GET /collections`, `/collections/{id}` (read only) |
 | sync | `GET /sync`, `POST /sync/progress` |
-| offline | `GET /audiobooks/{id}/download`; `GET`/`POST /podcast-episodes/{id}/download`; `POST /items/{id}/download` (films and episodes, D141) |
+| offline | `GET /audiobooks/{id}/download`; `GET /music/albums/{id}/download` (D149); `GET`/`POST /podcast-episodes/{id}/download`; `POST /items/{id}/download` (films and episodes, D141); `GET /items/{id}/next-episodes` (D145) |
 
 On **every other route**, a request with a bearer header is a **401**
 `device tokens aren't accepted here`, as if it carried no credential.
@@ -295,6 +295,9 @@ with its `/logo` and `/playback-info`, `GET /livetv/guide`,
 `GET /livetv/programmes/{id}` and its `/icon`, `GET /radio/stations`,
 `GET /radio/stations/{id}/now-playing` and
 `PUT`/`DELETE /radio/stations/{id}/favourite`. Hidden channels stay hidden.
+
+A token also reads, adds to and clears its own profile's recent searches:
+`GET`, `POST` and `DELETE /search/recent`, and `DELETE /search/recent/{id}`.
 
 ### 3.3 What a token is
 
@@ -420,6 +423,13 @@ cut.
      "device_name": "Phone", "uploaded_at": null,
      "updated_at": "2026-11-28T21:04:10Z"}
   ],
+  "payments": [
+    {"id": "77aa…", "podcast_id": "c41f…", "episode_id": "b0c2…",
+     "show_title": "Calm Show", "episode_title": "Calm one", "action": "boost",
+     "sats": 1000, "paid": 3, "failed": 0, "unconfirmed": 0,
+     "message": "Lovely show", "sent_at": "2026-11-28T21:05:00Z",
+     "updated_at": "2026-11-28T21:05:02Z"}
+  ],
   "stats": {"time_zone": "UTC", "total_ms": 91800000, "sessions": 41,
             "days_listened": 19, "today_ms": 0,
             "days": [{"date": "2026-11-28", "listened_ms": 2600000}, "…"],
@@ -442,7 +452,7 @@ cut.
 - **Upsert each entry by its id.** Each list holds the whole current
   state of every thing of its kind that changed. Progress has no id of
   its own: a book's is keyed by `item_id`, an episode's by `episode_id`.
-- **Playlist items** (books or episodes) carry `item_id` for a book or
+- **Playlist items** (books, episodes or songs) carry `item_id` for a book or song, or
   `episode_id` for an episode. The other key is left out. An entry the
   profile can't reach is left out of `items`.
 - **`deleted`** names what is gone since the cursor, by `kind` and `id`.
@@ -580,7 +590,7 @@ decides a stream. The server never guesses from a User-Agent
 | `GET /podcast-episodes/{id}` | a `plan`; the copy's URL where needed; starts the copy |
 | `GET /podcasts/{id}` | each downloaded episode decided as above; starts nothing |
 | `GET /playlists/{id}` | episode entries decided as above. Book entries carry no tracks, so no plan: open the book's detail to play it |
-| `GET /audiobooks/{id}/download`, `GET /podcast-episodes/{id}/download` | each file decided; a file the profile can't play is listed as its AAC copy (§7.2) |
+| `GET /audiobooks/{id}/download`, `GET /podcast-episodes/{id}/download`, `GET /music/albums/{id}/download` | each file decided; a file the profile can't play is listed as its AAC copy (§7.2) |
 
 The stream routes themselves ignore `?client=`. The URL you were given
 already says which bytes you get.
@@ -975,12 +985,17 @@ The same book with no `?client=` lists the originals:
 | `total_bytes` | The sum of `size_bytes` |
 | `urls_expire_at` | When the URLs' tokens run out. After that, ask again |
 
+**An album's manifest** (`GET /music/albums/{id}/download?client=&plays=`, D149)
+has `"kind": "album"` and one file for each song, the one `/music/tracks` would
+stream to that player. `item_id` is the song's id, `start_ms` is always 0, and
+`"chapters": []`.
+
 **When there is nothing to fetch now:** `downloadable: false`, `files`
 empty, `version: null`, `total_bytes: 0`, and a `reason`:
 
 | `reason` | Meaning | The app |
 |---|---|---|
-| `unavailable` | The book is unavailable, or has no track the scan found | keeps what it has, asks later |
+| `unavailable` | The book is unavailable, or the book or album has no track the scan found | keeps what it has, asks later |
 | `not_downloaded` | The episode isn't on the server. It plays through the redirect to its publisher, which has no size or hash | has the server download it (below), or streams it |
 | `downloading` | The server is downloading the episode | asks again after a few seconds |
 | `changing` | A file on disk no longer matches the catalog (another size, gone, unreadable) until the next scan | asks later |
@@ -1282,18 +1297,21 @@ offline device adds it again.
 
 ### 8.3 Playlists and collections
 
-**Playlists** are the profile's own, one library each (books or
-episodes, never mixed):
+**Playlists** are the profile's own, one library each (books,
+episodes or songs, never mixed):
 - `GET /api/v1/playlists?library_id=` lists them.
 - `POST /api/v1/playlists` `{library_id, name, description?}` makes one
   (`201`).
-- `GET /api/v1/playlists/{id}?client=` gives the entries in order. A
+- `GET /api/v1/playlists/{id}?client=&plays=` gives the entries in order. A
   book entry carries `book` (the list's shape, no tracks). An episode
-  entry carries `episode`, decided for the profile.
+  entry carries `episode`, decided for the profile. A song's `kind` is
+  `track`, and it carries `track` as `GET /music/tracks` does.
 - `PATCH /api/v1/playlists/{id}` `{name?, description?}` changes it;
   `DELETE` removes it.
-- `POST /api/v1/playlists/{id}/items` `{item_id}` or `{episode_id}`
-  appends an entry (`201`; a duplicate is a 409).
+- `POST /api/v1/playlists/{id}/items` `{item_id}` (a book or a song) or
+  `{episode_id}` appends an entry (`201`; a duplicate is a 409).
+  `{album_id}` appends the album's songs that aren't in it yet, and is a
+  409 when they all are.
 - `PUT /api/v1/playlists/{id}/items` `{items: [entry ids]}` sets the new
   order, naming every visible entry (a mismatch is a 409).
 - `DELETE /api/v1/playlists/{id}/items/{entry}` removes one, answering

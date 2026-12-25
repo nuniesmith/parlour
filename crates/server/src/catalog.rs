@@ -454,7 +454,7 @@ async fn trigger_scan(
     let Some((kind,)) = kind else {
         return Err(AppError::NotFound("no such library".into()));
     };
-    // Sullivan finding A: an ebooks or music library has no catalogue
+    // Sullivan finding A: an ebooks library has no catalogue
     // yet; say so instead of a scan that finds nothing.
     if parlour_catalog::scan::is_uncatalogued_kind(&kind) {
         return Err(AppError::Conflict(
@@ -537,11 +537,11 @@ pub fn routes() -> Router<AppState> {
 // ---------------------------------------------------------------- background
 
 async fn library_paths(pool: &parlour_db::PgPool) -> Vec<(Uuid, String)> {
-    // Ebooks and music (no catalogue yet) are not watched.
+    // Ebooks (no catalogue yet) are not watched.
     sqlx::query_as::<_, (Uuid, String)>(
         "SELECT lp.library_id, lp.path FROM library_paths lp
          JOIN libraries l ON l.id = lp.library_id
-         WHERE l.kind NOT IN ('ebooks', 'music')
+         WHERE l.kind <> 'ebooks'
          ORDER BY lp.path",
     )
     .fetch_all(pool)
@@ -886,13 +886,12 @@ async fn nightly_tick(pool: &parlour_db::PgPool, backup: Option<&crate::backup::
         return;
     }
     let start_of_day = now.date_naive().and_hms_opt(0, 0, 0).unwrap().and_utc();
-    // Ebooks and music have no catalogue yet: no nightly scan to fail.
-    let libraries: Vec<(Uuid,)> = sqlx::query_as(
-        "SELECT id FROM libraries WHERE kind NOT IN ('ebooks', 'music') ORDER BY name",
-    )
-    .fetch_all(pool)
-    .await
-    .unwrap_or_default();
+    // Ebooks have no catalogue yet: no nightly scan to fail.
+    let libraries: Vec<(Uuid,)> =
+        sqlx::query_as("SELECT id FROM libraries WHERE kind <> 'ebooks' ORDER BY name")
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
     for (library_id,) in libraries {
         match parlour_jobs::exists_since(
             pool,

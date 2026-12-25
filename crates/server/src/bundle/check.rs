@@ -56,7 +56,71 @@ pub(super) fn problems(bundle: &Bundle) -> Vec<Problem> {
     version_two(bundle, &mut p);
     version_three(bundle, &items, &mut p);
     version_four(bundle, &mut p);
+    version_five(bundle, &mut p);
+    version_six(bundle, &mut p);
     p.0
+}
+
+/// D54: payments came with version 6. The rest is what the table's own
+/// checks ask, so an import can't fail halfway on one.
+fn version_six(bundle: &Bundle, p: &mut Problems) {
+    let version = bundle.manifest.format_version;
+    let mut seen = HashSet::new();
+    for group in &bundle.user_data.profiles {
+        let Some(rows) = &group.payments else {
+            continue;
+        };
+        let who = format!("profile '{}' of '{}'", group.profile, group.username);
+        if version < 6 {
+            p.add(
+                USER_DATA_JSON,
+                format!(
+                    "{who}: payments is a format-version-6 field, but the manifest says \
+                     version {version}"
+                ),
+            );
+        }
+        for row in rows {
+            if !seen.insert(row.id) {
+                p.add(
+                    USER_DATA_JSON,
+                    format!("{who}: payment {} appears more than once", row.id),
+                );
+            }
+            let counts = [row.paid, row.failed, row.unconfirmed];
+            if row.sats < 0
+                || counts.iter().any(|n| *n < 0)
+                || (row.paid == 0 && row.unconfirmed == 0)
+            {
+                p.add(
+                    USER_DATA_JSON,
+                    format!("{who}: payment {} paid nobody, or less than 0", row.id),
+                );
+            }
+        }
+    }
+}
+
+/// D147: albums and tracks came with version 5.
+fn version_five(bundle: &Bundle, p: &mut Problems) {
+    let version = bundle.manifest.format_version;
+    if version >= 5 {
+        return;
+    }
+    for item in &bundle.catalog.items {
+        if matches!(item.kind, ItemKind::Album | ItemKind::Track) {
+            p.add(
+                CATALOG_JSON,
+                format!(
+                    "item '{}' in '{}': the kind {} is from format version 5, but the \
+                     manifest says version {version}",
+                    item.stable_key,
+                    item.library,
+                    item.kind.as_str(),
+                ),
+            );
+        }
+    }
 }
 
 /// D82: version 4 retired the remote bitrate cap. A version-4 bundle

@@ -35,7 +35,7 @@ internal fun NameLink(page: Page, id: String, name: String, open: (String) -> Un
         .padding(horizontal = if (isTv) 6.dp else 0.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.primary)
 
 @Composable
-private fun Tile(name: String, line: String, modifier: Modifier, open: () -> Unit, cover: @Composable () -> Unit) = ShelfCard(modifier, open) {
+internal fun Tile(name: String, line: String, modifier: Modifier, open: () -> Unit, cover: @Composable () -> Unit) = ShelfCard(modifier, open) {
     cover()
     Text(name, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
     Quiet(line, 2)

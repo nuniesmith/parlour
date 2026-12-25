@@ -317,6 +317,7 @@ fn snapshot() -> Snapshot {
         book_matches: vec![],
         book_progress: vec![],
         episode_progress: vec![],
+        payments: vec![],
     }
 }
 
@@ -471,8 +472,8 @@ fn a_snapshot_becomes_a_consistent_bundle_that_reads_back_the_same() {
 #[test]
 fn format_v2_carries_the_match_the_precedence_and_the_explicit_flag() {
     let bundle = build(&snapshot_v2(), off(), &HashMap::new()).expect("build");
-    // Written as version 4 now (D82), which keeps all of version 2.
-    assert_eq!(bundle.manifest.format_version, 4);
+    // Written as version 6 now (D54), which keeps all of version 2.
+    assert_eq!(bundle.manifest.format_version, 6);
     assert!(bundle.problems().is_empty(), "{:?}", bundle.problems());
     let (_, read) = BundleReader::open(Cursor::new(zip_of(&bundle, &[]))).expect("open");
     assert_eq!(read, bundle);
@@ -526,7 +527,7 @@ fn format_v2_carries_the_match_the_precedence_and_the_explicit_flag() {
 #[test]
 fn format_v3_carries_each_profiles_book_and_episode_progress_by_name() {
     let bundle = build(&snapshot_v3(), off(), &HashMap::new()).expect("build");
-    assert_eq!(bundle.manifest.format_version, 4);
+    assert_eq!(bundle.manifest.format_version, 6);
     assert!(bundle.problems().is_empty(), "{:?}", bundle.problems());
     let (_, read) = BundleReader::open(Cursor::new(zip_of(&bundle, &[]))).expect("open");
     assert_eq!(read, bundle);

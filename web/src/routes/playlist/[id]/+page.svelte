@@ -1,22 +1,26 @@
 <script lang="ts">
-  // POD8 (D35): one of this profile's playlists — its books or episodes
+  // POD8 (D35): one of this profile's playlists — its books, episodes or songs
   // in order, with Play / Open, move up and down, remove, rename and
   // delete. A playlist is the profile's own: any other profile gets the
   // API's 404, read here as "not found". Entries the profile can't reach
   // (no grant, or an explicit show with D41's flag off) aren't shown.
   // Removing the last entry deletes the playlist, as Audiobookshelf does.
-  // Playing a whole playlist in order waits for the persistent player
-  // bar (UI-AUDIO-REFERENCE §4.2); each entry opens its own player.
+  // Songs play on from the one pressed in the music bar (D147). Playing
+  // books or episodes in order waits for the persistent player bar
+  // (UI-AUDIO-REFERENCE §4.2); each opens its own player.
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { api } from '$lib/api';
   import EpisodeMark from '$lib/EpisodeMark.svelte';
+  import { artistNames, type Track } from '$lib/music';
+  import { music, playerQuery } from '$lib/musicPlayer.svelte';
   import ShowArt from '$lib/ShowArt.svelte';
   import {
     episodeFraction,
     episodeState,
     formatDate,
     formatDurationMs,
+    PLAYLIST_HOLDS,
     posterUrl,
     type PlaylistDetail,
     type PlaylistEntry,
@@ -33,7 +37,7 @@
   const id = $derived(page.params.id ?? '');
 
   async function load() {
-    const r = await api<PlaylistDetail>(`/api/v1/playlists/${id}?client=web`);
+    const r = await api<PlaylistDetail>(`/api/v1/playlists/${id}?${playerQuery()}`);
     if (r.status === 404) {
       missing = true;
       playlist = null;
@@ -103,7 +107,7 @@
       return;
     }
     busy = true;
-    const libraryId = playlist.library_id;
+    const library = back;
     const r = await api<{ playlist_deleted: boolean }>(
       `/api/v1/playlists/${id}/items/${entry.id}`,
       { method: 'DELETE' },
@@ -114,7 +118,7 @@
       return;
     }
     if (r.data.playlist_deleted) {
-      await goto(`/library/${libraryId}${playlist.library_kind === 'audiobooks' ? '?view=collections' : ''}`);
+      await goto(library ?? '/');
       return;
     }
     await load();
@@ -122,14 +126,14 @@
 
   async function deletePlaylist() {
     if (!playlist || !confirm(`Delete the playlist “${playlist.name}”?`)) return;
-    const back = `/library/${playlist.library_id}${playlist.library_kind === 'audiobooks' ? '?view=collections' : ''}`;
+    const library = back;
     const r = await api(`/api/v1/playlists/${id}`, { method: 'DELETE' });
-    if (r.status === 204) await goto(back);
+    if (r.status === 204) await goto(library ?? '/');
     else error = r.error ?? 'Could not delete it.';
   }
 
   function entryTitle(e: PlaylistEntry): string {
-    return e.book?.title ?? e.episode?.title ?? '';
+    return e.book?.title ?? e.episode?.title ?? e.track?.title ?? '';
   }
 
   function entryLine(e: PlaylistEntry): string {
@@ -151,14 +155,30 @@
           : formatDurationMs(ep.length_ms);
       return [ep.show_title, formatDate(ep.published_at), len].filter(Boolean).join(' · ');
     }
+    if (e.track) {
+      return [artistNames(e.track.artists), e.track.album, formatDurationMs(e.track.duration_ms)]
+        .filter(Boolean)
+        .join(' · ');
+    }
     return '';
+  }
+
+  const songs = $derived((playlist?.items ?? []).flatMap((e): Track[] => (e.track ? [e.track] : [])));
+  /** The library's page that lists its playlists. */
+  const back = $derived(
+    playlist &&
+      `/library/${playlist.library_id}${{ audiobooks: '?view=collections', music: '?view=playlists', podcasts: '' }[playlist.library_kind]}`,
+  );
+
+  function titleHref(e: PlaylistEntry): string {
+    return e.book ? `/book/${e.book.id}` : e.track ? `/album/${e.track.album_id}` : `/episode/${e.episode?.id}`;
   }
 
   function playHref(e: PlaylistEntry): string {
     return e.book ? `/book/${e.book.id}?play=1` : `/episode/${e.episode?.id}?play=1`;
   }
 
-  const what = $derived(playlist?.library_kind === 'podcasts' ? 'episode' : 'book');
+  const holds = $derived(PLAYLIST_HOLDS[playlist?.library_kind ?? 'audiobooks']);
 </script>
 
 {#if missing}
@@ -171,7 +191,7 @@
 {:else}
   <header class="head">
     <p class="kicker">
-      <a href={`/library/${playlist.library_id}${playlist.library_kind === 'audiobooks' ? '?view=collections' : ''}`}
+      <a href={back}
         >{playlist.library_name}</a
       > · Playlist
     </p>
@@ -193,11 +213,15 @@
       {#if playlist.description}<p class="description">{playlist.description}</p>{/if}
       <p class="dim">
         {playlist.item_count}
-        {what}{playlist.item_count === 1 ? '' : 's'}{playlist.duration_ms
+        {playlist.item_count === 1 ? holds.one : holds.many}{playlist.duration_ms
           ? ` · ${formatDurationMs(playlist.duration_ms)}`
           : ''}
       </p>
       <div class="buttons">
+        {#if songs.length}
+          <button class="btn primary" type="button" onclick={() => music.play(songs)}>Play</button>
+          <button class="btn" type="button" onclick={() => music.play(songs, null, true)}>Shuffle</button>
+        {/if}
         <button class="btn" type="button" onclick={startEdit}>Rename</button>
         <button class="btn danger" type="button" onclick={deletePlaylist}>Delete playlist</button>
       </div>
@@ -208,7 +232,7 @@
 
   {#if playlist.items.length === 0}
     <p class="dim">
-      Nothing here yet. Use “Add to playlist” on {what === 'episode' ? 'an episode' : 'a book'} of
+      Nothing here yet. Use “Add to playlist” on {holds.a} of
       {playlist.library_name}.
     </p>
   {:else}
@@ -224,6 +248,14 @@
                 <span class="tile" aria-hidden="true">{e.book.title.charAt(0).toUpperCase()}</span>
               {/if}
             </span>
+          {:else if e.track}
+            <span class="cover">
+              {#if e.track.has_cover}
+                <img src={posterUrl(e.track.album_id)} alt="" loading="lazy" />
+              {:else}
+                <span class="tile" aria-hidden="true">♪</span>
+              {/if}
+            </span>
           {:else if e.episode}
             <span class="art-wrap">
               <ShowArt url={e.episode.artwork_url} title={e.episode.show_title} size="sm" />
@@ -231,13 +263,21 @@
             </span>
           {/if}
           <span class="main">
-            <a class="title" href={e.book ? `/book/${e.book.id}` : `/episode/${e.episode?.id}`}
-              >{entryTitle(e)}</a
-            >
+            <a class="title" href={titleHref(e)}>{entryTitle(e)}</a>
             <span class="dim small">{entryLine(e)}</span>
           </span>
           <span class="actions">
-            <a class="btn small primary" href={playHref(e)}>Play</a>
+            {#if e.track}
+              {@const song = e.track}
+              <button
+                class="btn small primary"
+                type="button"
+                aria-label={`Play “${song.title}”`}
+                onclick={() => music.play(songs, songs.indexOf(song))}>Play</button
+              >
+            {:else}
+              <a class="btn small primary" href={playHref(e)}>Play</a>
+            {/if}
             <button
               class="btn small"
               type="button"

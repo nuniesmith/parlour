@@ -6,6 +6,8 @@
   import { navigateRemote, tv } from '$lib/tv';
   import Sidebar from '$lib/Sidebar.svelte';
   import RequestAlerts from '$lib/RequestAlerts.svelte';
+  import MusicBar from '$lib/MusicBar.svelte';
+  import { music } from '$lib/musicPlayer.svelte';
   import { loadSession, session, signOut } from '$lib/session.svelte';
   import { viewKey } from '$lib/viewKey.svelte';
 
@@ -141,6 +143,14 @@
     if (nav.from) canGoBack = true;
   });
 
+  // Music plays on from page to page, but not into another profile.
+  let listener: string | null = null;
+  $effect(() => {
+    const now = session.me?.active_profile?.id ?? null;
+    if (listener && listener !== now) music.forget();
+    listener = now;
+  });
+
   async function logout() {
     await signOut();
     await goto('/login');
@@ -221,6 +231,7 @@
           {/if}
         {/key}
       </main>
+      {#if !page.url.pathname.startsWith('/watch/')}<MusicBar />{/if}
     </div>
   </div>
 {/if}
@@ -244,6 +255,9 @@
   }
   .content {
     min-width: 0;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
   }
   .topbar {
     display: flex;
@@ -351,6 +365,8 @@
     color: var(--text);
   }
   main {
+    flex: 1;
+    width: 100%;
     max-width: 1400px;
     margin: 0 auto;
     padding: 1.2rem 1.4rem 3rem;

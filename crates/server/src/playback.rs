@@ -261,14 +261,21 @@ impl StreamPlan {
 
 impl StreamPlan {
     /// LTV6: a live channel's plan as Now Playing shows it: the input's
-    /// streams copied into Parlour's live HLS (D44), delivery "live".
+    /// streams copied into Parlour's live HLS (D44) or `converted` for
+    /// this player (D151), delivery "live".
     pub(crate) fn for_live(
         client: ClientKind,
         network: NetworkKind,
         input: &crate::live_runner::InputFacts,
+        converted: Option<&crate::live_convert::Plan>,
     ) -> Self {
+        let mode = |made: bool| if made { "transcode" } else { "copy" };
+        let action = match converted {
+            Some(_) => parlour_core::PlaybackAction::Transcode,
+            None => parlour_core::PlaybackAction::Remux,
+        };
         Self {
-            action: format!("{:?}", parlour_core::PlaybackAction::Remux),
+            action: format!("{action:?}"),
             reason: "Live".to_string(),
             delivery: "live",
             client: client_name(client),
@@ -283,14 +290,14 @@ impl StreamPlan {
                 hdr_format: None,
                 hdr_shown: None,
                 hdr_shown_as: None,
-                mode: "copy",
+                mode: mode(converted.is_some_and(|c| c.picture.is_some())),
             }),
             audio: input.audio.as_ref().map(|codec| AudioPlan {
                 codec: Some(codec.clone()),
                 language: None,
                 channels: input.audio_channels,
                 is_default: true,
-                mode: "copy",
+                mode: mode(converted.is_some_and(|c| c.sound)),
             }),
             decided_at: Utc::now(),
         }
@@ -424,6 +431,9 @@ pub struct PlaybackState {
     /// The one copy made for a download at a time (D141), beside the
     /// remuxes, so a download never takes a viewer's slot.
     download_slot: std::sync::Arc<tokio::sync::Semaphore>,
+    /// The one conversion for a download at a time (D146). It can wait
+    /// long for viewers, so it doesn't hold up the plain copies.
+    convert_slot: std::sync::Arc<tokio::sync::Semaphore>,
     /// T30: how long a cache job's ffmpeg may go without progress before
     /// it is stopped (`REMUX_STALL`; tests shorten it).
     remux_stall: std::time::Duration,
@@ -458,6 +468,7 @@ impl PlaybackState {
             remux: std::sync::Arc::new(Mutex::new(HashMap::new())),
             remux_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_REMUXES)),
             download_slot: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
+            convert_slot: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
             remux_stall: REMUX_STALL,
             remux_asked: Mutex::new(HashMap::new()),
             remux_abandoned: Mutex::new(REMUX_ABANDONED),
@@ -1996,6 +2007,10 @@ struct CacheJob {
     /// manager makes before ffmpeg starts (the video remux: its file's
     /// size). 0 makes no room: an audio copy is small.
     reserve: u64,
+    /// D146: it runs only while no viewer's video is being converted.
+    yields: bool,
+    /// D146: the arguments tried once when `args` fail.
+    fallback: Option<Vec<String>>,
 }
 
 /// Where a job stands. Ready only when `.ready` holds the job's stamp;
@@ -2062,11 +2077,13 @@ fn ensure_job(app: &AppState, job: CacheJob) {
         let CacheJob {
             dir,
             stamp,
-            args,
+            mut args,
             publish,
             slots,
             fresh,
             reserve,
+            yields,
+            mut fallback,
         } = job;
         // A phone that is away still wants its download, so its copy
         // isn't given up like a video nobody watches.
@@ -2077,6 +2094,9 @@ fn ensure_job(app: &AppState, job: CacheJob) {
             (None, Some(slots)) => slots.acquire_owned().await.ok(),
             (None, None) => None,
         };
+        if yields {
+            no_viewers(&app).await;
+        }
         map.lock()
             .unwrap()
             .insert(dir.clone(), (stamp.clone(), RemuxStatus::Starting));
@@ -2114,30 +2134,45 @@ fn ensure_job(app: &AppState, job: CacheJob) {
         // T30: and it is stopped once it makes no progress for the
         // stall limit, so a read stuck on a dead mount frees its slot.
         use parlour_transcode::ffmpeg::{self as ff, Watched};
-        let args: Vec<String> = ff::PROGRESS_ARGS
-            .iter()
-            .map(|a| a.to_string())
-            .chain(args)
-            .collect();
         // T12: a video remux nobody asks about any more gives its slot to
         // a queued one. Its FFmpeg is killed as dropped, and its folder
         // deleted: an event playlist can't be resumed.
-        let run = ff::run_watched(&ffmpeg, &args, &dir, app.playback.remux_stall, |_| {});
-        let result = if gives_way {
+        // D146: a download's conversion stops for a viewer who needs the
+        // encoder, and starts again from the beginning once they are done.
+        let result = loop {
+            let command: Vec<String> = ff::PROGRESS_ARGS
+                .iter()
+                .map(|a| a.to_string())
+                .chain(args.iter().cloned())
+                .collect();
+            let run = ff::run_watched(&ffmpeg, &command, &dir, app.playback.remux_stall, |_| {});
             tokio::pin!(run);
             let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
-            loop {
+            let ended = loop {
                 tokio::select! {
                     r = &mut run => break Some(r),
-                    _ = tick.tick() => {
-                        if app.playback.remux_abandoned(&dir) {
+                    _ = tick.tick(), if gives_way || yields => {
+                        let stop = match yields {
+                            true => !app.transcodes.is_empty(),
+                            false => app.playback.remux_abandoned(&dir),
+                        };
+                        if stop {
                             break None;
                         }
                     }
                 }
+            };
+            let worked = matches!(&ended, Some(Ok(run))
+                if matches!(run.end, Watched::Exited(s) if s.success()));
+            if ended.is_none() && yields {
+                tracing::info!(dir = %dir.display(), "download conversion stopped for a viewer");
+            } else if let Some(other) = fallback.take_if(|_| ended.is_some() && !worked) {
+                tracing::warn!(dir = %dir.display(), "download conversion failed; trying the CPU");
+                args = other;
+            } else {
+                break ended;
             }
-        } else {
-            Some(run.await)
+            no_viewers(&app).await;
         };
         let Some(result) = result else {
             tracing::info!(dir = %dir.display(), "remux abandoned: nobody asked for it, and another waits");
@@ -2184,6 +2219,13 @@ fn ensure_job(app: &AppState, job: CacheJob) {
         // T21: the cache has grown; the sweeper checks it soon.
         crate::cache::wake(&app);
     });
+}
+
+/// Return once no viewer's video is being converted (D146).
+async fn no_viewers(app: &AppState) {
+    while !app.transcodes.is_empty() {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
 }
 
 /// T21: forget that the job in `dir` found no room, so the next
@@ -2431,7 +2473,53 @@ fn download_job(app: &AppState, file: &FileRow, sound: RemuxSound, audio: usize)
         slots: Some(app.playback.download_slot.clone()),
         fresh: true,
         reserve: u64::try_from(file.size_bytes).unwrap_or(0),
+        yields: false,
+        fallback: None,
     }
+}
+
+/// The recipe of a download whose picture is converted (D146), as
+/// [`REMUX_RECIPE`]. The encoder isn't part of it: a copy stays good when
+/// the server gets another card.
+const CONVERT_RECIPE: &str = "download-h264-1";
+
+/// A download's conversion. `args` and `fallback` as [`CacheJob`] has
+/// them; empty to only find what was made.
+fn convert_job(
+    app: &AppState,
+    file: &FileRow,
+    audio: usize,
+    args: Vec<String>,
+    fallback: Option<Vec<String>>,
+    reserve: u64,
+) -> CacheJob {
+    let source = remux_stamp(RemuxSound::Aac, file.size_bytes, file.mtime, audio);
+    CacheJob {
+        dir: app
+            .playback
+            .cache_dir
+            .join(crate::cache::DOWNLOAD_H264_DIR)
+            .join(track_folder(file.id, audio)),
+        stamp: format!("{CONVERT_RECIPE}:{source}"),
+        args,
+        publish: Some((DOWNLOAD_PART, DOWNLOAD_FILE)),
+        slots: Some(app.playback.convert_slot.clone()),
+        fresh: true,
+        reserve,
+        yields: true,
+        fallback,
+    }
+}
+
+/// How a phone gets a video (D141).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Delivery {
+    /// The library's own file.
+    Original,
+    /// A copy with the same picture, and its sound as this says.
+    Copy(RemuxSound),
+    /// A copy with the picture converted (D146).
+    Convert,
 }
 
 /// What a phone fetches to keep a video (D141).
@@ -2442,6 +2530,8 @@ pub(crate) enum VideoFile {
     Making,
     Failed,
     NoRoom,
+    /// This server can't convert its picture (D146).
+    Impossible,
 }
 
 impl VideoSource {
@@ -2453,13 +2543,90 @@ impl VideoSource {
         &self.file.path
     }
 
-    /// The original, or with `sound` the copy, which is started when it
-    /// isn't there.
-    pub(crate) fn download(&self, app: &AppState, sound: Option<RemuxSound>) -> VideoFile {
-        let Some(sound) = sound else {
-            return VideoFile::Ready(self.file.path.clone().into(), self.file.size_bytes, false);
+    /// This video converted for a phone (D146): H.264 within
+    /// [`crate::offline::MAX_DOWNLOAD_KBPS`], which is 720p at most, and
+    /// stereo AAC, made as a stream of that size is. A card that fails is
+    /// followed by the CPU. `None` when this server can't.
+    fn conversion(&self, app: &AppState) -> Option<CacheJob> {
+        use parlour_transcode::{hls, BackendKind};
+        let source = parlour_transcode::SourceFacts {
+            codec: self.video_facts.as_ref().and_then(|v| v.codec.clone()),
+            bit_depth: self.video_facts.as_ref().and_then(|v| v.bit_depth),
+            rotation: self.video_facts.as_ref().and_then(|v| v.rotation),
         };
-        let job = download_job(app, &self.file, sound, self.audio_place.unwrap_or(0));
+        let args = |kind: BackendKind| {
+            let mapper = app.transcoding.tonemapper(kind);
+            // Planned as with a subtitle to draw in: that converts the
+            // picture whatever the device plays.
+            let video = parlour_playback::plan(
+                &self.facts,
+                &DeviceCaps::table(ClientKind::Web),
+                Some(parlour_playback::Encoder {
+                    name: kind.name(),
+                    rungs: usize::MAX,
+                }),
+                None,
+                true,
+                mapper.is_some(),
+            )
+            .video?
+            .ok()?;
+            let limit = crate::offline::MAX_DOWNLOAD_KBPS;
+            let rung = hls::rungs_out(&video.ladder, self.facts.frame_rate)
+                .into_iter()
+                .rfind(|r| i64::from(r.max_kbps + video.ladder.audio.kbps) <= limit)?;
+            let kbps = u64::from(rung.max_kbps + video.ladder.audio.kbps);
+            let out = hls::Output {
+                rungs: vec![rung],
+                start: 0,
+                audio: self.audio_place.map(|i| (video.ladder.audio, i)),
+                duration_ms: u64::try_from(self.file.duration_ms?).ok()?,
+                burn: None,
+                tonemap: parlour_playback::hdr_transfer(&self.facts)
+                    .zip(mapper)
+                    .map(|(transfer, mapper)| hls::ToneMap { transfer, mapper }),
+            };
+            let job = parlour_transcode::Job {
+                src: &self.file.path,
+                out: &out,
+                start_segment: 0,
+                run: 0,
+                source: &source,
+            };
+            let args = parlour_transcode::backend(kind)?.file_args(&job, DOWNLOAD_PART);
+            Some((args, kbps * out.duration_ms / 8))
+        };
+        let kind = app.transcoding.preferred()?;
+        let (first, reserve) = args(kind)?;
+        let spare = (kind != BackendKind::Software && app.transcoding.software_works())
+            .then(|| args(BackendKind::Software))
+            .flatten();
+        Some(convert_job(
+            app,
+            &self.file,
+            self.audio_place.unwrap_or(0),
+            first,
+            spare.map(|(args, _)| args),
+            reserve,
+        ))
+    }
+
+    /// The original, or the copy, which is started when it isn't there.
+    pub(crate) fn download(&self, app: &AppState, delivery: Delivery) -> VideoFile {
+        let job = match delivery {
+            Delivery::Original => {
+                return VideoFile::Ready(self.file.path.clone().into(), self.file.size_bytes, false)
+            }
+            Delivery::Copy(sound) => {
+                download_job(app, &self.file, sound, self.audio_place.unwrap_or(0))
+            }
+            // Just started, the server is still testing its encoders.
+            Delivery::Convert if app.transcoding.last().is_none() => return VideoFile::Making,
+            Delivery::Convert => match self.conversion(app) {
+                Some(job) => job,
+                None => return VideoFile::Impossible,
+            },
+        };
         let dir = job.dir.clone();
         match copy_state(app, &job, DOWNLOAD_FILE) {
             CopyState::Ready(path) => match std::fs::metadata(&path) {
@@ -2481,19 +2648,16 @@ impl VideoSource {
     }
 
     /// The copy's address, without its token.
-    pub(crate) fn download_url(&self, sound: Option<RemuxSound>) -> String {
+    pub(crate) fn download_url(&self, delivery: Delivery) -> String {
         let id = self.file.id;
-        match sound {
-            None => format!("/api/v1/stream/{id}?"),
-            Some(sound) => format!(
-                "/api/v1/stream/{id}/{}?audio={}&",
-                match sound {
-                    RemuxSound::Copy => "download.mp4",
-                    RemuxSound::Aac => "download-aac.mp4",
-                },
-                self.audio_place.unwrap_or(0)
-            ),
-        }
+        let name = match delivery {
+            Delivery::Original => return format!("/api/v1/stream/{id}?"),
+            Delivery::Copy(RemuxSound::Copy) => "download.mp4",
+            Delivery::Copy(RemuxSound::Aac) => "download-aac.mp4",
+            Delivery::Convert => "download-h264.mp4",
+        };
+        let audio = self.audio_place.unwrap_or(0);
+        format!("/api/v1/stream/{id}/{name}?audio={audio}&")
     }
 
     /// What the player needs beside the file when the server is out of
@@ -2553,7 +2717,7 @@ async fn stream_download(
     Path(file_id): Path<Uuid>,
     Query(q): Query<TokenQuery>,
 ) -> Result<Response, AppError> {
-    serve_download(app, headers, user, file_id, q, RemuxSound::Copy).await
+    serve_download(app, headers, user, file_id, q, Some(RemuxSound::Copy)).await
 }
 
 /// `GET /api/v1/stream/{file_id}/download-aac.mp4`: the same, with the
@@ -2565,20 +2729,37 @@ async fn stream_download_aac(
     Path(file_id): Path<Uuid>,
     Query(q): Query<TokenQuery>,
 ) -> Result<Response, AppError> {
-    serve_download(app, headers, user, file_id, q, RemuxSound::Aac).await
+    serve_download(app, headers, user, file_id, q, Some(RemuxSound::Aac)).await
 }
 
+/// `GET /api/v1/stream/{file_id}/download-h264.mp4`: the same, with the
+/// picture converted (D146).
+async fn stream_download_h264(
+    State(app): State<AppState>,
+    headers: HeaderMap,
+    user: MaybeUser,
+    Path(file_id): Path<Uuid>,
+    Query(q): Query<TokenQuery>,
+) -> Result<Response, AppError> {
+    serve_download(app, headers, user, file_id, q, None).await
+}
+
+/// A download's copy with its sound as `sound` says, or the converted one.
 async fn serve_download(
     app: AppState,
     headers: HeaderMap,
     user: MaybeUser,
     file_id: Uuid,
     q: TokenQuery,
-    sound: RemuxSound,
+    sound: Option<RemuxSound>,
 ) -> Result<Response, AppError> {
     authorise_media(&app, file_id, q.token.as_deref(), user.0.as_ref()).await?;
     let file = load_file(&app, file_id).await?;
-    let job = download_job(&app, &file, sound, q.audio.unwrap_or(0));
+    let audio = q.audio.unwrap_or(0);
+    let job = match sound {
+        Some(sound) => download_job(&app, &file, sound, audio),
+        None => convert_job(&app, &file, audio, Vec::new(), None, 0),
+    };
     let gone = || AppError::NotFound("file".into());
     let CopyState::Ready(path) = copy_state(&app, &job, DOWNLOAD_FILE) else {
         return Err(gone());
@@ -2609,6 +2790,8 @@ fn remux_job(app: &AppState, file: &FileRow, sound: RemuxSound, audio: usize) ->
         // A stream copy is about the size of its file, and smaller with
         // its sound as AAC.
         reserve: u64::try_from(file.size_bytes).unwrap_or(0),
+        yields: false,
+        fallback: None,
     }
 }
 
@@ -2856,6 +3039,8 @@ const AUDIO_FALLBACK_PART: &str = "audio.part.m4a";
 /// AAC bit rate per channel; mono books stay mono, more than two
 /// channels are folded to stereo.
 const AUDIO_FALLBACK_KBPS_PER_CHANNEL: i32 = 64;
+/// ...and for a song (D147).
+const MUSIC_KBPS_PER_CHANNEL: i32 = 128;
 
 /// The ffmpeg arguments that turn `src`'s first audio stream into an
 /// AAC-in-MP4 file with its index at the front (`+faststart`), so a
@@ -2863,7 +3048,12 @@ const AUDIO_FALLBACK_KBPS_PER_CHANNEL: i32 = 64;
 /// AAC as it is (only the container was the problem). Pictures, tags
 /// and chapters are dropped: the book's chapters and cover come from
 /// the catalog, not the stream.
-pub fn audio_fallback_args(src: &str, copy: bool, channels: Option<i32>) -> Vec<String> {
+pub fn audio_fallback_args(
+    src: &str,
+    copy: bool,
+    channels: Option<i32>,
+    music: bool,
+) -> Vec<String> {
     let mut args: Vec<String> = [
         "-y",
         "-v",
@@ -2888,16 +3078,18 @@ pub fn audio_fallback_args(src: &str, copy: bool, channels: Option<i32>) -> Vec<
     } else {
         let channels = channels.filter(|c| *c > 0).unwrap_or(2);
         let out_channels = channels.min(2);
-        args.extend([
-            "-c:a".into(),
-            "aac".into(),
+        args.extend(["-c:a".into(), "aac".into()]);
+        if !music {
             // ffmpeg's faster AAC coder: ~1.5x the default's speed for
             // speech that doesn't need the slower search.
-            "-aac_coder".into(),
-            "fast".into(),
-            "-b:a".into(),
-            format!("{}k", AUDIO_FALLBACK_KBPS_PER_CHANNEL * out_channels),
-        ]);
+            args.extend(["-aac_coder".into(), "fast".into()]);
+        }
+        let per_channel = if music {
+            MUSIC_KBPS_PER_CHANNEL
+        } else {
+            AUDIO_FALLBACK_KBPS_PER_CHANNEL
+        };
+        args.extend(["-b:a".into(), format!("{}k", per_channel * out_channels)]);
         if channels > 2 {
             args.extend(["-ac".into(), "2".into()]);
         }
@@ -2929,9 +3121,10 @@ pub(crate) struct AudioSource {
     mtime: DateTime<Utc>,
     codec: Option<String>,
     channels: Option<i32>,
+    music: bool,
 }
 
-/// An available book track (the fallback is for audio items only: a
+/// An available book track or song (the fallback is for audio items only: a
 /// video file's sound is never converted this way).
 pub(crate) async fn load_audio_source(
     app: &AppState,
@@ -2939,7 +3132,7 @@ pub(crate) async fn load_audio_source(
 ) -> Result<AudioSource, AppError> {
     sqlx::query_as::<_, AudioSource>(
         "SELECT f.id, f.path, f.size_bytes, f.mtime,
-                s.codec, s.channels
+                s.codec, s.channels, i.kind = 'track' AS music
          FROM media_files f
          JOIN media_items i ON i.id = f.item_id
          LEFT JOIN LATERAL (
@@ -2947,7 +3140,7 @@ pub(crate) async fn load_audio_source(
              WHERE file_id = f.id AND kind = 'audio'
              ORDER BY is_default DESC, stream_index LIMIT 1
          ) s ON true
-         WHERE f.id = $1 AND f.available AND i.kind = 'audiobook'",
+         WHERE f.id = $1 AND f.available AND i.kind IN ('audiobook', 'track')",
     )
     .bind(file_id)
     .fetch_optional(&app.pool)
@@ -2971,11 +3164,13 @@ fn audio_fallback_job(app: &AppState, src: &AudioSource) -> CacheJob {
     CacheJob {
         dir: audio_fallback_dir(app, src.id),
         stamp: audio_fallback_stamp(src.size_bytes, src.mtime),
-        args: audio_fallback_args(&src.path, copy, src.channels),
+        args: audio_fallback_args(&src.path, copy, src.channels, src.music),
         publish: Some((AUDIO_FALLBACK_PART, AUDIO_FALLBACK_FILE)),
         slots: None,
         fresh: false,
         reserve: 0,
+        yields: false,
+        fallback: None,
     }
 }
 
@@ -2990,7 +3185,8 @@ pub(crate) async fn load_episode_audio_source(
 ) -> Result<Option<AudioSource>, AppError> {
     sqlx::query_as::<_, AudioSource>(
         "SELECT id, file_path AS path, COALESCE(file_size_bytes, 0) AS size_bytes,
-                downloaded_at AS mtime, file_codec AS codec, NULL::integer AS channels
+                downloaded_at AS mtime, file_codec AS codec, NULL::integer AS channels,
+                false AS music
          FROM podcast_episodes
          WHERE id = $1 AND file_path IS NOT NULL AND downloaded_at IS NOT NULL",
     )
@@ -3232,11 +3428,17 @@ enum ReportTarget {
     Listen(crate::listening::Target),
     /// A live channel: the registry and Activity only. No watch state.
     Live,
+    /// A song (D147): the registry, and a play counted when it stops. No
+    /// position, and no Activity line for each song.
+    Song,
 }
 
 fn report_target(kind: &str, id: Uuid) -> ReportTarget {
     if kind == LIVETV_CHANNEL {
         return ReportTarget::Live;
+    }
+    if kind == "track" {
+        return ReportTarget::Song;
     }
     match listen_target(kind, id) {
         Some(t) => ReportTarget::Listen(t),
@@ -3278,6 +3480,29 @@ async fn require_item_access(
 /// Whether a video left at `position` counts as watched.
 pub(crate) fn watched(position: i64, duration: Option<i64>) -> bool {
     duration.is_some_and(|d| d > 0 && position * 100 >= d * 90)
+}
+
+/// Whether a song that stopped here was played (D147): half of it, or 4
+/// minutes, whichever comes first.
+fn song_played(body: &ReportBody) -> bool {
+    let at = body.position_ms.unwrap_or(0);
+    at >= 240_000 || body.duration_ms.is_some_and(|d| d > 0 && at * 2 >= d)
+}
+
+async fn count_play(app: &AppState, profile_id: Uuid, item_id: Uuid) -> Result<(), AppError> {
+    sqlx::query(
+        "INSERT INTO user_data (profile_id, item_id, played, last_played_at, play_count, updated_at)
+         VALUES ($1, $2, true, now(), 1, now())
+         ON CONFLICT (profile_id, item_id) DO UPDATE SET
+            played = true, last_played_at = now(),
+            play_count = user_data.play_count + 1, updated_at = now()",
+    )
+    .bind(profile_id)
+    .bind(item_id)
+    .execute(&app.pool)
+    .await
+    .map_err(AppError::from)?;
+    Ok(())
 }
 
 async fn upsert_position(
@@ -3382,9 +3607,10 @@ async fn report_start(
         ReportTarget::Live => {
             return live_start(&app, &user, profile_id, body, client, remote).await
         }
-        ReportTarget::Video => {}
+        ReportTarget::Video => upsert_position(&app, profile_id, &body, true).await?,
+        ReportTarget::Song => {}
     }
-    upsert_position(&app, profile_id, &body, true).await?;
+    let song = kind == "track";
     let plan = body.file_id.and_then(|file_id| {
         app.playback
             .plans
@@ -3404,7 +3630,8 @@ async fn report_start(
         sessions.insert(
             session_id,
             SessionInfo {
-                copy_route: body.transcode_id.is_none().then_some(crate::uplink::Route(
+                // A song takes too little of the uplink to share it out.
+                copy_route: (body.transcode_id.is_none() && !song).then_some(crate::uplink::Route(
                     crate::client_addr::network_of(ip),
                     unreadable,
                 )),
@@ -3424,6 +3651,9 @@ async fn report_start(
                 channel: false,
             },
         );
+    }
+    if song {
+        return Ok(Json(serde_json::json!({"session_id": session_id})));
     }
     let title = crate::activity::item_label(&app.pool, body.item_id).await;
     crate::activity::record(
@@ -3459,7 +3689,7 @@ async fn report_progress(
         }
         // LTV6: a live session keeps its place in Now Playing; nothing
         // is written.
-        ReportTarget::Live => {}
+        ReportTarget::Live | ReportTarget::Song => {}
         ReportTarget::Video => upsert_position(&app, profile_id, &body, false).await?,
     }
     let live = kind == LIVETV_CHANNEL;
@@ -3538,6 +3768,12 @@ async fn report_stopped(
             return listen_stopped(&app, profile_id, target, body).await
         }
         ReportTarget::Live => return live_stopped(&app, &user, profile_id, body).await,
+        ReportTarget::Song => {
+            if end_registry_sessions(&app, profile_id, &body) && song_played(&body) {
+                count_play(&app, profile_id, body.item_id).await?;
+            }
+            return Ok(StatusCode::NO_CONTENT);
+        }
         ReportTarget::Video => {}
     }
     upsert_position(&app, profile_id, &body, false).await?;
@@ -3870,6 +4106,8 @@ struct SessionDto {
     episode_number_end: Option<i32>,
     /// The item whose poster to show (the series for an episode),
     /// or null when neither has one.
+    /// A song's album (D147).
+    album_id: Option<Uuid>,
     poster_item_id: Option<Uuid>,
     /// POD6: a podcast episode's show, for its page
     /// (`/podcast/{podcast_id}`), and the show's cached artwork.
@@ -3905,6 +4143,8 @@ struct SessionRow {
     episode_number: Option<i32>,
     episode_number_end: Option<i32>,
     series_title: Option<String>,
+    #[sqlx(default)]
+    album_id: Option<Uuid>,
     poster_item_id: Option<Uuid>,
     file_duration_ms: Option<i64>,
     podcast_id: Option<Uuid>,
@@ -3985,17 +4225,25 @@ async fn list_sessions(
             }
             continue;
         }
-        // Episode -> season -> series; a movie has neither parent.
+        // Episode -> season -> series; a movie has neither parent. A song
+        // shows its artists where the series goes, and its album's cover.
         let row = sqlx::query_as::<_, SessionRow>(
             "SELECT u.username, p.name AS profile_name, i.title AS item_title,
-                    i.kind AS item_kind, i.season_number, i.episode_number,
-                    i.episode_number_end, sr.title AS series_title,
+                    i.kind AS item_kind,
+                    CASE WHEN i.kind <> 'track' THEN i.season_number END AS season_number,
+                    CASE WHEN i.kind <> 'track' THEN i.episode_number END AS episode_number,
+                    i.episode_number_end,
+                    COALESCE(sr.title, (SELECT string_agg(ar.name, ', ' ORDER BY ip.sort_order)
+                                        FROM item_people ip JOIN people ar ON ar.id = ip.person_id
+                                        WHERE ip.item_id = i.id AND ip.role = 'artist'))
+                        AS series_title,
                     (SELECT c.id FROM media_items c
-                      WHERE c.id IN (sr.id, i.id)
+                      WHERE c.id IN (sr.id, i.id, al.id)
                         AND EXISTS (SELECT 1 FROM images im
                                      WHERE im.item_id = c.id AND im.kind = 'poster'
                                        AND im.path <> '' AND im.path NOT LIKE 'pending:%')
                       ORDER BY (c.id = sr.id) DESC LIMIT 1) AS poster_item_id,
+                    al.id AS album_id,
                     (SELECT f.duration_ms FROM media_files f WHERE f.id = $3) AS file_duration_ms,
                     NULL::uuid AS podcast_id, NULL::text AS show_image_path,
                     NULL::text AS channel_number, NULL::text AS logo_path,
@@ -4005,6 +4253,7 @@ async fn list_sessions(
              JOIN media_items i ON i.id = $2
              LEFT JOIN media_items se ON se.id = i.parent_id AND i.kind = 'episode'
              LEFT JOIN media_items sr ON sr.id = se.parent_id
+             LEFT JOIN media_items al ON al.id = i.parent_id AND i.kind = 'track'
              WHERE p.id = $1",
         )
         .bind(s.profile_id)
@@ -4037,6 +4286,7 @@ fn session_dto(session_id: Uuid, s: SessionInfo, row: SessionRow) -> SessionDto 
         season_number: row.season_number,
         episode_number: row.episode_number,
         episode_number_end: row.episode_number_end,
+        album_id: row.album_id,
         poster_item_id: row.poster_item_id,
         artwork_url: row
             .podcast_id
@@ -4445,6 +4695,10 @@ pub fn routes() -> Router<AppState> {
             "/api/v1/stream/{file_id}/download-aac.mp4",
             get(stream_download_aac),
         )
+        .route(
+            "/api/v1/stream/{file_id}/download-h264.mp4",
+            get(stream_download_h264),
+        )
         .route("/api/v1/playback/start", post(report_start))
         .route("/api/v1/playback/progress", post(report_progress))
         .route("/api/v1/playback/stopped", post(report_stopped))
@@ -4705,7 +4959,7 @@ mod tests {
     fn the_aac_fallback_recipe() {
         // Stereo (or unknown): 128 kb/s AAC, first audio stream only,
         // index at the front, written under the part name.
-        let args = audio_fallback_args("/media/b/01.opus", false, Some(2));
+        let args = audio_fallback_args("/media/b/01.opus", false, Some(2), false);
         assert_eq!(after(&args, "-i"), Some("/media/b/01.opus"));
         assert_eq!(after(&args, "-map"), Some("0:a:0"));
         assert_eq!(after(&args, "-c:a"), Some("aac"));
@@ -4715,20 +4969,24 @@ mod tests {
         assert_eq!(args.last().map(|s| s.as_str()), Some(AUDIO_FALLBACK_PART));
         assert!(!args.iter().any(|a| a == "-ac"));
         assert_eq!(
-            after(&audio_fallback_args("x", false, None), "-b:a"),
+            after(&audio_fallback_args("x", false, None, false), "-b:a"),
             Some("128k")
         );
         // Mono stays mono, at half the rate; surround folds to stereo.
-        let mono = audio_fallback_args("x", false, Some(1));
+        let mono = audio_fallback_args("x", false, Some(1), false);
         assert_eq!(after(&mono, "-b:a"), Some("64k"));
         assert!(!mono.iter().any(|a| a == "-ac"));
-        let surround = audio_fallback_args("x", false, Some(6));
+        let surround = audio_fallback_args("x", false, Some(6), false);
         assert_eq!(after(&surround, "-b:a"), Some("128k"));
         assert_eq!(after(&surround, "-ac"), Some("2"));
         // AAC in the wrong container is copied, not re-encoded.
-        let copy = audio_fallback_args("x.aac", true, Some(2));
+        let copy = audio_fallback_args("x.aac", true, Some(2), false);
         assert_eq!(after(&copy, "-c:a"), Some("copy"));
         assert!(!copy.iter().any(|a| a == "-b:a"));
+        // A song is made at twice the rate, with the careful coder.
+        let song = audio_fallback_args("x.flac", false, Some(2), true);
+        assert_eq!(after(&song, "-b:a"), Some("256k"));
+        assert!(!song.iter().any(|a| a == "-aac_coder"));
     }
 
     #[test]

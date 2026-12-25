@@ -13,10 +13,14 @@
     recent,
     recordSearch,
   } from '$lib/recentSearches.svelte';
+  import AlbumGrid from '$lib/AlbumGrid.svelte';
+  import ListTile from '$lib/ListTile.svelte';
+  import type { MusicHits } from '$lib/music';
+  import TrackList from '$lib/TrackList.svelte';
   import { session } from '$lib/session.svelte';
   import ShowArt from '$lib/ShowArt.svelte';
   import { hitHref, type TranscriptHit } from '$lib/transcripts';
-  import { formatDate, formatDurationMs, type Item, type RailItem } from '$lib/types';
+  import { formatDate, formatDurationMs, posterUrl, type Item, type RailItem } from '$lib/types';
 
   interface PersonHit {
     id: string;
@@ -43,11 +47,13 @@
     podcasts: PodcastHit[];
     channels: ChannelHit[];
     stations: ChannelHit[];
+    music: MusicHits;
   }
 
   const found = (r: SearchData) =>
     r.items.length + r.people.length + r.episodes.length + r.podcasts.length +
-    r.channels.length + r.stations.length;
+    r.channels.length + r.stations.length +
+    r.music.artists.length + r.music.albums.length + r.music.tracks.length;
 
   let q = $state('');
   let results = $state<SearchData | null>(null);
@@ -133,7 +139,7 @@
 </script>
 
 <form class="field search-box" role="search" onsubmit={onSubmit}>
-  <label for="q">Title, person, channel, station or something said in a podcast</label>
+  <label for="q">Title, person, song, channel, station or something said in a podcast</label>
   <input
     id="q"
     type="search"
@@ -189,6 +195,34 @@
     {#each results.people as person (person.id)}
       <Rail title={person.name} items={person.items} />
     {/each}
+    {#if results.music.artists.length}
+      <section aria-labelledby="artists-heading">
+        <h2 id="artists-heading">Artists</h2>
+        <div class="grid">
+          {#each results.music.artists as a (a.id)}
+            <ListTile
+              round
+              href={`/artist/${a.id}`}
+              name={a.name}
+              sub={`${a.album_count} ${a.album_count === 1 ? 'album' : 'albums'}`}
+              covers={a.cover_item_id ? [posterUrl(a.cover_item_id)] : []}
+            />
+          {/each}
+        </div>
+      </section>
+    {/if}
+    {#if results.music.albums.length}
+      <section aria-labelledby="albums-heading">
+        <h2 id="albums-heading">Albums</h2>
+        <AlbumGrid albums={results.music.albums} />
+      </section>
+    {/if}
+    {#if results.music.tracks.length}
+      <section aria-labelledby="songs-heading">
+        <h2 id="songs-heading">Songs</h2>
+        <TrackList tracks={results.music.tracks} />
+      </section>
+    {/if}
     {#if results.podcasts.length}
       <section aria-labelledby="podcasts-heading">
         <h2 id="podcasts-heading">Podcasts</h2>

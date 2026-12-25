@@ -25,7 +25,7 @@
 //! - playback: an ICY station plays as audio-only HLS with its
 //!   `StreamTitle` as now playing (changing as the stream says), and no
 //!   metadata left in the segments; a cover-art MP3 plays with no video;
-//!   an Opus station is refused with the reason; a TV stream is never
+//!   Opus and Vorbis stations are converted to AAC (D151); a TV stream is never
 //!   asked for ICY metadata;
 //! - removing a station takes its channel and its favourites;
 //! - no answer, Activity entry or log line carries a station's address
@@ -141,6 +141,18 @@ fn make_fixtures(dir: &FsPath) {
             "-b:a",
             "48k",
             "valley.ogg",
+        ],
+    );
+    ffmpeg(
+        dir,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=300:sample_rate=44100:duration=180",
+            "-c:a",
+            "libvorbis",
+            "vorbis.ogg",
         ],
     );
     // A small picture: the cover art, and the station's icon.
@@ -1010,7 +1022,7 @@ async fn radio_flow() {
     assert_eq!(lighthouse["playable"], true);
     assert_eq!(lighthouse["added"], false);
     assert_eq!(lighthouse["tags"], json!(["oldies", "pop"]));
-    assert_eq!(named(&results, "Valley Lighthouse Opus")["playable"], false);
+    assert_eq!(named(&results, "Valley Lighthouse Opus")["playable"], true);
     // Added by its uuid; the server reads its address.
     for bad in [
         json!({"stationuuid": "../json/servers"}),
@@ -1303,19 +1315,22 @@ async fn radio_flow() {
         "no ICY: no title"
     );
 
-    // The M3U's AAC station plays; the Opus one is refused with why.
+    // The M3U's AAC station plays; the Opus one is converted (D151).
     let info = sam.ok(Method::GET, &info_path(&night_ch), None).await;
     assert_eq!(info["audio"]["codec"], "aac");
     assert_eq!(info["video"], Value::Null);
-    let (s, v) = admin.get(&info_path(&valley_ch)).await;
-    assert_eq!(s, 422, "{v}");
-    assert!(
-        v["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("sound is OPUS"),
-        "{v}"
-    );
+    assert_eq!(info["converted"], false);
+    let info = admin.ok(Method::GET, &info_path(&valley_ch), None).await;
+    assert_eq!(info["converted"], true);
+    assert_eq!(info["audio"]["codec"], "aac");
+    assert_eq!(info["video"], Value::Null);
+    // Vorbis can't be copied into the HLS at all, so the run makes it AAC.
+    let vorbis = json!({"name": "Vorbis FM", "url": at("plain", "vorbis.ogg")});
+    let vorbis = admin.ok(Method::POST, &stations_path, Some(vorbis)).await;
+    seen.push(vorbis.to_string());
+    let vorbis_ch = vorbis["channel_id"].as_str().unwrap();
+    let info = admin.ok(Method::GET, &info_path(vorbis_ch), None).await;
+    assert_eq!(info["audio"]["codec"], "aac");
     // A TV channel's stream is never asked for ICY metadata.
     let info = sam.ok(Method::GET, &info_path(&tv_ch), None).await;
     assert_eq!(info["video"]["codec"], "h264");
@@ -1370,7 +1385,7 @@ async fn radio_flow() {
             .iter()
             .filter(|k| **k == "livetv.station_added")
             .count(),
-        3
+        4
     );
     assert_eq!(
         kinds

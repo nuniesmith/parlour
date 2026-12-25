@@ -3,17 +3,17 @@
   // for a new (empty) one. Shown in an audiobooks library's Collections
   // view, beside its shared collections (UI-AUDIO-REFERENCE §4.2), and as
   // the podcasts library's Playlists row (§2.2 / §4.4), where round
-  // buttons sit in a row. Overcast's row starts with built-in filtered
+  // buttons sit in a row, and as a music library's Playlists view (D147). Overcast's row starts with built-in filtered
   // views; those come with the podcast Home task, before these.
   import { api } from './api';
   import ListTile from './ListTile.svelte';
-  import { formatDurationMs, type PlaylistDetail, type PlaylistSummary } from './types';
+  import { formatDurationMs, PLAYLIST_HOLDS, type PlaylistDetail, type PlaylistKind, type PlaylistSummary } from './types';
 
   let {
     libraryId,
     round = false,
     kind,
-  }: { libraryId: string; round?: boolean; kind: 'audiobooks' | 'podcasts' } = $props();
+  }: { libraryId: string; round?: boolean; kind: PlaylistKind } = $props();
 
   let playlists = $state<PlaylistSummary[] | null>(null);
   let error = $state<string | null>(null);
@@ -55,8 +55,8 @@
   }
 
   function sub(p: PlaylistSummary): string {
-    const what = kind === 'podcasts' ? 'episode' : 'book';
-    const n = `${p.item_count} ${what}${p.item_count === 1 ? '' : 's'}`;
+    const holds = PLAYLIST_HOLDS[kind];
+    const n = `${p.item_count} ${p.item_count === 1 ? holds.one : holds.many}`;
     const len = formatDurationMs(p.duration_ms);
     return len ? `${n} · ${len}` : n;
   }
@@ -91,7 +91,7 @@
   {:else if playlists.length === 0}
     <p class="dim">
       No playlists yet. Make one here, or use “Add to playlist” on
-      {kind === 'podcasts' ? 'an episode' : 'a book'}. Your playlists are yours alone.
+      {PLAYLIST_HOLDS[kind].a}. Your playlists are yours alone.
     </p>
   {:else}
     <ul class:row={round} class:grid={!round} class="tiles">

@@ -14,18 +14,25 @@ class BookPlayerTest {
         override fun listen(events: SpeakerEvents?, back: Int) { this.events = events }
         override fun length() = length
         override fun load(url: String, position: Long, play: Boolean, speed: Double) {
-            loads.add("$url @$position"); since = null; from = position; this.speed = speed
+            loads.add("$url @$position"); next = null; since = null; from = position; this.speed = speed
             if (play) play(speed)
         }
+        /** What follows by itself, when [gapless]. */
+        var gapless = false; var next: String? = null
+        override fun next(url: String?): Boolean { if (gapless) next = url; return gapless }
+        fun goOn() { loads.add("${checkNotNull(next)} by itself"); next = null; from = 0; since = time(); events?.moved() }
+        var volume = 1.0
+        override fun volume(share: Double) { volume = share }
         override fun play(speed: Double) { from = place(); this.speed = speed; since = time(); events?.playing(true) }
         override fun pause() { from = place(); since = null; events?.playing(false) }
         // Like the phone's: a seek goes on playing unless it was paused.
         override fun seek(position: Long) { from = position; if (since != null) { since = time(); events?.playing(true) } }
         override fun place() = from + (since?.let { ((time() - it) * speed).toLong() } ?: 0)
         override fun show(title: String, book: Book, elapsed: Long, length: Long, speed: Double, playing: Boolean) { shown = "$title $elapsed/$length" }
-        override fun cover(data: String) {}
+        override fun cover(data: String?) {}
         override fun live(url: String) = error("not a station")
         override fun station(name: String, title: String?, playing: Boolean) = error("not a station")
+        override fun song(title: String, artist: String, album: String, elapsed: Long, length: Long, playing: Boolean) { shown = "$title $elapsed/$length" }
         override fun close() { closed = true }
     }
 

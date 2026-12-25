@@ -127,6 +127,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::book_match::routes())
         .merge(crate::book_settings::routes())
         .merge(crate::series::routes())
+        .merge(crate::music::routes())
         .merge(crate::shelves::routes())
         .merge(crate::listening::routes())
         .merge(crate::qoe::routes())
@@ -148,6 +149,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::sidecars::routes())
         .merge(crate::podcast_admin::routes())
         .merge(crate::podcast_api::routes())
+        .merge(crate::payments::routes())
         .merge(crate::livetv::routes())
         .merge(crate::livetv_admin::routes())
         .merge(crate::livetv_guide::routes())
@@ -519,7 +521,6 @@ mod tests {
             ("GET", "/api/v1/admin/profiles"),
             ("POST", "/api/v1/admin/collections"),
             ("GET", "/api/v1/podcasts/opml"),
-            ("GET", "/api/v1/search/recent"),
             (
                 "GET",
                 "/api/v1/items/00000000-0000-0000-0000-000000000000/playback-info",

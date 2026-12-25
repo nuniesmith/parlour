@@ -34,7 +34,8 @@ Forget removes the local copy; revoke the sign-in in web Settings → Devices.
 The phone skips HTTP entries, even on a private network. Sign in again after
 changing the address list. No Google Play Services dependency is required.
 
-**Search** finds titles, episodes and people as you type. A library is a grid
+**Search** finds titles, episodes and people as you type, and offers recent
+searches before that, as on iOS. A library is a grid
 of posters, loaded 60 at a time as you scroll, with four sort orders and the
 same filters as iOS (D127). Details show the artwork, rating, length, genres,
 cast and similar titles. Check that a large library scrolls smoothly and keeps
@@ -46,6 +47,10 @@ the player's bottom row changes the track in both; a converted stream can lose
 PGS captions. Leave after 30 seconds and reopen to check progress.
 Switch networks during playback to check that a new plan starts near the
 old position. The app retries other matching origins once each.
+
+Dragging the time bar shows a picture of the place above it, once the server has
+made them in its off-peak window (D90). Drag slowly and quickly through a whole
+film. The pictures should keep up, and match where playback then starts.
 
 The player follows the profile's skip and autoplay preferences with the same
 `PlayerGuide.kt` as iOS; `Viewing.kt` runs it and `Watch.kt` draws it (D128).
@@ -99,8 +104,11 @@ Remove it and see the space come back.
 the marked passage keeps up with the voice, that a scroll stops the following,
 and that a support link opens the browser.
 
+**Boost this show** works as on iOS (below), on phones only.
+
 Playlists and collections are where iOS has them, with the same rules (below).
-Check that the keyboard leaves the name fields in sight. Move an entry twice,
+As an admin, make a collection, add a book to it and delete it: the app should
+show each change once you tap Done. Check that the keyboard leaves the name fields in sight. Move an entry twice,
 then remove the last one: the playlist goes with it.
 
 **Your listening** is near the end of Home, as on iOS. Check that a session from
@@ -119,12 +127,23 @@ here and on the web. As an admin, open **Review everyone's requests**, sign in
 and decline them. Posters should load, and "Available" should show on Home when
 a request arrives, until you dismiss it.
 
+Music works as on iOS (D147), below. The notification and the lock screen have
+previous and next. On a phone, check an album with the screen off for several
+songs, a FLAC one among them, and those buttons; on a Fire TV, play an album with
+the remote, open the player from the bar at the bottom, take a song out of the
+queue, and come Back to the song you pressed. Then play a live album or a mix
+whose songs run together: there should be no gap (D150). Shuffle old and new
+albums: they should sound equally loud, until you turn **Even volume** off (D152).
+Open **Lyrics** for a song that has them: the marked line should keep up, and the
+remote should be able to pick a line and play from it (D153).
+
 Live TV, the guide and radio work as on iOS (D126). `LiveWatch.kt` plays a
 channel and `LiveScreens.kt` draws the rest. The unit tests use a stand-in
 decoder, so check on a phone: watch a channel for some minutes, change channel
 a few times quickly, and turn the phone. Pause for ten seconds and for a
 minute: after the longer pause it goes on live. Try an MPEG-2, an HEVC and a
-Dolby channel: each should play or name what the phone can't decode (D130). Go
+Dolby channel: each should play. One the phone can't decode takes some seconds
+more, because the server converts it (D151). Go
 to the phone's home screen: the picture shrinks, and closing its window frees
 the tuner. Scroll the guide sideways and to another day. Play a radio station,
 lock the phone, use the notification's button, and take a call: the station
@@ -159,6 +178,8 @@ In a library, hold Down past the first 60 titles: more should load before the
 end. Choose and clear a filter, and search with the TV's own keyboard.
 Check playback, seeking, subtitles, audio and resume on direct and HLS
 titles. Watch a full episode and check for stalls or app restarts.
+Move along the time bar with Left and Right: a picture of the place shows above
+it, once the server has made them.
 When Skip or the next-episode card appears, it should have the gold outline, so
 Select uses it. Up, Down and Play/Pause should still reach the player, and the
 outline should return to the button once the player's controls go away. Let an
@@ -206,7 +227,9 @@ to saved servers. Reopening checks the server ID over HTTPS in LAN, tailnet,
 public and original address order before sending the token. Forget removes the
 local entry. Revoke devices in web Settings → Devices.
 
-Search finds titles, episodes and people as you type. A library is a grid of
+Search finds titles, episodes and people as you type. Before you type, it
+offers the profile's recent searches, the same ones as on the web; a search is
+kept once you open something it found. A library is a grid of
 posters, loaded 60 at a time as you scroll, with four sort orders and filters
 for unwatched, genre, rating and year, and type where a library holds both
 movies and series (D127). Details show the artwork, rating, length, genres, cast and
@@ -249,6 +272,17 @@ podcasts**, and a result opens the transcript there without playing it. Show and
 episode pages list the feed's support links, which open in the browser. The
 rules are in `Transcripts.kt` (D133).
 
+**Boost this show** appears when the feed says whom to pay (D155,
+[how it works](../docs/PODCAST-PAYMENTS.md)). It spends real money. To try it,
+make a wallet connection with a limit of a few hundred sats, and send the
+smallest sum the show accepts. Check the wallet's own list against **What you've
+sent**. Then send one, close the app at once, open it again, and check that the
+wallet shows one payment, not two.
+
+**Sats while you listen** is on the same page, off until you turn it on for a
+show (D156). Try it with 1 sat a minute and a limit of 20: play eleven minutes
+with the phone locked, and see one payment of 10 sats in the wallet.
+
 **Download to this device** on a book's or an episode's page keeps it for
 listening without the server; **Downloads** on Home lists them (D135). iOS
 fetches the files itself, also while the app is closed, though swiping the app
@@ -261,13 +295,23 @@ a large book on mobile data with the phone locked, then turn on flight mode,
 reopen the app, listen, and see the place on the web once you are back online.
 
 Films and episodes of shows have the same button (D141, D143). They wait for
-Wi-Fi unless you choose **Download now anyway**. One that is over 5 Mb/s, or
-whose picture the phone can't show, can't be kept yet, and its page says so. A
+Wi-Fi unless you choose **Download now anyway**. The server first converts one
+that is over 5 Mb/s, or whose picture the phone can't show (D146). That takes
+minutes, and waits while someone watches a converted video. You can close the
+app meanwhile; the download starts when you open it again. A
 kept one plays from the device with its text captions, Skip buttons and saved
 place. The next episode follows only when it is kept too. On an iPhone, check a
 film over Wi-Fi with the phone locked; start one on mobile data and see it wait;
 play an HEVC one and one with several languages; then watch in flight mode and
 see the place on the web later.
+
+An album of music has the button too (D149), and downloads on any network. Its
+songs then play from the device, also from a playlist. On a phone, keep a FLAC
+album, turn on flight mode, open it from the first screen and listen to several
+songs with the phone locked. Plays and likes made offline aren't sent later.
+
+**Download next 3 episodes** on a show's page keeps the next three this profile
+hasn't watched, and lists what became of each (D145).
 
 **Series** and **Authors** list and search an audiobooks library too, and the
 names on a book's page open them. An author's page keeps to the library it was
@@ -275,12 +319,15 @@ opened from. **Your listening** on Home shows the profile's totals, last 14
 days, books, shows and sessions from every device, with days counted in the
 phone's time zone.
 
-Playlists sit above a podcasts library's shows, and under **Playlists and
-collections** in an audiobooks library. A playlist belongs to one profile and
-one library. **Add to playlist** is on every book and episode page; the ⋯
+Playlists sit above a podcasts library's shows, and have a view of their own in
+audiobooks (with collections) and music libraries. A playlist belongs to one profile and
+one library. **Add to playlist** is on every book, episode and album page
+and in a song's ⋯ menu; the ⋯
 button beside an entry moves or removes it, and removing the last one deletes
-the playlist. An entry opens its own page: as on the web, nothing plays a
-playlist through. Collections are read only here; change them in Server admin.
+the playlist. A song plays on through the list. A book or an episode opens its
+own page: as on the web, nothing plays those through.
+Admins change collections on the web's own pages, which **New collection**,
+**Edit collection** and a book's **Add to collection** open (D120).
 
 A film's or episode's page marks it watched or favourite, and films and shows
 take a thumbs up, thumbs down or **Not interested**; tapping a rating again
@@ -302,8 +349,22 @@ a programme to read about it. CH − and CH + change channel in the player. A
 radio library lists its stations, with this profile's favourites first. Radio
 keeps playing while you browse, in other apps and with the phone locked; Stop
 frees its tuner. Search finds channels and stations too. A channel the phone
-can't decode, such as MPEG-2 or HEVC, says so. The rules are in `Live.kt`;
+can't decode, such as MPEG-2 or HEVC, takes some seconds more to start, because
+the server converts it (D151). The rules are in `Live.kt`;
 `App.swift` plays the streams (D126).
+
+A music library lists its albums, artists and songs (D147). Tap a song to play
+the list from there; its ⋯ button plays it next, adds it to the queue, likes it,
+puts it in a playlist or opens its artist. The bar at the bottom opens the player, with the queue,
+shuffle and repeat. Search finds music too. On an iPhone, check an album with
+the phone locked for several songs, the lock screen's next, previous and
+scrubber, a phone call in the middle of a song, and unplugged headphones; then
+switch between music, a book and a radio station. Play a live album or a mix
+whose songs run together, also with the phone locked: there should be no gap (D150).
+Shuffle old and new albums: they should sound equally loud, until you turn
+**Even volume** off (D152). Open **Lyrics** for a song that has them: the marked
+line should keep up with the song, also after you tap another line (D153)
+([how it works](../docs/MUSIC.md)).
 
 Admin accounts see **Server admin** on Home (D120). It opens the server's web
 admin with its own username and password, because a device token is never an

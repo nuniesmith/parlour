@@ -92,8 +92,26 @@ class Finder(private val listen: (suspend (String) -> List<TranscriptHit>)? = nu
     }
 }
 
+/** The profile's last searches, the same on every device. One counts once
+ *  something it found was opened, not while someone types. */
+class RecentSearches(private val api: Phone) {
+    var all by mutableStateOf<List<RecentSearch>>(emptyList())
+        private set
+
+    suspend fun load() { all = api.recentSearches() }
+    /** The server refuses longer ones. */
+    suspend fun add(query: String) { if (query.length in 2..200) all = api.searched(query) }
+
+    /** A null [id] forgets them all. After a failure too, the list is read again: another device may have been first. */
+    suspend fun forget(id: String?) { try { api.forgetSearch(id) } finally { load() } }
+}
+
+/** What to offer while nothing is typed yet. */
+internal fun RecentSearches.offered(finder: Finder) = if (finder.query.trim().length < 2) all else emptyList()
+
 internal val Browse.foundNothing get() =
-    items.isNullOrEmpty() && episodes.isNullOrEmpty() && podcasts.isNullOrEmpty() && channels.isNullOrEmpty() && stations.isNullOrEmpty() && people.orEmpty().all { it.items.isEmpty() }
+    items.isNullOrEmpty() && episodes.isNullOrEmpty() && podcasts.isNullOrEmpty() && channels.isNullOrEmpty() && stations.isNullOrEmpty() &&
+        music?.run { artists.isNullOrEmpty() && albums.isNullOrEmpty() && tracks.isNullOrEmpty() } != false && people.orEmpty().all { it.items.isEmpty() }
 
 /** The item whose poster stands for this one: an episode row names its show. */
 internal val Video.posterId get() = posterItemId ?: id.takeIf { hasPoster == true }

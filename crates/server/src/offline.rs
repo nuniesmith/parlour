@@ -10,6 +10,8 @@
 //!   episode: its one enclosure file, as the server downloaded it
 //! - `POST /api/v1/podcast-episodes/{id}/download` — asks the server to
 //!   download an episode it only streams, so a phone can keep it (D140)
+//! - `GET /api/v1/music/albums/{id}/download` — the same for an album: a
+//!   file for each song (D149)
 //! - `POST /api/v1/items/{id}/download` — the same for a film or an
 //!   episode (D141): one file, the original or a copy in MP4
 //! - `POST /api/v1/sync/progress` — the **replay** of progress the app
@@ -104,8 +106,9 @@ pub enum NotDownloadable {
     /// the source); it is tried again when the source changes or the
     /// server restarts.
     ConversionFailed,
-    /// D141: the video is larger than [`MAX_DOWNLOAD_KBPS`], or the phone
-    /// can't show it as it is. Converting the picture isn't built yet.
+    /// D146: the video is larger than [`MAX_DOWNLOAD_KBPS`], or the phone
+    /// can't show it, and this server can't convert it: it has no working
+    /// encoder, or no tone mapper for an HDR picture.
     NeedsConversion,
     /// D141: a video's copy doesn't fit on the server's cache disk.
     NoRoom,
@@ -121,14 +124,17 @@ pub struct ManifestFile {
     /// The id the URL serves: a book track's media file, or for an
     /// episode the episode itself.
     pub file_id: Uuid,
-    /// The track's place in the book (0 for an episode's enclosure).
+    /// An album's: the song this is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item_id: Option<Uuid>,
+    /// The track's place in the book or the album (0 for an episode's enclosure).
     pub index: i32,
-    /// `track` (a book's), `enclosure` (an episode's) or `video`.
+    /// `track` (a book's or an album's), `enclosure` (an episode's) or `video`.
     pub role: &'static str,
     /// The file's own name, without any folder; for an AAC copy, the
     /// source's name with `.m4a` for its extension.
     pub name: String,
-    /// Book-global start, as the detail's tracks have it.
+    /// Book-global start, as the detail's tracks have it; 0 for a song.
     pub start_ms: i64,
     pub duration_ms: Option<i64>,
     pub size_bytes: i64,
@@ -162,7 +168,7 @@ pub struct ManifestChapter {
 
 #[derive(Serialize)]
 pub struct Manifest {
-    /// `book`, `episode` (a podcast's) or `video`.
+    /// `book`, `album`, `episode` (a podcast's) or `video`.
     pub kind: &'static str,
     pub id: Uuid,
     pub library_id: Uuid,
@@ -316,7 +322,7 @@ pub async fn prune_hashes(pool: &parlour_db::PgPool) -> u64 {
            AND NOT EXISTS (
                SELECT 1
                FROM (SELECT substring(h.path FROM
-                       '(?:^|/)(?:audio-aac|download|download-aac)/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:-a[0-9]+)?/(?:audio[.]m4a|video[.]mp4)$'
+                       '(?:^|/)(?:audio-aac|download|download-aac|download-h264)/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:-a[0-9]+)?/(?:audio[.]m4a|video[.]mp4)$'
                      ) AS id) c
                WHERE c.id IS NOT NULL
                  AND (EXISTS (SELECT 1 FROM media_files f WHERE f.id = c.id::uuid)
@@ -531,82 +537,165 @@ async fn book_manifest(
         return Ok(Json(manifest));
     }
     let offsets = track_offsets(&tracks.iter().map(|t| t.duration_ms).collect::<Vec<_>>());
-    // CL5: each track decided for the profile named, and the copies the
-    // profile needs settled before anything is hashed.
-    let plans: Vec<Option<(parlour_core::ClientKind, parlour_core::PlaybackPlan)>> = tracks
-        .iter()
-        .map(|t| {
-            client.map(|c| {
+    let sources = tracks
+        .into_iter()
+        .zip(offsets)
+        .map(|(t, start_ms)| ManifestSource {
+            plan: client.map(|c| {
                 (
                     c,
                     parlour_playback::decide_audio(t.container.as_deref(), t.codec.as_deref(), c),
                 )
-            })
+            }),
+            file_id: t.id,
+            item_id: None,
+            index: t.track_index,
+            name: file_name(&t.relative_path),
+            path: t.path,
+            start_ms,
+            duration_ms: t.duration_ms,
+            size_bytes: t.size_bytes,
+            container: t.container,
+            codec: t.codec,
         })
         .collect();
-    let mut fetches = Vec::with_capacity(tracks.len());
-    for (t, plan) in tracks.iter().zip(&plans) {
+    Ok(Json(
+        with_files(&app, profile_id, user.device_id(), manifest, sources).await?,
+    ))
+}
+
+/// One audio file of a book or an album, decided for the player.
+pub(crate) struct ManifestSource {
+    pub file_id: Uuid,
+    /// The song it is, of an album.
+    pub item_id: Option<Uuid>,
+    pub index: i32,
+    pub name: String,
+    pub path: String,
+    pub start_ms: i64,
+    pub duration_ms: Option<i64>,
+    pub size_bytes: i64,
+    pub container: Option<String>,
+    pub codec: Option<String>,
+    pub plan: Option<(parlour_core::ClientKind, parlour_core::PlaybackPlan)>,
+}
+
+/// The manifest with `sources` to fetch, or why it can't be yet. The
+/// copies the player needs are settled before anything is hashed (CL5).
+async fn with_files(
+    app: &AppState,
+    profile_id: Uuid,
+    device: Option<Uuid>,
+    mut manifest: Manifest,
+    sources: Vec<ManifestSource>,
+) -> Result<Manifest, AppError> {
+    let mut fetches = Vec::with_capacity(sources.len());
+    for s in &sources {
         let src = async {
-            match crate::playback::load_audio_source(&app, t.id).await {
+            match crate::playback::load_audio_source(app, s.file_id).await {
                 Ok(src) => Ok(Some(src)),
                 Err(AppError::NotFound(_)) => Ok(None),
                 Err(e) => Err(e),
             }
         };
-        fetches.push(fetch_for(&app, plan.map(|(_, p)| p), src).await?);
+        fetches.push(fetch_for(app, s.plan.map(|(_, p)| p), src).await?);
     }
-    if let Err(reason) = settle_copies(&app, &mut fetches) {
+    if let Err(reason) = settle_copies(app, &mut fetches) {
         manifest.reason = Some(reason);
-        return Ok(Json(manifest));
+        return Ok(manifest);
     }
-    let mut files = Vec::with_capacity(tracks.len());
-    for (((t, start_ms), plan), fetch) in tracks.into_iter().zip(offsets).zip(plans).zip(fetches) {
-        let token = make_token(&app.playback, t.id, profile_id, user.device_id());
-        let name = file_name(&t.relative_path);
-        let plan = plan.map(|(c, p)| crate::playback::AudioPlanDto::new(p, c));
-        let file = match fetch {
-            Fetch::Copy(copy) => ManifestFile {
-                file_id: t.id,
-                index: t.track_index,
-                role: "track",
-                name: copy_name(&name),
-                start_ms,
-                duration_ms: t.duration_ms,
-                size_bytes: copy.size_bytes,
-                sha256: copy.sha256,
-                content_type: "audio/mp4",
-                container: t.container,
-                codec: t.codec,
-                delivery: "aac",
-                plan,
-                url: format!("/api/v1/stream/{}/aac.m4a?token={token}", t.id),
-            },
+    let mut files = Vec::with_capacity(sources.len());
+    for (s, fetch) in sources.into_iter().zip(fetches) {
+        let token = make_token(&app.playback, s.file_id, profile_id, device);
+        let (name, size_bytes, sha256, content_type, delivery, asset) = match fetch {
+            Fetch::Copy(copy) => (
+                copy_name(&s.name),
+                copy.size_bytes,
+                copy.sha256,
+                "audio/mp4",
+                "aac",
+                "/aac.m4a",
+            ),
             _ => {
-                let Some(sha256) = file_sha256(&app.pool, &t.path, t.size_bytes).await? else {
+                let Some(sha256) = file_sha256(&app.pool, &s.path, s.size_bytes).await? else {
                     manifest.reason = Some(NotDownloadable::Changing);
-                    return Ok(Json(manifest));
+                    return Ok(manifest);
                 };
-                ManifestFile {
-                    file_id: t.id,
-                    index: t.track_index,
-                    role: "track",
-                    name,
-                    start_ms,
-                    duration_ms: t.duration_ms,
-                    size_bytes: t.size_bytes,
-                    sha256,
-                    content_type: content_type_for(t.container.as_deref(), &t.path),
-                    container: t.container,
-                    codec: t.codec,
-                    delivery: "file",
-                    plan,
-                    url: format!("/api/v1/stream/{}?token={token}", t.id),
-                }
+                let content_type = content_type_for(s.container.as_deref(), &s.path);
+                (s.name, s.size_bytes, sha256, content_type, "file", "")
             }
         };
-        files.push(file);
+        files.push(ManifestFile {
+            file_id: s.file_id,
+            item_id: s.item_id,
+            index: s.index,
+            role: "track",
+            name,
+            start_ms: s.start_ms,
+            duration_ms: s.duration_ms,
+            size_bytes,
+            sha256,
+            content_type,
+            container: s.container,
+            codec: s.codec,
+            delivery,
+            plan: s
+                .plan
+                .map(|(c, p)| crate::playback::AudioPlanDto::new(p, c)),
+            url: format!("/api/v1/stream/{}{asset}?token={token}", s.file_id),
+        });
     }
-    Ok(Json(finish(manifest, files)))
+    Ok(finish(manifest, files))
+}
+
+/// `GET /api/v1/music/albums/{id}/download` (D149): an album's manifest,
+/// with the file of each song that `/music/tracks` would stream to this
+/// player (`?client=&plays=`), or its AAC copy.
+async fn album_manifest(
+    State(app): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+    Query(q): Query<crate::music::PlayerQuery>,
+) -> Result<Json<Manifest>, AppError> {
+    let profile_id = active_profile(&user)?;
+    let album_id = parse_id(&id, "album")?;
+    let player = crate::music::Player::new(&q, &user, None)?;
+    let head: TitleHead = sqlx::query_as(
+        "SELECT i.library_id, i.title FROM media_items i
+         JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $1
+         WHERE i.id = $2 AND i.kind = 'album'",
+    )
+    .bind(profile_id)
+    .bind(album_id)
+    .fetch_optional(&app.pool)
+    .await
+    .map_err(AppError::from)?
+    .ok_or_else(|| AppError::NotFound("no such album".into()))?;
+    let sources = crate::music::album_sources(&app, profile_id, &player, album_id).await?;
+    let duration: i64 = sources.iter().filter_map(|s| s.duration_ms).sum();
+    let mut manifest = Manifest {
+        kind: "album",
+        id: album_id,
+        library_id: head.library_id,
+        podcast_id: None,
+        title: head.title,
+        duration_ms: Some(duration).filter(|d| *d > 0),
+        downloadable: false,
+        reason: None,
+        version: None,
+        total_bytes: 0,
+        files: Vec::new(),
+        chapters: Vec::new(),
+        urls_expire_at: urls_expire_at(),
+        video: None,
+    };
+    if sources.is_empty() {
+        manifest.reason = Some(NotDownloadable::Unavailable);
+        return Ok(Json(manifest));
+    }
+    Ok(Json(
+        with_files(&app, profile_id, player.device, manifest, sources).await?,
+    ))
 }
 
 fn finish(mut manifest: Manifest, files: Vec<ManifestFile>) -> Manifest {
@@ -743,6 +832,7 @@ async fn episode_manifest(
     let file = match fetch {
         Fetch::Copy(copy) => ManifestFile {
             file_id: e.id,
+            item_id: None,
             index: 0,
             role: "enclosure",
             name: copy_name(&file_name(&path)),
@@ -765,6 +855,7 @@ async fn episode_manifest(
             };
             ManifestFile {
                 file_id: e.id,
+                item_id: None,
                 index: 0,
                 role: "enclosure",
                 name: file_name(&path),
@@ -787,32 +878,30 @@ async fn episode_manifest(
 // ================================================================== video
 
 /// D141: the most a video may average to be kept on a phone as it is:
-/// about 4.5 GB for two hours. A larger one needs converting.
+/// about 4.5 GB for two hours. A larger one is converted.
 pub const MAX_DOWNLOAD_KBPS: i64 = 5000;
 
 /// How long a video's manifest waits for its file to be hashed before it
 /// says to ask again: reading several gigabytes outlasts a request.
 const HASH_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// What of a video a phone fetches: `Some(None)` the original,
-/// `Some(Some(_))` a copy with that sound, `None` neither, because the
-/// picture would have to be converted.
+/// What of a video a phone fetches.
 pub fn video_delivery(
     facts: &parlour_playback::FileFacts,
     caps: &parlour_playback::DeviceCaps,
-) -> Option<Option<crate::playback::RemuxSound>> {
-    use crate::playback::RemuxSound;
+) -> crate::playback::Delivery {
+    use crate::playback::{Delivery, RemuxSound};
     use parlour_core::{PlaybackAction, PlaybackReason};
     // Without a length its size for two hours isn't known.
     if facts.bitrate_kbps.is_none_or(|k| k > MAX_DOWNLOAD_KBPS) {
-        return None;
+        return Delivery::Convert;
     }
     let plan = parlour_playback::decide(facts, caps);
     match (plan.action, plan.reason) {
-        (PlaybackAction::DirectPlay, _) => Some(None),
-        (PlaybackAction::Remux, _) => Some(Some(RemuxSound::Copy)),
-        (_, PlaybackReason::AudioCodecUnsupported) => Some(Some(RemuxSound::Aac)),
-        _ => None,
+        (PlaybackAction::DirectPlay, _) => Delivery::Original,
+        (PlaybackAction::Remux, _) => Delivery::Copy(RemuxSound::Copy),
+        (_, PlaybackReason::AudioCodecUnsupported) => Delivery::Copy(RemuxSound::Aac),
+        _ => Delivery::Convert,
     }
 }
 
@@ -843,7 +932,7 @@ async fn hash_in_time(
 }
 
 #[derive(FromRow)]
-struct VideoHead {
+struct TitleHead {
     library_id: Uuid,
     title: String,
 }
@@ -866,7 +955,7 @@ async fn video_manifest(
     Query(q): Query<VideoQuery>,
     Json(body): Json<crate::playback::PlaybackInfoBody>,
 ) -> Result<Json<Manifest>, AppError> {
-    use crate::playback::VideoFile;
+    use crate::playback::{Delivery, VideoFile};
     let profile_id = active_profile(&user)?;
     let item_id = parse_id(&id, "video")?;
     let client = crate::playback::audio_client(q.client.as_deref())?
@@ -877,7 +966,7 @@ async fn video_manifest(
         None => None,
     }
     .unwrap_or_else(|| parlour_playback::DeviceCaps::table(client));
-    let head: VideoHead = sqlx::query_as(
+    let head: TitleHead = sqlx::query_as(
         "SELECT library_id, title FROM media_items WHERE id = $1 AND kind IN ('movie', 'episode')",
     )
     .bind(item_id)
@@ -910,14 +999,13 @@ async fn video_manifest(
     let Some(source) = source else {
         return no(manifest, NotDownloadable::Unavailable);
     };
-    let Some(sound) = video_delivery(&source.facts, &caps) else {
-        return no(manifest, NotDownloadable::NeedsConversion);
-    };
-    let (path, size_bytes, copy) = match source.download(&app, sound) {
+    let delivery = video_delivery(&source.facts, &caps);
+    let (path, size_bytes, copy) = match source.download(&app, delivery) {
         VideoFile::Ready(path, size, copy) => (path.to_string_lossy().to_string(), size, copy),
         VideoFile::Making => return no(manifest, NotDownloadable::Converting),
         VideoFile::Failed => return no(manifest, NotDownloadable::ConversionFailed),
         VideoFile::NoRoom => return no(manifest, NotDownloadable::NoRoom),
+        VideoFile::Impossible => return no(manifest, NotDownloadable::NeedsConversion),
     };
     let sha256 = match hash_in_time(&app, &path, size_bytes).await? {
         Some(Some(sha256)) => sha256,
@@ -934,6 +1022,7 @@ async fn video_manifest(
     let name = file_name(source.path());
     let file = ManifestFile {
         file_id: source.file_id(),
+        item_id: None,
         index: 0,
         role: "video",
         name: if copy { renamed(&name, "mp4") } else { name },
@@ -947,10 +1036,13 @@ async fn video_manifest(
             content_type_for(source.facts.container.as_deref(), source.path())
         },
         container: source.facts.container.clone(),
-        codec: source.facts.video_codec.clone(),
+        codec: match delivery {
+            Delivery::Convert => Some("h264".into()),
+            _ => source.facts.video_codec.clone(),
+        },
         delivery: if copy { "mp4" } else { "file" },
         plan: None,
-        url: format!("{}token={token}", source.download_url(sound)),
+        url: format!("{}token={token}", source.download_url(delivery)),
     };
     Ok(Json(finish(manifest, vec![file])))
 }
@@ -1563,6 +1655,7 @@ async fn replay_progress(
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/audiobooks/{id}/download", get(book_manifest))
+        .route("/api/v1/music/albums/{id}/download", get(album_manifest))
         .route(
             "/api/v1/podcast-episodes/{id}/download",
             get(episode_manifest).post(fetch_episode),

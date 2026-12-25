@@ -9,15 +9,18 @@ class PodcastsTest {
     private class Output(val time: () -> Long) : Speaker {
         var events: SpeakerEvents? = null; var length = 0L; var from = 0L; var since: Long? = null
         val loads = mutableListOf<String>(); var shown = ""; var covers = 0; var back = 0
+        override fun song(title: String, artist: String, album: String, elapsed: Long, length: Long, playing: Boolean) = error("not a song")
         override fun listen(events: SpeakerEvents?, back: Int) { this.events = events; this.back = back }
         override fun load(url: String, position: Long, play: Boolean, speed: Double) { loads.add("$url @$position"); from = position; since = null; if (play) play(speed) }
+        override fun next(url: String?) = false
+        override fun volume(share: Double) = error("not a song")
         override fun play(speed: Double) { from = place(); since = time(); events?.playing(true) }
         override fun pause() { from = place(); since = null; events?.playing(false) }
         override fun seek(position: Long) { from = position; if (since != null) since = time() }
         override fun place() = from + (since?.let { time() - it } ?: 0)
         override fun length() = length
         override fun show(title: String, book: Book, elapsed: Long, length: Long, speed: Double, playing: Boolean) { shown = "$title $elapsed/$length" }
-        override fun cover(data: String) { covers++ }
+        override fun cover(data: String?) { covers++ }
         override fun live(url: String) = error("not a station")
         override fun station(name: String, title: String?, playing: Boolean) = error("not a station")
         override fun close() {}
@@ -101,6 +104,16 @@ class PodcastsTest {
         assertTrue(player.position in 34_000..36_000, "${player.position}")
         assertTrue(rig.output.shown.endsWith("/0"), rig.output.shown)
         assertTrue(rig.calls.none { "duration_ms" in it }, "${rig.calls}")
+    }
+
+    @Test fun tellsHowLongAnEpisodeWasPlayedOnTheClock() = runTest {
+        val rig = Rig(this) { episode() }
+        val played = mutableListOf<Long>()
+        val player = BookPlayer(rig.api.also { it.restore("""{"token":"fixture"}""") }, rig.api.episode("e").asBook(), "https://h", rig.output,
+            backgroundScope, speed = 2.0, episode = rig.api.episode("e"), clock = { currentTime }, heard = { episode, ms -> assertEquals("e", episode.id); played += ms })
+        player.play(); rig.after(5000)
+        player.pause(); rig.after(60_000)
+        assertEquals(5000, played.sum(), "not 10 s, and no pause")
     }
 
     @Test fun anExpiredAddressIsAskedForAgainWithItsChapters() = runTest {

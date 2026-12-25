@@ -199,7 +199,9 @@ session's uplink share, D46).
     manager's `remux` kind.
   - A copy for a phone to keep (D141) uses the same streams, as one MP4
     in `download/` or `download-aac/`. It has a slot of its own and stays
-    24 hours after its last use.
+    24 hours after its last use. One whose picture is converted (D146) is in
+    `download-h264/`, made by the ladder's encoder in another slot, and only
+    while no viewer's video is being converted.
 - **The session.** Its plan names each stream's mode: the video
   `copy`, the sound `transcode`.
 
@@ -681,9 +683,10 @@ The owner uses subtitles on most playback.
   24 s) in `<cache>/live/<channel>/<run>`, shared by every viewer and
   stopped after an idle grace or a 30-second stall. It is separate from the VOD remux
   cache. `parlour_server::livetv_play` holds the routes:
-  playback-info (which waits for the first playlist and refuses
-  codecs the client can't decode, `parlour_playback::live_refusal`)
-  and the HLS, under a channel-scoped stream token. Live sessions
+  playback-info (which waits for the first playlist; for codecs the
+  client can't decode, `parlour_playback::live_refusal`, it has
+  `parlour_server::live_convert` make H.264 and AAC from the run's own
+  window, D151) and the HLS, under a channel-scoped stream token. Live sessions
   ride the playback reports with `channel_id`: Now Playing, Activity
   and the admin stop, and no `user_data`.
   The viewer's side (LTV7) is `parlour_server::livetv_viewer`: the

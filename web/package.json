@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-    "test": "node --test tests/liveMode.test.mjs tests/radio.test.mjs tests/libraryKinds.test.mjs tests/remux.test.mjs tests/caps.test.mjs tests/recovery.test.mjs tests/qoe.test.mjs tests/transcoding.test.mjs tests/trickplay.test.mjs tests/importOptions.test.mjs tests/transcripts.test.mjs"
+    "test": "node --test tests/liveMode.test.mjs tests/radio.test.mjs tests/libraryKinds.test.mjs tests/remux.test.mjs tests/caps.test.mjs tests/recovery.test.mjs tests/qoe.test.mjs tests/transcoding.test.mjs tests/trickplay.test.mjs tests/importOptions.test.mjs tests/transcripts.test.mjs tests/listenControls.test.mjs tests/music.test.mjs"
   },
   "devDependencies": {
     "@sveltejs/adapter-static": "^3.0.0",

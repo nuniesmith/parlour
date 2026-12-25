@@ -2331,12 +2331,55 @@ the shared screens. The S tasks below stay as the iOS checklist.
   - [x] iPhone: Download on films and episodes (D143).
   - [ ] Check film downloads on an iPhone: the steps are in
     `clients/README.md`.
-  - [ ] Measure real conversions on the server that runs Parlour.
-  - [ ] Server: conversions, one at a time, giving way to viewers.
+  - [x] Measure real conversions on the server that runs Parlour: 16 to 26
+    times playing speed on Oryx's card (`docs/OFFLINE-VIDEO.md`).
+  - [x] Server: conversions, one at a time, giving way to viewers (D146).
   - [x] Android phones: Download on films and episodes (D144).
   - [ ] Check film downloads on an Android phone: the steps are in
     `clients/README.md`.
-  - [ ] "Download next 3 episodes".
+  - [x] "Download next 3 episodes" on a show's page (D145).
+- [ ] S7 (L) **Close the gaps between the web and the apps**
+  ([review](docs/PLATFORMS.md)).
+  - [x] G1: speed, sleep timer and media keys on the web's book and episode
+    pages.
+  - [x] G2: thumbnails while scrubbing, on Android and Fire TV. An iPhone moves
+    the video itself (D148).
+  - [ ] Check them on an Android phone and a Fire TV: the steps are in
+    `clients/README.md`.
+  - [x] G3: recent searches in the apps.
+  - [ ] G4: music ([how it works](docs/MUSIC.md), D147).
+    - [x] Server: scan, albums, artists, genres, tracks, plays, likes, search.
+    - [x] Web: albums, artists, songs, search, and a player with a queue.
+    - [x] iPhone and iPad.
+    - [ ] Check music on an iPhone: the steps are in `clients/README.md`.
+    - [x] Android phones and Fire TV.
+    - [ ] Check music on an Android phone and a Fire TV: the steps are in
+      `clients/README.md`.
+    - [x] Songs in playlists, on the server and the web.
+    - [x] Songs in playlists, in the apps.
+    - [x] Albums kept on an iPhone or an Android phone (D149).
+    - [ ] Check a kept album on both phones, a FLAC one among them: the steps
+      are in `clients/README.md`.
+    - [x] No gap between songs in the apps (D150).
+    - [ ] Listen for it on real phones and a Fire TV: the steps are in
+      `clients/README.md`.
+    - [ ] Scan the household's own music on Oryx and look through the albums.
+    - [x] Songs play equally loud, everywhere (D152).
+    - [ ] Listen for it on Oryx once the **Song loudness** job is done: shuffle
+      old and new albums together.
+    - [x] Lyrics from `.lrc` files and tags, everywhere (D153).
+    - [ ] Read some of the household's own on a phone and a Fire TV: the steps
+      are in `clients/README.md`.
+  - [ ] G5: suggestions on Fire TV's own home screen. Needs a real Fire TV.
+  - [x] G6: live channels a player can't decode are converted (D151).
+    - [ ] Watch an MPEG-2, an HEVC and a Dolby channel on Oryx, where the
+      graphics card converts them, on the web and on a phone.
+  - [x] G7: radio stations that send Opus, Vorbis or FLAC (D151).
+  - [x] G8: buttons in the phone apps that open the web's page for changing a
+    collection (D120).
+  - [ ] Later: an Apple TV app. The owner has no Apple TV to check it on yet.
+  - [ ] Maybe later: recording live TV. The owner skipped it on 2026-12-25;
+    the [design](docs/RECORDING.md) is kept, and D42 (e) stands.
 
 ---
 
@@ -3365,6 +3408,11 @@ this track among the streaming stages.
     balances.
 
   Depends on: P2.0-1 and the KMP app (Phase 3).
+  *The owner's go-ahead, 2026-12-25.* Spec: `docs/PODCAST-PAYMENTS.md`.
+  - [x] The history on the server, in sync and in exports (D154).
+  - [x] The wallet and boosts in the iPhone, iPad and Android apps (D155).
+  - [x] Sats while listening: off by default, with a monthly limit (D156).
+  - [ ] Try it with the owner's own wallet and a small sum.
 - [x] P2.0-W **Whisper pilot: dropped (D137).** Parlour shows the
   transcripts a feed provides and makes none.
 - [ ] P2.0-5 (—) The long tail (liveItem, alternateEnclosure,

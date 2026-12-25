@@ -133,9 +133,11 @@ const REMUX_DIR: &str = "remux";
 /// plain ones (`playback::RemuxSound`).
 const REMUX_AAC_DIR: &str = "remux-aac";
 /// Copies made for a phone to keep (D141), one MP4 file each: with the
-/// sound copied, or converted to AAC.
+/// sound copied, or converted to AAC, or with the picture converted too
+/// (D146).
 pub const DOWNLOAD_DIR: &str = "download";
 pub const DOWNLOAD_AAC_DIR: &str = "download-aac";
+pub const DOWNLOAD_H264_DIR: &str = "download-h264";
 const AUDIO_DIR: &str = "audio-aac";
 const SUBTITLE_DIR: &str = "subtitles";
 /// T13: converted ladders, `hls/<file id>/<ladder key>/`.
@@ -195,7 +197,7 @@ impl Kind {
 pub fn parse_key(key: &str) -> Option<(Kind, Uuid)> {
     let (folder, name) = key.split_once('/')?;
     let (kind, id) = match folder {
-        REMUX_DIR | REMUX_AAC_DIR | DOWNLOAD_DIR | DOWNLOAD_AAC_DIR => {
+        REMUX_DIR | REMUX_AAC_DIR | DOWNLOAD_DIR | DOWNLOAD_AAC_DIR | DOWNLOAD_H264_DIR => {
             (Kind::Remux, remux_file(name)?)
         }
         AUDIO_DIR => (Kind::Audio, name),
@@ -219,7 +221,7 @@ pub fn parse_key(key: &str) -> Option<(Kind, Uuid)> {
 pub(crate) fn is_download(path: &Path) -> bool {
     path.parent()
         .and_then(Path::file_name)
-        .is_some_and(|f| f == DOWNLOAD_DIR || f == DOWNLOAD_AAC_DIR)
+        .is_some_and(|f| f == DOWNLOAD_DIR || f == DOWNLOAD_AAC_DIR || f == DOWNLOAD_H264_DIR)
 }
 
 /// The file id in a remux folder's name: `<id>`, or `<id>-a<place>` for
@@ -278,6 +280,7 @@ pub fn scan(root: &Path) -> Vec<Found> {
         REMUX_AAC_DIR,
         DOWNLOAD_DIR,
         DOWNLOAD_AAC_DIR,
+        DOWNLOAD_H264_DIR,
         AUDIO_DIR,
         SUBTITLE_DIR,
         SEGMENTS_DIR,
@@ -1286,7 +1289,13 @@ mod tests {
         );
         // D121: and so is one carrying another audio track; D141: and one
         // for a phone to keep.
-        for folder in ["remux", "remux-aac", "download", "download-aac"] {
+        for folder in [
+            "remux",
+            "remux-aac",
+            "download",
+            "download-aac",
+            "download-h264",
+        ] {
             assert_eq!(
                 parse_key(&format!("{folder}/{id}-a12")),
                 Some((Kind::Remux, id))

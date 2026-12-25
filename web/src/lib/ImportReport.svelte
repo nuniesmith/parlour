@@ -55,6 +55,7 @@
     ['Watch history', report.watch_state],
     ['Audiobook progress', report.book_progress],
     ['Episode progress', report.episode_progress],
+    ['Podcast payments', report.payments],
     ['Recent searches', report.recent_searches],
     ['Activity entries', report.activity],
   ]);

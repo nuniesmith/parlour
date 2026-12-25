@@ -31,6 +31,9 @@ private val SPEEDS = listOf(0.8, 1.0, 1.2, 1.5, 1.75, 2.0, 2.5, 3.0)
 
 /** Speed is kept per book, on this phone (D35). */
 internal fun savedSpeed(book: String) = NSUserDefaults.standardUserDefaults.doubleForKey("speed.$book").takeIf { it > 0 } ?: 1.0
+/** Whether songs are played equally loud, on this device (D152). */
+internal fun savedEven() = !NSUserDefaults.standardUserDefaults.boolForKey("music.uneven")
+internal fun saveEven(on: Boolean) = NSUserDefaults.standardUserDefaults.setBool(!on, "music.uneven")
 private fun saveSpeed(book: String, speed: Double) = NSUserDefaults.standardUserDefaults.setDouble(speed, "speed.$book")
 
 /** The ways to look at an audiobooks library. [find]: what its search box looks for. */
@@ -41,7 +44,7 @@ internal enum class BookView(val label: String, val find: String? = null) {
 
 /** An audiobooks library: its shelves, or its books once someone looks for one. */
 internal class BookLibrary(val id: String) {
-    val lists = Lists(id, books = true)
+    val lists = Lists(id, "audiobooks")
     var view by mutableStateOf(BookView.Shelves)
     var shelves by mutableStateOf<Shelves?>(null)
     var books by mutableStateOf<List<Book>?>(null)
@@ -276,9 +279,9 @@ internal fun Controls(player: BookPlayer) = Column(Modifier.fillMaxWidth().clip(
 }
 
 /** [change] runs a request and shows its error; [play] opens the player from a
- *  place in the book, or where it was left. */
+ *  place in the book, or where it was left. [manage]: for admins. */
 internal fun LazyListScope.book(api: Phone, page: BookPage, player: BookPlayer?, enabled: Boolean,
-                                openSeries: (String) -> Unit, openAuthor: (String) -> Unit, play: (Long?) -> Unit, download: @Composable (Book) -> Unit, change: (suspend () -> Unit) -> Unit) {
+                                openSeries: (String) -> Unit, openAuthor: (String) -> Unit, play: (Long?) -> Unit, download: @Composable (Book) -> Unit, manage: WebAdmin?, change: (suspend () -> Unit) -> Unit) {
     val book = player?.book ?: page.book
     val here = player?.position ?: book.resumePosition
     item { Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
@@ -303,7 +306,7 @@ internal fun LazyListScope.book(api: Phone, page: BookPage, player: BookPlayer?,
     } }
     if (playable) item(key = "download") { download(book) }
     item(key = "manage") {
-        fun manage(restart: Boolean = false, write: suspend () -> BookProgress) = change {
+        fun progress(restart: Boolean = false, write: suspend () -> BookProgress) = change {
             val changed = book.copy(progress = write())
             page.book = changed
             player?.changed(changed, restart)
@@ -313,9 +316,10 @@ internal fun LazyListScope.book(api: Phone, page: BookPage, player: BookPlayer?,
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Picker("More", listOfNotNull(
                 // Un-finishing puts the place back to the start, as on the web.
-                (if (finished) "Mark as not finished" else "Mark as finished") to { manage(finished) { api.progress(book.id, finished = !finished) } },
-                "Start over" to { manage(true) { api.startOver(book.id); BookProgress(positionMs = 0, finished = false) } },
-                if (finished || here == 0L) null else (if (hidden) "Show in Continue listening" else "Hide from Continue listening") to { manage { api.progress(book.id, hidden = !hidden) } },
+                (if (finished) "Mark as not finished" else "Mark as finished") to { progress(finished) { api.progress(book.id, finished = !finished) } },
+                "Start over" to { progress(true) { api.startOver(book.id); BookProgress(positionMs = 0, finished = false) } },
+                if (finished || here == 0L) null else (if (hidden) "Show in Continue listening" else "Hide from Continue listening") to { progress { api.progress(book.id, hidden = !hidden) } },
+                manage?.let { "Add to collection" to { it.open("book/${book.id}") } },
             ))
             AddToPlaylist(api, book.libraryId, book = book.id, enabled = enabled)
         }

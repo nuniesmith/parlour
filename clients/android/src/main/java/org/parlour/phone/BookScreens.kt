@@ -1,7 +1,9 @@
 package org.parlour.phone
 
+import Lists
 import DownloadLine
 import BookPlayer
+import MusicPlayer
 import RadioPlayer
 import RAIL_LABELS
 import androidx.compose.foundation.*
@@ -24,6 +26,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import chapterAt
 import clockTime
+import names
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import parlour.api.*
@@ -43,7 +46,7 @@ internal enum class BookView(val label: String, val find: String? = null) {
 /** An audiobooks library: its shelves, or its books once someone looks for one. */
 @Stable
 internal class BookLibrary(val id: String) {
-    val lists = Lists(id, books = true)
+    val lists = Lists(id, "audiobooks")
     var view by mutableStateOf(BookView.Shelves)
     var shelves by mutableStateOf<Shelves?>(null)
     var books by mutableStateOf<List<Book>?>(null)
@@ -193,6 +196,15 @@ internal fun MiniRadio(api: Connection, player: RadioPlayer, close: () -> Unit) 
     if (player.tuning) "Tuning…" else player.problem ?: if (!player.playing) "Stopped" else player.title?.let { "♪ $it" } ?: "Live", player.problem != null,
     if (player.playing || player.tuning) "Stop" else if (player.problem != null) "Try again" else "Play", player::toggle, null, close)
 
+/** Always in reach while music is loaded. */
+@Composable
+internal fun MiniMusic(api: Connection, player: MusicPlayer, open: (() -> Unit)?, close: () -> Unit) {
+    val song = player.song ?: return
+    MiniBar({ PosterCover(api, song.albumId.takeIf { song.hasCover }, song.title, Modifier.width(44.dp)) }, song.title,
+        player.error ?: if (player.preparing) "Preparing…" else song.artists.names, player.error != null,
+        if (player.on) "Pause" else "Play", player::toggle, open, close)
+}
+
 @Composable
 private fun MiniBar(picture: @Composable () -> Unit, title: String, line: String, wrong: Boolean, action: String, act: () -> Unit, open: (() -> Unit)?, close: () -> Unit) =
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(12.dp)).background(PANEL)
@@ -257,10 +269,10 @@ internal fun Controls(listening: Listening, player: BookPlayer, first: Boolean) 
 }
 
 /** [change] runs a request and shows its error; [play] starts from a place in
- *  the book, or where it was left. */
+ *  the book, or where it was left. [manage] opens a page of the web UI, for admins. */
 @OptIn(ExperimentalLayoutApi::class)
 internal fun LazyListScope.book(api: Connection, page: Page, open: BookPage, listening: Listening, enabled: Boolean, openSeries: (String) -> Unit, openAuthor: (String) -> Unit,
-                                play: (Long?) -> Unit, change: (suspend () -> Unit) -> Unit) {
+                                play: (Long?) -> Unit, manage: ((String) -> Unit)?, change: (suspend () -> Unit) -> Unit) {
     val player = listening.player?.takeIf { it.book.id == open.book.id }
     val book = player?.book ?: open.book
     item { Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
@@ -289,7 +301,7 @@ internal fun LazyListScope.book(api: Connection, page: Page, open: BookPage, lis
         LaunchedEffect(player == null) { page.left = "player" }
     }
     item(key = "manage") {
-        fun manage(restart: Boolean = false, write: suspend () -> BookProgress) = change {
+        fun progress(restart: Boolean = false, write: suspend () -> BookProgress) = change {
             val changed = book.copy(progress = write())
             open.book = changed
             player?.changed(changed, restart)
@@ -301,10 +313,11 @@ internal fun LazyListScope.book(api: Connection, page: Page, open: BookPage, lis
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             @Composable fun Act(name: String, act: () -> Unit) = OutlinedButton(act, Modifier.remoteFocus(), enabled = enabled) { Text(name) }
             // Un-finishing puts the place back to the start, as on the web.
-            Act(if (finished) "Mark as not finished" else "Mark as finished") { manage(finished) { api.phone.progress(book.id, finished = !finished) } }
-            if (started || finished) Act("Start over") { manage(true) { api.phone.startOver(book.id); BookProgress(positionMs = 0, finished = false) } }
-            if (started && !finished) Act(if (hidden) "Show in Continue listening" else "Hide from Continue listening") { manage { api.phone.progress(book.id, hidden = !hidden) } }
+            Act(if (finished) "Mark as not finished" else "Mark as finished") { progress(finished) { api.phone.progress(book.id, finished = !finished) } }
+            if (started || finished) Act("Start over") { progress(true) { api.phone.startOver(book.id); BookProgress(positionMs = 0, finished = false) } }
+            if (started && !finished) Act(if (hidden) "Show in Continue listening" else "Hide from Continue listening") { progress { api.phone.progress(book.id, hidden = !hidden) } }
             AddToPlaylist(api, book.libraryId, book = book.id)
+            manage?.let { Act("Add to collection") { it("/book/${book.id}") } }
         }
     }
     book.overview?.let { item { Text(it, Modifier.remoteStop()) } }

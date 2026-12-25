@@ -631,7 +631,7 @@ pub const SCHEMA: &[Table] = &[
     },
     Table::LeftOut {
         name: "playlist_items",
-        why: "a playlist's books or podcast episodes in order (POD8); they go with \
+        why: "a playlist's books, podcast episodes or songs in order (POD8); they go with \
               playlists, and episodes stay behind with podcast_episodes",
     },
     Table::LeftOut {
@@ -739,6 +739,37 @@ pub const SCHEMA: &[Table] = &[
     Table::LeftOut {
         name: "_sqlx_migrations",
         why: "the new host keeps its own migration ledger",
+    },
+    Table::Carried {
+        name: "value_payments",
+        columns: &[
+            ("id", Value("user_data.json profiles[].payments[].id")),
+            (
+                "profile_id",
+                Reference("user_data.json profiles[].username + .profile — format v6 (D54)"),
+            ),
+            (
+                "podcast_id",
+                Reference("user_data.json profiles[].payments[].show"),
+            ),
+            (
+                "episode_id",
+                Reference("user_data.json profiles[].payments[].show + .guid"),
+            ),
+            ("show_title", Value("user_data.json profiles[].payments[].show_title")),
+            ("episode_title", Value("user_data.json profiles[].payments[].episode_title")),
+            ("action", Value("user_data.json profiles[].payments[].action")),
+            ("sats", Value("user_data.json profiles[].payments[].sats")),
+            ("paid", Value("user_data.json profiles[].payments[].paid")),
+            ("failed", Value("user_data.json profiles[].payments[].failed")),
+            ("unconfirmed", Value("user_data.json profiles[].payments[].unconfirmed")),
+            ("message", Value("user_data.json profiles[].payments[].message")),
+            ("sent_at", Value("user_data.json profiles[].payments[].sent_at")),
+            (
+                "updated_at",
+                Left("the import's own time, so synced apps see the row (CL2)"),
+            ),
+        ],
     },
 ];
 

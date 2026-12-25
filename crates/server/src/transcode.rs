@@ -265,6 +265,8 @@ pub struct Sessions {
     registry: Mutex<Registry>,
     slots: Arc<tokio::sync::Semaphore>,
     next_run: std::sync::atomic::AtomicU64,
+    /// D151: live channels being converted.
+    pub(crate) live: crate::live_convert::Conversions,
     /// Tests shorten these.
     timings: Mutex<Timings>,
 }
@@ -284,6 +286,7 @@ impl Sessions {
             registry: Mutex::new(Registry::default()),
             slots: Arc::new(tokio::sync::Semaphore::new(MAX_RUNS)),
             next_run: std::sync::atomic::AtomicU64::new(1),
+            live: Default::default(),
             timings: Mutex::new(Timings {
                 idle: IDLE,
                 stall: STALL,
@@ -312,8 +315,9 @@ impl Sessions {
         self.registry.lock().unwrap().sessions.len()
     }
 
+    /// Whether no viewer's video is being converted, a live channel's included.
     pub fn is_empty(&self) -> bool {
-        self.len() == 0
+        self.len() == 0 && !self.live.encoding()
     }
 }
 
@@ -323,7 +327,7 @@ impl Default for Sessions {
     }
 }
 
-fn ffmpeg_command() -> String {
+pub(crate) fn ffmpeg_command() -> String {
     std::env::var("PARLOUR_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string())
 }
 
@@ -517,18 +521,9 @@ pub(crate) fn admission(
 ) -> parlour_transcode::budget::Admission {
     use parlour_transcode::budget::{admit, usage, Admission};
     let dir = ladder_dir(app, file_id, stamp, out, backend);
+    let live = live_usage(app, backend, budget);
     let mut reg = app.transcodes.registry.lock().unwrap();
-    // A viewer must not be refused for capacity we can give back.
-    if let Some((path, run)) = reg.ladders.iter_mut().find_map(|(path, ladder)| {
-        ladder
-            .runs
-            .iter_mut()
-            .find(|r| r.background && path != &dir)
-            .map(|r| (path.clone(), r))
-    }) {
-        run.background = false;
-        prune(&mut reg, &path);
-    }
+    stop_background(&mut reg, Some(&dir));
     let replaced = |run: u64| {
         let mut viewers = reg.sessions.values().filter(|s| s.run == Some(run));
         viewers.clone().next().is_some()
@@ -554,7 +549,75 @@ pub(crate) fn admission(
             runs * usage(budget, &costs(&l.out))
         })
         .sum();
-    admit(budget, used, &costs(out))
+    admit(budget, used + live, &costs(out))
+}
+
+/// A viewer must not be refused for capacity we can give back: stop the
+/// run made ahead for nobody yet, unless it is the ladder `wanted`.
+fn stop_background(reg: &mut Registry, wanted: Option<&Path>) {
+    if let Some((path, run)) = reg.ladders.iter_mut().find_map(|(path, ladder)| {
+        ladder
+            .runs
+            .iter_mut()
+            .find(|r| r.background && Some(path.as_path()) != wanted)
+            .map(|r| (path.clone(), r))
+    }) {
+        run.background = false;
+        prune(reg, &path);
+    }
+}
+
+/// What converted live channels take of `backend`'s budget (D151).
+fn live_usage(
+    app: &AppState,
+    backend: BackendKind,
+    budget: parlour_transcode::budget::Budget,
+) -> u64 {
+    let costs: Vec<_> = app
+        .transcodes
+        .live
+        .costs()
+        .filter_map(|(b, cost)| (b == backend).then_some(cost))
+        .collect();
+    parlour_transcode::budget::usage(budget, &costs)
+}
+
+/// D151: room for converting one more live channel through `backend`, by
+/// the rules films follow: the budget, and on the CPU a slot, which can't
+/// be waited for. `None` when there is none.
+pub(crate) fn live_room(
+    app: &AppState,
+    backend: BackendKind,
+    cost: parlour_transcode::budget::RungCost,
+) -> Option<Option<tokio::sync::OwnedSemaphorePermit>> {
+    use parlour_transcode::budget::{admit, usage, Admission};
+    let budget = app.transcoding.budget(backend);
+    let live = budget.map_or(0, |b| live_usage(app, backend, b));
+    let mut reg = app.transcodes.registry.lock().unwrap();
+    stop_background(&mut reg, None);
+    if let Some(budget) = budget {
+        let films: u64 = reg
+            .ladders
+            .values()
+            .filter(|l| l.backend == backend)
+            .map(|l| {
+                let runs = l.runs.iter().filter(|r| r.running).count() as u64;
+                runs * usage(budget, &costs(&l.out))
+            })
+            .sum();
+        if admit(budget, films + live, &[cost]) != Admission::Whole {
+            return None;
+        }
+    }
+    if backend != BackendKind::Software {
+        return Some(None);
+    }
+    app.transcodes
+        .slots
+        .clone()
+        .try_acquire_owned()
+        .ok()
+        .map(Some)
 }
 
 /// End the sessions `matches` picks. Their runs stop unless another

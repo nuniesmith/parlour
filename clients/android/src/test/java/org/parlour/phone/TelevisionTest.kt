@@ -250,11 +250,13 @@ class TelevisionTest {
         gone("Every tuner is in use.")
     }
 
-    @Test @Config(qualifiers = "w820dp-h390dp-land-xhdpi") fun aTrackThisDeviceCannotDecodeIsNamed() {
+    @Test @Config(qualifiers = "w820dp-h390dp-land-xhdpi") fun aTrackThisDeviceCannotDecodeIsConvertedOrNamed() {
         fun track(mime: String, support: Int) = Tracks.Group(TrackGroup(mime, Format.Builder().setSampleMimeType(mime).build()), false, intArrayOf(support), booleanArrayOf(false))
         screen.tracks = Tracks(listOf(track(MimeTypes.VIDEO_MPEG2, C.FORMAT_UNSUPPORTED_SUBTYPE), track(MimeTypes.AUDIO_AAC, C.FORMAT_HANDLED)))
         television()
+        // This player finds the same track in the converted channel.
         shown("This channel's video is MPEG-2, which this device can't decode.")
+        assertEquals(1, calls.count { it.startsWith("tune a") && it.endsWith("&convert=true") })
         assertFalse(ui.runOnIdle { screen.isPlaying })
         later(30)
         assertFalse("nobody is watching it: $calls", calls.any { it.startsWith("progress") })

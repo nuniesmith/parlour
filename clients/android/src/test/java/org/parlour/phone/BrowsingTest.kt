@@ -111,6 +111,14 @@ class BrowsingTest {
         }
     }
 
+    private val searches = java.util.concurrent.CopyOnWriteArrayList(listOf("tide", "harbour & sons"))
+    private fun recent(method: String, path: String, sent: JsonElement?): String? {
+        if (!path.startsWith("search/recent")) return null
+        if (method == "POST") sent!!.jsonObject["query"]!!.jsonPrimitive.content.let { searches -= it; searches.add(0, it) }
+        if (method == "DELETE") if (path == "search/recent") searches.clear() else searches.removeIf { path.endsWith("/id-${it.length}") }
+        return buildJsonArray { searches.forEach { addJsonObject { put("id", "id-${it.length}"); put("query", it) } } }.toString()
+    }
+
     private fun start() {
         // Dialogs too: each has a window of its own.
         androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(!isTv)
@@ -129,7 +137,7 @@ class BrowsingTest {
             val body = if ("artwork" in path) picture.toResponseBody()
                 else if (taken) "{}".toResponseBody()
                 else if (refused != null) """{"error":{"code":"forbidden","message":"$refused"}}""".toResponseBody()
-                else (asking(method, path) ?: personal(method, path, url.queryParameter("seed"), sent?.let(Json::parseToJsonElement)) ?: answer(url)).toResponseBody()
+                else (recent(method, path, sent?.let(Json::parseToJsonElement)) ?: asking(method, path) ?: personal(method, path, url.queryParameter("seed"), sent?.let(Json::parseToJsonElement)) ?: answer(url)).toResponseBody()
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(if (path in broken) 500 else if (taken) 409 else if (refused != null) 403 else 200).message("").body(body).build()
         }.build()
         val store = RuntimeEnvironment.getApplication().getSharedPreferences("browsing", 0)
@@ -591,5 +599,60 @@ class BrowsingTest {
         focused("S1:E2 · Low Tide")
         back()
         focused("Search")
+    }
+
+    @Test fun aRecentSearchIsRunAgainAndForgotten() {
+        assumeFalse(isTv)
+        start()
+        click("Search")
+        shown("Recent searches")
+        picture("recent-searches")
+        click("tide")
+        shown("Film 7")
+        gone("Recent searches")
+        assertTrue("typing isn't a search to keep: $calls", calls.none { it.startsWith("POST search/recent") })
+        ui.onNode(hasSetTextAction()).performTextReplacement("harbour")
+        click("Harbour")
+        called("""POST search/recent {"query":"harbour"}""")
+        back()
+        ui.onNode(hasSetTextAction()).performTextReplacement("")
+        shown("harbour")
+        ui.onNode(hasContentDescription("Forget harbour")).performClick()
+        called("DELETE search/recent/id-7")
+        gone("harbour")
+        shown("tide")
+        click("Clear all")
+        called("DELETE search/recent")
+        gone("Recent searches")
+        back() // A search box left with the cursor in it keeps the next test waiting.
+        shown("Movies")
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun theRemotePicksARecentSearch() {
+        assumeTrue(isTv)
+        start()
+        click("Search")
+        shown("Recent searches")
+        until("not in the search box") { ui.onAllNodes(isFocused() and hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("tide")
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        focused("✕")
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        focused("Clear all")
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        until("not on “Forget tide”") { ui.onAllNodes(isFocused() and hasContentDescription("Forget tide")).fetchSemanticsNodes().isNotEmpty() }
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        called("DELETE search/recent/id-4")
+        gone("tide")
+        until("the remote is nowhere") { ui.onAllNodes(isFocused()).fetchSemanticsNodes().isNotEmpty() }
+        picture("recent-searches")
+        ui.onNodeWithText("harbour & sons").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.RequestFocus)
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        shown("No matches for “harbour & sons”.")
+        until("not in the search box") { ui.onAllNodes(isFocused() and hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+        back()
+        shown("Movies")
     }
 }

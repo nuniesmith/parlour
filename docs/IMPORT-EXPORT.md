@@ -46,13 +46,13 @@ them beside the sidecars, is XFER6 (§13.13–§13.14).
 - **D36(a) (decided 2026-12-07, owner): format version 3.** Each
   profile's audiobook and podcast-episode progress (`book_progress`,
   AB11's `hidden` and `client_updated_at` included) travels in
-  `user_data.json` (§3, §5.6, §9). The server writes version 4 and
-  reads 1 to 4. Listening sessions, chapters and the Live TV / radio
+  `user_data.json` (§3, §5.6, §9). The server writes version 6 and
+  reads 1 to 6. Listening sessions, chapters and the Live TV / radio
   tables (§17) are still not carried.
 - **D36(b) (decided 2026-12-07, owner; built 2026-12-24):** a sign-in's
   client IP stays on the server that recorded it. Exports and nightly
   backups leave it out of the Activity feed (§5.6). The format version
-  stays at 4. Bundles written before this still hold the IPs.
+  stayed at 4. Bundles written before this still hold the IPs.
 - **Readings this spec made inside D14/D25:** listed in §10 for the
   owner to veto.
 
@@ -108,6 +108,7 @@ Rules for the zip itself:
   - library `kind`: `movies` `shows` `audiobooks` `ebooks` `music`
     `podcasts` `livetv` (`livetv` added by LTV1, §17)
   - item `kind`: `movie` `series` `season` `episode` `audiobook`
+    `album` `track` (the last two from version 5, D147)
   - `metadata_status`: `unmatched` `matched` `needs_review` `failed`
   - segment `kind`: `intro` `credits` `recap`
   - segment `source`: `chapters` `fingerprint` `manual` `heuristic`
@@ -120,7 +121,7 @@ Rules for the zip itself:
   those sources.
 - **No database ids.** Every reference is by name. The one exception
   is ids that sit *inside* an Activity entry's `detail`, carried
-  as they are (§5.6).
+  as they are (§5.6). A payment's `id` isn't the database's: the phone made it.
 
 **How each thing is identified.** These are also the keys the import
 matches on, and no key repeats within a bundle:
@@ -137,6 +138,7 @@ matches on, and no key repeats within a bundle:
 | segment | (item, `kind`, `source`) |
 | image | (item, `kind`, `variant`) |
 | watch state row | (profile, `item`) |
+| payment | its `id`, made by the phone that paid |
 | recent search | (profile, `query` ignoring case) |
 | Activity entry | the whole entry (it has no key of its own) |
 
@@ -156,8 +158,18 @@ with `-` between words.
 ## 3. Versioning
 
 - **Identity:** `manifest.json` says `"format": "parlour-export"` and
-  `"format_version": 4`. That is the version this server writes.
-- **Versions read: 1 to 4** (D40, D36(a), D82).
+  `"format_version": 6`. That is the version this server writes.
+- **Versions read: 1 to 6** (D40, D36(a), D82, D147, D54).
+  - **Version 6** adds `payments[]` to each profile in `user_data.json`, what
+    it paid to podcasts (D54, D154), nothing else. Each entry has the phone's
+    own `id`, its show as `{library, feed_url}` and episode `guid` while they
+    exist, the titles, `action`, `sats`, `paid`, `failed`, `unconfirmed`,
+    `message` and `sent_at`. The import links it to the show and episode if they
+    are here, keeps it by its titles if not, and leaves an `id` it already has.
+  - **Version 5** adds two item kinds, `album` and `track`, nothing
+    else. A track's `season_number` and `episode_number` are its disc
+    and number, and its parent is its album. An older bundle that
+    holds either kind is inconsistent (§4).
   - **Version 4** drops `preferences.remote_bitrate_cap_kbps`.
     Older bundles still import. The reader ignores the cap and notes
     any set value. Version 4 rejects the field even when null.
@@ -180,7 +192,7 @@ with `-` between words.
     even empty, is inconsistent (§4), as for D40's fields.
 - **Version check first:** the reader checks those two before it
   parses anything else. So a newer bundle gets "the bundle is format
-  version 5; this server reads versions 1 to 4", not an error about
+  version 6; this server reads versions 1 to 5", not an error about
   some field.
 - **Strict:** an unknown field in any document is an error. This
   version never drops data it doesn't understand: an older server
@@ -499,6 +511,7 @@ functions, no table) came after:
 | `media_items`, `people`, `item_people`, `images` (rows with a `source_url`), `media_segments` | `catalog.json` |
 | `book_sidecars` (**v2**, D40) | `catalog.json` `items[].match` |
 | `user_data`, `activity` | `user_data.json` |
+| `value_payments` (**v6**, D54) | `user_data.json` `profiles[].payments[]` |
 | `book_progress` (**v3**, D36(a)) | `user_data.json` `profiles[].books[]` (a book's row) and `profiles[].episodes[]` (an episode's) |
 
 Columns of those tables that stay behind:
@@ -546,7 +559,7 @@ the Activity feed. The rest of the schema stays on the old host:
 | `podcast_episodes` | a show's episodes as its feed lists them, and where this host downloaded them (POD1, D32). The new host's feed checks rebuild the list; the downloaded files live in this host's own podcast store |
 | `podcast_transcripts` | the transcripts an episode's feed lists (P2.0-1). The new host's feed checks rebuild the list, as they do `podcast_episodes` |
 | `podcast_transcript_segments` | the text of the transcripts this host fetched (P2.0-2). The new host fetches them again |
-| `playlists`, `playlist_items` | each profile's own playlists, per library, with their books or episodes in order (POD8, D35). Per-profile audio state that D36(a)'s format v3 did not take up, so their place in the bundle is a later format change; not in format v1 to v3. Episode entries would name their episodes as v3's progress does (show feed URL + guid) |
+| `playlists`, `playlist_items` | each profile's own playlists, per library, with their books, episodes or songs in order (POD8, D35). Per-profile audio state that D36(a)'s format v3 did not take up, so their place in the bundle is a later format change; not in format v1 to v3. Episode entries would name their episodes as v3's progress does (show feed URL + guid) |
 | `collections`, `collection_items` | a library's shared book collections and their books in order, an admin's work (POD8, D35). Not in format v1 to v3; their place in the bundle is a later format change. Until then an admin makes them again on the new host |
 | `bookmarks` | each profile's bookmarks in its books, a time and a title (POD8, D35). Per-profile audio state that D36(a)'s format v3 did not take up, so they wait on a later format change; not in format v1 to v3 |
 | `device_tokens` | native apps' sign-ins (CL1): each token's hash, label, profile and last use. A hash is a credential, so it **never** travels, in any format and whatever D36 decides (§6); the apps sign in again on the new host |
@@ -739,7 +752,7 @@ route):
     volume;
   - records the counts on the job's result: users, profiles,
     libraries, items, watch state rows, book and episode progress
-    rows (`book_progress`, `episode_progress`; v3), recent searches,
+    rows (`book_progress`, `episode_progress`; v3), payments (v6), recent searches,
     Activity rows, artwork files, artwork left out, duplicate images left
     out, the file's name and its bytes;
   - adds an `export.completed` or `export.failed` Activity row by the
