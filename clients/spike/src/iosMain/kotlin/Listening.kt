@@ -116,8 +116,8 @@ internal fun LazyListScope.bookShelf(api: Phone, title: String, books: List<Pair
 private fun <T> LazyListScope.tileShelf(title: String, all: List<T>, tile: @Composable (T, Modifier) -> Unit) {
     if (all.isEmpty()) return
     item { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(title, style = MaterialTheme.typography.titleLarge)
-        TileRow { items(all) { tile(it, Modifier.width(132.dp)) } }
+        RowTitle(title)
+        TileRow { items(all) { tile(it, Modifier.width(POSTER)) } }
     } }
 }
 

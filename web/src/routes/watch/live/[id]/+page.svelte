@@ -854,11 +854,9 @@
   }
   .window input {
     width: 100%;
-    accent-color: var(--accent);
   }
   .vol input {
     width: 5rem;
-    accent-color: var(--accent);
   }
   .live-btn {
     font-variant-numeric: tabular-nums;

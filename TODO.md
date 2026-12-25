@@ -2257,6 +2257,9 @@ the shared screens. The S tasks below stay as the iOS checklist.
     rows that run to the screen's edge on phones (D165).
   - [x] Pictures sent at the size they are shown, and kept between runs, on the
     web and in every app (D166).
+  - [x] Home alike on the web and in every app: library tiles with a picture and
+    a count, headings that open their page, the profile's picture, and pulling
+    down to load it again (D167).
   - [ ] Compare every screen across the web and the apps, and close the
     differences.
   - [ ] Check the tabs and Settings on an iPhone and an Android phone: the steps

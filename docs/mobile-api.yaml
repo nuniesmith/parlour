@@ -1003,6 +1003,8 @@ components:
         id: {type: string}
         name: {type: string}
         kind: {type: string}
+        item_count: {type: integer, format: int64, description: 'Home only: its films, shows, books, albums, channels or stations.'}
+        art_item_id: {type: string, nullable: true, description: 'Home only: the title whose backdrop is its picture.'}
     Video:
       type: object
       required: [id, title, kind]

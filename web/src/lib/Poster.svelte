@@ -8,7 +8,14 @@
     item,
     progress = null,
     controls = true,
-  }: { item: RailItem; progress?: number | null; controls?: boolean } = $props();
+    wide = false,
+  }: {
+    item: RailItem;
+    progress?: number | null;
+    controls?: boolean;
+    /** Its wide picture, cut from the poster when it has none. */
+    wide?: boolean;
+  } = $props();
 
   // An episode reads as its show first (UI11, like the Now Playing
   // card): the series title on top, "S1:E2 · Title" under it, and
@@ -24,6 +31,9 @@
   const artId = $derived(
     item.poster_item_id !== undefined ? item.poster_item_id : item.has_poster ? item.id : null,
   );
+  const art = $derived(
+    wide && item.wide_artwork ? `/api/v1/${item.wide_artwork}` : artId ? posterUrl(artId, wide) : null,
+  );
   const label = $derived([heading, epLine, watchedLabel(item)].filter(Boolean).join(', '));
 </script>
 
@@ -32,9 +42,9 @@
   if (item.impression) void api(`/api/v1/recommendations/${item.impression}/open`,
     { method: 'POST', keepalive: true }).catch(() => {});
 }}>
-  <span class="frame">
-    {#if artId}
-      <img src={posterUrl(artId)} alt="" loading="lazy" />
+  <span class="frame" class:wide>
+    {#if art}
+      <img src={art} alt="" loading="lazy" />
     {:else}
       <span class="tile" aria-hidden="true">
         <span class="initial">{heading.charAt(0).toUpperCase()}</span>
@@ -79,6 +89,9 @@
     overflow: hidden;
     background: var(--bg-card);
     border: 1px solid var(--line);
+  }
+  .wide {
+    aspect-ratio: 16 / 9;
   }
   .poster:hover .frame,
   .poster:focus-visible .frame {

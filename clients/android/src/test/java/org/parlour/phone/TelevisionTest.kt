@@ -220,6 +220,20 @@ class TelevisionTest {
         shown("Watch 101 Harbour News now")
     }
 
+    @Test fun whatIsOnNowIsAskedForWhileHomeIsSeen() {
+        start()
+        shown("The Salt Road")
+        fun asked() = calls.count { it == "livetv/on-now" }
+        assertEquals(1, asked())
+        ui.mainClock.advanceTimeBy(61_000)
+        until("not asked again") { asked() == 2 }
+        ui.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        ui.mainClock.advanceTimeBy(300_000)
+        assertEquals("nobody sees it", 2, asked())
+        ui.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        until("not asked on return") { asked() == 3 }
+    }
+
     @Test @Config(qualifiers = "w820dp-h390dp-land-xhdpi") fun aChannelPlaysAndChangesWithoutKeepingTheOldOne() {
         assumeFalse(isTv)
         television()

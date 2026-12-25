@@ -1,6 +1,7 @@
 package org.parlour.phone
 
 import ChipRow
+import Every
 import HOUR
 import LocalMargin
 import RadioPlayer
@@ -129,9 +130,9 @@ internal class RadioPage(private val library: String) {
 }
 
 @Composable
-internal fun Logo(api: Connection, url: String?, name: String, modifier: Modifier) {
+internal fun Logo(api: Connection, url: String?, name: String, modifier: Modifier, behind: Color = Color(0xff0b0e14)) {
     val image = artwork(api, url?.takeIf { it.startsWith("/api/v1/") }?.removePrefix("/api/v1/"))
-    Box(modifier.clearAndSetSemantics {}.clip(RoundedCornerShape(6.dp)).background(Color(0xff0b0e14)), contentAlignment = Alignment.Center) {
+    Box(modifier.clearAndSetSemantics {}.clip(RoundedCornerShape(6.dp)).background(behind), contentAlignment = Alignment.Center) {
         if (image != null) Image(image, null, Modifier.fillMaxSize().padding(3.dp), contentScale = ContentScale.Fit)
         else Text(name.take(1).uppercase(), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -142,13 +143,10 @@ internal fun Logo(api: Connection, url: String?, name: String, modifier: Modifie
 private fun Loaded(vararg keys: Any?, again: Long, what: String, load: suspend () -> Unit) {
     var tries by remember { mutableIntStateOf(0) }
     var failed by remember { mutableStateOf(false) }
-    LaunchedEffect(*keys, tries) {
-        while (true) {
-            try { load(); failed = false }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { failed = true }
-            delay(again)
-        }
+    Every(again, *keys, tries) {
+        try { load(); failed = false }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { failed = true }
     }
     if (failed) Retry("Could not load $what.") { tries++ }
 }

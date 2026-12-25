@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -14,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -67,10 +69,9 @@ internal fun LazyListScope.preferences(personal: Personal, part: Preference, ena
         Choice(viewer.segmentSkip, listOf("button" to "Show a Skip button", "auto" to "Skip automatically", "off" to "Don't offer to skip"), enabled) {
             change { personal.save { put("segment_skip", it) } }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.toggleable(viewer.autoplayNext == true, enabled, Role.Switch) { change { personal.save { put("autoplay_next", it) } } }, verticalAlignment = Alignment.CenterVertically) {
             Text("Play the next episode after a countdown", Modifier.weight(1f))
-            Switch(viewer.autoplayNext == true, { change { personal.save { put("autoplay_next", it) } } },
-                Modifier.semantics { contentDescription = "Play the next episode after a countdown" }, enabled = enabled)
+            Switch(viewer.autoplayNext == true, null, enabled = enabled)
         }
         Setting("Audio language", viewer.audioLang.orEmpty(), 8, enabled, true) { change { personal.language("audio_lang", it) } }
         Quiet("Such as en. Blank plays the file's default.")
@@ -96,14 +97,16 @@ internal fun LazyListScope.preferences(personal: Personal, part: Preference, ena
     if (part != Preference.HOME) return
     val rails = viewer.homeRails.orEmpty()
     item(key = "home") { Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Quiet("The rows on Home and their order. The audiobook rows also order an audiobooks library. This app always shows your libraries at the top.")
+        Quiet("The rows on Home and their order. The audiobook rows also order an audiobooks library. Your libraries are under Search too.")
     } }
     itemsIndexed(rails, key = { _, rail -> "rail-${rail.id}" }) { index, rail ->
         val name = RAIL_LABELS[rail.id] ?: rail.id
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Switch(rail.visible, { shown -> change { personal.arrange(rails.map { if (it.id == rail.id) it.copy(visible = shown) else it }) } },
-                Modifier.semantics { contentDescription = name }, enabled = enabled && rail.id != ALWAYS_SHOWN)
-            Text(name + if (rail.id == ALWAYS_SHOWN) " (always shown)" else "", Modifier.weight(1f).padding(start = 12.dp))
+            val optional = enabled && rail.id != ALWAYS_SHOWN
+            Row(Modifier.weight(1f).toggleable(rail.visible, optional, Role.Switch) { shown -> change { personal.arrange(rails.map { if (it.id == rail.id) it.copy(visible = shown) else it }) } }, verticalAlignment = Alignment.CenterVertically) {
+                Switch(rail.visible, null, enabled = optional)
+                Text(name + if (rail.id == ALWAYS_SHOWN) " (always shown)" else "", Modifier.padding(start = 12.dp))
+            }
             listOf(Triple("↑", "up", -1), Triple("↓", "down", 1)).forEach { (arrow, way, by) ->
                 TextButton({ change { personal.arrange(rails.shifted(index, by)) } }, Modifier.semantics { contentDescription = "Move $name $way" },
                     enabled = enabled && index + by in rails.indices) { Text(arrow) }

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api } from '$lib/api';
   import { session } from '$lib/session.svelte';
+  import Shelf from '$lib/Shelf.svelte';
   import type { Candidate } from '$lib/types';
 
   type Row = { title: string; items: Candidate[] };
@@ -61,21 +62,18 @@
 {:else if !rows}<p role="status">Loading worldwide picks…</p>
 {:else}
   {#each rows as row}
-    <section>
-      <h2>{row.title}</h2>
-      <div class="track">
-        {#each row.items as item (item.provider_id)}
-          <article>
-            {#if item.poster_url}<img alt="" loading="lazy" src={item.poster_url.replace('/original/', '/w342/')} />
-            {:else}<div class="tile" aria-hidden="true">{item.title}</div>{/if}
-            <strong title={item.title}>{item.title}</strong>
-            <span class="dim">{item.year ?? 'Year unknown'}</span>
-            {#if submitted.includes(item.provider_id)}<a class="btn small" href="/requests">Requested ✓</a>
-            {:else}<button class="btn small" aria-label={`Request ${item.title}`} onclick={() => choose(item)}>Request</button>{/if}
-          </article>
-        {/each}
-      </div>
-    </section>
+    <Shelf title={row.title}>
+      {#each row.items as item (item.provider_id)}
+        <article>
+          {#if item.poster_url}<img alt="" loading="lazy" src={item.poster_url.replace('/original/', '/w342/')} />
+          {:else}<div class="tile" aria-hidden="true">{item.title}</div>{/if}
+          <strong title={item.title}>{item.title}</strong>
+          <span class="dim">{item.year ?? 'Year unknown'}</span>
+          {#if submitted.includes(item.provider_id)}<a class="btn small" href="/requests">Requested ✓</a>
+          {:else}<button class="btn small" aria-label={`Request ${item.title}`} onclick={() => choose(item)}>Request</button>{/if}
+        </article>
+      {/each}
+    </Shelf>
   {:else}<p>No new titles in these lists today.</p>{/each}
 {/if}
 <dialog bind:this={dialog} aria-labelledby="request-title" oncancel={e => { if (saving) e.preventDefault(); }}>
@@ -95,9 +93,7 @@
   header, footer, header div { display:flex; flex-wrap:wrap; align-items:center; gap:.6rem; }
   header { justify-content:space-between; }
   button[aria-pressed=true] { color:var(--accent); border-color:currentColor; }
-  section { margin:1.5rem 0; }
-  .track { display:flex; overflow-x:auto; gap:1rem; padding:.8rem 0; }
-  article { flex:0 0 clamp(8rem,15vw,11rem); min-width:0; display:grid; gap:.4rem; grid-template-columns:minmax(0,1fr); }
+  article { flex:0 0 clamp(7.9rem,15vw,11rem); scroll-snap-align:start; min-width:0; display:grid; gap:.4rem; grid-template-columns:minmax(0,1fr); }
   img,.tile { width:100%; aspect-ratio:2/3; object-fit:cover; border-radius:.6rem; }
   .tile { display:grid; place-items:center; text-align:center; padding:1rem; background:linear-gradient(145deg,#33415d,#181e2b); font-size:1.2rem; overflow-wrap:anywhere; }
   strong { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }

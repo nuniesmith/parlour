@@ -2,6 +2,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -13,6 +14,9 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.pullToRefresh
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,19 +31,27 @@ import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import parlour.api.Browse
 import parlour.api.Channel
 import parlour.api.Library
@@ -47,7 +59,7 @@ import parlour.api.Video
 import parlour.api.Viewer
 
 /** The web's colours (`web/src/app.css`). Material's own would make chosen chips, menus and dialogs purple. */
-internal val parlourColors = darkColorScheme(primary = Color(0xffedb266), onPrimary = Color(0xff1a1206), secondaryContainer = Color(0xff4a3a22), onSecondaryContainer = Color(0xfff6dcb4),
+internal val parlourColors = darkColorScheme(primary = Color(0xffe0a458), onPrimary = Color(0xff1a1206), secondaryContainer = Color(0xff4a3a22), onSecondaryContainer = Color(0xfff6dcb4),
     background = Color(0xff0b0e14), onBackground = Color(0xffe8ebf2), surface = Color(0xff171c2a), onSurface = Color(0xffe8ebf2), surfaceVariant = Color(0xff262d40),
     onSurfaceVariant = Color(0xff9aa3b5), outline = Color(0xff4a5470), outlineVariant = Color(0xff262d40), error = Color(0xffff8a80),
     surfaceContainer = Color(0xff1f2536), surfaceContainerHigh = Color(0xff1f2536), surfaceContainerHighest = Color(0xff262d40))
@@ -57,7 +69,7 @@ internal val parlourType = Typography().run { copy(headlineLarge = headlineLarge
     headlineMedium = headlineMedium.copy(fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold), headlineSmall = headlineSmall.copy(fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold),
     titleLarge = titleLarge.copy(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold)) }
 
-/** Parlour's own line icons, on a 24 by 24 grid. */
+/** Parlour's own line icons, on a 24 by 24 grid. The web has the same ones in `web/src/lib/icons.ts`. */
 private fun icon(path: String, turned: Float = 0f) = ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
     .addGroup(rotate = turned, pivotX = 12f, pivotY = 12f).addPath(addPathNodes(path), stroke = SolidColor(Color.White), strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round).clearGroup().build()
 
@@ -89,6 +101,7 @@ internal object Icons {
     val back = icon("M14.5 5.5 L8 12 L14.5 18.5")
     val down = icon("M6 9 L12 15 L18 9")
     val check = icon("M5 12.5 L10 17.5 L19.5 7")
+    val compass = icon("M3.5 12 A8.5 8.5 0 1 0 20.5 12 A8.5 8.5 0 1 0 3.5 12 M15.5 8.5 L13.5 13.5 L8.5 15.5 L10.5 10.5 Z")
     val star = icon("M12 3.8 L14.5 9.2 L20.4 9.9 L16 14 L17.2 19.8 L12 16.9 L6.8 19.8 L8 14 L3.6 9.9 L9.5 9.2 Z")
     private const val THUMB = "M3 10 H7 V21 H3 Z M7 10 L12 2 C15 2 15 5 14 9 H19 Q22 9 21 13 L19 19 Q18.5 21 16 21 H7"
     /** By [SIGNALS]' ids, as on the web. */
@@ -112,7 +125,7 @@ internal fun Modifier.toEdges(): Modifier {
 
 /** A page's row of tiles. [above]: room above and below them. */
 @Composable
-internal fun TileRow(gap: Dp = 14.dp, state: LazyListState = rememberLazyListState(), above: Dp = 0.dp, tiles: LazyListScope.() -> Unit) =
+internal fun TileRow(gap: Dp = 12.dp, state: LazyListState = rememberLazyListState(), above: Dp = 0.dp, tiles: LazyListScope.() -> Unit) =
     LazyRow(Modifier.toEdges(), state, PaddingValues(horizontal = LocalMargin.current, vertical = above), horizontalArrangement = Arrangement.spacedBy(gap), content = tiles)
 
 /** A page's row of chips and buttons. */
@@ -145,6 +158,86 @@ internal fun TabBar(tabs: List<Tab>, chosen: Tab, enabled: Boolean, choose: (Tab
     }
 }
 
+/** A row's heading. [all]: the page the row is a part of. */
+@Composable
+internal fun RowTitle(title: String, all: (() -> Unit)? = null) =
+    Row((if (all == null) Modifier else Modifier.clip(RoundedCornerShape(6.dp)).clickable(role = Role.Button, onClick = all)).semantics(mergeDescendants = true) { heading() }) {
+        Text(title, style = MaterialTheme.typography.titleLarge)
+        if (all != null) Text("  ›", Modifier.clearAndSetSemantics {}, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleLarge)
+    }
+
+/** Home's first line on a phone: whose Home it is, too. */
+@Composable
+internal fun HomeHead(viewer: Viewer?, enabled: Boolean, settings: () -> Unit) =
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        Text("Parlour", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.headlineMedium)
+        if (viewer != null) Avatar(viewer, Modifier.clip(CircleShape).clickable(enabled = enabled, role = Role.Button, onClick = settings)
+            .clearAndSetSemantics { contentDescription = "Settings for ${viewer.name}"; role = Role.Button; onClick { settings(); true } })
+    }
+
+/** Pulled down from its top, the page loads [again]; null when it can't. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun Pulled(again: (() -> Unit)?, busy: Boolean, modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
+    val state = rememberPullToRefreshState()
+    var pulled by remember { mutableStateOf(false) }
+    LaunchedEffect(busy) { if (!busy) pulled = false }
+    Box(modifier.pullToRefresh(pulled && busy, state, enabled = again != null) { pulled = true; again?.invoke() }) {
+        content()
+        PullToRefreshDefaults.Indicator(state, pulled && busy, Modifier.align(Alignment.TopCenter))
+    }
+}
+
+/** Dragging a page closes the keyboard, which takes the tab bar's place. */
+@Composable
+internal fun Dragged(list: LazyListState) {
+    val focus = LocalFocusManager.current
+    LaunchedEffect(list) { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) focus.clearFocus() } }
+}
+
+/** How long the app was away before what it shows is asked for again. */
+private const val AWAY = 5 * 60_000L
+
+/** Calls [again] when the app comes back into view after a while. */
+@Composable
+internal fun Returning(again: () -> Unit) {
+    val latest by rememberUpdatedState(again)
+    var left by remember { mutableStateOf<Long?>(null) }
+    LifecycleStartEffect(Unit) {
+        left?.let { if (wallClock() - it > AWAY) latest() }
+        onStopOrDispose { left = wallClock() }
+    }
+}
+
+/** Does [work] now, and again every [pause] ms while the app is in view. */
+@Composable
+internal fun Every(pause: Long, vararg keys: Any?, work: suspend () -> Unit) {
+    val life = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(*keys) {
+        while (true) {
+            work()
+            delay(pause)
+            life.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
+        }
+    }
+}
+
+/** The ones the apps have pages for. */
+internal val Browse?.opened get() = this?.libraries.orEmpty().filter { it.kind in listOf("movies", "shows", "audiobooks", "podcasts", "music", "livetv", "radio") }
+
+/** What a library holds, in a few words; null when the server doesn't say. */
+internal val Library.holds get() = itemCount?.let { count ->
+    val (one, many) = when (kind) {
+        "movies" -> "film" to "films"
+        "shows", "podcasts" -> "show" to "shows"
+        "music" -> "album" to "albums"
+        "livetv" -> "channel" to "channels"
+        "radio" -> "station" to "stations"
+        else -> "book" to "books"
+    }
+    "$count ${if (count == 1L) one else many}"
+}
+
 /** A library's picture: its kind's colour and icon. */
 private fun look(kind: String) = when (kind) {
     "movies" -> Icons.film to Color(0xff6b4a34)
@@ -156,16 +249,46 @@ private fun look(kind: String) = when (kind) {
     else -> Icons.radio to Color(0xff6a5a2e)
 }
 
+/** Home's libraries, as on the web: over a title's backdrop when there is one. */
 @Composable
-internal fun LibraryTiles(libraries: List<Library>, enabled: Boolean, open: (Library) -> Unit) = TileRow(12.dp) {
-    items(libraries, key = { it.id }) { library ->
-        val (icon, color) = look(library.kind)
-        Column(Modifier.width(148.dp).height(84.dp).clip(RoundedCornerShape(12.dp)).background(Brush.linearGradient(listOf(color, Color(0xff171c2a))))
-            .clickable(enabled = enabled, role = Role.Button) { open(library) }.padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
-            Icon(icon, null, tint = Color.White)
-            Text(library.name, color = Color.White, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
+internal fun LibraryTiles(libraries: List<Library>, enabled: Boolean, open: (Library) -> Unit, modifier: @Composable (Library) -> Modifier = { Modifier }, picture: @Composable (String, Modifier) -> Unit) =
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        RowTitle(RAIL_LABELS.getValue("libraries"))
+        TileRow { items(libraries, key = { it.id }) { library ->
+            val (icon, color) = look(library.kind)
+            Box(modifier(library).width(168.dp).aspectRatio(16f / 9).clip(RoundedCornerShape(12.dp)).background(Brush.linearGradient(listOf(color, Color(0xff171c2a))))
+                .clickable(enabled = enabled, role = Role.Button) { open(library) }) {
+                library.artItemId?.let {
+                    picture("items/$it/artwork/backdrop?v=w780", Modifier.fillMaxSize())
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0x59000000), .4f to Color(0x1a000000), 1f to Color(0xcc000000))))
+                }
+                Icon(icon, null, Modifier.padding(12.dp), tint = Color.White)
+                Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 12.dp, vertical = 9.dp)) {
+                    Text(library.name, color = Color.White, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    library.holds?.let { Text(it, color = Color(0xffd6dbe6), style = MaterialTheme.typography.bodySmall, maxLines = 1) }
+                }
+            }
+        } }
     }
+
+/** What the web's sidebar lists first and a tab bar has no room for. */
+@Composable
+internal fun Places(enabled: Boolean, discover: () -> Unit, requests: () -> Unit) = ChipRow {
+    listOf(Triple("Discover", Icons.compass, discover), Triple("Requests", Icons.inbox, requests)).forEach { (label, icon, open) ->
+        AssistChip(open, { Text(label) }, enabled = enabled, leadingIcon = { Icon(icon, null, Modifier.size(18.dp)) }, shape = CircleShape, border = null,
+            colors = AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.surface, labelColor = MaterialTheme.colorScheme.onSurface, leadingIconContentColor = MaterialTheme.colorScheme.primary))
+    }
+}
+
+/** A poster's width in a row on a phone. */
+internal val POSTER = 126.dp
+
+/** In the place of a picture a title doesn't have, as on the web. */
+@Composable
+internal fun StandIn(title: String) = Column(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xff2a3350), Color(0xff171c2a)))).padding(10.dp).clearAndSetSemantics {},
+    Arrangement.Center, Alignment.CenterHorizontally) {
+    Text(title.take(1).uppercase(), color = MaterialTheme.colorScheme.primary, fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold)
+    Text(title, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
 }
 
 /** How much of it was watched, from 0 to 1; null when its length isn't known. */
@@ -175,8 +298,8 @@ internal val Video.watched get() = durationMs?.takeIf { it > 0 }?.let { ((positi
 @Composable
 internal fun WideCard(video: Video, modifier: Modifier, enabled: Boolean, open: (Video) -> Unit, picture: @Composable (Modifier) -> Unit) =
     Column(modifier.clickable(enabled = enabled) { open(video) }) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(12.dp)).background(Brush.verticalGradient(listOf(Color(0xff405465), Color(0xff171921))))) {
-            picture(Modifier.fillMaxSize())
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface)) {
+            if (video.wideArtwork == null && video.posterId == null) StandIn(video.seriesTitle ?: video.title) else picture(Modifier.fillMaxSize())
             video.watched?.let { part ->
                 Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color(0x99000000))
                     .semantics { contentDescription = "${(part * 100).toInt()}% watched" }) {
@@ -274,18 +397,14 @@ internal fun ChildRow(video: Video, pictured: Boolean, modifier: Modifier, enabl
         if (video.kind == "season") Text("›", Modifier.clearAndSetSemantics {}, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleLarge)
     }
 
-/** Home's On now row, kept current while [shown] (D164). */
+/** Home's On now row, kept current while [shown] (D164). [changes]: asked for at once when it does. */
 @Composable
-internal fun rememberOnNow(api: Phone?, profile: String?, home: Browse?, shown: Boolean): List<Channel> {
+internal fun rememberOnNow(api: Phone?, profile: String?, changes: Int?, home: Browse?, shown: Boolean): List<Channel> {
     var channels by remember(api, profile) { mutableStateOf(emptyList<Channel>()) }
-    val asks = shown && home?.libraries.orEmpty().any { it.kind == "livetv" }
-    LaunchedEffect(api, profile, asks) {
-        while (asks && api != null) {
-            try { channels = api.onNow() }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { /* The rest of Home still shows. */ }
-            delay(60_000)
-        }
+    if (shown && api != null && home?.libraries.orEmpty().any { it.kind == "livetv" }) Every(60_000, api, profile, changes) {
+        try { channels = api.onNow() }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* The rest of Home still shows. */ }
     }
     return channels
 }

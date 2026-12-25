@@ -6,6 +6,8 @@
     <key>ITSAppUsesNonExemptEncryption</key><false/>
     <!-- Picture-in-picture keeps playing outside the app. -->
     <key>UIBackgroundModes</key><array><string>audio</string></array>
+    <!-- Parlour is always dark: its launch screen, keyboard and alerts too. -->
+    <key>UIUserInterfaceStyle</key><string>Dark</string>
     <key>UIApplicationSceneManifest</key><dict>
         <key>UIApplicationSupportsMultipleScenes</key><false/>
         <key>UISceneConfigurations</key><dict>

@@ -530,6 +530,8 @@ async fn livetv_viewer_flow() {
     let on = sam.ok(Method::GET, "/api/v1/livetv/on-now", None).await;
     assert_eq!(names(&on), ["Seven", "Harbour News"], "{on}");
     assert!(on[0]["now"]["title"].is_string(), "{on}");
+    let home = sam.ok(Method::GET, "/api/v1/home", None).await;
+    assert_eq!(home["libraries"][0]["item_count"], 4, "{home}");
     let on = admin.ok(Method::GET, "/api/v1/livetv/on-now", None).await;
     assert_eq!(on, json!([]), "an admin's Home too needs the grant");
     let same = sam

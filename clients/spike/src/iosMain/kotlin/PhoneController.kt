@@ -220,7 +220,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         val own = personal ?: return@LaunchedEffect
         if (pages.isEmpty() && own.stale) try { home = phone!!.home(); own.load() }
         catch (e: CancellationException) { throw e }
-        catch (_: Exception) { /* The rows from before still stand; Refresh tries again. */ }
+        catch (_: Exception) { /* The rows from before still stand; pulling them down tries again. */ }
     }
     // Home's book shelves, again each time it comes back into view.
     LaunchedEffect(home, pages.isEmpty()) {
@@ -228,7 +228,8 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { /* The rest of Home still shows. */ }
     }
-    val onNow = rememberOnNow(phone, personal?.viewer?.id, home, pages.isEmpty() && !offline)
+    val onNow = rememberOnNow(phone, personal?.viewer?.id, personal?.changes, home, pages.isEmpty() && !offline)
+    Returning { personal?.changed() }
     // Requests that arrived, each time Home comes back into view.
     LaunchedEffect(asking, pages.isEmpty()) {
         if (pages.isEmpty()) try { asking?.news() }
@@ -539,6 +540,11 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         owners = transport.files().owners()
     }
     fun openWish(wish: Wish) { pages.add(Page(wish.title.title, wish = wish)) }
+    val tiles = @Composable { LibraryTiles(home.opened, !busy, ::openLibrary) { path, modifier ->
+        val image by artwork("wide", path, side = 800, load = phone!!::artwork)
+        image?.let { Image(it, null, modifier, contentScale = ContentScale.Crop) }
+    } }
+    val places = @Composable { Places(!busy, { asking?.forgetPicks(); pages.add(Page("Discover", discover = true)) }, ::openRequests) }
     val amber = parlourColors.primary
     MaterialTheme(colorScheme = parlourColors, typography = parlourType) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { BoxWithConstraints {
@@ -567,13 +573,12 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (error.isNotEmpty()) Text(error, Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.error)
             }
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-            LazyColumn(Modifier.fillMaxSize(), state = pages.lastOrNull()?.scroll ?: homeScroll,
+            Pulled({ run { home = phone!!.home(); personal?.load(); asking?.news() } }.takeIf { signed && pages.isEmpty() }, busy, Modifier.weight(1f).fillMaxWidth()) {
+            val list = pages.lastOrNull()?.scroll ?: homeScroll
+            Dragged(list)
+            LazyColumn(Modifier.fillMaxSize(), list,
                 contentPadding = PaddingValues(side, if (pages.isEmpty() && !signed) 24.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                if (pages.isEmpty()) item { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Parlour", color = amber, style = MaterialTheme.typography.headlineMedium)
-                    if (signed) TextButton(onClick = { run { home = phone!!.home(); personal?.load(); asking?.news() } }, enabled = !busy) { Text("Refresh") }
-                } }
+                if (pages.isEmpty()) item { HomeHead(personal?.viewer, !busy) { show(Tab.SETTINGS) } }
                 when {
                     pages.isNotEmpty() -> {
                         val page = pages.last()
@@ -632,7 +637,10 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                         page.finder?.let { search(api, it, columns, !busy, ::open, ::openShow, ::openSaid, recent!!, { change -> run(change) }) { it.results?.let { found ->
                             if (acts != null) found.music?.let { hits -> musicFound(hits, acts, columns, !busy) }
                             liveFound(api, found, !busy, ::watch, ::listen)
-                        } } }
+                        } }
+                            // A profile can leave them off Home.
+                            if (it.query.isEmpty() && home.opened.isNotEmpty()) item(key = "libraries") { tiles() }
+                        }
                         page.live?.let { live(api, it, !busy, ::watch) { channel, programme -> pages.add(Page(programme.title, programme = ProgrammePage(channel, programme))) } }
                         page.programme?.let { programme(api, it, !busy, ::watch) }
                         if (acts != null) {
@@ -645,24 +653,21 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                         page.radio?.let { radio(api, it, radio, !busy, ::listen) { change -> run(change) } }
                     }
                     signed -> {
-                        val libraries = home?.libraries.orEmpty().filter { it.kind in listOf("movies", "shows", "audiobooks", "podcasts", "music", "livetv", "radio") }
-                        if (libraries.isNotEmpty()) item { LibraryTiles(libraries, !busy, ::openLibrary) }
-                        item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedButton({ asking?.forgetPicks(); pages.add(Page("Discover", discover = true)) }, Modifier.weight(1f), enabled = !busy) { Text("Discover") }
-                            OutlinedButton(::openRequests, Modifier.weight(1f), enabled = !busy) { Text("Requests") }
-                        } }
+                        val libraries = home.opened
                         asking?.let { news(it, !busy, ::openRequests) { change -> run(change) } }
+                        if (libraries.isEmpty() || "libraries" !in personal.rails) item(key = "places") { places() }
                         home?.let { data ->
                             val heard = shelves?.takeIf { libraries.any { it.kind == "audiobooks" } }
                             val own = personal
                             if (listOf(data.continueWatching, data.nextUp, data.recentlyAdded, heard?.continueListening, own?.rows, onNow).all { it.isNullOrEmpty() })
                                 item { Text("Nothing on Home yet.") }
                             own.rails.forEach { rail -> when (rail) {
+                                "libraries" -> if (libraries.isNotEmpty()) item(key = rail) { tiles(); Spacer(Modifier.height(8.dp)); places() }
                                 "continue_watching" -> wideShelf(phone!!, RAIL_LABELS.getValue(rail), data.continueWatching, !busy, ::open)
                                 "next_up" -> shelf(phone!!, RAIL_LABELS.getValue(rail), data.nextUp, !busy, ::open)
-                                "on_now" -> onNow(phone!!, onNow, !busy, ::watch)
+                                "on_now" -> onNow(phone!!, onNow, !busy, { show(Tab.LIVE) }, ::watch)
                                 "recently_added" -> shelf(phone!!, RAIL_LABELS.getValue(rail), data.recentlyAdded, !busy, ::open)
-                                "latest" -> data.latest.orEmpty().forEach { shelf(phone!!, "Latest in ${it.libraryName}", it.items, !busy, ::open) }
+                                "latest" -> data.latest.orEmpty().forEach { shelf(phone!!, "Latest in ${it.libraryName}", it.items, !busy, ::open) { libraries.find { library -> library.id == it.libraryId }?.let(::openLibrary) } }
                                 "recommendations" -> own?.let {
                                     genrePicks(it, !busy) { change -> run(change) }
                                     it.rows.forEach { row -> shelf(phone!!, row.title, row.items, !busy, ::open) }

@@ -187,7 +187,8 @@ struct LibraryTileDto {
     kind: String,
     /// Top-level items (movies / series) in the library; for a podcasts
     /// library, the shows this profile can reach (POD6: D41's flag
-    /// applies, so a hidden show isn't counted).
+    /// applies, so a hidden show isn't counted); for Live TV and radio,
+    /// the channels that aren't hidden.
     item_count: i64,
     /// The newest top-level item with a cached backdrop, whose
     /// backdrop the tile shows; `None` → a plain tile.
@@ -365,6 +366,8 @@ async fn home(State(state): State<AppState>, user: AuthUser) -> Result<Json<Home
                 CASE WHEN l.kind = 'podcasts' THEN
                     (SELECT count(*) FROM podcasts pc JOIN profiles pr ON pr.id = $1
                      WHERE pc.library_id = l.id AND (NOT pc.explicit OR pr.allow_explicit))
+                WHEN l.kind IN ('livetv', 'radio') THEN
+                    (SELECT count(*) FROM livetv_channels c WHERE c.library_id = l.id AND NOT c.hidden)
                 ELSE
                     (SELECT count(*) FROM media_items i
                      WHERE i.library_id = l.id AND i.parent_id IS NULL

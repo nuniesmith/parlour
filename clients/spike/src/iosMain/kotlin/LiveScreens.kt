@@ -96,9 +96,9 @@ internal class RadioPage(private val library: String) {
 }
 
 @Composable
-private fun Logo(api: Phone, url: String?, name: String, modifier: Modifier) {
+private fun Logo(api: Phone, url: String?, name: String, modifier: Modifier, behind: Color = Color(0xff0b0e14)) {
     val image by artwork("logo", url, 240, api::picture)
-    Box(modifier.clearAndSetSemantics {}.clip(RoundedCornerShape(6.dp)).background(Color(0xff0b0e14)), contentAlignment = Alignment.Center) {
+    Box(modifier.clearAndSetSemantics {}.clip(RoundedCornerShape(6.dp)).background(behind), contentAlignment = Alignment.Center) {
         val logo = image
         if (logo != null) Image(logo, null, Modifier.fillMaxSize().padding(3.dp), contentScale = ContentScale.Fit)
         else Text(name.take(1).uppercase(), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -106,13 +106,13 @@ private fun Logo(api: Phone, url: String?, name: String, modifier: Modifier) {
 }
 
 /** Home's On now row (D164). */
-internal fun LazyListScope.onNow(api: Phone, channels: List<Channel>, enabled: Boolean, watch: (Channel) -> Unit) {
+internal fun LazyListScope.onNow(api: Phone, channels: List<Channel>, enabled: Boolean, all: () -> Unit, watch: (Channel) -> Unit) {
     if (channels.isNotEmpty()) item(key = "on_now") { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(RAIL_LABELS.getValue("on_now"), style = MaterialTheme.typography.titleLarge)
-        TileRow(12.dp) {
+        RowTitle(RAIL_LABELS.getValue("on_now"), all)
+        TileRow {
             items(channels, key = { it.id }) { channel ->
                 Column(Modifier.width(180.dp).clickable(enabled = enabled, onClickLabel = "Watch") { watch(channel) }) {
-                    OnNowTile(channel) { Logo(api, channel.logoUrl, channel.name, it) }
+                    OnNowTile(channel) { Logo(api, channel.logoUrl, channel.name, it, Color.Transparent) }
                 }
             }
         }
@@ -124,13 +124,10 @@ internal fun LazyListScope.onNow(api: Phone, channels: List<Channel>, enabled: B
 private fun Loaded(vararg keys: Any?, again: Long, what: String, load: suspend () -> Unit) {
     var tries by remember { mutableStateOf(0) }
     var failed by remember { mutableStateOf(false) }
-    LaunchedEffect(*keys, tries) {
-        while (true) {
-            try { load(); failed = false }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { failed = true }
-            delay(again)
-        }
+    Every(again, *keys, tries) {
+        try { load(); failed = false }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { failed = true }
     }
     if (failed) Retry("Could not load $what.") { tries++ }
 }

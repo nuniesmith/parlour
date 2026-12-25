@@ -36,8 +36,8 @@ changing the address list. No Google Play Services dependency is required.
 
 The phone has the same tabs as iOS (D162): **Home**, **Search**, **Live TV** when
 the profile has it, **Downloads** and **Settings**. Back from a tab leads to Home.
-Check that the tabs hide while you type and return after, and that a book playing
-stays in its bar above them. A Fire TV has no tabs: Home keeps its buttons.
+Check that the tabs hide while you type and return when you drag the page, and that a
+book playing stays in its bar above them. A Fire TV has no tabs: Home keeps its buttons.
 
 **Search** finds titles, episodes and people as you type, and offers recent
 searches before that, as on iOS. A library is a grid
@@ -226,7 +226,11 @@ bash ios/simulator.sh phone
 ```
 
 Enter one HTTPS origin without a path. Sign in, choose a profile and enter
-its PIN if required. Home lists Continue watching, Next up and Recently added.
+its PIN if required. Home has the same rows as on the web, in the profile's order
+(D167). A row's heading with a › opens the page it is a part of, and the picture in
+the corner opens **Settings**. Pull Home down to load it again; it also does that
+when you come back after five minutes. Hide **Libraries** in **Settings → Home
+Screen**: they should then be under **Search**.
 The device token and advertised addresses stay in Keychain. **Settings → Switch
 profile or server** returns to saved servers. Reopening checks the server ID over HTTPS in LAN, tailnet,
 public and original address order before sending the token. Forget removes the

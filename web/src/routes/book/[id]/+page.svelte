@@ -848,7 +848,6 @@
   }
   .scrub {
     width: 100%;
-    accent-color: var(--accent);
   }
   .times {
     display: flex;

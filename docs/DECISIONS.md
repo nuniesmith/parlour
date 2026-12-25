@@ -3714,3 +3714,19 @@ with a word.
   - Artwork comes with an `ETag` and `no-cache`: browsers and apps keep it, and ask
     each time whether it changed. So a new match shows at once. The phone apps
     keep up to 100 MB of pictures between runs, and no other answers.
+- **D167. Home is the same page on the web and in every app.** Decided
+  2026-12-25.
+  - The rows, their order, tiles, icons and colours are the same. A library's
+    tile has its kind's colour and icon, a backdrop if a title has one, and how
+    much it holds. A › after a row's heading means that it opens the page the row
+    is a part of.
+  - A phone has no room for the web's sidebar. So Discover and Requests are on
+    Home, the profile's picture in the corner opens Settings, and a profile that
+    hides **Libraries** finds them under Search.
+  - Home has no Refresh button. Pulling it down loads it again, and so does
+    coming back to the app after five minutes. The apps ask for what is on now
+    only while they are in view.
+  - Fire TV keeps Search, Discover, Requests and the libraries first, whatever
+    the profile chose, because it has no other way to them.
+  - Parlour is always dark, so the iPhone's keyboard and the browser's own
+    controls are too.

@@ -19,6 +19,9 @@ html.tv :focus {
 }
 
 :root {
+  /* The browser's own menus, checkboxes and scroll bars too. */
+  color-scheme: dark;
+  accent-color: var(--accent);
   --bg: #0b0e14;
   --bg-raise: #131722;
   --bg-card: #171c2a;

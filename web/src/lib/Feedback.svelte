@@ -47,5 +47,5 @@
 
 <style>
   div { display: flex; flex-wrap: wrap; gap: .4rem; }
-  .compact { gap: 0; margin: .25rem 0; }
+  .compact { gap: 0; margin: .25rem 0; max-width: 150px; }
 </style>

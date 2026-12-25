@@ -18,6 +18,9 @@ import TitleActs
 import TitleHead
 import Tab
 import ChipRow
+import POSTER
+import RowTitle
+import StandIn
 import TileRow
 import TitleFilter
 import Wish
@@ -132,11 +135,9 @@ internal fun artwork(path: String?, load: suspend (String) -> ByteArray): ImageB
 @Composable
 private fun Poster(api: Connection, video: Video, modifier: Modifier) {
     val image = artwork(api, video.posterId?.let(::posterPath))
-    Box(modifier.aspectRatio(2f / 3).clip(RoundedCornerShape(10.dp))) {
+    Box(modifier.aspectRatio(2f / 3).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface)) {
         if (image != null) Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xff405465), Color(0xff171921)))), Alignment.Center) {
-            Text(video.title.take(1), style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
-        }
+        else if (video.posterId == null) StandIn(video.seriesTitle ?: video.title)
     }
 }
 
@@ -149,21 +150,21 @@ private fun Cover(api: Connection, video: Video, modifier: Modifier, open: () ->
         else video.year?.toString() ?: video.kind.replaceFirstChar { it.uppercase() }
     ShelfCard(modifier, open) {
         Box { Poster(api, video, Modifier.fillMaxWidth()); WatchedMark(video) }
-        Text(show ?: video.title, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(show ?: video.title, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 /** A titled row of covers; nothing when it is empty. */
-internal fun LazyListScope.shelf(api: Connection, page: Page, title: String, videos: List<Video>?, open: (Video) -> Unit, key: String? = null) =
-    tileShelf(page, title, videos, Video::id, open, key) { video, modifier, click -> Cover(api, video, modifier, click) }
+internal fun LazyListScope.shelf(api: Connection, page: Page, title: String, videos: List<Video>?, open: (Video) -> Unit, key: String? = null, whole: (() -> Unit)? = null) =
+    tileShelf(page, title, videos, Video::id, open, key, whole = whole) { video, modifier, click -> Cover(api, video, modifier, click) }
 
-/** [key] keeps the remote on a tile when rows come and go above it. */
-internal fun <T> LazyListScope.tileShelf(page: Page, title: String, all: List<T>?, id: (T) -> String, open: (T) -> Unit, key: String? = null, titled: Boolean = true, width: Dp = if (isTv) 112.dp else 126.dp,
-                                         tile: @Composable (T, Modifier, () -> Unit) -> Unit) {
+/** [key] keeps the remote on a tile when rows come and go above it. [whole]: opens the page the row is a part of; a TV has a button for it. */
+internal fun <T> LazyListScope.tileShelf(page: Page, title: String, all: List<T>?, id: (T) -> String, open: (T) -> Unit, key: String? = null, titled: Boolean = true, width: Dp = if (isTv) 112.dp else POSTER,
+                                         whole: (() -> Unit)? = null, tile: @Composable (T, Modifier, () -> Unit) -> Unit) {
     if (all.isNullOrEmpty()) return
     item(key) { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (titled) Text(title, style = MaterialTheme.typography.titleLarge)
+        if (titled) RowTitle(title, whole.takeUnless { isTv })
         val back = remember { all.indexOfFirst { page.left == "$title/${id(it)}" } }
         TileRow(state = rememberLazyListState(back.coerceAtLeast(0)), above = 6.dp) {
             itemsIndexed(all) { i, one ->
@@ -177,7 +178,7 @@ internal fun <T> LazyListScope.tileShelf(page: Page, title: String, all: List<T>
 internal fun LazyListScope.wideShelf(api: Connection, title: String, videos: List<Video>?, open: (Video) -> Unit) {
     if (videos.isNullOrEmpty()) return
     item(key = "continue_watching") { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(title, style = MaterialTheme.typography.titleLarge)
+        RowTitle(title)
         TileRow {
             items(videos, key = { it.id }) { video -> WideCard(video, Modifier.width(250.dp), true, open) { modifier ->
                 artwork(api, video.wideArtwork ?: video.posterId?.let(::posterPath))
@@ -303,7 +304,7 @@ internal fun LazyListScope.search(api: Connection, page: Page, finder: Finder, c
         val manager = LocalFocusManager.current
         var tries by remember { mutableIntStateOf(0) }
         var failed by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) { if (page.left == null) page.field.requestFocus() }
+        LaunchedEffect(Unit) { if (isTv && page.left == null) page.field.requestFocus() }
         if (recent != null) Refresh(recent) { recent.load() }
         LaunchedEffect(finder.query, tries) {
             failed = false

@@ -12,8 +12,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -76,17 +74,10 @@ internal fun artwork(kind: String, id: String?, side: Int? = null, load: suspend
 @Composable
 private fun Poster(api: Phone, video: Video, modifier: Modifier) {
     val image by artwork("poster", video.posterId, load = api::poster)
-    Box(modifier.aspectRatio(2f / 3).clip(RoundedCornerShape(10.dp))) {
+    Box(modifier.aspectRatio(2f / 3).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface)) {
         val poster = image
         if (poster != null) Image(poster, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else {
-            val tint = listOf(0xff405465, 0xff654333, 0xff354f49, 0xff564462)[video.id.hashCode().mod(4)]
-            Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(tint), Color(0xff171921)))).padding(10.dp),
-                verticalArrangement = Arrangement.Bottom) {
-                Text(video.kind.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                Text(video.seriesTitle ?: video.title, style = MaterialTheme.typography.titleSmall, maxLines = 4, overflow = TextOverflow.Ellipsis)
-            }
-        }
+        else if (video.posterId == null) StandIn(video.seriesTitle ?: video.title)
     }
 }
 
@@ -100,19 +91,19 @@ private fun Cover(api: Phone, video: Video, enabled: Boolean, modifier: Modifier
     Column(modifier.clickable(enabled = enabled) { open(video) }) {
         Box { Poster(api, video, Modifier.fillMaxWidth()); WatchedMark(video) }
         Spacer(Modifier.height(8.dp))
-        Text(show ?: video.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(show ?: video.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 /** A titled row of covers; nothing when it is empty. */
-internal fun LazyListScope.shelf(api: Phone, title: String, videos: List<Video>?, enabled: Boolean, open: (Video) -> Unit) {
+internal fun LazyListScope.shelf(api: Phone, title: String, videos: List<Video>?, enabled: Boolean, open: (Video) -> Unit, all: (() -> Unit)? = null) {
     if (videos.isNullOrEmpty()) return
     item { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(title, style = MaterialTheme.typography.titleLarge)
+        RowTitle(title, all)
         TileRow {
-            items(videos) { video -> key(video.id) { Cover(api, video, enabled, Modifier.width(132.dp), open) } }
+            items(videos) { video -> key(video.id) { Cover(api, video, enabled, Modifier.width(POSTER), open) } }
         }
     } }
 }
@@ -121,7 +112,7 @@ internal fun LazyListScope.shelf(api: Phone, title: String, videos: List<Video>?
 internal fun LazyListScope.wideShelf(api: Phone, title: String, videos: List<Video>?, enabled: Boolean, open: (Video) -> Unit) {
     if (videos.isNullOrEmpty()) return
     item { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(title, style = MaterialTheme.typography.titleLarge)
+        RowTitle(title)
         TileRow {
             items(videos, key = { it.id }) { video -> WideCard(video, Modifier.width(250.dp), enabled, open) { modifier ->
                 val wide by artwork("wide", video.wideArtwork, side = 800, load = api::artwork)
@@ -206,11 +197,9 @@ internal fun LazyListScope.library(api: Phone, titles: LibraryTitles, columns: I
 
 internal fun LazyListScope.search(api: Phone, finder: Finder, columns: Int, enabled: Boolean, open: (Video) -> Unit, openShow: (String) -> Unit, openSaid: (TranscriptHit) -> Unit, recent: RecentSearches, change: (suspend () -> Unit) -> Unit, showLive: () -> Unit) {
     item(key = "field") {
-        val focus = remember { FocusRequester() }
         val keyboard = LocalFocusManager.current
         var tries by remember { mutableStateOf(0) }
         var failed by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) { if (finder.query.isEmpty()) focus.requestFocus() }
         Refresh(recent) { recent.load() }
         LaunchedEffect(finder.query, tries) {
             failed = false
@@ -219,7 +208,7 @@ internal fun LazyListScope.search(api: Phone, finder: Finder, columns: Int, enab
             catch (_: Exception) { failed = true }
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(finder.query, { finder.query = it }, Modifier.fillMaxWidth().focusRequester(focus),
+            OutlinedTextField(finder.query, { finder.query = it }, Modifier.fillMaxWidth(),
                 label = { Text("Title, person or something said") }, singleLine = true,
                 trailingIcon = { if (finder.query.isNotEmpty()) TextButton({ finder.query = "" }) { Text("Clear") } },
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),

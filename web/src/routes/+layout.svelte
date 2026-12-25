@@ -365,11 +365,13 @@
     color: var(--text);
   }
   main {
+    /* Rows of tiles run past this margin, to the page's edges. */
+    --side: 1.4rem;
     flex: 1;
     width: 100%;
     max-width: 1400px;
     margin: 0 auto;
-    padding: 1.2rem 1.4rem 3rem;
+    padding: 1.2rem var(--side) 3rem;
   }
   /* UI11: every page starts the same distance below the top bar —
      the first block (and the first block inside a section layout
@@ -420,7 +422,8 @@
   }
   @media (max-width: 640px) {
     main {
-      padding: 1rem 0.9rem 2.4rem;
+      --side: 1.1rem;
+      padding: 1rem var(--side) 2.4rem;
     }
     .topbar {
       padding: 0.4rem 0.6rem;

@@ -744,7 +744,6 @@
   }
   .scrub {
     flex: 1;
-    accent-color: var(--accent);
   }
   .times {
     display: flex;

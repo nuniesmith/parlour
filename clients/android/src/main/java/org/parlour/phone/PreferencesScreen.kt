@@ -122,14 +122,17 @@ internal fun LazyListScope.preferences(page: Page, personal: Personal, part: Pre
     val rails = viewer.homeRails.orEmpty()
     item(key = "home") { Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (part == null) Text("Home Screen", style = MaterialTheme.typography.titleLarge)
-        Quiet("The rows on Home and their order. The audiobook rows also order an audiobooks library. This app always shows your libraries at the top.")
+        Quiet("The rows on Home and their order. The audiobook rows also order an audiobooks library. " + if (isTv) "This app always shows your libraries at the top." else "Your libraries are under Search too.")
     } }
     itemsIndexed(rails, key = { _, rail -> "rail-${rail.id}" }) { index, rail ->
         val name = RAIL_LABELS[rail.id] ?: rail.id
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Switch(rail.visible, { shown -> change { personal.arrange(rails.map { if (it.id == rail.id) it.copy(visible = shown) else it }) } },
-                Modifier.remoteFocus().semantics { contentDescription = name }, enabled = rail.id != ALWAYS_SHOWN)
-            Text(name + if (rail.id == ALWAYS_SHOWN) " (always shown)" else "", Modifier.weight(1f).padding(start = 12.dp))
+            val optional = rail.id != ALWAYS_SHOWN
+            Row(Modifier.weight(1f).remoteFocus().toggleable(rail.visible, optional, Role.Switch) { shown -> change { personal.arrange(rails.map { if (it.id == rail.id) it.copy(visible = shown) else it }) } }
+                .padding(if (isTv) 8.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
+                Switch(rail.visible, null, enabled = optional)
+                Text(name + if (optional) "" else " (always shown)", Modifier.padding(start = 12.dp))
+            }
             listOf(Triple("↑", "up", -1), Triple("↓", "down", 1)).forEach { (arrow, way, by) ->
                 val room = index + by in rails.indices
                 TextButton({ if (room) change { personal.arrange(rails.shifted(index, by)) } }, Modifier.remoteFocus().semantics { contentDescription = "Move $name $way" },

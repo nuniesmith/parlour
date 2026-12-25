@@ -173,6 +173,7 @@
         title="Continue watching"
         items={home.continue_watching as ContinueItem[]}
         {progressFor}
+        wide
       />
     {:else if id === 'next_up'}
       <Rail title="Next up" items={home.next_up} />
