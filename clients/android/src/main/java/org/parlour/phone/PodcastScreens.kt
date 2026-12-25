@@ -1,9 +1,16 @@
 package org.parlour.phone
 
+import Capitals
+import Chip
+import EpisodeMark
 import Lists
 import BoostButton
 import DownloadLine
 import Payee
+import RowTitle
+import ShowFace
+import SideButton
+import SmallPlay
 import payee
 import keepable
 import android.content.SharedPreferences
@@ -14,8 +21,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -30,6 +35,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import parlour.api.*
 import resumePosition
+import ruled
 
 /** A podcasts library. Current leaves out shows with nothing left to hear. */
 @Stable
@@ -95,12 +101,7 @@ private fun Notes(source: String?, lines: Int = Int.MAX_VALUE) {
 }
 
 @Composable
-internal fun ShowTile(api: Connection, show: Show, modifier: Modifier, open: () -> Unit) = ShelfCard(modifier, open) {
-    ShowCover(api, show.artworkUrl, show.title, Modifier.fillMaxWidth())
-    Text(show.title, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-    // Search doesn't count episodes.
-    (if (show.episodeCount == null) show.author else show.counts)?.let { Quiet(it, 2) }
-}
+internal fun ShowTile(api: Connection, show: Show, modifier: Modifier, open: () -> Unit) = ShelfCard(modifier, open) { ShowFace(show) { ShowCover(api, show.artworkUrl, show.title, Modifier.fillMaxWidth()) } }
 
 internal fun LazyListScope.showLibrary(api: Connection, page: Page, library: ShowLibrary, columns: Int, open: (Show) -> Unit, showLists: () -> Unit) {
     showLists()
@@ -115,9 +116,10 @@ internal fun LazyListScope.showLibrary(api: Connection, page: Page, library: Sho
             catch (_: Exception) { failed = true }
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            RowTitle("Shows")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(!library.current, { library.choose(false) }, { Text("All") }, Modifier.remoteFocus(page.left == null && !library.current))
-                FilterChip(library.current, { library.choose(true) }, { Text("Current") }, Modifier.remoteFocus(page.left == null && library.current))
+                Chip(!library.current, { library.choose(false) }, "All", Modifier.remoteFocus(page.left == null && !library.current))
+                Chip(library.current, { library.choose(true) }, "Current", Modifier.remoteFocus(page.left == null && library.current))
             }
             OutlinedTextField(library.query, { library.query = it }, Modifier.fillMaxWidth().remoteField().remoteFocus(), label = { Text("Title or author") }, singleLine = true,
                 trailingIcon = if (isTv || library.query.isEmpty()) null else ({ TextButton({ library.query = "" }) { Text("Clear") } }))
@@ -138,7 +140,7 @@ private fun Top(api: Connection, artwork: String?, title: String, facts: @Compos
     Column(verticalArrangement = Arrangement.spacedBy(6.dp), content = facts)
 }
 
-internal fun LazyListScope.show(api: Connection, page: Page, open: ShowPage, enabled: Boolean, openEpisode: (Episode) -> Unit, boost: ((Payee) -> Unit)?, change: (suspend () -> Unit) -> Unit) {
+internal fun LazyListScope.show(api: Connection, page: Page, open: ShowPage, enabled: Boolean, openEpisode: (Episode) -> Unit, play: (Episode) -> Unit, boost: ((Payee) -> Unit)?, change: (suspend () -> Unit) -> Unit) {
     val show = open.show
     item(key = "show") {
         // Again on coming back, so the list follows what was heard.
@@ -149,7 +151,7 @@ internal fun LazyListScope.show(api: Connection, page: Page, open: ShowPage, ena
         }
         Top(api, show.artworkUrl, show.title) {
             Text(show.title, style = MaterialTheme.typography.headlineSmall)
-            show.author?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+            show.author?.let { Capitals(it) }
             Quiet(show.counts)
             val facts = show.genres.orEmpty() + listOfNotNull("Explicit".takeIf { show.explicit == true })
             if (facts.isNotEmpty()) Quiet(facts.joinToString(" · "))
@@ -166,23 +168,28 @@ internal fun LazyListScope.show(api: Connection, page: Page, open: ShowPage, ena
     if (episodes.isEmpty()) item { Text("The feed lists no episodes yet.") }
     itemsIndexed(episodes, key = { _, it -> it.id }) { i, episode ->
         val finished = episode.progress.finished
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        var adding by remember { mutableStateOf(false) }
+        episode.libraryId?.takeIf { adding }?.let { AddDialog(api, it, episode = episode.id) { adding = false } }
+        Row(Modifier.fillMaxWidth().ruled(), verticalAlignment = Alignment.CenterVertically) {
             val back = if (page.left == null) i == 0 else page.left == episode.id
-            Column(Modifier.weight(1f).remoteFocus(back).clickable(enabled = enabled) { page.left = episode.id; openEpisode(episode) }
-                .padding(horizontal = if (isTv) 8.dp else 0.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(episode.title, maxLines = 3, overflow = TextOverflow.Ellipsis,
-                    color = if (finished) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
-                Quiet(episode.facts)
-                val length = episode.lengthMs ?: 0
-                if (!finished && episode.progress.positionMs > 0 && length > 0)
-                    LinearProgressIndicator({ (episode.progress.positionMs.toFloat() / length).coerceIn(0f, 1f) }, Modifier.fillMaxWidth().height(3.dp))
+            Row(Modifier.weight(1f).remoteFocus(back).clickable(enabled = enabled) { page.left = episode.id; openEpisode(episode) }.padding(if (isTv) 6.dp else 0.dp),
+                Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                EpisodeMark(episode)
+                Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
+                    Text(episode.title, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                        color = if (finished) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+                    Quiet(episode.facts)
+                }
             }
-            TextButton({ change {
-                val progress = api.phone.progress(episode.id, finished = !finished, episode = true)
-                open.show = open.show.copy(episodes = open.show.episodes?.map { if (it.id == episode.id) it.copy(progress = progress) else it })
-            } }, Modifier.remoteFocus().semantics { contentDescription = "Mark ${episode.title} as ${if (finished) "unplayed" else "played"}" }, enabled = enabled) {
-                Text(if (finished) "Mark new" else "Mark played")
-            }
+            Spacer(Modifier.width(8.dp))
+            SmallPlay(episode.title, !finished && episode.progress.positionMs > 0, Modifier.remoteFocus(), enabled) { page.left = episode.id; play(episode) }
+            RowMenu(episode.title, listOf(
+                "Mark as ${if (finished) "unplayed" else "played"}" to { change {
+                    val progress = api.phone.progress(episode.id, finished = !finished, episode = true)
+                    open.show = open.show.copy(episodes = open.show.episodes?.map { if (it.id == episode.id) it.copy(progress = progress) else it })
+                } },
+                "Add to playlist" to { adding = true },
+            ), enabled = enabled)
         }
     }
 }
@@ -222,10 +229,10 @@ internal fun LazyListScope.episode(api: Connection, page: Page, open: EpisodePag
         if (episode.keepable) api.keep?.let { DownloadLine(it, episode.id, true, episode.title, episode.showTitle, listening::remove) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             // Un-playing puts the place back to the start, as on the web.
-            OutlinedButton({ manage(finished) { api.phone.progress(episode.id, finished = !finished, episode = true) } }, Modifier.remoteFocus(), enabled = enabled) {
+            SideButton({ manage(finished) { api.phone.progress(episode.id, finished = !finished, episode = true) } }, Modifier.remoteFocus(), enabled = enabled) {
                 Text(if (finished) "Mark as unplayed" else "Mark as played")
             }
-            if (finished || (player?.position ?: book.resumePosition) > 0) OutlinedButton({
+            if (finished || (player?.position ?: book.resumePosition) > 0) SideButton({
                 manage(true) { api.phone.startOver(episode.id, episode = true); BookProgress(positionMs = 0, finished = false) }
             }, Modifier.remoteFocus(), enabled = enabled) { Text("Start over") }
             AddToPlaylist(api, episode.libraryId, episode = episode.id)
@@ -233,7 +240,7 @@ internal fun LazyListScope.episode(api: Connection, page: Page, open: EpisodePag
     }
     val transcripts = episode.transcripts.orEmpty()
     if (transcripts.any { it.ready }) item(key = "transcript") {
-        OutlinedButton({ page.left = "transcript"; openTranscript() }, Modifier.fillMaxWidth().remoteFocus(page.left == "transcript"), enabled = enabled) { Text("Transcript") }
+        SideButton({ page.left = "transcript"; openTranscript() }, Modifier.fillMaxWidth().remoteFocus(page.left == "transcript"), enabled = enabled) { Text("Transcript") }
     } else if (transcripts.isNotEmpty()) item(key = "transcript") { Quiet("The feed lists a transcript for this episode, but Parlour doesn't have it yet.") }
     if (!episode.people.isNullOrEmpty()) item(key = "people") { Text(episode.people.credited, Modifier.remoteStop()) }
     if (!episode.funding.isNullOrEmpty()) item(key = "support") { SupportLinks(episode.funding) }

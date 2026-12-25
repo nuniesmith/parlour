@@ -151,8 +151,8 @@ class FindingTest {
 
     @Test fun factsShowOnlyWhatIsKnown() {
         assertEquals("", video("a").facts)
-        assertEquals("2024 · PG-13 · ★ 8.0 · 1h 42m", video("a").copy(year = 2024, contentRating = "PG-13", voteAverage = 7.96,
+        assertEquals("2024 · PG-13 · ★ 8.0 · 1 h 43 min", video("a").copy(year = 2024, contentRating = "PG-13", voteAverage = 7.96,
             files = listOf(MediaFile(), MediaFile(durationMs = 6_150_000))).facts)
-        assertEquals("45m", video("a").copy(voteAverage = 0.0, files = listOf(MediaFile(durationMs = 2_700_000))).facts)
+        assertEquals("45 min", video("a").copy(voteAverage = 0.0, files = listOf(MediaFile(durationMs = 2_700_000))).facts)
     }
 }

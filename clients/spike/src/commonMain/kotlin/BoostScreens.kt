@@ -39,7 +39,7 @@ private val ValueBlock.suggestedSats: Long? get() = suggested?.toDoubleOrNull()?
 
 @Composable
 internal fun BoostButton(enabled: Boolean, open: () -> Unit) =
-    OutlinedButton(open, Modifier.fillMaxWidth(), enabled = enabled) { Text("Boost this show") }
+    SideButton(open, Modifier.fillMaxWidth(), enabled = enabled) { Text("Boost this show") }
 
 internal fun LazyListScope.boost(boosts: Boosts, page: BoostPage, openPayments: () -> Unit) {
     val to = page.to
@@ -61,7 +61,7 @@ internal fun LazyListScope.boost(boosts: Boosts, page: BoostPage, openPayments: 
             Quiet(when (part.state) { Share.WAITING -> "Waiting"; Share.SENDING -> "Sending"; Share.PAID -> "Paid"; Share.UNCONFIRMED -> "No answer yet"
                 Share.FAILED -> "Not paid. " + part.why.orEmpty() })
         } }
-        if (!boosts.sending) item(key = "again") { OutlinedButton({ page.sure = false; boosts.again() }, Modifier.fillMaxWidth()) { Text("Send another") } }
+        if (!boosts.sending) item(key = "again") { SideButton({ page.sure = false; boosts.again() }, Modifier.fillMaxWidth()) { Text("Send another") } }
     } else if (!boosts.connected) item(key = "connect") { Connect(boosts, page) }
     else if (!boosts.sending) item(key = "send") { Send(boosts, page) }
     if (boosts.connected) item(key = "stream") { Streaming(boosts, page) }
@@ -107,7 +107,7 @@ private fun Send(boosts: Boosts, page: BoostPage) = Column(verticalArrangement =
     else {
         Text("Send ${sats(page.sats ?: 0)} now? It can't be taken back. Your wallet may add a network fee.")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton({ page.sure = false }, Modifier.weight(1f)) { Text("Cancel") }
+            SideButton({ page.sure = false }, Modifier.weight(1f)) { Text("Cancel") }
             Button({ page.sats?.let { boosts.start(page.to, it, page.message, page.sender) } }, Modifier.weight(1f), enabled = parts.isNotEmpty()) { Text("Send") }
         }
     }
@@ -122,7 +122,7 @@ private fun Streaming(boosts: Boosts, page: BoostPage) = Column(verticalArrangem
         Text("This show gets ${sats(now.rate)} for each minute you play. $sentSoFar")
         if (boosts.streamFull) Text("That is this month's limit, so nothing more is sent until next month.", color = MaterialTheme.colorScheme.error)
         boosts.streamProblem?.let { Text("Last time: $it", color = MaterialTheme.colorScheme.error) }
-        OutlinedButton({ boosts.stopStream(page.to.show) }, Modifier.fillMaxWidth()) { Text("Stop") }
+        SideButton({ boosts.stopStream(page.to.show) }, Modifier.fillMaxWidth()) { Text("Stop") }
     } else {
         Quiet("Off for this show. When it is on, Parlour pays every $STREAM_MINUTES minutes you play, without asking. The amount and the limit are the same for every show.")
         val rate = (page.rate ?: now.rate.toString()); val limit = (page.limit ?: now.limit.toString())
@@ -136,7 +136,7 @@ private fun Streaming(boosts: Boosts, page: BoostPage) = Column(verticalArrangem
         if (a != null) Quiet("${sats(a * 60)} for an hour. $sentSoFar")
         boosts.streamProblem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         val focus = LocalFocusManager.current
-        OutlinedButton({ focus.clearFocus(); boosts.startStream(page.to.show, a!!, most!!) }, Modifier.fillMaxWidth(), enabled = a != null && most != null && fits) { Text("Turn on for this show") }
+        SideButton({ focus.clearFocus(); boosts.startStream(page.to.show, a!!, most!!) }, Modifier.fillMaxWidth(), enabled = a != null && most != null && fits) { Text("Turn on for this show") }
     }
 }
 
@@ -171,5 +171,5 @@ internal fun LazyListScope.payments(api: Phone, page: PaymentsPage, enabled: Boo
             row.unconfirmed.takeIf { it > 0 }?.let { "$it not confirmed" }).joinToString(" · "))
         row.message?.let { Text("“$it”", style = MaterialTheme.typography.bodyMedium) }
     } }
-    if (page.more) item(key = "older") { OutlinedButton({ change { page.older(api) } }, Modifier.fillMaxWidth(), enabled = enabled) { Text("Older") } }
+    if (page.more) item(key = "older") { SideButton({ change { page.older(api) } }, Modifier.fillMaxWidth(), enabled = enabled) { Text("Older") } }
 }

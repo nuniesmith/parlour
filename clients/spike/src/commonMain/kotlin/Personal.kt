@@ -12,6 +12,10 @@ internal val RAIL_LABELS = linkedMapOf(
 /** The server refuses to hide this one. */
 internal const val ALWAYS_SHOWN = "continue_listening"
 
+/** The web's colours, by a name to read aloud. */
+internal val PROFILE_COLORS = listOf("#7c5cbf" to "Purple", "#2f7fc4" to "Blue", "#3d9970" to "Green", "#c4512f" to "Orange",
+    "#b03a6b" to "Pink", "#8a6d2f" to "Gold", "#4d8091" to "Teal")
+
 internal const val MOST_GENRES = 5
 
 internal val SIGNALS = listOf("up" to "Thumbs up", "down" to "Thumbs down", "not_interested" to "Not interested")

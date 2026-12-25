@@ -90,7 +90,7 @@ internal fun albumCount(count: Int) = if (count == 1) "1 album" else "$count alb
 internal fun songCount(count: Int) = if (count == 1) "1 song" else "$count songs"
 
 /** "2019 · 11 songs · 43 min", with only what is known. */
-internal val Album.facts get() = listOfNotNull(year?.toString(), songCount(trackCount), spokenLength(durationMs)).joinToString(" · ")
+internal val Album.facts get() = listOfNotNull(year?.toString(), songCount(trackCount), runtime(durationMs)).joinToString(" · ")
 
 /** "Disc 2" before each disc's first song, when there are several. */
 internal fun List<Song>.discs(): Map<String, String> {

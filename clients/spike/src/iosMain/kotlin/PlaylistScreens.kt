@@ -30,12 +30,10 @@ internal fun Refresh(page: Any, load: suspend () -> Unit) = LaunchedEffect(page)
 
 @Composable
 private fun ListTile(api: Phone, name: String, line: String, covers: List<String>, enabled: Boolean, open: () -> Unit) =
-    Column(Modifier.width(132.dp).clickable(enabled = enabled, onClick = open)) {
+    Column(Modifier.width(POSTER).clickable(enabled = enabled, onClick = open)) {
         if (covers.size < 4) ShowCover(api, covers.firstOrNull(), name, Modifier.fillMaxWidth())
         else covers.take(4).chunked(2).forEach { pair -> Row { pair.forEach { ShowCover(api, it, name, Modifier.weight(1f).padding(1.dp)) } } }
-        Spacer(Modifier.height(8.dp))
-        Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+        Named(name, line)
     }
 
 /** [change] runs a request and shows its error. [manage]: for admins. */
@@ -76,7 +74,7 @@ internal fun LazyListScope.lists(api: Phone, lists: Lists, enabled: Boolean, ope
         else TileRow {
             items(lists.collections, key = { it.id }) { ListTile(api, it.name, bookCount(it.bookCount), it.covers, enabled) { openCollection(it.id) } }
         }
-        manage?.let { OutlinedButton({ it.open("library/${lists.library}?view=collections") }, enabled = enabled) { Text("New collection") } }
+        manage?.let { SideButton({ it.open("library/${lists.library}?view=collections") }, enabled = enabled) { Text("New collection") } }
     } }
 }
 
@@ -117,10 +115,10 @@ internal fun LazyListScope.playlist(api: Phone, page: PlaylistPage, enabled: Boo
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (acts != null && songs.isNotEmpty()) {
                     Button({ acts.play(songs, 0, false) }, enabled = enabled) { Text("Play") }
-                    OutlinedButton({ acts.play(songs, null, true) }, enabled = enabled) { Text("Shuffle") }
+                    SideButton({ acts.play(songs, null, true) }, enabled = enabled) { Text("Shuffle") }
                 }
-                OutlinedButton({ renaming = true }, enabled = enabled) { Text("Rename") }
-                OutlinedButton({ deleting = true }, enabled = enabled) { Text("Delete") }
+                SideButton({ renaming = true }, enabled = enabled) { Text("Rename") }
+                SideButton({ deleting = true }, enabled = enabled, danger = true) { Text("Delete") }
             }
         }
     }
@@ -138,10 +136,10 @@ internal fun LazyListScope.playlist(api: Phone, page: PlaylistPage, enabled: Boo
         val changes = listOfNotNull(
             if (index > 0) "Move up" to { edit { api.orderPlaylist(playlist.id, entries.moved(index, -1)) } } else null,
             if (index < entries.lastIndex) "Move down" to { edit { api.orderPlaylist(playlist.id, entries.moved(index, 1)) } } else null,
-            "Remove" to { if (entries.size == 1) removing = true else remove() },
+            "Remove from playlist" to { if (entries.size == 1) removing = true else remove() },
         )
         if (song != null && acts != null) SongLine(acts, songs, songs.indexOf(song), enabled, changes = changes)
-        else Row(verticalAlignment = Alignment.CenterVertically) {
+        else Row(Modifier.ruled(), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).clickable(enabled = enabled) { if (book != null) openBook(book.id) else episode?.let { openEpisode(it.id) } },
                 horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (book != null) BookCover(api, book, Modifier.width(52.dp)) else ShowCover(api, episode?.artworkUrl, episode?.showTitle.orEmpty(), Modifier.width(52.dp))
@@ -152,7 +150,7 @@ internal fun LazyListScope.playlist(api: Phone, page: PlaylistPage, enabled: Boo
                         color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
-            Picker("⋯", changes, "Change $title", enabled)
+            More(title, changes, enabled = enabled)
         }
     }
 }
@@ -171,7 +169,7 @@ internal fun LazyListScope.collection(api: Phone, page: CollectionPage, columns:
             collection.description?.let { Text(it) }
             Text(bookCount(collection.bookCount) + " · shared with everyone who has this library", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            manage?.let { OutlinedButton({ it.open("collection/${collection.id}") }, enabled = enabled) { Text("Edit collection") } }
+            manage?.let { SideButton({ it.open("collection/${collection.id}") }, enabled = enabled) { Text("Edit collection") } }
         }
     }
     if (collection.books.isNullOrEmpty()) item { Text("No books in it yet.") }
@@ -182,7 +180,7 @@ internal fun LazyListScope.collection(api: Phone, page: CollectionPage, columns:
 internal fun AddToPlaylist(api: Phone, library: String?, book: String? = null, episode: String? = null, album: String? = null, enabled: Boolean) {
     if (library == null) return
     var open by remember { mutableStateOf(false) }
-    OutlinedButton({ open = true }, enabled = enabled) { Text("Add to playlist") }
+    SideButton({ open = true }, enabled = enabled) { Text("Add to playlist") }
     if (open) AddDialog(api, library, book, episode, album) { open = false }
 }
 

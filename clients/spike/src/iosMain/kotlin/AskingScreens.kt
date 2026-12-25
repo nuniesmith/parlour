@@ -10,7 +10,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
@@ -40,9 +39,9 @@ private fun Loading(key: Any?, waiting: Boolean, load: suspend () -> Unit) {
 @Composable
 private fun WorldPoster(title: Candidate, picture: suspend (String) -> String, modifier: Modifier) {
     val image by artwork("tmdb", title.poster, load = picture)
-    Box(modifier.aspectRatio(2f / 3).clip(RoundedCornerShape(10.dp)).background(Color(0xff33415d)), contentAlignment = Alignment.Center) {
+    Box(modifier.aspectRatio(2f / 3).clip(RoundedCornerShape(12.dp))) {
         image?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-            ?: Text(title.title, Modifier.padding(10.dp), style = MaterialTheme.typography.titleSmall, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            ?: StandIn(title.title, named = true)
     }
 }
 
@@ -52,14 +51,14 @@ internal fun LazyListScope.discover(asking: Asking, picture: suspend (String) ->
     item(key = "discover") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Quiet("Worldwide picks from TMDB. Titles in your library are hidden.")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { ASK_KINDS.filterNot { it.first.isBook }.forEach { (id, label) ->
-            FilterChip(kind == id, { asking.browsing = id }, { Text(label) })
+            Chip(kind == id, { asking.browsing = id }, label)
         } }
         Loading(kind, rows == null) { asking.discover(kind) }
     } }
     rows?.forEach { row -> item(key = "$kind-${row.title}") { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(row.title, style = MaterialTheme.typography.titleLarge)
         TileRow { items(row.items, key = { it.providerId }) { title ->
-            Column(Modifier.width(132.dp).clickable(enabled = enabled) { open(Wish(kind, title, owned = false)) }) {
+            Column(Modifier.width(POSTER).clickable(enabled = enabled) { open(Wish(kind, title, owned = false)) }) {
                 WorldPoster(title, picture, Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
                 Text(title.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -85,7 +84,7 @@ internal fun LazyListScope.wish(api: Phone, wish: Wish, asking: Asking, picture:
     } }
     if (asking.done(wish)) item { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Requested ✓", color = MaterialTheme.colorScheme.primary)
-        OutlinedButton(openRequests, Modifier.fillMaxWidth(), enabled = enabled) { Text("See your requests") }
+        SideButton(openRequests, Modifier.fillMaxWidth(), enabled = enabled) { Text("See your requests") }
     } }
     else if (wish.kind == "movie" && wish.owned) Unit
     else item(key = "ask") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -96,7 +95,7 @@ internal fun LazyListScope.wish(api: Phone, wish: Wish, asking: Asking, picture:
             if (!seasons.isNullOrEmpty()) {
                 Text("Which seasons?", style = MaterialTheme.typography.titleMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { seasons.forEach { season ->
-                    FilterChip(season in wish.chosen, { wish.toggle(season) }, { Text("Season $season") }, enabled = enabled)
+                    Chip(season in wish.chosen, { wish.toggle(season) }, "Season $season", enabled = enabled)
                 } }
             }
         }
@@ -117,7 +116,7 @@ internal fun LazyListScope.requests(asking: Asking, enabled: Boolean, review: ((
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { ASK_KINDS.forEach { (id, label) ->
-                FilterChip(asking.kind == id, { asking.choose(id); booked = false }, { Text(label) }, enabled = enabled)
+                Chip(asking.kind == id, { asking.choose(id); booked = false }, label, enabled = enabled)
             } }
             OutlinedTextField(asking.query, { asking.type(it); booked = false }, Modifier.fillMaxWidth(),
                 label = { Text(if (book) "Book title and author" else "Search TMDB") }, singleLine = true,
@@ -132,11 +131,8 @@ internal fun LazyListScope.requests(asking: Asking, enabled: Boolean, review: ((
         if (found.results.isEmpty()) item { Text("No titles found.") }
         items(found.results, key = { "found-${it.providerId}" }) { title ->
             val owned = title.providerId in found.owned
-            OutlinedButton({ open(Wish(asking.kind, title, owned)) }, Modifier.fillMaxWidth(), enabled = enabled, shape = RoundedCornerShape(10.dp)) {
-                Text(listOfNotNull(title.title, title.year?.toString()).joinToString(" · "), Modifier.weight(1f))
-                if (asking.kind to title.providerId in asking.sent) Text("Requested ✓", style = MaterialTheme.typography.bodySmall)
-                else if (owned) Quiet("In your library")
-            }
+            FoundRow(listOfNotNull(title.title, title.year?.toString()).joinToString(" · "), if (asking.kind to title.providerId in asking.sent) "Requested ✓" else if (owned) "In your library" else null,
+                Modifier, enabled) { open(Wish(asking.kind, title, owned)) }
         }
     }
     item(key = "mine") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -145,7 +141,7 @@ internal fun LazyListScope.requests(asking: Asking, enabled: Boolean, review: ((
             TextButton({ change { asking.load() } }, enabled = enabled) { Text("Refresh") }
         }
         Loading(Unit, asking.requests == null) { asking.load() }
-        review?.let { OutlinedButton(it, Modifier.fillMaxWidth(), enabled = enabled) { Text("Review everyone's requests") } }
+        review?.let { SideButton(it, Modifier.fillMaxWidth(), enabled = enabled) { Text("Review everyone's requests") } }
         if (asking.requests?.isEmpty() == true) Quiet("No requests yet.")
     } }
     items(asking.requests.orEmpty(), key = { it.id }) { request -> Column(Modifier.fillMaxWidth()) {
@@ -158,7 +154,7 @@ internal fun LazyListScope.requests(asking: Asking, enabled: Boolean, review: ((
 /** Requests that arrived, on Home until dismissed. */
 internal fun LazyListScope.news(asking: Asking, enabled: Boolean, open: () -> Unit, change: (suspend () -> Unit) -> Unit) {
     if (asking.alerts.isEmpty()) return
-    item(key = "news") { Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0xff171921)).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+    item(key = "news") { Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surface).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Available: " + asking.alerts.joinToString { it.label }, Modifier.weight(1f).clickable(enabled = enabled, onClick = open).padding(vertical = 14.dp))
         TextButton({ change { asking.dismiss() } }, enabled = enabled) { Text("Dismiss") }
     } }

@@ -149,18 +149,21 @@ internal val Video.episodeLabel get() = aired ?: episodeNumbers?.takeIf { kind =
     listOfNotNull(seasonNumber?.let { "S$it" }, "E$episode").joinToString(":")
 }
 
-/** "2024 · PG-13 · ★ 7.8 · 1h 42m", with only what is known. */
-internal val Video.facts: String get() {
-    val stars = voteAverage?.takeIf { it > 0 }?.let { (it * 10).roundToInt() }
-    return listOfNotNull(episodeLabel, year?.toString(), contentRating, stars?.let { "★ ${it / 10}.${it % 10}" },
-        runtime(files.orEmpty().firstNotNullOfOrNull { it.durationMs })).joinToString(" · ")
-}
+private val Video.stars get() = voteAverage?.takeIf { it > 0 }?.let { (it * 10).roundToInt() }?.let { "★ ${it / 10}.${it % 10}" }
+
+/** "2024 · PG-13 · ★ 7.8 · 1 h 42 min", with only what is known. */
+internal val Video.facts get() = listOfNotNull(episodeLabel, year?.toString(), contentRating, stars,
+    runtime(files.orEmpty().firstNotNullOfOrNull { it.durationMs })).joinToString(" · ")
+
+/** Under its name on a tile, as on the web: which episode, else its facts, else what it is. */
+internal val Video.tileLine get() = if (seriesTitle != null) named
+    else listOfNotNull(year?.toString(), stars, contentRating).joinToString(" · ").ifEmpty { kind.replaceFirstChar { it.uppercase() } }
 
 /** Play goes on from where a film or an episode was left. */
 internal val Video.playLabel get() =
     if (available == false) "Unavailable" else if (userState?.played != true && (userState?.positionMs ?: 0) > 0) "Resume" else "Play"
 
-internal fun runtime(ms: Long?) = ms?.let { it / 60_000 }?.takeIf { it > 0 }?.let { if (it < 60) "${it}m" else "${it / 60}h ${it % 60}m" }
+internal fun runtime(ms: Long?) = ms?.takeIf { it > 0 }?.let(::spokenLength)
 
 /** "Final Cut", or "Standard" for the plain film (D158). */
 internal val Edition.title get() = name ?: "Standard"

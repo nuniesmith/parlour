@@ -1,16 +1,11 @@
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import parlour.api.*
 
@@ -25,24 +20,20 @@ internal fun NameLink(name: String, enabled: Boolean, open: () -> Unit) =
     Text(name, Modifier.clickable(enabled = enabled, onClick = open).padding(vertical = 4.dp), color = MaterialTheme.colorScheme.primary)
 
 @Composable
-private fun Tile(name: String, line: String, enabled: Boolean, modifier: Modifier, open: () -> Unit, cover: @Composable () -> Unit) =
+internal fun Tile(name: String, line: String, enabled: Boolean, modifier: Modifier, open: () -> Unit, cover: @Composable () -> Unit) =
     Column(modifier.clickable(enabled = enabled, onClick = open)) {
         cover()
-        Spacer(Modifier.height(8.dp))
-        Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Quiet(line)
+        Named(name, line)
     }
 
 @Composable
 internal fun SeriesTile(api: Phone, series: Series, enabled: Boolean, modifier: Modifier, open: (String) -> Unit) =
-    Tile(series.name, series.counts, enabled, modifier, { open(series.id) }) { PosterCover(api, series.coverBookId, series.name, Modifier.fillMaxWidth()) }
+    Column(modifier.clickable(enabled = enabled) { open(series.id) }) { SeriesFace(series) { PosterCover(api, series.coverBookId, series.name, Modifier.fillMaxWidth()) } }
 
 @Composable
 internal fun AuthorTile(author: Author, enabled: Boolean, modifier: Modifier, open: (String) -> Unit) =
     Tile(author.name, bookCount(author.bookCount), enabled, modifier, { open(author.id) }) {
-        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(CircleShape).background(Color(0xff354f49)), contentAlignment = Alignment.Center) {
-            Text(initials(author.name), Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.headlineMedium)
-        }
+        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(CircleShape)) { StandIn(author.name, initials(author.name)) }
     }
 
 internal fun LazyListScope.series(api: Phone, page: SeriesPage, columns: Int, enabled: Boolean, open: (Book) -> Unit, openAuthor: (String) -> Unit) {
@@ -55,7 +46,7 @@ internal fun LazyListScope.series(api: Phone, page: SeriesPage, columns: Int, en
             Quiet(series.counts)
         }
     }
-    bookGrid(api, series.books.orEmpty(), columns, enabled, open) { listOfNotNull(it.placeIn(series.id), it.heardLine).joinToString(" · ") }
+    bookGrid(api, series.books.orEmpty(), columns, enabled, open, series.id)
 }
 
 internal fun LazyListScope.author(api: Phone, page: AuthorPage, columns: Int, enabled: Boolean, open: (Book) -> Unit, openSeries: (String) -> Unit) {
@@ -73,5 +64,5 @@ internal fun LazyListScope.author(api: Phone, page: AuthorPage, columns: Int, en
         series.forEach { NameLink("${it.name} · ${it.counts}", enabled) { openSeries(it.id) } }
     } }
     item { Text("Books", style = MaterialTheme.typography.titleLarge) }
-    bookGrid(api, author.books.orEmpty(), columns, enabled, open) { it.heardLine }
+    bookGrid(api, author.books.orEmpty(), columns, enabled, open)
 }

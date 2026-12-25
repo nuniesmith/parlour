@@ -12,6 +12,7 @@ unit tests.** Android and Fire TV have not run on a real device yet
 | Marking a whole show or season, a favourites filter (D165) | Yes | Yes | Yes | Yes |
 | On now on Home (D164) | Yes | Yes | Yes | Yes |
 | Home's rows in the profile's own order (D167) | Yes | Yes | Yes | Yes, after its buttons and libraries |
+| Hiding or finishing a book from Continue listening (D168) | Yes | Yes | Yes | On the book's page |
 | Play the next unwatched episode from a show's page | Yes | Yes | Yes | Yes |
 | Choosing a film's edition (D158) | Yes | Yes | Yes | Yes |
 | Films in several parts, one after the other (D159) | Yes | Yes | Yes | Yes |

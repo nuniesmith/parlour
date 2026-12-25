@@ -86,7 +86,7 @@ internal fun LazyListScope.transcript(api: Phone, page: TranscriptPage, list: La
                 }
                 if (player != null && passages.orEmpty().any { it.startMs != null }) {
                     val following = page.follow && page.found == null
-                    FilterChip(following, { page.found = null; page.follow = !following }, { Text("Follow playback") })
+                    Chip(following, { page.found = null; page.follow = !following }, "Follow playback")
                 }
             }
             if (failed) Retry("Could not load the transcript.") { tries++ }

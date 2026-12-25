@@ -1,3 +1,4 @@
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -39,6 +40,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,6 +70,9 @@ internal val parlourColors = darkColorScheme(primary = Color(0xffe0a458), onPrim
 internal val parlourType = Typography().run { copy(headlineLarge = headlineLarge.copy(fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold),
     headlineMedium = headlineMedium.copy(fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold), headlineSmall = headlineSmall.copy(fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold),
     titleLarge = titleLarge.copy(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold)) }
+
+/** Text fields and menus are as round as on the web. */
+internal val parlourShapes = Shapes(extraSmall = RoundedCornerShape(8.dp))
 
 /** Parlour's own line icons, on a 24 by 24 grid. The web has the same ones in `web/src/lib/icons.ts`. */
 private fun icon(path: String, turned: Float = 0f) = ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
@@ -102,6 +107,8 @@ internal object Icons {
     val down = icon("M6 9 L12 15 L18 9")
     val check = icon("M5 12.5 L10 17.5 L19.5 7")
     val compass = icon("M3.5 12 A8.5 8.5 0 1 0 20.5 12 A8.5 8.5 0 1 0 3.5 12 M15.5 8.5 L13.5 13.5 L8.5 15.5 L10.5 10.5 Z")
+    val more = icon("M5.4 12 A.6 .6 0 1 0 6.6 12 A.6 .6 0 1 0 5.4 12 M11.4 12 A.6 .6 0 1 0 12.6 12 A.6 .6 0 1 0 11.4 12 M17.4 12 A.6 .6 0 1 0 18.6 12 A.6 .6 0 1 0 17.4 12")
+    val lock = icon("M6 11 H18 V20 H6 Z M8.5 11 V8 A3.5 3.5 0 0 1 15.5 8 V11")
     val star = icon("M12 3.8 L14.5 9.2 L20.4 9.9 L16 14 L17.2 19.8 L12 16.9 L6.8 19.8 L8 14 L3.6 9.9 L9.5 9.2 Z")
     private const val THUMB = "M3 10 H7 V21 H3 Z M7 10 L12 2 C15 2 15 5 14 9 H19 Q22 9 21 13 L19 19 Q18.5 21 16 21 H7"
     /** By [SIGNALS]' ids, as on the web. */
@@ -133,10 +140,26 @@ internal fun TileRow(gap: Dp = 12.dp, state: LazyListState = rememberLazyListSta
 internal fun ChipRow(chips: @Composable RowScope.() -> Unit) =
     Row(Modifier.toEdges().horizontalScroll(rememberScrollState()).padding(horizontal = LocalMargin.current), Arrangement.spacedBy(8.dp), Alignment.CenterVertically, chips)
 
+/** One of the choices side by side, in amber when chosen, as on the web (D168). [menu]: it opens a list. */
+@Composable
+internal fun Chip(on: Boolean, act: () -> Unit, label: String, modifier: Modifier = Modifier, enabled: Boolean = true, menu: Boolean = false) = MaterialTheme.colorScheme.run {
+    FilterChip(on, act, { Text(label) }, modifier, enabled, trailingIcon = if (menu) ({ Icon(Icons.down, null, Modifier.size(16.dp)) }) else null, shape = CircleShape,
+        colors = FilterChipDefaults.filterChipColors(labelColor = onSurfaceVariant, selectedContainerColor = primary, selectedLabelColor = onPrimary, selectedTrailingIconColor = onPrimary),
+        border = FilterChipDefaults.filterChipBorder(enabled, on, borderColor = outlineVariant))
+}
+
 /** A chip that opens a list. [on]: something in it was chosen, which narrows the page. */
 @Composable
 internal fun MenuChip(label: String, on: Boolean, spoken: String, modifier: Modifier = Modifier, open: () -> Unit) =
-    FilterChip(on, open, { Text(label) }, modifier.semantics { contentDescription = spoken; role = Role.Button }, trailingIcon = { Icon(Icons.down, null, Modifier.size(16.dp)) })
+    Chip(on, open, label, modifier.semantics { contentDescription = spoken; role = Role.Button }, menu = true)
+
+/** Any button beside a page's main one, as on the web (D168). [danger]: it deletes something. */
+@Composable
+internal fun SideButton(act: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, danger: Boolean = false, content: @Composable RowScope.() -> Unit) = MaterialTheme.colorScheme.run {
+    OutlinedButton(act, modifier, enabled, colors = ButtonDefaults.outlinedButtonColors(containerColor = if (danger) Color.Transparent else SIDE, contentColor = if (danger) error else onSurface),
+        border = BorderStroke(1.dp, if (danger) error else outlineVariant), content = content)
+}
+private val SIDE = Color(0xff131722)
 
 /** The phone apps' main places. A TV has no tab bar: its remote walks Home's own buttons. */
 internal enum class Tab(val label: String, val icon: ImageVector) {
@@ -283,12 +306,12 @@ internal fun Places(enabled: Boolean, discover: () -> Unit, requests: () -> Unit
 /** A poster's width in a row on a phone. */
 internal val POSTER = 126.dp
 
-/** In the place of a picture a title doesn't have, as on the web. */
+/** In the place of a picture a title doesn't have, as on the web: its first letter. [named]: its name too, on a poster. */
 @Composable
-internal fun StandIn(title: String) = Column(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xff2a3350), Color(0xff171c2a)))).padding(10.dp).clearAndSetSemantics {},
+internal fun StandIn(title: String, letters: String = title.take(1).uppercase(), named: Boolean = false) = Column(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xff2a3350), Color(0xff171c2a)))).clearAndSetSemantics {},
     Arrangement.Center, Alignment.CenterHorizontally) {
-    Text(title.take(1).uppercase(), color = MaterialTheme.colorScheme.primary, fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold)
-    Text(title, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
+    Text(letters, color = MaterialTheme.colorScheme.primary, fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold)
+    if (named) Text(title, Modifier.padding(horizontal = 10.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
 }
 
 /** How much of it was watched, from 0 to 1; null when its length isn't known. */
@@ -299,25 +322,39 @@ internal val Video.watched get() = durationMs?.takeIf { it > 0 }?.let { ((positi
 internal fun WideCard(video: Video, modifier: Modifier, enabled: Boolean, open: (Video) -> Unit, picture: @Composable (Modifier) -> Unit) =
     Column(modifier.clickable(enabled = enabled) { open(video) }) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface)) {
-            if (video.wideArtwork == null && video.posterId == null) StandIn(video.seriesTitle ?: video.title) else picture(Modifier.fillMaxSize())
-            video.watched?.let { part ->
-                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color(0x99000000))
-                    .semantics { contentDescription = "${(part * 100).toInt()}% watched" }) {
-                    Box(Modifier.fillMaxWidth(part).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
-                }
-            }
+            if (video.wideArtwork == null && video.posterId == null) StandIn(video.seriesTitle ?: video.title, named = true) else picture(Modifier.fillMaxSize())
+            video.watched?.let { PlaceBar(it, "${(it * 100).toInt()}% watched") }
+            if (video.available == false) Unavailable()
         }
         Spacer(Modifier.height(8.dp))
         Text(video.seriesTitle ?: video.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(if (video.available == false) "Unavailable" else if (video.seriesTitle != null) video.named else video.year?.toString().orEmpty(),
+        Text(video.tileLine,
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 
 @Composable
-internal fun Avatar(viewer: Viewer, modifier: Modifier = Modifier) = Box(modifier.size(36.dp).clip(CircleShape)
+internal fun Avatar(viewer: Viewer, modifier: Modifier = Modifier, letter: TextStyle = MaterialTheme.typography.titleMedium) = Box(modifier.size(36.dp).clip(CircleShape)
     .background(viewer.avatarColor?.drop(1)?.toLongOrNull(16)?.let { Color(0xff000000 or it) } ?: MaterialTheme.colorScheme.surfaceVariant), Alignment.Center) {
-    Text(viewer.name.take(1).uppercase(), color = Color.White, style = MaterialTheme.typography.titleMedium)
+    Text(viewer.name.take(1).uppercase(), Modifier.clearAndSetSemantics {}, color = Color.White, style = letter)
 }
+
+/** Who is watching, as on the web: everyone's circle over their name (D168). [focus]: where a remote can go; true for where it starts. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun Profiles(profiles: List<Viewer>, enabled: Boolean, focus: @Composable (Boolean) -> Modifier = { Modifier }, choose: (Viewer) -> Unit) =
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        Text("Who’s watching?", Modifier.fillMaxWidth(), style = MaterialTheme.typography.headlineLarge, textAlign = TextAlign.Center)
+        FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Arrangement.spacedBy(8.dp)) { profiles.forEach { viewer ->
+            Column(focus(viewer == profiles.first()).width(116.dp).clip(RoundedCornerShape(16.dp)).clickable(enabled = enabled, role = Role.Button) { choose(viewer) }.padding(10.dp),
+                Arrangement.spacedBy(10.dp), Alignment.CenterHorizontally) {
+                Avatar(viewer, Modifier.size(84.dp), MaterialTheme.typography.headlineLarge)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(viewer.name, Modifier.weight(1f, fill = false), maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                    if (viewer.hasPin) Icon(Icons.lock, null, Modifier.size(16.dp).says("Has a PIN"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        } }
+    }
 
 /** One part of the profile's preferences, with a page of its own on phones. */
 internal enum class Preference(val label: String, val icon: ImageVector) {
@@ -361,6 +398,17 @@ private fun LazyListScope.group(title: String, rows: List<SettingsRow>, enabled:
     } }
 }
 
+/** A title that a search outside the library found. [note]: whether it is here, or on its way. */
+@Composable
+internal fun FoundRow(name: String, note: String?, modifier: Modifier, enabled: Boolean, open: () -> Unit) =
+    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface).clickable(enabled = enabled, role = Role.Button, onClick = open).padding(14.dp),
+        Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Text(name, Modifier.weight(1f))
+        note?.let { Quiet(it) }
+    }
+
+private fun episodesLeft(count: Long) = if (count == 1L) "1 episode left" else "$count episodes left"
+
 /** On a picture's corner: a tick once it was watched, or how many episodes are left (D163). */
 @Composable
 internal fun BoxScope.WatchedMark(video: Video) {
@@ -368,8 +416,8 @@ internal fun BoxScope.WatchedMark(video: Video) {
     val watched = video.userState?.played == true
     if (!watched && left == 0L) return
     Box(Modifier.align(Alignment.TopEnd).padding(6.dp).height(22.dp).widthIn(min = 22.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary)
-        .semantics { contentDescription = if (watched) "Watched" else if (left == 1L) "1 episode left" else "$left episodes left" }.padding(horizontal = 6.dp), Alignment.Center) {
-        Text(if (watched) "✓" else "$left", Modifier.clearAndSetSemantics {}, color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+        .says(if (watched) "Watched" else episodesLeft(left)).padding(horizontal = 6.dp), Alignment.Center) {
+        Text(if (watched) "✓" else "$left", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -379,18 +427,17 @@ internal fun ChildRow(video: Video, pictured: Boolean, modifier: Modifier, enabl
     Row(modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface).clickable(enabled = enabled, role = Role.Button, onClick = open).padding(10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         val watched = video.userState?.played == true
-        if (pictured) Box(Modifier.width(128.dp).aspectRatio(16f / 9).clip(RoundedCornerShape(8.dp)).background(Brush.verticalGradient(listOf(Color(0xff405465), Color(0xff171921))))) {
+        // The words beside it say what its marks do.
+        if (pictured) Box(Modifier.width(128.dp).aspectRatio(16f / 9).clip(RoundedCornerShape(8.dp)).background(Brush.verticalGradient(listOf(Color(0xff2a3350), Color(0xff171c2a)))).clearAndSetSemantics {}) {
             picture(Modifier.fillMaxSize())
             WatchedMark(video)
-            video.copy(positionMs = video.userState?.positionMs).watched?.takeIf { it > 0 && !watched }?.let { part ->
-                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(part).height(4.dp).background(MaterialTheme.colorScheme.primary))
-            }
+            video.copy(positionMs = video.userState?.positionMs).watched?.takeIf { it > 0 && !watched }?.let { PlaceBar(it) }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(video.listed, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val left = video.unwatchedEpisodes
             val line = listOfNotNull(runtime(video.durationMs), "Unavailable".takeIf { video.available == false },
-                if (watched) "Watched" else if (left != null && left > 0) "$left left" else null).joinToString(" · ")
+                if (watched) "Watched" else if (left != null && left > 0) episodesLeft(left) else null).joinToString(" · ")
             if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodySmall,
                 color = if (video.available == false) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -413,11 +460,9 @@ internal fun rememberOnNow(api: Phone?, profile: String?, changes: Int?, home: B
 @Composable
 internal fun OnNowTile(channel: Channel, logo: @Composable (Modifier) -> Unit) {
     val on = channel.now ?: return
-    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(12.dp)).background(Brush.verticalGradient(listOf(Color(0xff232733), Color(0xff171921)))), Alignment.Center) {
+    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(12.dp)).background(Brush.verticalGradient(listOf(Color(0xff2a3350), Color(0xff171c2a)))), Alignment.Center) {
         logo(Modifier.fillMaxWidth(.5f).fillMaxHeight(.6f))
-        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color(0x99000000))) {
-            Box(Modifier.fillMaxWidth(on.progress(wallClock())).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
-        }
+        PlaceBar(on.progress(wallClock()))
     }
     Spacer(Modifier.height(8.dp))
     Text(on.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)

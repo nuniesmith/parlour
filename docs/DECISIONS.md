@@ -3730,3 +3730,20 @@ with a word.
     the profile chose, because it has no other way to them.
   - Parlour is always dark, so the iPhone's keyboard and the browser's own
     controls are too.
+- **D168. Every page is laid out and worded the same on the web and in every
+  app.** Decided 2026-12-25.
+  - A list's choices are pills, amber once chosen: its views or orders first,
+    then its filters. A filter with many values is a pill that opens a list, named
+    by what it filters until something is chosen.
+  - A page has one amber button, for what the page is about. Its other buttons are
+    dark, and one that deletes is red. What a row offers besides opening or
+    playing is behind its ⋯.
+  - An audiobooks library has the same views everywhere: Home, Books, Series,
+    Authors and Collections.
+  - Lengths read "1 h 42 min" and release dates "20 Dec 2026". A title without a
+    picture shows its first letter.
+  - Preferences save as they are chosen. Only text has a Save button.
+  - Some differences stay. The web keeps its sidebar and the thumbs under its
+    posters (D50). Fire TV opens a row's ⋯ as a dialog, which a remote walks more
+    easily, and leaves it off Continue listening, because the book's page has the
+    same buttons.

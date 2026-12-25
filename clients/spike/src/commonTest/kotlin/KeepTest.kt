@@ -1,6 +1,5 @@
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
-import parlour.api.Book
 import kotlin.test.*
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -463,6 +462,12 @@ class KeepTest {
         folder.held["srv-me/kept.json"] = """{"owner":{"server":"srv","viewer":"me","name":"Jo","hasPin":false,"address":"https://h"},
             "kept":[{"id":"b","episode":false,"title":"Tides","by":"Ann","copy":{"version":"v1","files":[{"name":"0.MP3","sha256":"aa","bytes":100,"startMs":0}]},"wanted":false}]}"""
         assertEquals("Jo", folder.owners().single().name)
+        // Its page didn't name the show then; the list did.
+        val old = Kept("e", false, "S2:E1 · Harbour", "Lantern Bay · Season 2", video = true)
+        val page = parlour.api.Video(id = "e", title = "Harbour", kind = "episode", seasonNumber = 2)
+        assertEquals("Lantern Bay", page.keptAs(old).seriesTitle)
+        assertEquals("Its own name", page.copy(seriesTitle = "Its own name").keptAs(old).seriesTitle)
+        assertEquals(null, page.keptAs(old.copy(by = "")).seriesTitle, "a film is in no show")
     }
 
     @Test fun sizesReadNaturally() = assertEquals(listOf("1 kB", "312 MB", "1.0 GB", "1.3 GB"), listOf(100L, 312_400_000L, 1_000_000_000L, 1_250_000_000L).map(::size))

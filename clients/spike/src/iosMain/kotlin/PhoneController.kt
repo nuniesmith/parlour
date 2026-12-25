@@ -1,6 +1,8 @@
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -9,11 +11,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -151,7 +153,7 @@ private fun plays(): String {
 }
 
 /** One screen on the back stack. It keeps its own scroll position. */
-private class Page(val title: String, detail: Video? = null, val context: String? = null,
+private class Page(val title: String, detail: Video? = null,
                    val library: LibraryTitles? = null, val finder: Finder? = null,
                    val books: BookLibrary? = null, val book: BookPage? = null,
                    val shows: ShowLibrary? = null, val show: ShowPage? = null, val episode: EpisodePage? = null, val transcript: TranscriptPage? = null,
@@ -353,13 +355,27 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
             pages.add(Page(show.title, show = ShowPage(show)))
         }
     }
-    fun openEpisode(id: String) {
+    /** [from] null: where it was left. */
+    fun listen(book: Book, from: Long?, episode: Episode? = null) {
+        if (player?.book?.id != book.id) {
+            closePlayer()
+            // Speed is kept per book, and per show.
+            player = BookPlayer(phone!!, keep?.local(book, episode) ?: book, origin, transport.speaker(), scope, savedSpeed(episode?.podcastId ?: book.id), episode, keep = keep,
+                heard = boosts?.let { { heard, ms -> heard.payee?.let { to -> it.heard(to, ms) } } })
+        }
+        from?.let { player?.seek(it) }
+        player?.play()
+    }
+    /** [play]: starts it too, as Play in a show's list does. */
+    fun openEpisode(id: String, play: Boolean = false) {
         // From its transcript, go back to it.
         if (pages.lastOrNull()?.transcript?.open?.episode?.id == id) { pages.removeAt(pages.lastIndex); return }
         if (pages.lastOrNull()?.heard == id) return
         run {
             val episode = phone!!.episode(id)
-            pages.add(Page(episode.title, episode = EpisodePage(episode)))
+            val open = EpisodePage(episode)
+            pages.add(Page(episode.title, episode = open))
+            if (play) { open.loadChapters(phone!!); listen(episode.asBook(open.chapters.orEmpty()), null, episode) }
         }
     }
     fun openSaid(hit: TranscriptHit) = run {
@@ -387,17 +403,6 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         val author = phone!!.author(id, library)
         pages.add(Page(author.name, author = AuthorPage(author, library)))
     }
-    /** [from] null: where it was left. */
-    fun listen(book: Book, from: Long?, episode: Episode? = null) {
-        if (player?.book?.id != book.id) {
-            closePlayer()
-            // Speed is kept per book, and per show.
-            player = BookPlayer(phone!!, keep?.local(book, episode) ?: book, origin, transport.speaker(), scope, savedSpeed(episode?.podcastId ?: book.id), episode, keep = keep,
-                heard = boosts?.let { { heard, ms -> heard.payee?.let { to -> it.heard(to, ms) } } })
-        }
-        from?.let { player?.seek(it) }
-        player?.play()
-    }
     fun open(video: Video) {
         chosen()
         pages.lastOrNull()?.opened = video.id
@@ -408,10 +413,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         } }
         if (video.kind == "audiobook") openBook(video.id) else run {
             val detail = phone!!.detail(video.id)
-            // Seasons and episodes don't name their show; the page they came from does.
-            val parent = pages.lastOrNull()?.takeIf { page -> page.detail?.children.orEmpty().any { it.id == video.id } }
-            val context = video.seriesTitle ?: parent?.let { listOfNotNull(it.context, it.title).joinToString(" · ") }
-            pages.add(Page(detail.title, detail, context))
+            pages.add(Page(detail.title, detail))
         }
     }
     /** [edition]: a file of the one to play (D158). */
@@ -477,8 +479,8 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     }
     fun openKept(item: Kept) {
         if (item.album) openAlbum(item.id) else if (item.episode) openEpisode(item.id) else if (!item.video) openBook(item.id) else run {
-            val detail = phone!!.detail(item.id)
-            pages.add(Page(detail.title, detail, item.by.ifEmpty { null }))
+            val detail = phone!!.detail(item.id).keptAs(item)
+            pages.add(Page(detail.title, detail))
         }
     }
     fun openArtist(id: String) {
@@ -545,8 +547,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         image?.let { Image(it, null, modifier, contentScale = ContentScale.Crop) }
     } }
     val places = @Composable { Places(!busy, { asking?.forgetPicks(); pages.add(Page("Discover", discover = true)) }, ::openRequests) }
-    val amber = parlourColors.primary
-    MaterialTheme(colorScheme = parlourColors, typography = parlourType) {
+    MaterialTheme(colorScheme = parlourColors, shapes = parlourShapes, typography = parlourType) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { BoxWithConstraints {
             val focus = LocalFocusManager.current
             val behind = pages.lastOrNull()?.detail?.widePicture
@@ -577,7 +578,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
             val list = pages.lastOrNull()?.scroll ?: homeScroll
             Dragged(list)
             LazyColumn(Modifier.fillMaxSize(), list,
-                contentPadding = PaddingValues(side, if (pages.isEmpty() && !signed) 24.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                contentPadding = PaddingValues(side, if (pages.isEmpty() && !signed) 24.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(PAGE_GAP)) {
                 if (pages.isEmpty()) item { HomeHead(personal?.viewer, !busy) { show(Tab.SETTINGS) } }
                 when {
                     pages.isNotEmpty() -> {
@@ -588,15 +589,15 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                             { songs, next -> songs().add(songs, next) }, ::openAlbum, ::openArtist, ::openGenre, { pages.add(Page("Lyrics", lyrics = LyricsPage())) }, keep, ::removeDownload) { change -> run(change) } }
                         page.detail?.let { video ->
                             val edition = video.edition(page.edition, keep, offline)
-                            detail(api, video, above, edition, { page.edition = it }, page.context, page.next, page.related, personal?.feedback?.get(video.id), !busy, { watch(it, edition?.fileId) }, ::open,
+                            detail(api, video, above, edition, { page.edition = it }, page.next, page.related, personal?.feedback?.get(video.id), !busy, { watch(it, edition?.fileId) }, ::open,
                                 { played, favorite -> run { page.detail = video.copy(userState = api.mark(video.id, played, favorite)); personal?.changed() } },
                                 { signal -> run { personal?.rate(video.id, signal) } }, offline) {
-                                    keep?.let { if (video.kind == "series") NextDownloads(it, video) else DownloadLine(it, video.id, false, video.keptTitle, page.context.orEmpty(), ::removeDownload, video = true, edition = edition) }
+                                    keep?.let { if (video.kind == "series") NextDownloads(it, video) else DownloadLine(it, video.id, false, video.keptTitle, video.keptBy, ::removeDownload, video = true, edition = edition) }
                                 }
                         }
                             ?: page.book ?: page.show ?: page.episode ?: page.transcript ?: page.playlist ?: page.collection ?: page.series ?: page.author ?: page.wish ?: page.programme ?: page.album ?: page.artist ?: page.takeIf { it.nowPlaying } ?: page.lyrics ?: page.boost ?: item { Text(page.title, style = MaterialTheme.typography.headlineMedium) }
                         page.library?.let { library(api, it, columns, !busy, ::open) }
-                        page.books?.let { bookLibrary(api, it, personal.rails, columns, !busy, { book -> openBook(book.id) }, ::openSeries, { author -> openAuthor(author, it.id) }) { lists(api, it.lists, !busy, ::openPlaylist, ::openCollection, manage) { change -> run(change) } } }
+                        page.books?.let { bookLibrary(api, it, personal.rails, columns, !busy, { book -> openBook(book.id) }, ::openSeries, { author -> openAuthor(author, it.id) }, { lists(api, it.lists, !busy, ::openPlaylist, ::openCollection, manage) { change -> run(change) } }) { change -> run(change) } }
                         page.book?.let { open -> book(api, open, player?.takeIf { it.book.id == open.book.id }, !busy, ::openSeries,
                             { openAuthor(it, open.book.libraryId) }, { listen(open.book, it) }, { book ->
                                 keep?.let { DownloadLine(it, book.id, false, book.title, book.byline, ::removeDownload) }
@@ -619,7 +620,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                             if (page.requests) requests(asking, !busy, manage?.let { { it.open("requests") } }, ::openWish) { change -> run(change) }
                             page.wish?.let { wish(api, it, asking, transport::picture, !busy, ::openRequests) { change -> run(change) } }
                         }
-                        page.show?.let { show(api, it, !busy, { episode -> openEpisode(episode.id) }, boosts?.let { { to -> pages.add(Page("Boost", boost = BoostPage(to))) } }) { change -> run(change) } }
+                        page.show?.let { show(api, it, !busy, { episode -> openEpisode(episode.id) }, { episode -> openEpisode(episode.id, play = true) }, boosts?.let { { to -> pages.add(Page("Boost", boost = BoostPage(to))) } }) { change -> run(change) } }
                         page.episode?.let { open -> episode(api, open, player?.takeIf { it.book.id == open.episode.id }, !busy, ::openShow,
                             { pages.add(Page("Transcript", transcript = TranscriptPage(open))) },
                             { from -> listen(open.episode.asBook(open.chapters.orEmpty()), from, open.episode) },
@@ -672,30 +673,27 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                                     genrePicks(it, !busy) { change -> run(change) }
                                     it.rows.forEach { row -> shelf(phone!!, row.title, row.items, !busy, ::open) }
                                 }
-                                else -> heard?.let { bookShelves(phone!!, it, listOf(rail), !busy, { book -> openBook(book.id) }, ::openSeries) { author -> openAuthor(author, null) } }
+                                else -> heard?.let { bookShelves(phone!!, it, listOf(rail), !busy, { book -> openBook(book.id) }, ::openSeries, { author -> openAuthor(author, null) }) { change -> run { change(); shelves = phone!!.shelves() } } }
                             } }
                         }
                     }
                     profiles != null -> {
-                        item { Text("Who’s watching?", style = MaterialTheme.typography.headlineLarge) }
-                        items(profiles.orEmpty()) { viewer ->
-                            OutlinedButton({ selected = viewer; pin = "" }, Modifier.fillMaxWidth(), enabled = !busy) {
-                                Text(if (viewer == selected) "✓ ${viewer.name}" else viewer.name)
-                            }
-                        }
-                        selected?.let { viewer ->
-                            if (viewer.hasPin) item { OutlinedTextField(pin, { pin = it }, Modifier.fillMaxWidth(), enabled = !busy,
-                                label = { Text("Profile PIN") }, singleLine = true, visualTransformation = PasswordVisualTransformation()) }
-                            item { Button({ run {
-                                enter(viewer)
-                            } }, Modifier.fillMaxWidth(), enabled = !busy && (!viewer.hasPin || pin.isNotEmpty())) { Text("Continue") } }
+                        item { Profiles(profiles.orEmpty(), !busy) { viewer ->
+                            pin = ""; selected = viewer
+                            if (!viewer.hasPin) run { enter(viewer) }
+                        } }
+                        selected?.takeIf { it.hasPin }?.let { viewer ->
+                            item { OutlinedTextField(pin, { pin = it }, Modifier.fillMaxWidth(), enabled = !busy,
+                                label = { Text("PIN for ${viewer.name}") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go), keyboardActions = KeyboardActions { if (pin.isNotEmpty()) run { enter(viewer) } }) }
+                            item { Button({ run { enter(viewer) } }, Modifier.fillMaxWidth(), enabled = !busy && pin.isNotEmpty()) { Text("Continue") } }
                         }
                         item { TextButton({ profiles = null; selected = null; pin = ""; password = ""; error = ""; restored = false; phone = null }, enabled = !busy) { Text("Back") } }
                     }
                     else -> {
-                        if (owners.isNotEmpty()) item { Text("Downloads on this device", color = amber) }
+                        if (owners.isNotEmpty()) item { Text("Downloads on this device", style = MaterialTheme.typography.headlineSmall) }
                         items(owners) { owner ->
-                            OutlinedButton({ if (owner.hasPin) { locked = owner; pin = ""; error = "" } else listenOffline(owner) }, Modifier.fillMaxWidth(), enabled = !busy) {
+                            SideButton({ if (owner.hasPin) { locked = owner; pin = ""; error = "" } else listenOffline(owner) }, Modifier.fillMaxWidth(), enabled = !busy) {
                                 Text("${owner.name}’s downloads")
                             }
                             if (locked == owner) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -708,20 +706,10 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                                 }, enabled = pin.isNotEmpty()) { Text("Open") }
                             }
                         }
-                        item { Text("Sign in", style = MaterialTheme.typography.headlineLarge) }
-                        item { OutlinedTextField(origin, { origin = it }, Modifier.fillMaxWidth(), enabled = !busy, label = { Text("Server address") }, placeholder = { Text("https://media.example.org") }, singleLine = true) }
-                        item { OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), enabled = !busy, label = { Text("Username") }, singleLine = true) }
-                        item { OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), enabled = !busy, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation()) }
-                        item { Button({ run {
-                            origin = phoneOrigin(origin)
-                            val api = connect(origin)
-                            phone = api; restored = false
-                            choose(api.signIn(name, password))
-                        } }, Modifier.fillMaxWidth(), enabled = !busy && origin.isNotBlank() && name.isNotBlank() && password.isNotEmpty()) { Text("Continue") } }
-                        if (entries.isNotEmpty()) item { Text("Saved servers", color = amber) }
+                        if (entries.isNotEmpty()) item { Text("Your servers", style = MaterialTheme.typography.headlineSmall) }
                         items(entries) { address ->
-                            Row {
-                                TextButton({ run {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                SideButton({ run {
                                     val record = transport.load(address) ?: throw TransportError("Saved sign-in unavailable.")
                                     val active = resolvePhone(address, record) { transport.call(it, "server/identity") }
                                         ?: throw TransportError("No matching server is reachable.")
@@ -729,7 +717,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                                     val viewers = api.restore(record)
                                     password = ""; origin = active; phone = api; restored = true; saved = address
                                     choose(viewers)
-                                } }, Modifier.weight(1f), enabled = !busy) { Text(address) }
+                                } }, Modifier.weight(1f), enabled = !busy) { Text(address.removePrefix("https://")) }
                                 TextButton({
                                     // Its downloads go with it, unless the same server is saved under another address.
                                     val server = transport.load(address)?.serverOf()
@@ -740,6 +728,19 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                                 }, enabled = !busy) { Text("Forget") }
                             }
                         }
+                        item { Text("Connect to a server", style = MaterialTheme.typography.headlineSmall) }
+                        item { OutlinedTextField(origin, { origin = it }, Modifier.fillMaxWidth(), enabled = !busy, label = { Text("Server address") }, placeholder = { Text("https://media.example.org") }, singleLine = true) }
+                        item { OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), enabled = !busy, label = { Text("Username") }, singleLine = true) }
+                        val ready = !busy && origin.isNotBlank() && name.isNotBlank() && password.isNotEmpty()
+                        fun signIn() = run {
+                            origin = phoneOrigin(origin)
+                            val api = connect(origin)
+                            phone = api; restored = false
+                            choose(api.signIn(name, password))
+                        }
+                        item { OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), enabled = !busy, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go), keyboardActions = KeyboardActions { if (ready) signIn() }) }
+                        item { Button(::signIn, Modifier.fillMaxWidth(), enabled = ready) { Text("Sign in") } }
                     }
                 }
             }

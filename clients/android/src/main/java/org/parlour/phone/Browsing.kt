@@ -1,11 +1,16 @@
 package org.parlour.phone
 
+import BookLibrary
+import BookPage
 import BoostPage
+import Chip
 import PaymentsPage
 import DownloadLine
+import Unavailable
 import edition
 import LyricsPage
 import NextDownloads
+import keptBy
 import keptTitle
 import Finder
 import LIBRARY_PAGE
@@ -41,8 +46,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.*
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -55,8 +58,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import listed
-import named
 import playLabel
 import episodeLabel
 import foundNothing
@@ -67,6 +68,7 @@ import parlour.api.*
 import posterId
 import posterPath
 import queryValue
+import tileLine
 
 internal val GAP = 14.dp
 
@@ -81,7 +83,7 @@ internal fun Connection.finder() = Finder(phone::said) { read<Browse>("search?q=
 
 /** One screen on the back stack. It keeps its own scroll position. */
 @Stable
-internal class Page(val title: String, browse: Browse? = null, detail: Video? = null, val context: String? = null,
+internal class Page(val title: String, browse: Browse? = null, detail: Video? = null,
                     val library: LibraryTitles? = null, val finder: Finder? = null,
                     val books: BookLibrary? = null, val book: BookPage? = null,
                     val shows: ShowLibrary? = null, val show: ShowPage? = null, val episode: EpisodePage? = null, val transcript: TranscriptPage? = null,
@@ -137,7 +139,7 @@ private fun Poster(api: Connection, video: Video, modifier: Modifier) {
     val image = artwork(api, video.posterId?.let(::posterPath))
     Box(modifier.aspectRatio(2f / 3).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface)) {
         if (image != null) Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else if (video.posterId == null) StandIn(video.seriesTitle ?: video.title)
+        else if (video.posterId == null) StandIn(video.seriesTitle ?: video.title, named = true)
     }
 }
 
@@ -145,13 +147,10 @@ private fun Poster(api: Connection, video: Video, modifier: Modifier) {
 private fun Cover(api: Connection, video: Video, modifier: Modifier, open: () -> Unit) {
     // An episode reads as its show first, as on the web.
     val show = video.seriesTitle
-    val line = if (video.available == false) "Unavailable"
-        else if (show != null) video.named
-        else video.year?.toString() ?: video.kind.replaceFirstChar { it.uppercase() }
     ShelfCard(modifier, open) {
-        Box { Poster(api, video, Modifier.fillMaxWidth()); WatchedMark(video) }
+        Box { Poster(api, video, Modifier.fillMaxWidth()); WatchedMark(video); if (video.available == false) Unavailable() }
         Text(show ?: video.title, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(video.tileLine, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -240,15 +239,15 @@ private fun Filters(titles: LibraryTitles, start: Boolean) = Column(Modifier.foc
     fun show(next: TitleFilter) = titles.show(next)
     ChipRow {
         listOf("title" to "Title", "added" to "Recently added", "year" to "Newest", "rating" to "Top rated").forEachIndexed { i, (sort, label) ->
-            FilterChip(filter.sort == sort, { show(filter.copy(sort = sort)) }, { Text(label) },
+            Chip(filter.sort == sort, { show(filter.copy(sort = sort)) }, label,
                 (if (i == 0) Modifier.focusRequester(first) else Modifier).remoteFocus(start && i == 0))
         }
     }
     ChipRow {
         // First, so it stays in sight. It goes away when used, so the remote moves on.
         if (filter.narrowed) TextButton({ if (isTv) first.requestFocus(); show(filter.cleared) }, Modifier.remoteFocus()) { Text("Clear") }
-        FilterChip(filter.unwatched, { show(filter.copy(unwatched = !filter.unwatched)) }, { Text("Unwatched") }, Modifier.remoteFocus())
-        FilterChip(filter.favorite, { show(filter.copy(favorite = !filter.favorite)) }, { Text("Favourites") }, Modifier.remoteFocus())
+        Chip(filter.unwatched, { show(filter.copy(unwatched = !filter.unwatched)) }, "Unwatched", Modifier.remoteFocus())
+        Chip(filter.favorite, { show(filter.copy(favorite = !filter.favorite)) }, "Favourites", Modifier.remoteFocus())
         titles.filters?.let { all ->
             if (all.kinds.size > 1) Choice("Type", all.kinds, filter.kind, { if (it == "movie") "Movies" else "Series" }) { show(filter.copy(kind = it)) }
             Choice("Genre", all.genres, filter.genre) { show(filter.copy(genre = it)) }
@@ -376,14 +375,14 @@ internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, abo
         page.next?.let { Button({ page.left = "next"; watch(it) }, wide.remoteFocus(page.left == "next")) { Text(listOfNotNull("Play", it.episodeLabel).joinToString(" ")) } }
     }
     item(key = "head") { Column(Modifier.padding(top = above), Arrangement.spacedBy(12.dp)) {
-        TitleHead(video, page.context, { Poster(api, video, it) }) { if (isTv) play() }
+        TitleHead(video, open.takeUnless { api.offline }, Modifier.remoteFocus(), { Poster(api, video, it) }) { if (isTv) play() }
         if (!isTv) play()
     } }
     if (!api.offline) item(key = "acts") { TitleActs(video, signal, enabled, mark, rate) { Modifier.remoteFocus(it) } }
     val keep = api.keep
     if (keep != null && video.kind in listOf("movie", "episode", "series") && video.available != false) item {
         if (video.kind == "series") NextDownloads(keep, video)
-        else DownloadLine(keep, video.id, false, video.keptTitle, page.context.orEmpty(), remove, video = true, edition = edition)
+        else DownloadLine(keep, video.id, false, video.keptTitle, video.keptBy, remove, video = true, edition = edition)
     }
     video.overview?.let { overview -> item { Text(overview, Modifier.remoteStop()) } }
     val pictured = video.children.orEmpty().any { it.wideArtwork != null }

@@ -1,9 +1,15 @@
 package org.parlour.phone
 
-import Lists
+import BOOK_SORTS
+import BookFace
+import BookLibrary
+import BookPage
+import BookView
+import Chip
 import DownloadLine
 import BookPlayer
 import MenuChip
+import More
 import MusicPlayer
 import RadioPlayer
 import RAIL_LABELS
@@ -18,68 +24,33 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import SHELF_LABELS
+import SideButton
+import StandIn
+import byline
 import chapterAt
 import clockTime
+import empty
+import lines
 import names
+import percent
+import placeIn
 import posterPath
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import parlour.api.*
 import resumePosition
+import runtime
 import spokenLength
+import timeLeft
 
-private val PANEL = Color(0xff171921)
 private val SPEEDS = listOf(0.8, 1.0, 1.2, 1.5, 1.75, 2.0, 2.5, 3.0)
 private val NAPS = listOf(15, 30, 45, 60)
-
-/** The ways to look at an audiobooks library. [find]: what its search box looks for. */
-internal enum class BookView(val label: String, val find: String? = null) {
-    Shelves("Shelves"), Title("All books", "Title, author, narrator or series"), Added("Newest", Title.find), Recent("Last heard", Title.find),
-    Series("Series", "Series name"), Authors("Authors", "Author name"), Lists("Playlists and collections"),
-}
-
-/** An audiobooks library: its shelves, or its books once someone looks for one. */
-@Stable
-internal class BookLibrary(val id: String) {
-    val lists = Lists(id, "audiobooks")
-    var view by mutableStateOf(BookView.Shelves)
-    var shelves by mutableStateOf<Shelves?>(null)
-    var books by mutableStateOf<List<Book>?>(null)
-    var series by mutableStateOf<List<Series>?>(null)
-    var authors by mutableStateOf<List<Author>?>(null)
-    var query by mutableStateOf("")
-
-    suspend fun load(api: Connection) {
-        val asked = query.trim()
-        if (view.find != null && asked.isNotEmpty()) delay(300)
-        when (view) {
-            BookView.Shelves -> shelves = api.phone.shelves(id)
-            BookView.Series -> series = api.phone.series(id, asked)
-            BookView.Authors -> authors = api.phone.authors(id, asked)
-            BookView.Lists -> {} // They load themselves.
-            else -> books = api.phone.books(id, asked, view.name.lowercase())
-        }
-    }
-}
-
-/** An open book, and its bookmarks. The player has its own copy while it plays. */
-@Stable
-internal class BookPage(book: Book) {
-    var book by mutableStateOf(book)
-    var bookmarks by mutableStateOf<List<Bookmark>>(emptyList())
-    var error by mutableStateOf<String?>(null)
-}
-
-internal val Book.byline get() = authors.joinToString(", ")
-private val Book.timeLeft get() = spokenLength(durationMs - (progress?.positionMs ?: 0)) + " left"
-internal val Book.heardLine get() = if (progress?.finished == true) "Finished" else if (resumePosition > 0) timeLeft else spokenLength(durationMs)
 
 @Composable
 internal fun BookCover(api: Connection, book: Book, modifier: Modifier, large: Boolean = false) =
@@ -98,70 +69,72 @@ internal fun ShowCover(api: Connection, url: String?, title: String, modifier: M
 @Composable
 private fun SquareCover(api: Connection, path: String?, title: String, modifier: Modifier) {
     val image = artwork(api, path)
-    Box(modifier.aspectRatio(1f).clip(RoundedCornerShape(10.dp)).background(Color(0xff354f49)), Alignment.Center) {
-        if (image != null) Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else Text(title.take(1).uppercase(), style = MaterialTheme.typography.headlineLarge)
+    Box(modifier.aspectRatio(1f).clip(RoundedCornerShape(10.dp))) {
+        if (image != null) Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) else StandIn(title)
     }
 }
 
 @Composable
-internal fun BookTile(api: Connection, book: Book, line: String, modifier: Modifier, open: () -> Unit) = ShelfCard(modifier, open) {
-    BookCover(api, book, Modifier.fillMaxWidth())
-    Text(book.title, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-    Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+internal fun BookTile(api: Connection, book: Book, lines: List<String>, modifier: Modifier, place: String? = null,
+                      tag: String? = if (book.progress?.finished == true) "Finished" else null, more: @Composable () -> Unit = {}, open: () -> Unit) = ShelfCard(modifier, open) {
+    BookFace(book, lines, place, tag, more) { BookCover(api, book, Modifier.fillMaxWidth()) }
 }
 
-/** The shelves among [rails], in the order the profile chose. */
+/** The shelves among [rails], in the order the profile chose. [change] writes something, and loads them again. */
 internal fun LazyListScope.bookShelves(api: Connection, page: Page, shelves: Shelves, rails: List<String>, open: (Book) -> Unit,
-                                       openSeries: (String) -> Unit, openAuthor: (String) -> Unit) = rails.forEach { rail ->
-    val title = RAIL_LABELS.getValue(rail)
-    fun shelf(books: List<Book>?, line: (Book) -> String = { it.byline }) =
-        tileShelf(page, title, books, Book::id, open, rail) { book, modifier, click -> BookTile(api, book, line(book), modifier, click) }
+                                       openSeries: (String) -> Unit, openAuthor: (String) -> Unit, labels: Map<String, String> = RAIL_LABELS, change: (suspend () -> Unit) -> Unit) = rails.forEach { rail ->
+    val title = labels.getValue(rail)
+    fun shelf(books: List<Book>?, tag: String? = null) =
+        tileShelf(page, title, books, Book::id, open, rail) { book, modifier, click -> BookTile(api, book, listOf(book.byline), modifier, tag = tag, open = click) }
     when (rail) {
-        "continue_listening" -> shelf(shelves.continueListening) { it.timeLeft }
-        "continue_series" -> tileShelf(page, title, shelves.continueSeries, { it.book.id }, { open(it.book) }, rail) { next, modifier, click -> BookTile(api, next.book, next.seriesName, modifier, click) }
+        "continue_listening" -> tileShelf(page, title, shelves.continueListening, Book::id, open, rail) { book, modifier, click ->
+            // A remote has the book's own page for these: a button on a button would stop it twice.
+            BookTile(api, book, listOf(book.timeLeft), modifier, tag = book.percent, open = click, more = { if (!isTv) More(book.title, listOf(
+                "Hide from Continue listening" to { change { api.phone.progress(book.id, hidden = true) } },
+                "Mark as finished" to { change { api.phone.progress(book.id, finished = true) } },
+            ), onPicture = true) })
+        }
+        "continue_series" -> tileShelf(page, title, shelves.continueSeries, { it.book.id }, { open(it.book) }, rail) { next, modifier, click ->
+            BookTile(api, next.book, listOf(listOfNotNull(next.seriesId?.let(next.book::placeIn), next.seriesName).joinToString(" · ")), modifier, open = click)
+        }
         "recently_added_books" -> shelf(shelves.recentlyAdded)
         "recent_series" -> tileShelf(page, title, shelves.recentSeries, Series::id, { openSeries(it.id) }, rail) { one, modifier, click -> SeriesTile(api, one, modifier, click) }
         "discover_books" -> shelf(shelves.discover)
-        "listen_again" -> shelf(shelves.listenAgain)
+        "listen_again" -> shelf(shelves.listenAgain, "✓")
         "newest_authors" -> tileShelf(page, title, shelves.newestAuthors, Author::id, { openAuthor(it.id) }, rail) { author, modifier, click -> AuthorTile(author, modifier, click) }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 internal fun LazyListScope.bookLibrary(api: Connection, page: Page, library: BookLibrary, rails: List<String>, columns: Int, open: (Book) -> Unit,
-                                       openSeries: (String) -> Unit, openAuthor: (String) -> Unit, showLists: () -> Unit) {
+                                       openSeries: (String) -> Unit, openAuthor: (String) -> Unit, showLists: () -> Unit, change: (suspend () -> Unit) -> Unit) {
     item(key = "books") {
         var tries by remember { mutableIntStateOf(0) }
         var failed by remember { mutableStateOf(false) }
         // Runs again on coming back, so the shelves follow what was heard.
-        LaunchedEffect(library.view, library.query, tries) {
+        LaunchedEffect(library.view, library.query, library.sort, tries) {
             failed = false
-            try { library.load(api) }
+            try { library.load(api.phone) }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { failed = true }
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            // Wraps: scrolled sideways, the last chip is out of sight on a phone.
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BookView.entries.forEach { view ->
-                    FilterChip(library.view == view, { library.view = view }, { Text(view.label) }, Modifier.remoteFocus(page.left == null && view == library.view))
-                }
-            }
+            // Wraps: scrolled sideways, the last one is out of sight on a small phone.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { BookView.entries.forEach { view -> Chip(library.view == view, { library.view = view }, view.name, Modifier.remoteFocus(page.left == null && view == library.view)) } }
             library.view.find?.let { find -> OutlinedTextField(library.query, { library.query = it }, Modifier.fillMaxWidth().remoteField().remoteFocus(),
                 label = { Text(find) }, singleLine = true,
                 trailingIcon = if (isTv || library.query.isEmpty()) null else ({ TextButton({ library.query = "" }) { Text("Clear") } })) }
+            if (library.view == BookView.Books) Picker(library.sort.second, "Sort", BOOK_SORTS.map { it.second }, BOOK_SORTS.indexOf(library.sort), filters = false) { library.sort = BOOK_SORTS[it] }
             if (failed) Retry("Could not load this list.") { tries++ }
         }
     }
     fun none(yet: String, what: String) = item { Text(if (library.query.isBlank()) yet else "No $what matches that search.") }
     when (library.view) {
-        BookView.Lists -> showLists()
-        BookView.Shelves -> {
+        BookView.Collections -> showLists()
+        BookView.Home -> {
             val shelves = library.shelves ?: return
-            bookShelves(api, page, shelves, rails, open, openSeries, openAuthor)
-            if (shelves.continueListening.isEmpty() && shelves.recentlyAdded.isEmpty() && shelves.discover.isNullOrEmpty() && shelves.listenAgain.isNullOrEmpty())
-                item { Text("Nothing on the shelves yet. See All books.") }
+            bookShelves(api, page, shelves, rails, open, openSeries, openAuthor, SHELF_LABELS) { write -> change { write(); library.shelves = api.phone.shelves(library.id) } }
+            if (shelves.empty) item { Text("Nothing on the shelves yet. See Books.") }
         }
         BookView.Series -> {
             val series = library.series ?: return
@@ -173,10 +146,10 @@ internal fun LazyListScope.bookLibrary(api: Connection, page: Page, library: Boo
             if (authors.isEmpty()) none("No authors yet.", "author")
             tileGrid(page, authors, columns, Author::id, { openAuthor(it.id) }) { author, modifier, click -> AuthorTile(author, modifier, click) }
         }
-        else -> {
+        BookView.Books -> {
             val books = library.books ?: return
             if (books.isEmpty()) none("No books yet.", "book")
-            tileGrid(page, books, columns, Book::id, open) { book, modifier, click -> BookTile(api, book, book.byline, modifier, click) }
+            tileGrid(page, books, columns, Book::id, open) { book, modifier, click -> BookTile(api, book, book.lines, modifier, open = click) }
         }
     }
 }
@@ -209,7 +182,7 @@ internal fun MiniMusic(api: Connection, player: MusicPlayer, open: (() -> Unit)?
 
 @Composable
 private fun MiniBar(picture: @Composable () -> Unit, title: String, line: String, wrong: Boolean, action: String, act: () -> Unit, open: (() -> Unit)?, close: () -> Unit) =
-    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(12.dp)).background(PANEL)
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface)
         .then(if (open == null) Modifier else Modifier.remoteFocus().clickable(onClick = open)).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
         picture()
         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
@@ -225,14 +198,14 @@ private fun MiniBar(picture: @Composable () -> Unit, title: String, line: String
 internal fun Picker(label: String, title: String, names: List<String>, chosen: Int, filters: Boolean? = null, choose: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
     if (filters != null) MenuChip(label, filters, "$title: ${names[chosen]}", Modifier.remoteFocus()) { open = true }
-    else OutlinedButton({ open = true }, Modifier.remoteFocus()) { Text(label) }
+    else SideButton({ open = true }, Modifier.remoteFocus()) { Text(label) }
     if (open) ChoiceDialog(title, names, chosen, { open = false }) { open = false; choose(it) }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun Controls(listening: Listening, player: BookPlayer, first: Boolean) = Column(
-    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(PANEL).padding(16.dp), Arrangement.spacedBy(8.dp)) {
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface).padding(16.dp), Arrangement.spacedBy(8.dp)) {
     val book = player.book
     val chapter = player.chapter
     val start = chapter?.startMs ?: 0
@@ -252,9 +225,9 @@ internal fun Controls(listening: Listening, player: BookPlayer, first: Boolean) 
         Text(if (length > 0) "−" + clockTime(length - shown) else "", Modifier.weight(1f), style = small, textAlign = TextAlign.End)
     }
     Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
-        OutlinedButton({ player.skip(-player.back) }, Modifier.remoteFocus().semantics { contentDescription = "Back ${player.back} seconds" }) { Text("−${player.back} s") }
+        SideButton({ player.skip(-player.back) }, Modifier.remoteFocus().semantics { contentDescription = "Back ${player.back} seconds" }) { Text("−${player.back} s") }
         Button(player::toggle, Modifier.remoteFocus(first)) { Text(if (player.preparing) "Preparing…" else if (player.playing) "Pause" else "Play") }
-        OutlinedButton({ player.skip(30) }, Modifier.remoteFocus().semantics { contentDescription = "Forward 30 seconds" }) { Text("+30 s") }
+        SideButton({ player.skip(30) }, Modifier.remoteFocus().semantics { contentDescription = "Forward 30 seconds" }) { Text("+30 s") }
     }
     if (player.away) Quiet("Parlour can't be reached. Your place is kept on this device and sent later.")
     if (player.preparing) Text("The server is converting this ${if (player.episode == null) "part of the book" else "episode"} for this device. It is kept once made.",
@@ -279,7 +252,7 @@ internal fun LazyListScope.book(api: Connection, page: Page, open: BookPage, lis
     val player = listening.player?.takeIf { it.book.id == open.book.id }
     val book = player?.book ?: open.book
     item { Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
-        BookCover(api, book, Modifier.width(130.dp), large = true)
+        BookCover(api, book, Modifier.width(110.dp), large = true)
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(book.title, style = MaterialTheme.typography.headlineSmall)
             book.subtitle?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -287,7 +260,7 @@ internal fun LazyListScope.book(api: Connection, page: Page, open: BookPage, lis
             book.series.orEmpty().forEach { NameLink(page, it.id, listOfNotNull(it.sequence?.let { place -> "Book $place of" }, it.name).joinToString(" "), openSeries) }
             listOfNotNull(
                 book.narrators.orEmpty().joinToString(", ").takeIf { it.isNotEmpty() }?.let { "Read by $it" },
-                listOfNotNull(book.year?.toString(), spokenLength(book.durationMs)).joinToString(" · "),
+                listOfNotNull(book.year?.toString(), runtime(book.durationMs)).joinToString(" · "),
                 "Finished".takeIf { book.progress?.finished == true },
             ).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
@@ -314,7 +287,7 @@ internal fun LazyListScope.book(api: Connection, page: Page, open: BookPage, lis
         val started = (player?.position ?: book.resumePosition) > 0
         if (playable) api.keep?.let { DownloadLine(it, book.id, false, book.title, book.byline, listening::remove) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            @Composable fun Act(name: String, act: () -> Unit) = OutlinedButton(act, Modifier.remoteFocus(), enabled = enabled) { Text(name) }
+            @Composable fun Act(name: String, act: () -> Unit) = SideButton(act, Modifier.remoteFocus(), enabled = enabled) { Text(name) }
             // Un-finishing puts the place back to the start, as on the web.
             Act(if (finished) "Mark as not finished" else "Mark as finished") { progress(finished) { api.phone.progress(book.id, finished = !finished) } }
             if (started || finished) Act("Start over") { progress(true) { api.phone.startOver(book.id); BookProgress(positionMs = 0, finished = false) } }

@@ -1,24 +1,23 @@
 package org.parlour.phone
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import Named
+import SeriesFace
+import StandIn
 import authors
 import bookCount
 import counts
 import initials
 import parlour.api.*
+import lines
 import placeIn
 
 @Stable
@@ -37,19 +36,16 @@ internal fun NameLink(page: Page, id: String, name: String, open: (String) -> Un
 @Composable
 internal fun Tile(name: String, line: String, modifier: Modifier, open: () -> Unit, cover: @Composable () -> Unit) = ShelfCard(modifier, open) {
     cover()
-    Text(name, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-    Quiet(line, 2)
+    Named(name, line)
 }
 
 @Composable
 internal fun SeriesTile(api: Connection, series: Series, modifier: Modifier, open: () -> Unit) =
-    Tile(series.name, series.counts, modifier, open) { PosterCover(api, series.coverBookId, series.name, Modifier.fillMaxWidth()) }
+    ShelfCard(modifier, open) { SeriesFace(series) { PosterCover(api, series.coverBookId, series.name, Modifier.fillMaxWidth()) } }
 
 @Composable
 internal fun AuthorTile(author: Author, modifier: Modifier, open: () -> Unit) = Tile(author.name, bookCount(author.bookCount), modifier, open) {
-    Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(CircleShape).background(Color(0xff354f49)), Alignment.Center) {
-        Text(initials(author.name), Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.headlineMedium)
-    }
+    Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(CircleShape)) { StandIn(author.name, initials(author.name)) }
 }
 
 internal fun LazyListScope.series(api: Connection, page: Page, open: SeriesPage, columns: Int, openBook: (Book) -> Unit, openAuthor: (String) -> Unit) {
@@ -63,7 +59,7 @@ internal fun LazyListScope.series(api: Connection, page: Page, open: SeriesPage,
         }
     }
     tileGrid(page, series.books.orEmpty(), columns, Book::id, openBook) { book, modifier, click ->
-        BookTile(api, book, listOfNotNull(book.placeIn(series.id), book.heardLine).joinToString(" · "), modifier, click)
+        BookTile(api, book, book.lines, modifier, book.placeIn(series.id), open = click)
     }
 }
 
@@ -82,5 +78,5 @@ internal fun LazyListScope.author(api: Connection, page: Page, open: AuthorPage,
         series.forEach { NameLink(page, it.id, "${it.name} · ${it.counts}", openSeries) }
     } }
     item { Text("Books", style = MaterialTheme.typography.titleLarge) }
-    tileGrid(page, author.books.orEmpty(), columns, Book::id, openBook) { book, modifier, click -> BookTile(api, book, book.heardLine, modifier, click) }
+    tileGrid(page, author.books.orEmpty(), columns, Book::id, openBook) { book, modifier, click -> BookTile(api, book, book.lines, modifier, open = click) }
 }

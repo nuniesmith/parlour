@@ -12,8 +12,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -77,7 +75,7 @@ private fun Poster(api: Phone, video: Video, modifier: Modifier) {
     Box(modifier.aspectRatio(2f / 3).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface)) {
         val poster = image
         if (poster != null) Image(poster, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else if (video.posterId == null) StandIn(video.seriesTitle ?: video.title)
+        else if (video.posterId == null) StandIn(video.seriesTitle ?: video.title, named = true)
     }
 }
 
@@ -85,14 +83,11 @@ private fun Poster(api: Phone, video: Video, modifier: Modifier) {
 private fun Cover(api: Phone, video: Video, enabled: Boolean, modifier: Modifier, open: (Video) -> Unit) {
     // An episode reads as its show first, as on the web.
     val show = video.seriesTitle
-    val line = if (video.available == false) "Unavailable"
-        else if (show != null) video.named
-        else video.year?.toString() ?: video.kind.replaceFirstChar { it.uppercase() }
     Column(modifier.clickable(enabled = enabled) { open(video) }) {
-        Box { Poster(api, video, Modifier.fillMaxWidth()); WatchedMark(video) }
+        Box { Poster(api, video, Modifier.fillMaxWidth()); WatchedMark(video); if (video.available == false) Unavailable() }
         Spacer(Modifier.height(8.dp))
         Text(show ?: video.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Text(video.tileLine, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -150,14 +145,14 @@ internal fun LazyListScope.library(api: Phone, titles: LibraryTitles, columns: I
     item(key = "filters") { Column {
         ChipRow {
             listOf("title" to "Title", "added" to "Recently added", "year" to "Newest", "rating" to "Top rated").forEach { (sort, label) ->
-                FilterChip(filter.sort == sort, { titles.show(filter.copy(sort = sort)) }, { Text(label) })
+                Chip(filter.sort == sort, { titles.show(filter.copy(sort = sort)) }, label)
             }
         }
         ChipRow {
             // First, so it stays in sight.
             if (filter.narrowed) TextButton({ titles.show(filter.cleared) }) { Text("Clear") }
-            FilterChip(filter.unwatched, { titles.show(filter.copy(unwatched = !filter.unwatched)) }, { Text("Unwatched") })
-            FilterChip(filter.favorite, { titles.show(filter.copy(favorite = !filter.favorite)) }, { Text("Favourites") })
+            Chip(filter.unwatched, { titles.show(filter.copy(unwatched = !filter.unwatched)) }, "Unwatched")
+            Chip(filter.favorite, { titles.show(filter.copy(favorite = !filter.favorite)) }, "Favourites")
             titles.filters?.let { all ->
                 if (all.kinds.size > 1) Choice("Type", all.kinds, filter.kind, { if (it == "movie") "Movies" else "Series" }) { titles.show(filter.copy(kind = it)) }
                 Choice("Genre", all.genres, filter.genre) { titles.show(filter.copy(genre = it)) }
@@ -239,9 +234,9 @@ internal fun LazyListScope.search(api: Phone, finder: Finder, columns: Int, enab
 }
 
 /** [above]: room for the picture behind the page. */
-internal fun LazyListScope.detail(api: Phone, video: Video, above: Dp, edition: Edition?, pick: (String) -> Unit, context: String?, next: Video?, related: List<Video>?, signal: String?, enabled: Boolean, watch: (Video) -> Unit, open: (Video) -> Unit,
+internal fun LazyListScope.detail(api: Phone, video: Video, above: Dp, edition: Edition?, pick: (String) -> Unit, next: Video?, related: List<Video>?, signal: String?, enabled: Boolean, watch: (Video) -> Unit, open: (Video) -> Unit,
                                   mark: (played: Boolean?, favorite: Boolean?) -> Unit, rate: (String?) -> Unit, offline: Boolean, download: @Composable () -> Unit) {
-    item(key = "head") { Column(Modifier.padding(top = above)) { TitleHead(video, context, { Poster(api, video, it) }) } }
+    item(key = "head") { Column(Modifier.padding(top = above)) { TitleHead(video, open.takeUnless { offline }, poster = { Poster(api, video, it) }) } }
     next?.let { item(key = "next") { Button({ watch(it) }, Modifier.fillMaxWidth(), enabled = enabled) { Text(listOfNotNull("Play", it.episodeLabel).joinToString(" ")) } } }
     if (video.kind in listOf("movie", "episode")) item {
         Button({ watch(video) }, Modifier.fillMaxWidth(), enabled = enabled && video.available != false) {

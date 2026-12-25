@@ -143,7 +143,7 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
                 push()
                 val next = api.nextEpisodes(series.id)
                 if (next.isEmpty()) notes[series.id] = "No unwatched episodes left to download."
-                next.filter { find(it.id)?.copy == null }.forEach { download(it.id, false, it.keptTitle, "${series.title} · Season ${it.seasonNumber}", video = true) }
+                next.filter { find(it.id)?.copy == null }.forEach { download(it.id, false, it.keptTitle, it.copy(seriesTitle = series.title).keptBy, video = true) }
                 chosen[series.id] = next
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { notes[series.id] = (e as? TransportError)?.message ?: "Could not find the next episodes. Try again." }
@@ -497,6 +497,10 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
 
 /** What the Downloads list calls a film or an episode of a show. */
 internal val Video.keptTitle get() = named
+/** "Harbour · Season 1", under an episode. */
+internal val Video.keptBy get() = listOfNotNull(seriesTitle, seasonNumber?.let { "Season $it" }).joinToString(" · ")
+/** An episode kept before its page named the show (D168) takes the name from the list. */
+internal fun Video.keptAs(item: Kept) = if (seriesTitle != null || item.by.isEmpty()) this else copy(seriesTitle = item.by.substringBefore(" · Season "))
 
 private const val SHELF = "kept.json"
 private const val HEARD = "heard.json"

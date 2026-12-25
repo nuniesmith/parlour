@@ -2,6 +2,10 @@ package org.parlour.phone
 
 import ASK_KINDS
 import Asking
+import Chip
+import FoundRow
+import SideButton
+import StandIn
 import Wish
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -16,7 +20,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
@@ -46,9 +49,9 @@ private fun Loading(key: Any?, waiting: Boolean, load: suspend () -> Unit) {
 @Composable
 private fun WorldPoster(api: Connection, title: Candidate, modifier: Modifier) {
     val image = artwork(title.poster, api::picture)
-    Box(modifier.aspectRatio(2f / 3).clip(RoundedCornerShape(10.dp)).background(Color(0xff33415d)), contentAlignment = Alignment.Center) {
+    Box(modifier.aspectRatio(2f / 3).clip(RoundedCornerShape(12.dp))) {
         if (image != null) Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else Text(title.title, Modifier.padding(10.dp), style = MaterialTheme.typography.titleSmall, maxLines = 4, overflow = TextOverflow.Ellipsis)
+        else StandIn(title.title, named = true)
     }
 }
 
@@ -58,7 +61,7 @@ internal fun LazyListScope.discover(api: Connection, page: Page, asking: Asking,
     item(key = "discover") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Quiet("Worldwide picks from TMDB. Titles in your library are hidden.")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { ASK_KINDS.filterNot { it.first.isBook }.forEach { (id, label) ->
-            FilterChip(kind == id, { asking.browsing = id }, { Text(label) }, Modifier.remoteFocus(page.left == null && kind == id))
+            Chip(kind == id, { asking.browsing = id }, label, Modifier.remoteFocus(page.left == null && kind == id))
         } }
         Loading(kind, rows == null) { asking.discover(kind) }
     } }
@@ -66,7 +69,7 @@ internal fun LazyListScope.discover(api: Connection, page: Page, asking: Asking,
         tileShelf(page, row.title, row.items, { "${it.providerId}" }, { open(Wish(kind, it, owned = false)) }, "$kind-${row.title}") { title, modifier, click ->
             ShelfCard(modifier, click) {
                 WorldPoster(api, title, Modifier.fillMaxWidth())
-                Text(title.title, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(title.title, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (kind to title.providerId in asking.sent) Text("Requested ✓", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 else Quiet(title.year?.toString() ?: "Year unknown")
             }
@@ -92,7 +95,7 @@ internal fun LazyListScope.wish(api: Connection, wish: Wish, asking: Asking, ope
     // The button that was pressed goes away, so the remote starts on the new one.
     if (done) item(key = "done") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Requested ✓", color = MaterialTheme.colorScheme.primary)
-        OutlinedButton(openRequests, Modifier.fillMaxWidth().remoteFocus(true)) { Text("See your requests") }
+        SideButton(openRequests, Modifier.fillMaxWidth().remoteFocus(true)) { Text("See your requests") }
     } }
     else if (!nothing) item(key = "ask") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (wish.kind == "series") {
@@ -102,7 +105,7 @@ internal fun LazyListScope.wish(api: Connection, wish: Wish, asking: Asking, ope
             if (!seasons.isNullOrEmpty()) {
                 Text("Which seasons?", style = MaterialTheme.typography.titleMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { seasons.forEachIndexed { i, season ->
-                    FilterChip(season in wish.chosen, { wish.toggle(season) }, { Text("Season $season") }, Modifier.remoteFocus(i == 0))
+                    Chip(season in wish.chosen, { wish.toggle(season) }, "Season $season", Modifier.remoteFocus(i == 0))
                 } }
             }
         }
@@ -125,7 +128,7 @@ internal fun LazyListScope.requests(page: Page, asking: Asking, review: (() -> U
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { ASK_KINDS.forEach { (id, label) ->
-                FilterChip(asking.kind == id, { asking.choose(id); booked = false }, { Text(label) }, Modifier.remoteFocus(page.left == null && asking.kind == id))
+                Chip(asking.kind == id, { asking.choose(id); booked = false }, label, Modifier.remoteFocus(page.left == null && asking.kind == id))
             } }
             OutlinedTextField(asking.query, { asking.type(it); booked = false }, Modifier.fillMaxWidth().remoteField().remoteFocus(),
                 label = { Text(if (book) "Book title and author" else "Search TMDB") }, singleLine = true,
@@ -142,11 +145,8 @@ internal fun LazyListScope.requests(page: Page, asking: Asking, review: (() -> U
         items(found.results, key = { "found-${it.providerId}" }) { title ->
             val owned = title.providerId in found.owned
             val id = "${title.providerId}"
-            OutlinedButton({ page.left = id; open(Wish(asking.kind, title, owned)) }, Modifier.fillMaxWidth().remoteFocus(page.left == id), shape = RoundedCornerShape(10.dp)) {
-                Text(listOfNotNull(title.title, title.year?.toString()).joinToString(" · "), Modifier.weight(1f))
-                if (asking.kind to title.providerId in asking.sent) Text("Requested ✓", style = MaterialTheme.typography.bodySmall)
-                else if (owned) Quiet("In your library")
-            }
+            FoundRow(listOfNotNull(title.title, title.year?.toString()).joinToString(" · "), if (asking.kind to title.providerId in asking.sent) "Requested ✓" else if (owned) "In your library" else null,
+                Modifier.remoteFocus(page.left == id), true) { page.left = id; open(Wish(asking.kind, title, owned)) }
         }
     }
     item(key = "mine") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -155,7 +155,7 @@ internal fun LazyListScope.requests(page: Page, asking: Asking, review: (() -> U
             TextButton({ change { asking.load() } }, Modifier.remoteFocus()) { Text("Refresh") }
         }
         Loading(Unit, asking.requests == null) { asking.load() }
-        review?.let { OutlinedButton(it, Modifier.fillMaxWidth()) { Text("Review everyone's requests") } }
+        review?.let { SideButton(it, Modifier.fillMaxWidth()) { Text("Review everyone's requests") } }
         if (asking.requests?.isEmpty() == true) Quiet("No requests yet.")
     } }
     items(asking.requests.orEmpty(), key = { it.id }) { request -> Column(Modifier.fillMaxWidth().remoteStop().padding(if (isTv) 6.dp else 0.dp)) {
@@ -170,7 +170,7 @@ internal fun LazyListScope.news(asking: Asking, open: () -> Unit, change: (suspe
     if (asking.alerts.isEmpty()) return
     item(key = "news") {
         val focus = LocalFocusManager.current
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0xff171921)).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surface).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Available: " + asking.alerts.joinToString { it.label }, Modifier.weight(1f).remoteFocus().clickable(onClick = open).padding(vertical = 14.dp, horizontal = if (isTv) 8.dp else 0.dp))
             // This goes away with the notice, so the remote moves on first.
             TextButton({ if (isTv) focus.moveFocus(FocusDirection.Down); change { asking.dismiss() } }, Modifier.remoteFocus()) { Text("Dismiss") }

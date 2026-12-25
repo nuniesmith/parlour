@@ -1,4 +1,5 @@
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.selection.selectable
@@ -10,7 +11,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -53,13 +53,13 @@ internal fun Backdrop(scroll: LazyListState, picture: @Composable (Modifier) -> 
     }
 }
 
-/** A title's name and facts, beside its poster. [more]: under them. */
+/** A title's name and facts, beside its poster. A season or an episode names its show, which [open] opens. [more]: under them. */
 @Composable
-internal fun TitleHead(video: Video, context: String?, poster: @Composable (Modifier) -> Unit, more: @Composable ColumnScope.() -> Unit = {}) =
+internal fun TitleHead(video: Video, open: ((Video) -> Unit)?, link: Modifier = Modifier, poster: @Composable (Modifier) -> Unit, more: @Composable ColumnScope.() -> Unit = {}) =
     Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Bottom) {
         if (video.posterId != null) poster(Modifier.width(110.dp))
         Column(Modifier.weight(1f), Arrangement.spacedBy(6.dp)) {
-            context?.let { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall) }
+            video.seriesTitle?.let { show -> Text(show, video.seriesId?.takeIf { open != null }?.let { id -> link.clickable(role = Role.Button) { open?.invoke(Video(id = id, title = show, kind = "series")) } } ?: Modifier, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall) }
             Text(video.title, style = MaterialTheme.typography.headlineSmall)
             if (video.facts.isNotEmpty()) Text(video.facts, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (!video.genres.isNullOrEmpty()) Text(video.genres.joinToString(", "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -90,13 +90,12 @@ internal fun TitleActs(video: Video, signal: String?, enabled: Boolean, mark: (p
         val each = minOf(76.dp, maxWidth / acts.size)
         // The first circle starts where the page's words do.
         Row(Modifier.offset(x = -minOf(LocalMargin.current, (each - CIRCLE) / 2))) { acts.forEach { one ->
-            val tint = if (one.on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
             Column(Modifier.width(each).then(focus(false)).clip(RoundedCornerShape(12.dp)).selectable(one.on, enabled, Role.Checkbox, one.act).padding(vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(Modifier.size(CIRCLE).clip(CircleShape).background(if (one.on) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface), Alignment.Center) {
-                    Icon(one.icon, null, tint = tint)
+                Box(Modifier.size(CIRCLE).clip(CircleShape).background(if (one.on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface), Alignment.Center) {
+                    Icon(one.icon, null, tint = if (one.on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface)
                 }
-                Text(one.label, style = MaterialTheme.typography.labelSmall, color = if (one.on) tint else MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                Text(one.label, style = MaterialTheme.typography.labelSmall, color = if (one.on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
             }
         } }
     }

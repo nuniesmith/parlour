@@ -261,8 +261,9 @@ watching?" after three episodes nobody touched. The rules are in
 playing outside the app and goes on to the next episode, but shows no captions
 or buttons of ours. iPhone simulators don't offer it; use an iPad simulator.
 
-An audiobooks library opens on its shelves; **All books** lists and searches
-them. A book resumes where any client left it. The player goes from file to
+An audiobooks library opens on its shelves. **Books**, **Series** and **Authors**
+list and search them, and **Collections** has its playlists and collections. The
+⋯ on a Continue listening cover hides the book there or marks it finished. A book resumes where any client left it. The player goes from file to
 file, and keeps playing while you browse, in other apps and with the phone
 locked. A video pauses it. Speed is remembered per book on this phone; the
 sleep timer counts playing time. Files AVPlayer can't read play from the
@@ -271,7 +272,9 @@ server's AAC copy, so the first play may say "Preparing…". The rules are in
 the lock-screen controls: check those on an iPhone.
 
 A podcasts library lists its shows; **Current** leaves out those with nothing
-left to hear. An episode plays in the same player, with speed kept per show and
+left to hear. An episode has a dot while it is new, then a ring that fills, then a
+tick. Its row plays it, and marks it from the ⋯. It plays in the same player, with
+speed kept per show and
 15 seconds back. One the server hasn't downloaded plays from its publisher,
 always over HTTPS: iOS refuses plain HTTP, so a publisher without HTTPS plays
 only once the episode is downloaded. Notes show text and links, never the
@@ -297,7 +300,7 @@ show (D156). Try it with 1 sat a minute and a limit of 20: play eleven minutes
 with the phone locked, and see one payment of 10 sats in the wallet.
 
 **Download to this device** on a book's or an episode's page keeps it for
-listening without the server; **Downloads** on Home lists them (D135). iOS
+listening without the server; **Downloads** lists them (D135). iOS
 fetches the files itself, also while the app is closed, though swiping the app
 away in the app switcher stops it. An episode the server only streams is
 downloaded there first (D140); keep the app open until the percentage shows. Each file must match the server's SHA-256.
@@ -326,14 +329,13 @@ songs with the phone locked. Plays and likes made offline aren't sent later.
 **Download next 3 episodes** on a show's page keeps the next three this profile
 hasn't watched, and lists what became of each (D145).
 
-**Series** and **Authors** list and search an audiobooks library too, and the
-names on a book's page open them. An author's page keeps to the library it was
-opened from. **Your listening** on Home shows the profile's totals, last 14
+The names on a book's page open its series and authors. An author's page keeps to
+the library it was opened from. **Your listening** under **Settings** shows the profile's totals, last 14
 days, books, shows and sessions from every device, with days counted in the
 phone's time zone.
 
 Playlists sit above a podcasts library's shows, and have a view of their own in
-audiobooks (with collections) and music libraries. A playlist belongs to one profile and
+a music library. A playlist belongs to one profile and
 one library. **Add to playlist** is on every book, episode and album page
 and in a song's ⋯ menu; the ⋯
 button beside an entry moves or removes it, and removing the last one deletes
@@ -369,8 +371,8 @@ the server converts it (D151). The rules are in `Live.kt`;
 `App.swift` plays the streams (D126).
 
 A music library lists its albums, artists and songs (D147). Tap a song to play
-the list from there; its ⋯ button plays it next, adds it to the queue, likes it,
-puts it in a playlist or opens its artist. The bar at the bottom opens the player, with the queue,
+the list from there, and its heart to like it. Its ⋯ button plays it next, adds it
+to the queue, puts it in a playlist or opens its artist. The bar at the bottom opens the player, with the queue,
 shuffle and repeat. Search finds music too. On an iPhone, check an album with
 the phone locked for several songs, the lock screen's next, previous and
 scrubber, a phone call in the middle of a song, and unplugged headphones; then

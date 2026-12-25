@@ -23,10 +23,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.put
 
-/** The web's colours, by a name to read aloud. */
-private val COLORS = listOf("#7c5cbf" to "Purple", "#2f7fc4" to "Blue", "#3d9970" to "Green", "#c4512f" to "Orange",
-    "#b03a6b" to "Pink", "#8a6d2f" to "Gold", "#4d8091" to "Teal")
-
 /** Starting tastes, while there is too little watched to go on. */
 internal fun LazyListScope.genrePicks(personal: Personal, enabled: Boolean, change: (suspend () -> Unit) -> Unit) {
     if (personal.genres.isEmpty()) return
@@ -35,7 +31,7 @@ internal fun LazyListScope.genrePicks(personal: Personal, enabled: Boolean, chan
         Quiet("Choose up to $MOST_GENRES genres to get started.")
         val full = personal.genres.count { it.selected } >= MOST_GENRES
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { personal.genres.forEach { pick ->
-            FilterChip(pick.selected, { change { personal.toggle(pick.genre) } }, { Text(pick.genre) }, enabled = enabled && (pick.selected || !full))
+            Chip(pick.selected, { change { personal.toggle(pick.genre) } }, pick.genre, enabled = enabled && (pick.selected || !full))
         } }
     } }
 }
@@ -57,7 +53,7 @@ private fun Setting(label: String, saved: String, longest: Int, enabled: Boolean
 @Composable
 private fun Choice(chosen: String?, choices: List<Pair<String, String>>, enabled: Boolean, choose: (String) -> Unit) =
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        choices.forEach { (id, label) -> FilterChip(chosen == id, { if (chosen != id) choose(id) }, { Text(label) }, enabled = enabled) }
+        choices.forEach { (id, label) -> Chip(chosen == id, { if (chosen != id) choose(id) }, label, enabled = enabled) }
     }
 
 /** The profile's settings. The server keeps them, so every device follows. */
@@ -71,7 +67,7 @@ internal fun LazyListScope.preferences(personal: Personal, part: Preference, ena
         }
         Row(Modifier.toggleable(viewer.autoplayNext == true, enabled, Role.Switch) { change { personal.save { put("autoplay_next", it) } } }, verticalAlignment = Alignment.CenterVertically) {
             Text("Play the next episode after a countdown", Modifier.weight(1f))
-            Switch(viewer.autoplayNext == true, null, enabled = enabled)
+            OnOff(viewer.autoplayNext == true, enabled)
         }
         Setting("Audio language", viewer.audioLang.orEmpty(), 8, enabled, true) { change { personal.language("audio_lang", it) } }
         Quiet("Such as en. Blank plays the file's default.")
@@ -85,7 +81,7 @@ internal fun LazyListScope.preferences(personal: Personal, part: Preference, ena
     } }
     if (part == Preference.PROFILE) item(key = "profile") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Setting("Profile name", viewer.name, 40, enabled, false) { change { personal.save { put("name", it) } } }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { COLORS.forEach { (color, name) ->
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { PROFILE_COLORS.forEach { (color, name) ->
             val chosen = viewer.avatarColor == color
             Box(Modifier.size(40.dp).clip(CircleShape).background(Color(0xff000000 or color.drop(1).toLong(16)))
                 .border(3.dp, if (chosen) Color.White else Color.Transparent, CircleShape)
@@ -104,7 +100,7 @@ internal fun LazyListScope.preferences(personal: Personal, part: Preference, ena
         Row(verticalAlignment = Alignment.CenterVertically) {
             val optional = enabled && rail.id != ALWAYS_SHOWN
             Row(Modifier.weight(1f).toggleable(rail.visible, optional, Role.Switch) { shown -> change { personal.arrange(rails.map { if (it.id == rail.id) it.copy(visible = shown) else it }) } }, verticalAlignment = Alignment.CenterVertically) {
-                Switch(rail.visible, null, enabled = optional)
+                OnOff(rail.visible, optional)
                 Text(name + if (rail.id == ALWAYS_SHOWN) " (always shown)" else "", Modifier.padding(start = 12.dp))
             }
             listOf(Triple("↑", "up", -1), Triple("↓", "down", 1)).forEach { (arrow, way, by) ->
@@ -113,5 +109,5 @@ internal fun LazyListScope.preferences(personal: Personal, part: Preference, ena
             }
         }
     }
-    item(key = "reset") { OutlinedButton({ change { personal.arrange(RAIL_LABELS.keys.map { parlour.api.HomeRail(it, true) }) } }, enabled = enabled) { Text("Reset Home to default") } }
+    item(key = "reset") { SideButton({ change { personal.arrange(RAIL_LABELS.keys.map { parlour.api.HomeRail(it, true) }) } }, enabled = enabled) { Text("Reset Home to default") } }
 }

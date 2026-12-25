@@ -12,9 +12,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -24,8 +21,6 @@ import kotlinx.coroutines.delay
 import parlour.api.*
 import platform.Foundation.*
 
-private val PANEL = Color(0xff171921)
-private val RAISED = Color(0xff232733)
 private val ON_NOW = Color(0xff4a3a20)
 private val HOUR_WIDTH = 180.dp
 private val NAME_WIDTH = 96.dp
@@ -149,13 +144,13 @@ private fun Progress(programme: Programme, now: Long) =
 internal fun LazyListScope.live(api: Phone, page: LivePage, enabled: Boolean, watch: (Channel) -> Unit, open: (Channel, Programme) -> Unit) {
     item(key = "views") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilterChip(!page.guide, { page.guide = false }, { Text("Channels") })
-            FilterChip(page.guide, { page.guide = true }, { Text("Guide") })
+            Chip(!page.guide, { page.guide = false }, "Channels")
+            Chip(page.guide, { page.guide = true }, "Guide")
             Groups((if (page.guide) page.grid else page.channels).orEmpty().mapNotNull { it.group }.distinct().sorted(), page.group) { page.group = it }
         }
         if (page.guide) ChipRow {
             page.days.forEachIndexed { i, day ->
-                FilterChip(page.day == i, { page.choose(i) }, { Text(if (i == 0) "Today" else if (i == 1) "Tomorrow" else dayName(day.first, "EEEdMMM")) })
+                Chip(page.day == i, { page.choose(i) }, if (i == 0) "Today" else if (i == 1) "Tomorrow" else dayName(day.first, "EEEdMMM"))
             }
         }
         Loaded(page, page.guide, page.day, again = if (page.guide) 300_000 else 60_000, what = if (page.guide) "the guide" else "the channels") { page.load(api) }
@@ -171,7 +166,7 @@ internal fun LazyListScope.live(api: Phone, page: LivePage, enabled: Boolean, wa
 
 @Composable
 private fun ChannelCard(api: Phone, channel: Channel, enabled: Boolean, watch: (Channel) -> Unit, open: (Channel, Programme) -> Unit) =
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(PANEL).padding(6.dp)) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surface).padding(6.dp)) {
         val now by now()
         ChannelLine(api, channel, enabled, watch)
         val on = channel.now
@@ -187,8 +182,8 @@ private fun ChannelCard(api: Phone, channel: Channel, enabled: Boolean, watch: (
 
 /** A channel to tap and watch. */
 @Composable
-private fun ChannelLine(api: Phone, channel: Channel, enabled: Boolean, watch: (Channel) -> Unit) =
-    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClickLabel = "Watch") { watch(channel) }.padding(6.dp),
+private fun ChannelLine(api: Phone, channel: Channel, enabled: Boolean, watch: (Channel) -> Unit, modifier: Modifier = Modifier) =
+    Row(modifier.fillMaxWidth().clickable(enabled = enabled, onClickLabel = "Watch") { watch(channel) }.padding(6.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Logo(api, channel.logoUrl, channel.name, Modifier.size(56.dp, 38.dp))
         Text(channel.label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -236,7 +231,7 @@ private fun GuideRow(api: Phone, page: LivePage, channel: Channel, enabled: Bool
                 val left = page.at(shown.first)
                 val width = page.at(shown.last) - left
                 Column(Modifier.offset(x = left).width(width).fillMaxHeight().padding(end = 2.dp)
-                    .clip(RoundedCornerShape(6.dp)).background(if (programme.airing(now)) ON_NOW else RAISED)
+                    .clip(RoundedCornerShape(6.dp)).background(if (programme.airing(now)) ON_NOW else MaterialTheme.colorScheme.surfaceContainer)
                     .clickable(enabled = enabled) { open(channel, programme) }.inSight(page, left, width).padding(horizontal = 8.dp, vertical = 6.dp)) {
                     Text(programme.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(hours(programme), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -281,15 +276,14 @@ internal fun LazyListScope.radio(api: Phone, page: RadioPage, playing: RadioPlay
     fun list(title: String, stations: List<Station>) {
         item(key = title) { Text(title, style = MaterialTheme.typography.titleLarge) }
         items(stations, key = { "$title ${it.id}" }) { station ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                StationLine(api, station, playing?.takeIf { it.station.id == station.id }, enabled, Modifier.weight(1f), listen)
+            val here = playing?.takeIf { it.station.id == station.id }
+            Row(Modifier.card(here != null), verticalAlignment = Alignment.CenterVertically) {
+                StationLine(api, station, here, enabled, Modifier.weight(1f), listen)
                 val on = station.favourite == true
-                TextButton({ change {
+                Star(station.name, on, enabled = enabled) { change {
                     api.star(station.id, !on)
                     page.stations = page.stations?.map { if (it.id == station.id) it.copy(favourite = !on) else it }
-                } }, Modifier.semantics { contentDescription = "Favourite ${station.name}"; stateDescription = if (on) "On" else "Off" }, enabled = enabled) {
-                    Text(if (on) "★" else "☆", style = MaterialTheme.typography.titleLarge)
-                }
+                } }
             }
         }
     }
@@ -299,7 +293,7 @@ internal fun LazyListScope.radio(api: Phone, page: RadioPage, playing: RadioPlay
 
 @Composable
 private fun StationLine(api: Phone, station: Station, player: RadioPlayer?, enabled: Boolean, modifier: Modifier, listen: (Station) -> Unit) =
-    Row(modifier.clickable(enabled = enabled, onClickLabel = "Listen") { listen(station) }.padding(vertical = 4.dp),
+    Row(modifier.clickable(enabled = enabled, onClickLabel = "Listen") { listen(station) }.padding(8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Logo(api, station.logoUrl, station.name, Modifier.size(48.dp))
         Column(Modifier.weight(1f)) {
@@ -312,11 +306,11 @@ private fun StationLine(api: Phone, station: Station, player: RadioPlayer?, enab
 /** Channels and stations that a search found. */
 internal fun LazyListScope.liveFound(api: Phone, results: Browse, enabled: Boolean, watch: (Channel) -> Unit, listen: (Station) -> Unit) {
     val channels = results.channels.orEmpty()
-    if (channels.isNotEmpty()) item { Text("Channels", style = MaterialTheme.typography.titleLarge) }
-    items(channels, key = { "channel ${it.id}" }) { ChannelLine(api, it, enabled, watch) }
+    if (channels.isNotEmpty()) item { Text("Live TV", style = MaterialTheme.typography.titleLarge) }
+    items(channels, key = { "channel ${it.id}" }) { ChannelLine(api, it, enabled, watch, Modifier.card()) }
     val stations = results.stations.orEmpty()
-    if (stations.isNotEmpty()) item { Text("Radio stations", style = MaterialTheme.typography.titleLarge) }
-    items(stations, key = { "station ${it.id}" }) { StationLine(api, it, null, enabled, Modifier.fillMaxWidth(), listen) }
+    if (stations.isNotEmpty()) item { Text("Radio", style = MaterialTheme.typography.titleLarge) }
+    items(stations, key = { "station ${it.id}" }) { StationLine(api, it, null, enabled, Modifier.fillMaxWidth().card(), listen) }
 }
 
 /** Always in reach while a station is loaded. */

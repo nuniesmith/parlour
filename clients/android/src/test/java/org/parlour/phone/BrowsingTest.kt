@@ -112,7 +112,7 @@ class BrowsingTest {
             path == "items/h/next-episodes" -> if ("\"played\":true" in state) """[{"id":"e3","kind":"episode","title":"Storm","season_number":1,"episode_number":3,"episode_number_end":4}]""" else "[$episode]"
             path == "items/h" -> """{"id":"h","kind":"series","title":"Harbour","has_poster":true,"user_state":{"played":$wholeShow,"is_favorite":false},"unwatched_episodes":${if (wholeShow) 0 else 2},
                 "images":[{"kind":"backdrop","path":"/h.jpg"}],"children":[{"id":"s1","kind":"season","title":"Season 1","unwatched_episodes":${if (wholeShow) 0 else if ("\"played\":true" in state) 1 else 2}}]}"""
-            path == "items/e2" -> """{"id":"e2","kind":"episode","title":"Low Tide","season_number":1,"episode_number":2}"""
+            path == "items/e2" -> """{"id":"e2","kind":"episode","title":"Low Tide","series_id":"h","series_title":"Harbour","season_number":1,"episode_number":2}"""
             path == "items/f2" -> film(2).dropLast(1) + ""","editions":[{"file_id":"std","name":null,"duration_ms":6120000,"selected":true},{"file_id":"cut","name":"Final Cut","duration_ms":7500000,"selected":false}]}"""
             path.startsWith("items/") -> film(path.substringAfter("items/f").toInt()).dropLast(1) + ""","overview":"A lighthouse keeper’s daughter finds letters that were never sent.",
                 "user_state":$state,"genres":["Drama","Mystery"],"content_rating":"PG-13","vote_average":7.96,"files":[{"id":"x","duration_ms":6120000}],
@@ -229,14 +229,17 @@ class BrowsingTest {
         ui.onNode(hasSetTextAction()).performTextReplacement("tide")
         for (text in listOf("Film 7", "S1:E2 · Low Tide", "Nora Quill", "Film 8")) shown(text)
         picture("find-search")
-        // The show names an episode opened from here, though its own answer doesn't.
+        // An episode's page names its show, which leads there.
         ui.onNodeWithText("S1:E2 · Low Tide").performClick()
-        shown("Play")
-        ui.onNodeWithText("Harbour").assertIsDisplayed()
+        shown("S1:E2")
+        ui.onNodeWithText("Harbour").performClick()
+        shown("Season 1")
+        back()
+        shown("S1:E2")
         back()
         shown("tide")
         click("Film 7")
-        shown("1907 · PG-13 · ★ 8.0 · 1h 42m")
+        shown("1907 · PG-13 · ★ 8.0 · 1 h 42 min")
         picture("find-detail")
         for (text in listOf("Drama, Mystery", "Amélie")) ui.onNodeWithText(text).assertExists()
         ui.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(4)
@@ -255,14 +258,14 @@ class BrowsingTest {
             press(KeyEvent.KEYCODE_DPAD_CENTER)
             focused("Play")
             press(KeyEvent.KEYCODE_DPAD_RIGHT)
-            focused("Standard · 1h 42m")
+            focused("Standard · 1 h 42 min")
             press(KeyEvent.KEYCODE_DPAD_CENTER)
         } else {
             click("Film 2")
-            click("Standard · 1h 42m")
+            click("Standard · 1 h 42 min")
         }
-        click("Final Cut · 2h 5m")
-        gone("Standard · 1h 42m")
+        click("Final Cut · 2 h 5 min")
+        gone("Standard · 1 h 42 min")
         picture("find-editions")
         click("Play")
         called("plays client=android&file_id=cut")
@@ -275,12 +278,12 @@ class BrowsingTest {
         click("Search")
         ui.onNode(hasSetTextAction()).performTextInput("harbour")
         click("Harbour")
-        shown("2 left")
+        shown("2 episodes left")
         shown("Play S1:E2")
         picture("find-show")
         click("Season 1")
         shown("3–4. Storm")
-        shown("42m")
+        shown("42 min")
         // Marked on its own page, it is ticked in the pages behind.
         click("2. Low Tide")
         click("Watched")
@@ -289,7 +292,7 @@ class BrowsingTest {
         until("not ticked") { ui.onAllNodesWithText("Watched").fetchSemanticsNodes().size == 2 } // Its row, beside the season's own.
         picture("find-season")
         back()
-        shown("1 left")
+        shown("1 episode left")
         // Play goes on with what is left.
         click("Play S1:E3–4")
         until("the episode didn't open") { calls.any { it.startsWith("plays ") } }
@@ -312,7 +315,7 @@ class BrowsingTest {
         called("""POST items/h/mark {"played":true}""")
         marked("Watched")
         until("its seasons are as they were") { calls.count { it == "items/h" } == 2 }
-        gone("2 left")
+        gone("2 episodes left")
     }
 
     private fun marked(text: String, on: Boolean = true) =
@@ -431,7 +434,7 @@ class BrowsingTest {
         admin = true
         latest = ""","latest":[{"library_id":"m","library_name":"Movies","items":[${film(21)}]}]"""
         start()
-        ui.onNodeWithContentDescription("25% watched").assertExists()
+        ui.onNodeWithText("25% watched").assertExists()
         assertTrue("no Live TV library, no tab", ui.onAllNodesWithText("Live TV").fetchSemanticsNodes().isEmpty())
         picture("shell-home")
         click("Movies"); shown("Newest")
