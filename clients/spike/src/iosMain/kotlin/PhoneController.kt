@@ -163,6 +163,9 @@ private class Page(val title: String, detail: Video? = null, val context: String
     /** The edition chosen here (D158), by its file. */
     var edition by mutableStateOf<String?>(null)
     var related by mutableStateOf<List<Video>?>(null)
+    /** The title last opened from here, and the [Personal.changes] this page shows. */
+    var opened: String? = null
+    var shown: Int? = null
 
     /** The book or episode this page is about. */
     val heard get() = book?.book?.id ?: episode?.episode?.id
@@ -230,6 +233,17 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     LaunchedEffect(pages.lastOrNull()) {
         val page = pages.lastOrNull() ?: return@LaunchedEffect
         page.detail?.let { if (page.related == null && !offline) page.related = related(phone!!, it) }
+    }
+    // Watched ticks and counts, once a page is back in view after something changed them.
+    LaunchedEffect(pages.lastOrNull(), personal?.changes) {
+        val page = pages.lastOrNull() ?: return@LaunchedEffect
+        val now = personal?.changes ?: return@LaunchedEffect
+        if (page.shown != null && page.shown != now) try {
+            page.detail?.takeIf { !it.children.isNullOrEmpty() }?.let { page.detail = phone!!.detail(it.id) }
+            page.library?.let { titles -> page.opened?.let { titles.learned(phone!!.detail(it)) } }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { return@LaunchedEffect /* Tried again next time. */ }
+        page.shown = now
     }
     fun closePlayer() {
         // The pages outlive the player, and resume from where it was.
@@ -380,6 +394,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     }
     fun open(video: Video) {
         chosen()
+        pages.lastOrNull()?.opened = video.id
         video.impression?.let { shown -> scope.launch {
             try { phone?.opened(shown) }
             catch (e: CancellationException) { throw e }
@@ -431,7 +446,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                     change(done) { reports.next(position) }
             })
         }
-        personal?.stale = true
+        personal?.changed()
         pages.lastOrNull()?.takeIf { it.detail?.id == video.id }?.detail = api.detail(video.id)
     }
     fun watch(channel: Channel) { chosen(); transport.watch(LiveTv(phone!!, origin, channel, scope)) }
@@ -536,7 +551,8 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
             }, enabled = !busy) { Text(if (offline && pages.size == 1) "Sign in" else "Back") }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (error.isNotEmpty()) Text(error, Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.error)
-            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = pages.lastOrNull()?.scroll ?: homeScroll,
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(Modifier.fillMaxSize(), state = pages.lastOrNull()?.scroll ?: homeScroll,
                 contentPadding = PaddingValues(vertical = if (pages.isEmpty() && !signed) 24.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (pages.isEmpty()) item { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Parlour", color = amber, style = MaterialTheme.typography.headlineMedium)
@@ -552,7 +568,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                         page.detail?.let { video ->
                             val edition = video.edition(page.edition, keep, offline)
                             detail(api, video, edition, { page.edition = it }, page.context, page.related, personal?.feedback?.get(video.id), !busy, { watch(it, edition?.fileId) }, ::open,
-                                { played, favorite -> run { page.detail = video.copy(userState = api.mark(video.id, played, favorite)); personal?.stale = true } },
+                                { played, favorite -> run { page.detail = video.copy(userState = api.mark(video.id, played, favorite)); personal?.changed() } },
                                 { signal -> run { personal?.rate(video.id, signal) } }, offline) {
                                     keep?.let { if (video.kind == "series") NextDownloads(it, video) else DownloadLine(it, video.id, false, video.keptTitle, page.context.orEmpty(), ::removeDownload, video = true, edition = edition) }
                                 }
@@ -704,6 +720,9 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                         }
                     }
                 }
+            }
+            // In the margin beside the posters.
+            pages.lastOrNull()?.library?.takeIf { it.filter.sort == "title" }?.let { LetterIndex(it, Modifier.align(Alignment.CenterEnd).offset(x = 22.dp)) }
             }
             // Its own page has the full controls.
             player?.takeIf { it.book.id != pages.lastOrNull()?.heard }?.let { playing ->

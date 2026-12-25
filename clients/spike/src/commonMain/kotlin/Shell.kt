@@ -1,5 +1,6 @@
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
@@ -8,7 +9,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -19,6 +20,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -183,4 +186,62 @@ private fun LazyListScope.group(title: String, rows: List<SettingsRow>, enabled:
             }
         } }
     } }
+}
+
+/** On a picture's corner: a tick once it was watched, or how many episodes are left (D163). */
+@Composable
+internal fun BoxScope.WatchedMark(video: Video) {
+    val left = video.unwatchedEpisodes ?: 0
+    val watched = video.userState?.played == true
+    if (!watched && left == 0L) return
+    Box(Modifier.align(Alignment.TopEnd).padding(6.dp).height(22.dp).widthIn(min = 22.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary)
+        .semantics { contentDescription = if (watched) "Watched" else if (left == 1L) "1 episode left" else "$left episodes left" }.padding(horizontal = 6.dp), Alignment.Center) {
+        Text(if (watched) "✓" else "$left", Modifier.clearAndSetSemantics {}, color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+    }
+}
+
+/** A season of a show, or an episode of a season. [pictured]: some episode beside it has a still. */
+@Composable
+internal fun ChildRow(video: Video, pictured: Boolean, modifier: Modifier, enabled: Boolean, open: () -> Unit, picture: @Composable (Modifier) -> Unit) =
+    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface).clickable(enabled = enabled, role = Role.Button, onClick = open).padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        val watched = video.userState?.played == true
+        if (pictured) Box(Modifier.width(128.dp).aspectRatio(16f / 9).clip(RoundedCornerShape(8.dp)).background(Brush.verticalGradient(listOf(Color(0xff405465), Color(0xff171921))))) {
+            picture(Modifier.fillMaxSize())
+            WatchedMark(video)
+            video.copy(positionMs = video.userState?.positionMs).watched?.takeIf { it > 0 && !watched }?.let { part ->
+                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(part).height(4.dp).background(MaterialTheme.colorScheme.primary))
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(video.listed, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val left = video.unwatchedEpisodes
+            val line = listOfNotNull(runtime(video.durationMs), "Unavailable".takeIf { video.available == false },
+                if (watched) "Watched" else if (left != null && left > 0) "$left left" else null).joinToString(" · ")
+            if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodySmall,
+                color = if (video.available == false) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (video.kind == "season") Text("›", Modifier.clearAndSetSemantics {}, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleLarge)
+    }
+
+private val LETTERS = listOf<Char?>(null) + ('A'..'Z')
+
+/** Down a library's side: tap or slide to a letter; # starts at the top. */
+@Composable
+internal fun LetterIndex(titles: LibraryTitles, modifier: Modifier) {
+    var under by remember { mutableStateOf<Int?>(null) }
+    var height by remember { mutableIntStateOf(1) }
+    fun go(index: Int) = titles.show(titles.filter.copy(from = LETTERS[index]))
+    fun at(y: Float) = (y / height * LETTERS.size).toInt().coerceIn(LETTERS.indices)
+    Column(modifier.width(22.dp).fillMaxHeight().padding(vertical = 8.dp).onSizeChanged { height = it.height.coerceAtLeast(1) }.pointerInput(titles) {
+        detectVerticalDragGestures({ under = at(it.y) }, { under?.let(::go); under = null }, { under = null }) { change, _ -> under = at(change.position.y) }
+    }, horizontalAlignment = Alignment.CenterHorizontally) {
+        LETTERS.forEachIndexed { i, letter ->
+            val chosen = under?.let { it == i } ?: (titles.filter.from == letter)
+            Box(Modifier.weight(1f).fillMaxWidth().clickable { go(i) }.semantics { contentDescription = letter?.let { "Go to $it" } ?: "Go to the start" }, Alignment.Center) {
+                Text("${letter ?: '#'}", Modifier.clearAndSetSemantics {}, fontSize = 10.sp, lineHeight = 11.sp, fontWeight = if (chosen) FontWeight.Bold else null,
+                    color = if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
 }

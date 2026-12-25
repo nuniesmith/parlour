@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { api } from '$lib/api';
@@ -25,6 +25,19 @@
   let year = $state('');
   let unwatched = $state(false);
   let sort = $state('title');
+
+  // The letters down the side (D163), in title order only.
+  const LETTERS = ['#', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
+  let grid: HTMLDivElement | null = $state(null);
+
+  async function jump(letter: string) {
+    const found = letter === '#' ? 0 : items.findIndex((i) => i.sort_title.localeCompare(letter, 'en', { sensitivity: 'base' }) >= 0);
+    // Nothing from this letter on: the end of the library.
+    const index = found < 0 ? items.length - 1 : found;
+    visible = Math.max(visible, index + PAGE);
+    await tick();
+    grid?.children[index]?.scrollIntoView({ block: 'start' });
+  }
 
   let sentinel: HTMLDivElement | null = $state(null);
 
@@ -163,7 +176,14 @@
   {:else if items.length === 0}
     <p class="dim">Nothing matches. Try clearing a filter — or scan the library from Server → Library.</p>
   {:else}
-    <div class="grid">
+    {#if sort === 'title'}
+      <nav class="letters" aria-label="Jump to a letter">
+        {#each LETTERS as letter (letter)}
+          <button aria-label={letter === '#' ? 'Go to the start' : `Go to ${letter}`} onclick={() => jump(letter)}>{letter}</button>
+        {/each}
+      </nav>
+    {/if}
+    <div class="grid" class:lettered={sort === 'title'} bind:this={grid}>
       {#each items.slice(0, visible) as item (item.id)}
         <Poster {item} />
       {/each}
@@ -202,6 +222,39 @@
     font-size: 0.95rem;
     color: var(--text);
     padding-bottom: 0.5rem;
+  }
+  .lettered {
+    padding-right: 1.4rem;
+  }
+  .grid > :global(*) {
+    scroll-margin-top: 5rem;
+  }
+  .letters {
+    position: fixed;
+    top: 5rem;
+    bottom: 1rem;
+    right: 0.2rem;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+  }
+  .letters button {
+    flex: 1 1 0;
+    min-height: 0;
+    max-height: 1.6rem;
+    width: 1.6rem;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text-dim);
+    font-size: 0.72rem;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .letters button:hover,
+  .letters button:focus-visible {
+    color: var(--accent);
+    font-weight: 700;
   }
   .sentinel {
     height: 1px;

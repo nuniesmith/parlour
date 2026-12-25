@@ -42,6 +42,12 @@ internal class Personal(private val api: Phone, viewer: Viewer) {
         private set
     /** Home's rows no longer match what was marked, rated or chosen. */
     var stale by mutableStateOf(true)
+        private set
+    /** Counts what was watched or marked, for the pages under the one it happened on. */
+    var changes by mutableIntStateOf(0)
+        private set
+
+    fun changed() { stale = true; changes++ }
 
     suspend fun load() {
         feedback = api.feedback()

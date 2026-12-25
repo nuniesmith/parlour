@@ -93,6 +93,13 @@ export interface Item {
   available: boolean;
   created_at: string;
   updated_at: string;
+  /** In a library's or a season's list (D163): what this profile did with it. */
+  user_state?: UserState | null;
+  /** Series and seasons: the episodes left. */
+  unwatched_episodes?: number | null;
+  /** Episodes in a season's list: the length, and the still's path under `/api/v1/`. */
+  duration_ms?: number | null;
+  wide_artwork?: string | null;
 }
 
 export interface StreamInfo {
@@ -528,6 +535,13 @@ export interface Invite {
 
 export function posterUrl(itemId: string, variant = 'w300'): string {
   return `/api/v1/items/${itemId}/artwork/poster?v=${variant}`;
+}
+
+/** "Watched" or "3 episodes left" (D163); null when there is nothing to say. */
+export function watchedLabel(item: Item): string | null {
+  if (item.user_state?.played) return 'Watched';
+  const left = item.unwatched_episodes;
+  return left ? `${left} ${left === 1 ? 'episode' : 'episodes'} left` : null;
 }
 
 export function backdropUrl(item: Item): string {

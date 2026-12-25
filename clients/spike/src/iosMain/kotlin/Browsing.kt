@@ -101,7 +101,7 @@ private fun Cover(api: Phone, video: Video, enabled: Boolean, modifier: Modifier
         else if (show != null) video.named
         else video.year?.toString() ?: video.kind.replaceFirstChar { it.uppercase() }
     Column(modifier.clickable(enabled = enabled) { open(video) }) {
-        Poster(api, video, Modifier.fillMaxWidth())
+        Box { Poster(api, video, Modifier.fillMaxWidth()); WatchedMark(video) }
         Spacer(Modifier.height(8.dp))
         Text(show ?: video.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -286,12 +286,11 @@ internal fun LazyListScope.detail(api: Phone, video: Video, edition: Edition?, p
         SIGNALS.forEach { (id, label) -> FilterChip(signal == id, { rate(id.takeIf { signal != id }) }, { Text(label) }, enabled = enabled) }
     } }
     video.overview?.let { overview -> item { Text(overview) } }
-    items(video.children.orEmpty()) { child ->
-        OutlinedButton({ open(child) }, Modifier.fillMaxWidth(), enabled = enabled, shape = RoundedCornerShape(10.dp)) {
-            Text(child.listed, Modifier.weight(1f))
-            if (child.available == false) Text("Unavailable", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-        }
-    }
+    val pictured = video.children.orEmpty().any { it.wideArtwork != null }
+    items(video.children.orEmpty()) { child -> ChildRow(child, pictured, Modifier, enabled, { open(child) }) { modifier ->
+        val still by artwork("wide", child.wideArtwork, side = 480, load = api::artwork)
+        still?.let { Image(it, null, modifier, contentScale = ContentScale.Crop) }
+    } }
     if (!video.cast.isNullOrEmpty()) item { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Cast", style = MaterialTheme.typography.titleLarge)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(GAP)) {

@@ -2246,9 +2246,10 @@ the shared screens. The S tasks below stay as the iOS checklist.
     `clients/README.md`.
   - [x] Tabs, one Settings page with the server's pages for admins, library
     tiles and wide Continue watching pictures, on iOS and Android phones (D162).
-  - [ ] Polish, in this order: library pages with watched ticks, counts of
-    episodes left and a letter index; the film and show pages; Live TV's On now
-    row on Home; rows that scroll to the screen's edge.
+  - [x] Library pages with watched ticks, counts of episodes left and a letter
+    index, and seasons with stills, on the web and in every app (D163).
+  - [ ] Polish, in this order: the film and show pages; Live TV's On now row on
+    Home; rows that scroll to the screen's edge.
   - [ ] Check the tabs and Settings on an iPhone and an Android phone: the steps
     are in `clients/README.md`.
   - [x] Find on iOS: search for titles, episodes and people, library

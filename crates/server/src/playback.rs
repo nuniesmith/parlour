@@ -4687,8 +4687,13 @@ pub async fn load_user_state(
     item_id: Uuid,
 ) -> Result<Option<UserStateDto>, AppError> {
     let row = sqlx::query_as::<_, UserStateDto>(
-        "SELECT played, is_favorite, position_ms, play_count FROM user_data
-         WHERE profile_id = $1 AND item_id = $2",
+        // A series or season is played once no episode is left (D163).
+        "SELECT COALESCE(w.unwatched = 0, u.played, false) AS played,
+                COALESCE(u.is_favorite, false) AS is_favorite,
+                COALESCE(u.position_ms, 0) AS position_ms, COALESCE(u.play_count, 0) AS play_count
+         FROM (SELECT parlour_unwatched($2, $1) AS unwatched) w
+         LEFT JOIN user_data u ON u.profile_id = $1 AND u.item_id = $2
+         WHERE u.item_id IS NOT NULL OR w.unwatched = 0",
     )
     .bind(profile_id)
     .bind(item_id)

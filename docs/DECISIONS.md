@@ -3669,3 +3669,16 @@ with a word.
     server names the picture: the episode's still, else a backdrop.
   - Fire TV keeps its buttons on Home, because a remote would have to cross the
     whole page to reach a bar at the bottom.
+- **D163. A library shows what is left to watch.** Decided 2026-12-25.
+  - A watched film, episode, season or series has a tick on its picture. A
+    series or season with episodes left shows how many. The web and every app
+    show the same.
+  - A series or season is watched when no available episode is left, whatever
+    its own mark says, and **Unwatched only** follows that. So a new episode
+    brings a finished show back. An episode whose file is gone doesn't count.
+  - The letters down the side go with the title order only. In the apps a letter
+    starts the list there (`from` on a library's items), because they load 60
+    titles at a time. The web already has the whole list and scrolls to it. Fire
+    TV has a **Letter** filter instead: a remote would have to cross every row
+    to reach the side.
+  - A season lists its episodes with their stills, length and place.

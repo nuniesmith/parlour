@@ -114,6 +114,7 @@ paths:
         - {name: genre, in: query, schema: {type: string}}
         - {name: rating, in: query, description: 'A content rating, such as PG-13.', schema: {type: string}}
         - {name: year, in: query, schema: {type: integer}}
+        - {name: from, in: query, description: 'Start at the first title from this letter on; title order only (D163).', schema: {type: string, pattern: '^[A-Za-z]$'}}
         - {name: limit, in: query, description: 'At most this many titles; without it, all of them.', schema: {type: integer, minimum: 1, maximum: 500}}
         - {name: after, in: query, description: 'The last title of the previous page, with the same sort and filters. A page shorter than limit is the last.', schema: {type: string, format: uuid}}
       responses:
@@ -121,7 +122,7 @@ paths:
           description: Titles in a granted library, in the sort's order
           content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Video'}}}}
         '400':
-          description: limit is out of range, or after is not a title of this library
+          description: limit is out of range, from is not a letter or the order isn't by title, or after is not a title of this library
   /api/v1/libraries/{id}/filters:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:
@@ -1013,10 +1014,11 @@ components:
         series_title: {type: string, nullable: true}
         poster_item_id: {type: string, nullable: true, description: 'Episode rows: the item whose poster to show.'}
         position_ms: {type: integer, format: int64, nullable: true, description: 'Continue watching only: where it was left.'}
-        duration_ms: {type: integer, format: int64, nullable: true, description: 'Continue watching only: its length, when known.'}
-        wide_artwork: {type: string, nullable: true, description: 'Continue watching only: a wide picture, as a path under /api/v1/.'}
+        duration_ms: {type: integer, format: int64, nullable: true, description: 'Continue watching and episodes in a list: its length, when known.'}
+        wide_artwork: {type: string, nullable: true, description: 'Continue watching and episodes in a list: a wide picture, as a path under /api/v1/.'}
         children: {type: array, items: {$ref: '#/components/schemas/Video'}}
         user_state: {$ref: '#/components/schemas/UserState'}
+        unwatched_episodes: {type: integer, format: int64, nullable: true, description: 'Series and seasons: the episodes left (D163).'}
         impression: {type: string, description: 'Recommendation rows: what to report when it is opened.'}
         similar: {type: array, description: Item detail only, items: {$ref: '#/components/schemas/Video'}}
         cast: {type: array, description: Item detail only, items: {$ref: '#/components/schemas/CastMember'}}

@@ -19,6 +19,8 @@ import Tab
 import TitleFilter
 import Wish
 import WideCard
+import ChildRow
+import WatchedMark
 import android.util.LruCache
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -89,6 +91,9 @@ internal class Page(val title: String, browse: Browse? = null, detail: Video? = 
     var edition by mutableStateOf<String?>(null)
     /** More like [detail], once it is known. */
     var related by mutableStateOf<List<Video>?>(null)
+    /** The title last opened from here, and the [Personal.changes] this page shows. */
+    var opened: String? = null
+    var shown: Int? = null
     val scroll = LazyListState()
     /** The book or episode this page is about. */
     val heard get() = book?.book?.id ?: episode?.episode?.id
@@ -138,7 +143,7 @@ private fun Cover(api: Connection, video: Video, modifier: Modifier, open: () ->
         else if (show != null) video.named
         else video.year?.toString() ?: video.kind.replaceFirstChar { it.uppercase() }
     ShelfCard(modifier, open) {
-        Poster(api, video, Modifier.fillMaxWidth())
+        Box { Poster(api, video, Modifier.fillMaxWidth()); WatchedMark(video) }
         Text(show ?: video.title, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -257,6 +262,8 @@ private fun Filters(titles: LibraryTitles, start: Boolean) = Column {
         Choice("Genre", all.genres, filter.genre) { show(filter.copy(genre = it)) }
         Choice("Rating", all.ratings, filter.rating) { show(filter.copy(rating = it)) }
         Choice("Year", all.years, filter.year) { show(filter.copy(year = it)) }
+        // Phones have the letters down the side.
+        if (isTv && filter.sort == "title") Choice("Letter", ('A'..'Z').toList(), filter.from) { show(filter.copy(from = it)) }
     } }
 }
 
@@ -399,11 +406,11 @@ internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, sig
         SIGNALS.forEach { (id, label) -> FilterChip(signal == id, { rate(id.takeIf { signal != id }) }, { Text(label) }, Modifier.remoteFocus()) }
     } }
     video.overview?.let { overview -> item { Text(overview, Modifier.remoteStop()) } }
+    val pictured = video.children.orEmpty().any { it.wideArtwork != null }
     itemsIndexed(video.children.orEmpty()) { i, child ->
         val back = if (page.left == null) !plays && i == 0 else page.left == child.id
-        OutlinedButton({ page.left = child.id; open(child) }, Modifier.fillMaxWidth().remoteFocus(back), shape = RoundedCornerShape(10.dp)) {
-            Text(child.listed, Modifier.weight(1f))
-            if (child.available == false) Text("Unavailable", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        ChildRow(child, pictured, Modifier.remoteFocus(back), true, { page.left = child.id; open(child) }) { modifier ->
+            artwork(api, child.wideArtwork)?.let { Image(it, null, modifier, contentScale = ContentScale.Crop) }
         }
     }
     if (!video.cast.isNullOrEmpty()) item { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

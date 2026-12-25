@@ -237,7 +237,10 @@ offers the profile's recent searches, the same ones as on the web; a search is
 kept once you open something it found. A library is a grid of
 posters, loaded 60 at a time as you scroll, with four sort orders and filters
 for unwatched, genre, rating and year, and type where a library holds both
-movies and series (D127). Details show the artwork, rating, length, genres, cast and
+movies and series (D127). A tick marks what the profile watched, and a number the
+episodes left. In title order, tap or slide down the letters at the side to start
+there; on Fire TV use the **Letter** filter (D163). Mark an episode watched, go
+back, and check that its tick and the counts behind it changed. Details show the artwork, rating, length, genres, cast and
 similar titles.
 
 Open a movie or episode from Home, Search or a library. Play resumes the HLS

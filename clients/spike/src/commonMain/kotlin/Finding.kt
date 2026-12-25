@@ -16,12 +16,14 @@ internal fun queryValue(text: String) = text.encodeToByteArray().joinToString(""
 data class TitleFilter(
     val sort: String = "title", val unwatched: Boolean = false,
     val kind: String? = null, val genre: String? = null, val rating: String? = null, val year: Int? = null,
+    /** Start at this letter; only the title order has them. */
+    val from: Char? = null,
 ) {
     /** The filters alone, without the order or "Unwatched only", which have their own chips. */
     val narrowed get() = kind != null || genre != null || rating != null || year != null
     val cleared get() = TitleFilter(sort, unwatched)
 
-    val query get() = "sort=$sort" + (if (unwatched) "&unwatched=true" else "") +
+    val query get() = "sort=$sort" + (if (unwatched) "&unwatched=true" else "") + (if (from != null && sort == "title") "&from=$from" else "") +
         listOf("kind" to kind, "genre" to genre, "rating" to rating, "year" to year?.toString())
             .joinToString("") { (name, value) -> if (value == null) "" else "&$name=${queryValue(value)}" }
 }
@@ -42,6 +44,13 @@ class LibraryTitles(private val choices: suspend () -> LibraryFilters, private v
         this.filter = filter
         videos.clear()
         done = false
+    }
+
+    /** [video] was watched or marked since it was listed. */
+    fun learned(video: Video) {
+        val index = videos.indexOfFirst { it.id == video.id }
+        if (index >= 0) videos[index] = videos[index].copy(userState = video.userState, unwatchedEpisodes = video.unwatchedEpisodes,
+            available = video.available)
     }
 
     suspend fun loadFilters() { if (filters == null) filters = choices() }
@@ -142,7 +151,7 @@ internal val Video.facts: String get() {
         runtime(files.orEmpty().firstNotNullOfOrNull { it.durationMs })).joinToString(" · ")
 }
 
-private fun runtime(ms: Long?) = ms?.let { it / 60_000 }?.takeIf { it > 0 }?.let { if (it < 60) "${it}m" else "${it / 60}h ${it % 60}m" }
+internal fun runtime(ms: Long?) = ms?.let { it / 60_000 }?.takeIf { it > 0 }?.let { if (it < 60) "${it}m" else "${it / 60}h ${it % 60}m" }
 
 /** "Final Cut", or "Standard" for the plain film (D158). */
 internal val Edition.title get() = name ?: "Standard"

@@ -101,9 +101,9 @@ class BrowsingTest {
             path == "search" -> if (url.queryParameter("q") == "harbour & sons") """{"items":[]}"""
                 else if (url.queryParameter("q") == "harbour") """{"items":[{"id":"h","kind":"series","title":"Harbour"}]}"""
                 else """{"items":[${film(7)}],"episodes":[$episode],"people":[{"id":"n","name":"Nora Quill","items":[${film(8)}]}]}"""
-            path == "items/s1" -> """{"id":"s1","kind":"season","title":"Season 1","children":[$episode,
-                {"id":"e3","kind":"episode","title":"Storm","season_number":1,"episode_number":3,"episode_number_end":4}]}"""
-            path == "items/h" -> """{"id":"h","kind":"series","title":"Harbour","has_poster":true,"children":[{"id":"s1","kind":"season","title":"Season 1"}]}"""
+            path == "items/s1" -> """{"id":"s1","kind":"season","title":"Season 1","children":[${episode.dropLast(1)},"user_state":$state},
+                {"id":"e3","duration_ms":2520000,"wide_artwork":"items/e3/artwork/still","kind":"episode","title":"Storm","season_number":1,"episode_number":3,"episode_number_end":4}]}"""
+            path == "items/h" -> """{"id":"h","kind":"series","title":"Harbour","has_poster":true,"children":[{"id":"s1","kind":"season","title":"Season 1","unwatched_episodes":${if ("\"played\":true" in state) 1 else 2}}]}"""
             path == "items/e2" -> """{"id":"e2","kind":"episode","title":"Low Tide","season_number":1,"episode_number":2}"""
             path == "items/f2" -> film(2).dropLast(1) + ""","editions":[{"file_id":"std","name":null,"duration_ms":6120000,"selected":true},{"file_id":"cut","name":"Final Cut","duration_ms":7500000,"selected":false}]}"""
             path.startsWith("items/") -> film(path.substringAfter("items/f").toInt()).dropLast(1) + ""","overview":"A lighthouse keeper’s daughter finds letters that were never sent.",
@@ -200,6 +200,13 @@ class BrowsingTest {
         until("the filter went away") { "libraries/m/items?sort=year&genre=Sci-Fi%20%26%20Fantasy&limit=60" in pages() }
         click("Clear")
         until("not cleared") { "libraries/m/items?sort=year&limit=60" in pages() }
+
+        // The letters go with the title order.
+        ui.onNodeWithContentDescription("Go to H").assertDoesNotExist()
+        click("Title")
+        until("no letters") { ui.onAllNodesWithContentDescription("Go to H").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithContentDescription("Go to H").performClick()
+        until("not at the letter") { "libraries/m/items?sort=title&from=H&limit=60" in pages() }
     }
 
     @Test fun searchFindsTitlesEpisodesAndPeople() {
@@ -258,10 +265,19 @@ class BrowsingTest {
         click("Search")
         ui.onNode(hasSetTextAction()).performTextInput("harbour")
         click("Harbour")
+        shown("2 left")
         click("Season 1")
-        shown("2. Low Tide")
         shown("3–4. Storm")
+        shown("42m")
+        // Marked on its own page, it is ticked in the pages behind.
+        click("2. Low Tide")
+        click("Mark watched")
+        shown("Mark unwatched")
+        back()
+        shown("Watched")
         picture("find-season")
+        back()
+        shown("1 left")
     }
 
     private fun called(call: String) = until("no “$call”") { call in calls }

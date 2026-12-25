@@ -54,6 +54,18 @@ class FindingTest {
         assertFalse(filter.cleared.narrowed)
     }
 
+    @Test fun aLetterStartsTheTitleOrderAndWatchedTitlesKeepTheirPlace() = runTest {
+        val at = TitleFilter(genre = "Drama", from = 'H')
+        assertEquals("sort=title&from=H&genre=Drama", at.query)
+        assertEquals("sort=year&genre=Drama", at.copy(sort = "year").query)
+        val titles = LibraryTitles({ error("not asked") }) { _, _ -> listOf(video("a"), video("b").copy(year = 1999)) }
+        titles.more()
+        titles.learned(Video(id = "b", title = "b", kind = "movie", userState = UserState(played = true, isFavorite = false)))
+        titles.learned(video("elsewhere"))
+        assertEquals(listOf("a" to null, "b" to true), titles.videos.map { it.id to it.userState?.played })
+        assertEquals(1999, titles.videos.last().year)
+    }
+
     @Test fun recentSearchesAreOfferedUntilSomethingIsTyped() = runTest {
         val sent = mutableListOf<String>()
         var stored = listOf("tides", "dune")

@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { episodeLabel, itemHref, posterUrl, type RailItem } from './types';
+  import { episodeLabel, itemHref, posterUrl, watchedLabel, type RailItem } from './types';
   import Feedback from './Feedback.svelte';
+  import WatchedMark from './WatchedMark.svelte';
   import { api } from './api';
 
   let {
@@ -23,7 +24,7 @@
   const artId = $derived(
     item.poster_item_id !== undefined ? item.poster_item_id : item.has_poster ? item.id : null,
   );
-  const label = $derived([heading, epLine].filter(Boolean).join(', '));
+  const label = $derived([heading, epLine, watchedLabel(item)].filter(Boolean).join(', '));
 </script>
 
 <div class="card">
@@ -43,6 +44,7 @@
     {#if progress !== null}
       <span class="progress"><span style={`width: ${Math.round(progress * 100)}%`}></span></span>
     {/if}
+    <WatchedMark {item} />
     {#if !item.available}
       <span class="missing">Unavailable</span>
     {/if}
@@ -124,7 +126,7 @@
   .missing {
     position: absolute;
     top: 0.5rem;
-    right: 0.5rem;
+    left: 0.5rem;
     background: rgba(0, 0, 0, 0.7);
     color: var(--danger);
     font-size: 0.7rem;

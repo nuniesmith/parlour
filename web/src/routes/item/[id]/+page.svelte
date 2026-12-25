@@ -6,6 +6,7 @@
   import Poster from '$lib/Poster.svelte';
   import Feedback from '$lib/Feedback.svelte';
   import Rail from '$lib/Rail.svelte';
+  import WatchedMark from '$lib/WatchedMark.svelte';
   import SegmentEditor from '$lib/SegmentEditor.svelte';
   import { session } from '$lib/session.svelte';
   import {
@@ -14,6 +15,7 @@
     episodeNumbers,
     formatBytes,
     formatDurationMs,
+    watchedLabel,
     type Item,
     type ItemDetail,
     type RecommendationRow,
@@ -166,7 +168,7 @@
       <div class="season">
         <button class="season-head" onclick={() => toggleSeason(season)}>
           {season.title}
-          <span class="dim">{openSeason === season.id ? '▾' : '▸'}</span>
+          <span class="dim">{watchedLabel(season) ?? ''} {openSeason === season.id ? '▾' : '▸'}</span>
         </button>
         {#if openSeason === season.id}
           {#if seasons[season.id]}
@@ -174,13 +176,25 @@
               {#each seasons[season.id] as ep (ep.id)}
                 <li>
                   <a href={`/item/${ep.id}`}>
+                    {#if seasons[season.id].some((e) => e.wide_artwork)}
+                      <span class="still">
+                        {#if ep.wide_artwork}<img src={`/api/v1/${ep.wide_artwork}`} alt="" loading="lazy" />{/if}
+                        <WatchedMark item={ep} />
+                        {#if !ep.user_state?.played && ep.user_state?.position_ms && ep.duration_ms}
+                          <span class="part" style={`width: ${Math.min(100, (ep.user_state.position_ms / ep.duration_ms) * 100)}%`}></span>
+                        {/if}
+                      </span>
+                    {/if}
                     <span class="ep-num">{ep.aired_on
                         ? airedDate(ep.aired_on)
                         : ep.episode_number === null
                         ? ''
                         : episodeNumbers(ep.episode_number, ep.episode_number_end)}</span>
                     <span class="ep-title">{ep.aired_on && ep.title === airedDate(ep.aired_on) ? '' : ep.title}</span>
-                    {#if !ep.available}<span class="error">Unavailable</span>{/if}
+                    <span class="ep-state">
+                      {#if !ep.available}<span class="error">Unavailable</span>{/if}
+                      {[formatDurationMs(ep.duration_ms ?? null), watchedLabel(ep)].filter(Boolean).join(' · ')}
+                    </span>
                   </a>
                 </li>
               {/each}
@@ -334,12 +348,43 @@
   }
   .episodes a {
     display: flex;
+    align-items: center;
     gap: 0.8rem;
     padding: 0.45rem 0.2rem;
     border-top: 1px solid var(--line);
   }
   .episodes a:hover {
     color: var(--accent);
+  }
+  .still {
+    position: relative;
+    flex: 0 0 9rem;
+    aspect-ratio: 16 / 9;
+    border-radius: 0.5rem;
+    overflow: hidden;
+    background: linear-gradient(160deg, #2a3350, #171c2a);
+  }
+  .still img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .part {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    height: 4px;
+    background: var(--accent);
+  }
+  .ep-title {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .ep-state {
+    color: var(--text-dim);
+    font-size: 0.85rem;
+    text-align: right;
   }
   .ep-num {
     color: var(--text-dim);
@@ -368,6 +413,9 @@
     flex-wrap: wrap;
   }
   @media (max-width: 640px) {
+    .still {
+      flex-basis: 6.5rem;
+    }
     .poster-wrap {
       width: 130px;
     }
