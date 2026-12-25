@@ -10,8 +10,8 @@ for one developer with AI assistance, not promises.
 
 [What was found, and how](docs/REVIEW-2026-12-25.md). Work top-down.
 
-- [ ] R25-01 P2 Next up: one tile a show, last watched first (D169).
-- [ ] R25-02 P3 Quicker lists and deletes in a large library.
+- [x] R25-01 P2 Next up: one tile a show, last watched first (D169).
+- [x] R25-02 P3 Quicker lists and deletes in a large library.
 - [ ] R25-03 P1 Android: keep the screen when a remote connects or the theme changes.
 - [ ] R25-04 P1 Android: start without the saved sign-ins when their key is gone.
 - [ ] R25-05 P2 Android: tell the server what the decoder does at 10 bits.

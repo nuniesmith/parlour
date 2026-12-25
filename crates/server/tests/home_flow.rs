@@ -541,6 +541,52 @@ async fn home_flow() {
         assert_eq!(status, 400, "{bad}");
     }
 
+    // Next Up has one tile a show, whatever season it is at: the episode
+    // after the furthest one watched that has a file. Last watched is first.
+    for (show, seasons, episodes, watched, days_ago) in [
+        ("Long", 1..=3, 3, vec![(1, 1)], 10),
+        ("Gap", 1..=1, 4, vec![(1, 1), (1, 3)], 2),
+        ("Late", 5..=5, 3, vec![(5, 1)], 1),
+    ] {
+        let series = item(&pool, shows, None, "series", show, 500).await;
+        for s in seasons {
+            let title = format!("{show} {s}");
+            let season = item(&pool, shows, Some(series), "season", &title, 500).await;
+            for e in 1..=episodes {
+                let title = format!("{show} {s}x{e}");
+                let id = item(&pool, shows, Some(season), "episode", &title, 500).await;
+                sqlx::query(
+                    "UPDATE media_items SET season_number = $2, episode_number = $3,
+                         available = title <> 'Late 5x2' WHERE id = $1",
+                )
+                .bind(id)
+                .bind(s)
+                .bind(e)
+                .execute(&pool)
+                .await
+                .unwrap();
+                if watched.contains(&(s, e)) {
+                    sqlx::query(
+                        "INSERT INTO user_data (profile_id, item_id, played, last_played_at)
+                         VALUES ($1, $2, true, now() - make_interval(days => $3))",
+                    )
+                    .bind(profile)
+                    .bind(id)
+                    .bind(days_ago)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                }
+            }
+        }
+    }
+    let (_, home, _) = client.req(Method::GET, "/api/v1/home", c, None).await;
+    assert_eq!(
+        titles(&home["next_up"]),
+        ["Late 5x3", "Gap 1x4", "Long 1x2"],
+        "{home}"
+    );
+
     // The new rails can be hidden and reordered like the others.
     let (status, body, _) = client
         .req(

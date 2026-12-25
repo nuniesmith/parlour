@@ -881,8 +881,8 @@ The owner uses subtitles on most playback.
   for a movie, the last episode, and episodes without both
   numbers. It is shaped like a Home Next Up row (series
   title, poster pick) and sent whatever `autoplay_next`
-  says. The 1.6 Next Up query is not used: its
-  unplayed-only filter would stop a rewatch from rolling.
+  says. Home's Next Up query is not used: it starts after the
+  furthest episode watched, so a rewatch would never roll.
   In the player, with autoplay on, a next episode, and not
   a preview, the countdown card is up while the playhead is
   in the credits — from their start to their end, or on to

@@ -68,8 +68,8 @@ pub(crate) struct NextUpDto {
 }
 
 /// The episode after `item_id` in its series (SEG6, D23): the next by
-/// (season, episode), on into later seasons, watched or not — the 1.6
-/// Next Up query keeps only unwatched episodes, which would stop a
+/// (season, episode), on into later seasons, watched or not — Next Up
+/// starts after the furthest episode watched, which would stop a
 /// rewatch from rolling — and skipping episodes with no available file,
 /// which playback-info would refuse. Episodes without both numbers have
 /// no place in that order, so they neither have a next one nor are one.
@@ -300,9 +300,10 @@ async fn home(State(state): State<AppState>, user: AuthUser) -> Result<Json<Home
     .await
     .map_err(AppError::from)?;
 
-    // P7 Next Up: for each series with a played episode, the
-    // first unwatched episode after the latest played one.
-    let next_up_rows = sqlx::query_as::<_, NextUpDto>(
+    // P7 Next Up: for each series with a played episode, the first one
+    // with a file after the furthest played; the series watched last
+    // comes first. Specials have no place in the running order.
+    let next_up = sqlx::query_as::<_, NextUpDto>(
         "SELECT i.id, i.library_id, i.parent_id, i.kind, i.title, i.sort_title,
                 i.year, i.season_number, i.episode_number, i.episode_number_end, i.aired_on, i.overview, i.content_rating,
                 i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider,
@@ -316,48 +317,35 @@ async fn home(State(state): State<AppState>, user: AuthUser) -> Result<Json<Home
                                    AND im.path <> '' AND im.path NOT LIKE 'pending:%')
                   ORDER BY (c.id = sr.id) DESC LIMIT 1) AS poster_item_id,
                 i.created_at, i.updated_at
-         FROM media_items i
-         JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $1
-           AND parlour_rating_allows(a.max_rating, i.id)
-         LEFT JOIN media_items se ON se.id = i.parent_id AND i.kind = 'episode'
-         LEFT JOIN media_items sr ON sr.id = se.parent_id
-         WHERE i.kind = 'episode'
-           AND EXISTS (
-             SELECT 1 FROM user_data pu
-             JOIN media_items pe ON pe.id = pu.item_id AND pe.kind = 'episode'
-             JOIN media_items psn ON psn.id = pe.parent_id
-             JOIN media_items isn ON isn.id = i.parent_id
-             WHERE pu.profile_id = $1 AND pu.played
-               AND isn.parent_id = psn.parent_id
-               AND (pe.season_number, COALESCE(pe.episode_number_end, pe.episode_number))
-                   < (i.season_number, i.episode_number)
-           )
-           AND NOT EXISTS (
-             SELECT 1 FROM user_data u2
-             WHERE u2.profile_id = $1 AND u2.item_id = i.id AND u2.played
-           )
-         ORDER BY i.season_number, i.episode_number
-         LIMIT 48",
+         FROM (
+           SELECT sn.parent_id AS series_id, max(u.last_played_at) AS watched_at,
+                  max(ARRAY[e.season_number, COALESCE(e.episode_number_end, e.episode_number)]) AS furthest
+           FROM user_data u
+           JOIN media_items e ON e.id = u.item_id AND e.kind = 'episode'
+           JOIN media_items sn ON sn.id = e.parent_id
+           WHERE u.profile_id = $1 AND u.played
+             AND e.season_number IS NOT NULL AND e.episode_number IS NOT NULL
+           GROUP BY sn.parent_id
+         ) w
+         JOIN media_items sr ON sr.id = w.series_id
+         CROSS JOIN LATERAL (
+           SELECT n.* FROM media_items se
+           JOIN media_items n ON n.parent_id = se.id AND n.kind = 'episode' AND n.available
+           JOIN library_access a ON a.library_id = n.library_id AND a.profile_id = $1
+             AND parlour_rating_allows(a.max_rating, n.id)
+           WHERE se.parent_id = w.series_id
+             AND n.season_number > 0 AND n.episode_number IS NOT NULL
+             AND ARRAY[n.season_number, n.episode_number] > w.furthest
+           ORDER BY n.season_number, n.episode_number, n.id
+           LIMIT 1
+         ) i
+         ORDER BY w.watched_at DESC NULLS LAST, sr.sort_title, i.id
+         LIMIT 12",
     )
     .bind(profile_id)
     .fetch_all(&state.pool)
     .await
     .map_err(AppError::from)?;
-    // First candidate per season is that season's next episode;
-    // one row per series would need the grandparent, so dedupe
-    // by season (parent) — good enough for a rail.
-    let mut seen = std::collections::HashSet::new();
-    let mut next_up: Vec<NextUpDto> = Vec::new();
-    for row in next_up_rows {
-        if let Some(parent) = row.item.parent_id {
-            if seen.insert(parent) {
-                next_up.push(row);
-            }
-        }
-        if next_up.len() >= 12 {
-            break;
-        }
-    }
 
     // UI8 library tile row: every library the profile can see, in
     // the same order as the sidebar.

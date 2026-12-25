@@ -181,8 +181,8 @@ async fn list_items(
          JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $2
            AND parlour_rating_allows(a.max_rating, i.id)
          LEFT JOIN user_data u ON u.profile_id = $2 AND u.item_id = i.id
-         LEFT JOIN LATERAL (SELECT parlour_unwatched(i.id, $2) AS unwatched
-                            WHERE i.kind = 'series') w ON true
+         CROSS JOIN LATERAL (SELECT CASE WHEN i.kind = 'series'
+                                    THEN parlour_unwatched(i.id, $2) END AS unwatched) w
          WHERE ($3::text IS NULL OR i.kind = $3)
            AND ($4::text IS NULL OR $4 = ANY(i.genres))
            AND ($5::integer IS NULL OR i.year = $5)

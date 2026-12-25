@@ -413,17 +413,21 @@ async fn on_now(
     user: AuthUser,
 ) -> Result<Json<Vec<ViewerChannel>>, AppError> {
     let channels = visible_channels(&app, profile_of(&user)?, false, None).await?;
-    let guides: Vec<Uuid> = channels.iter().filter_map(|c| c.guide_channel_id).collect();
     let now = Utc::now();
-    let upcoming = upcoming(&app, &guides, now).await?;
-    Ok(Json(
-        channels
-            .iter()
-            .map(|c| viewer_channel(c, &upcoming, now))
-            .filter(|c| c.now.is_some())
-            .take(ON_NOW)
-            .collect(),
-    ))
+    let mut on = Vec::new();
+    // In batches: a provider's list has thousands of channels, and the
+    // first few fill the row.
+    for batch in channels.chunks(100) {
+        let guides: Vec<Uuid> = batch.iter().filter_map(|c| c.guide_channel_id).collect();
+        let upcoming = upcoming(&app, &guides, now).await?;
+        let batch = batch.iter().map(|c| viewer_channel(c, &upcoming, now));
+        on.extend(batch.filter(|c| c.now.is_some()));
+        if on.len() >= ON_NOW {
+            break;
+        }
+    }
+    on.truncate(ON_NOW);
+    Ok(Json(on))
 }
 
 #[derive(Debug, Serialize)]

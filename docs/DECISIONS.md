@@ -3750,3 +3750,9 @@ with a word.
     posters (D50). Fire TV opens a row's ⋯ as a dialog, which a remote walks more
     easily, and leaves it off Continue listening, because the book's page has the
     same buttons.
+- **D169. Next up has one tile for each show.** Decided 2026-12-25, in the full
+  review. It is the episode after the furthest one the profile has watched that
+  has a file, so an episode skipped before that isn't offered (as in D145). The
+  show watched last comes first, twelve at most. Specials never lead: they have no
+  place in the running order. Postgres's `jit` is off for Parlour's connections,
+  because compiling a page's query took longer than running it.

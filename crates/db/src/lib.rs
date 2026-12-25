@@ -10,7 +10,7 @@
 
 use std::time::Duration;
 
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 /// Re-exported so callers can name database errors without
 /// depending on sqlx themselves.
 pub use sqlx::Error as DbError;
@@ -26,16 +26,26 @@ fn pool_options() -> PgPoolOptions {
         .acquire_timeout(Duration::from_secs(5))
 }
 
+/// `jit` is off: Postgres would compile a page's query for up to a second
+/// to save it a few milliseconds.
+fn connect_options(database_url: &str) -> Result<PgConnectOptions, DbError> {
+    Ok(database_url
+        .parse::<PgConnectOptions>()?
+        .options([("jit", "off")]))
+}
+
 /// Connect to Postgres, waiting until the first connection works.
 /// Fails if the database is unreachable.
 pub async fn connect(database_url: &str) -> Result<PgPool, DbError> {
-    pool_options().connect(database_url).await
+    pool_options()
+        .connect_with(connect_options(database_url)?)
+        .await
 }
 
 /// Build a pool without connecting (tests, tooling). Queries will
 /// fail until the database is reachable.
 pub fn connect_lazy(database_url: &str) -> Result<PgPool, DbError> {
-    pool_options().connect_lazy(database_url)
+    Ok(pool_options().connect_lazy_with(connect_options(database_url)?))
 }
 
 /// Run every pending migration from the repo-root `migrations/`
