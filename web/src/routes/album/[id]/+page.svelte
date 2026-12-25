@@ -5,8 +5,9 @@
   import { api } from '$lib/api';
   import { artistNames, type AlbumDetail } from '$lib/music';
   import { music, playerQuery } from '$lib/musicPlayer.svelte';
+  import ShowArt from '$lib/ShowArt.svelte';
   import TrackList from '$lib/TrackList.svelte';
-  import { formatRuntime, posterUrl } from '$lib/types';
+  import { formatLength, posterUrl } from '$lib/types';
 
   let album = $state<AlbumDetail | null>(null);
   let error = $state<string | null>(null);
@@ -27,15 +28,11 @@
   <p class="dim">Loading…</p>
 {:else}
   {@const a = album}
-  <header class="head">
+  <header class="title-head">
     <div class="cover">
-      {#if a.has_cover}
-        <img src={posterUrl(a.id, 'w600')} alt="" />
-      {:else}
-        <span aria-hidden="true">♪</span>
-      {/if}
+      <ShowArt url={a.has_cover ? posterUrl(a.id, true) : null} title={a.title} size="lg" />
     </div>
-    <div class="about">
+    <div class="info">
       <h1>{a.title}</h1>
       <p class="artists">
         {#each a.artists as artist, i (artist.id)}{#if i},{' '}{/if}<a href={`/artist/${artist.id}`}
@@ -46,7 +43,7 @@
         {[
           a.year,
           `${a.track_count} ${a.track_count === 1 ? 'song' : 'songs'}`,
-          formatRuntime(Math.max(1, Math.round(a.duration_ms / 60_000))),
+          formatLength(a.duration_ms),
         ]
           .filter(Boolean)
           .join(' · ')}
@@ -58,6 +55,8 @@
           {/each}
         </p>
       {/if}
+    </div>
+    <div class="about">
       <div class="actions">
         <button
           type="button"
@@ -85,46 +84,11 @@
 {/if}
 
 <style>
-  .head {
-    display: flex;
-    gap: 1.6rem;
-    align-items: end;
-    margin-bottom: 1.6rem;
-  }
-  .cover {
-    flex: none;
-    width: 14rem;
-    aspect-ratio: 1;
-    display: grid;
-    place-items: center;
-    overflow: hidden;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--bg-raise);
-    color: var(--text-dim);
-    font-size: 4rem;
-  }
-  .cover img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
-  }
-  .about {
-    min-width: 0;
-  }
-  h1 {
-    margin: 0 0 0.3rem;
-    overflow-wrap: anywhere;
-  }
-  .about p {
+  .info p {
     margin: 0 0 0.6rem;
   }
   .artists {
     font-size: 1.1rem;
-  }
-  .artists a:hover {
-    color: var(--accent);
   }
   .genres,
   .actions {
@@ -134,15 +98,5 @@
   }
   .chip:hover {
     border-color: var(--accent);
-  }
-  @media (max-width: 640px) {
-    .head {
-      flex-direction: column;
-      align-items: start;
-      gap: 1rem;
-    }
-    .cover {
-      width: min(14rem, 60vw);
-    }
   }
 </style>

@@ -198,7 +198,7 @@ pub async fn cache_show_artwork(
         .execute(pool)
         .await?;
         if done.rows_affected() == 1 {
-            let _ = tokio::fs::remove_file(&old).await;
+            remove_copies(Path::new(&old), None).await;
         }
         return Ok(ArtworkOutcome::Cleared);
     };
@@ -251,9 +251,24 @@ pub async fn cache_show_artwork(
         return Ok(ArtworkOutcome::Unchanged);
     }
     if let Some(old) = image_path.filter(|old| *old != dest_text) {
-        let _ = tokio::fs::remove_file(old).await;
+        remove_copies(Path::new(&old), Some(&dest)).await;
     }
     Ok(ArtworkOutcome::Cached)
+}
+
+/// Remove a show's `old` copy and the smaller ones made from it (D166),
+/// all but `kept`.
+async fn remove_copies(old: &Path, kept: Option<&Path>) {
+    let Some(dir) = old.parent() else { return };
+    let Ok(mut files) = tokio::fs::read_dir(dir).await else {
+        return;
+    };
+    while let Ok(Some(file)) = files.next_entry().await {
+        let ours = file.file_name().to_string_lossy().contains("cover-");
+        if ours && Some(file.path().as_path()) != kept {
+            let _ = tokio::fs::remove_file(file.path()).await;
+        }
+    }
 }
 
 #[cfg(test)]

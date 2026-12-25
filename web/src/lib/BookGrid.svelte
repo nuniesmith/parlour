@@ -3,7 +3,7 @@
   // book list, the series page and the author page): cover, title,
   // authors, length, and where this profile is in each. On a series
   // page `seriesId` adds each book's place in that series.
-  import { formatDurationMs, posterUrl, sequenceLabel, type Book } from './types';
+  import { formatLength, posterUrl, sequenceLabel, type Book } from './types';
 
   let { books, seriesId = null }: { books: Book[]; seriesId?: string | null } = $props();
 
@@ -22,22 +22,22 @@
           {#if b.has_cover}
             <img src={posterUrl(b.id)} alt="" loading="lazy" />
           {:else}
-            <span class="tile" aria-hidden="true">{b.title.charAt(0).toUpperCase()}</span>
+            <span class="stand-in" aria-hidden="true">{b.title.charAt(0).toUpperCase()}</span>
           {/if}
           {#if b.progress.finished}
             <span class="badge">Finished</span>
           {/if}
-          {#if share(b) > 0 && !b.progress.finished}
-            <span class="progress" aria-hidden="true"><span style={`width: ${Math.round(share(b) * 100)}%`}></span></span>
-          {/if}
           {#if !b.available}
             <span class="badge missing">Unavailable</span>
+          {/if}
+          {#if share(b) > 0 && !b.progress.finished}
+            <span class="progress" aria-hidden="true"><span style={`width: ${Math.round(share(b) * 100)}%`}></span></span>
           {/if}
         </span>
         {#if seq}<span class="seq small">{seq}</span>{/if}
         <span class="title">{b.title}</span>
         {#if b.authors.length}<span class="dim small">{b.authors.join(', ')}</span>{/if}
-        <span class="dim small">{formatDurationMs(b.duration_ms)}</span>
+        <span class="dim small">{formatLength(b.duration_ms)}</span>
       </a>
     </li>
   {/each}
@@ -70,13 +70,6 @@
     object-fit: cover;
     display: block;
   }
-  .tile {
-    display: grid;
-    place-items: center;
-    height: 100%;
-    font-size: 2.4rem;
-    color: var(--text-dim);
-  }
   .book:hover .cover,
   .book:focus-visible .cover {
     outline: 2px solid var(--accent);
@@ -107,9 +100,10 @@
     border-radius: 0.3rem;
   }
   .badge.missing {
-    background: var(--danger);
     top: auto;
     bottom: 0.6rem;
+    background: rgba(0, 0, 0, 0.7);
+    color: var(--danger);
   }
   .progress {
     position: absolute;

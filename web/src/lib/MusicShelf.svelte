@@ -5,6 +5,7 @@
   import { api } from './api';
   import AlbumGrid from './AlbumGrid.svelte';
   import ListTile from './ListTile.svelte';
+  import Pick from './Pick.svelte';
   import PlaylistsRow from './PlaylistsRow.svelte';
   import TrackList from './TrackList.svelte';
   import type { Album, Artist, Track } from './music';
@@ -145,7 +146,7 @@
   );
 </script>
 
-<nav class="views" aria-label="Browse this library by">
+<nav class="choices views" aria-label="Browse this library by">
   {#each VIEWS as v (v.id)}
     <a
       href={v.id === 'albums' ? '?' : `?view=${v.id}`}
@@ -161,49 +162,36 @@
 {:else}
 <div class="toolbar">
   <input
+    class="find"
     type="search"
     bind:value={q}
     oninput={searchSoon}
     placeholder={view === 'albums' ? 'Album title' : view === 'artists' ? 'Artist name' : 'Song title'}
     aria-label={`Find ${view}`}
   />
-  {#if view === 'albums'}
-    {#if genres.length}
-      <label>
-        Genre
-        <select bind:value={genre} onchange={() => void load()}>
-          <option value="">All</option>
-          {#each genres as g (g.name)}<option value={g.name}>{g.name}</option>{/each}
-        </select>
-      </label>
-    {/if}
-    <label>
-      Sort
-      <select bind:value={albumSort} onchange={() => void load()}>
-        <option value="title">Title</option>
-        <option value="artist">Artist</option>
-        <option value="year">Year (newest)</option>
-        <option value="added">Recently added</option>
-        <option value="played">Recently played</option>
-      </select>
-    </label>
-  {:else if view === 'songs'}
-    <label>
-      Sort
-      <select bind:value={songSort} onchange={() => void load()}>
-        <option value="title">Title</option>
-        <option value="played">Recently played</option>
-        <option value="most_played">Most played</option>
-      </select>
-    </label>
-    <label class="check">
-      <input type="checkbox" bind:checked={liked} onchange={() => void load()} /> Liked only
-    </label>
-  {/if}
   {#if view !== 'artists' && count > 0}
-    <button type="button" class="btn" disabled={shuffling} onclick={() => void shuffle()}
+    <button type="button" class="btn primary" disabled={shuffling} onclick={() => void shuffle()}
       >{view === 'albums' && genre ? `Shuffle ${genre}` : 'Shuffle'}</button
     >
+  {/if}
+  {#if view === 'albums'}
+    <select class="pick" aria-label="Sort" bind:value={albumSort} onchange={() => void load()}>
+      <option value="title">Title</option>
+      <option value="artist">Artist</option>
+      <option value="year">Newest</option>
+      <option value="added">Recently added</option>
+      <option value="played">Recently played</option>
+    </select>
+    <Pick name="Genre" all="All genres" bind:value={genre} options={genres.map((g) => g.name)} onchange={() => void load()} />
+  {:else if view === 'songs'}
+    <select class="pick" aria-label="Sort" bind:value={songSort} onchange={() => void load()}>
+      <option value="title">Title</option>
+      <option value="played">Recently played</option>
+      <option value="most_played">Most played</option>
+    </select>
+    <div class="choices">
+      <button type="button" aria-pressed={liked} onclick={() => { liked = !liked; void load(); }}>Liked</button>
+    </div>
   {/if}
 </div>
 
@@ -237,48 +225,14 @@
 
 <style>
   .views {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
     margin-bottom: 1rem;
-  }
-  .views a {
-    padding: 0.45rem 0.95rem;
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    color: var(--text-dim);
-  }
-  .views a[aria-current='page'] {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--accent-ink);
-    font-weight: 600;
   }
   .toolbar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.7rem 1rem;
+    gap: 0.6rem;
     margin-bottom: 1.2rem;
-  }
-  .toolbar label {
-    display: flex;
-    align-items: center;
-    gap: 0.45rem;
-    color: var(--text-dim);
-    font-size: 0.9rem;
-  }
-  .toolbar select,
-  .toolbar input[type='search'] {
-    background: var(--bg-raise);
-    border: 1px solid var(--line);
-    border-radius: 0.5rem;
-    padding: 0.5rem 0.7rem;
-    color: var(--text);
-  }
-  .toolbar input[type='search'] {
-    flex: 0 1 16rem;
-    min-width: 9rem;
   }
   .sentinel {
     height: 1px;

@@ -226,7 +226,7 @@ class BookPlayer(
         lastTick = clock()
         show()
         if (now && !pictured && book.hasCover == true) { pictured = true; scope.launch {
-            try { speaker.cover(if (episode == null) api.poster(book.id) else api.picture(episode.artworkUrl!!)) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+            try { speaker.cover(if (episode == null) api.poster(book.id, large = true) else api.picture(episode.artworkUrl!!)) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
         } }
         ticking?.cancel()
         if (now) {
@@ -408,8 +408,9 @@ internal fun clockTime(ms: Long): String {
         else "${seconds / 60}:${two(seconds % 60)}"
 }
 
-/** "3 h 20 min" */
+/** "3 h 20 min", "2 h", "12 min" or "45 s", as on the web. */
 internal fun spokenLength(ms: Long): String {
-    val minutes = if (ms <= 0) 0 else ((ms + 30_000) / 60_000).coerceAtLeast(1)
-    return if (minutes < 60) "$minutes min" else "${minutes / 60} h ${minutes % 60} min"
+    if (ms < 60_000) return "${ms.coerceAtLeast(0) / 1000} s"
+    val minutes = (ms + 30_000) / 60_000
+    return listOfNotNull("${minutes / 60} h".takeIf { minutes >= 60 }, "${minutes % 60} min".takeIf { minutes % 60 > 0 }).joinToString(" ")
 }

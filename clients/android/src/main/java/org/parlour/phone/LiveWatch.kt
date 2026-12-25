@@ -32,6 +32,7 @@ import androidx.media3.common.*
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.*
+import SideButton
 import label
 import parlour.api.Channel
 
@@ -252,7 +253,7 @@ internal fun Television(cast: Broadcast, player: Player, exit: () -> Unit) {
             Text(state.label, color = Color.White, style = MaterialTheme.typography.titleMedium)
             Text(problem, color = Color.White, textAlign = TextAlign.Center)
             Button(cast::retry, Modifier.remoteFocus(true)) { Text("Try again") }
-            channel?.up?.let { next -> OutlinedButton({ step(true) }, Modifier.remoteFocus()) { Text("Next channel: ${next.label}") } }
+            channel?.up?.let { next -> SideButton({ step(true) }, Modifier.remoteFocus()) { Text("Next channel: ${next.label}") } }
         }
     }
 }

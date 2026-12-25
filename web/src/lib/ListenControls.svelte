@@ -147,13 +147,13 @@
 <div class="listen">
   <label>
     Speed
-    <select value={speed} onchange={setSpeed}>
+    <select class="pick" value={speed} onchange={setSpeed}>
       {#each SPEEDS as s (s)}<option value={s}>{s}×</option>{/each}
     </select>
   </label>
   <label>
     Sleep timer
-    <select bind:value={choice} onchange={setSleep}>
+    <select class="pick" bind:value={choice} onchange={setSleep}>
       <option value="off">Off</option>
       {#each SLEEP_MINUTES as m (m)}<option value={String(m)}>{m} minutes</option>{/each}
       <option value="chapter">{chaptered ? 'End of chapter' : 'At the end'}</option>
@@ -178,11 +178,5 @@
   }
   select {
     margin-left: 0.35rem;
-    background: var(--bg-raise);
-    border: 1px solid var(--line);
-    border-radius: 0.5rem;
-    padding: 0.35rem 0.5rem;
-    color: var(--text);
-    font: inherit;
   }
 </style>

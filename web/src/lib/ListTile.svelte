@@ -19,7 +19,7 @@
     {:else if covers.length > 0}
       <img src={covers[0]} alt="" loading="lazy" />
     {:else}
-      <span class="letter" aria-hidden="true">{name.charAt(0).toUpperCase()}</span>
+      <span class="stand-in" aria-hidden="true">{name.charAt(0).toUpperCase()}</span>
     {/if}
   </span>
   <span class="name">{name}</span>
@@ -56,13 +56,6 @@
     height: 100%;
     object-fit: cover;
     display: block;
-  }
-  .letter {
-    display: grid;
-    place-items: center;
-    height: 100%;
-    font-size: 2.2rem;
-    color: var(--text-dim);
   }
   .tile-link:hover .cover,
   .tile-link:focus-visible .cover {

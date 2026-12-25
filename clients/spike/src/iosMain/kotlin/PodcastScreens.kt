@@ -1,15 +1,11 @@
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -71,20 +67,7 @@ private fun Notes(source: String?, lines: Int = Int.MAX_VALUE) {
 }
 
 internal fun LazyListScope.showGrid(api: Phone, shows: List<Show>, columns: Int, enabled: Boolean, open: (String) -> Unit) =
-    items(shows.chunked(columns)) { row ->
-        Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
-            row.forEach { show -> key(show.id) { Column(Modifier.weight(1f).clickable(enabled = enabled) { open(show.id) }) {
-                ShowCover(api, show.artworkUrl, show.title, Modifier.fillMaxWidth())
-                Spacer(Modifier.height(8.dp))
-                Text(show.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                (if (show.episodeCount == null) show.author else show.counts)?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
-            } } }
-            repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
-        }
-    }
+    tileGrid(shows, columns) { show, modifier -> Column(modifier.clickable(enabled = enabled) { open(show.id) }) { ShowFace(show) { ShowCover(api, show.artworkUrl, show.title, Modifier.fillMaxWidth()) } } }
 
 internal fun LazyListScope.showLibrary(api: Phone, library: ShowLibrary, columns: Int, enabled: Boolean, open: (String) -> Unit, showLists: () -> Unit) {
     showLists()
@@ -99,9 +82,10 @@ internal fun LazyListScope.showLibrary(api: Phone, library: ShowLibrary, columns
             catch (_: Exception) { failed = true }
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(!library.current, { library.choose(false) }, { Text("All") })
-                FilterChip(library.current, { library.choose(true) }, { Text("Current") })
+            RowTitle("Shows")
+            ChipRow {
+                Chip(!library.current, { library.choose(false) }, "All")
+                Chip(library.current, { library.choose(true) }, "Current")
             }
             OutlinedTextField(library.query, { library.query = it }, Modifier.fillMaxWidth(), label = { Text("Title or author") }, singleLine = true,
                 trailingIcon = { if (library.query.isNotEmpty()) TextButton({ library.query = "" }) { Text("Clear") } })
@@ -122,7 +106,7 @@ private fun Heading(api: Phone, artwork: String?, title: String, facts: @Composa
     Column(verticalArrangement = Arrangement.spacedBy(6.dp), content = facts)
 }
 
-internal fun LazyListScope.show(api: Phone, page: ShowPage, enabled: Boolean, open: (Episode) -> Unit, boost: ((Payee) -> Unit)?, change: (suspend () -> Unit) -> Unit) {
+internal fun LazyListScope.show(api: Phone, page: ShowPage, enabled: Boolean, open: (Episode) -> Unit, play: (Episode) -> Unit, boost: ((Payee) -> Unit)?, change: (suspend () -> Unit) -> Unit) {
     val show = page.show
     item(key = "show") {
         // Again on coming back, so the list follows what was heard.
@@ -133,7 +117,7 @@ internal fun LazyListScope.show(api: Phone, page: ShowPage, enabled: Boolean, op
         }
         Heading(api, show.artworkUrl, show.title) {
             Text(show.title, style = MaterialTheme.typography.headlineSmall)
-            show.author?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+            show.author?.let { Capitals(it) }
             Quiet(show.counts)
             val facts = show.genres.orEmpty() + listOfNotNull("Explicit".takeIf { show.explicit == true })
             if (facts.isNotEmpty()) Quiet(facts.joinToString(" · "))
@@ -150,25 +134,31 @@ internal fun LazyListScope.show(api: Phone, page: ShowPage, enabled: Boolean, op
     if (episodes.isEmpty()) item { Text("The feed lists no episodes yet.") }
     items(episodes, key = { it.id }) { episode ->
         val finished = episode.progress.finished
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).clickable(enabled = enabled) { open(episode) }.padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(episode.title, maxLines = 3, overflow = TextOverflow.Ellipsis,
-                    color = if (finished) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
-                Quiet(episode.facts)
-                val length = episode.lengthMs ?: 0
-                if (!finished && episode.progress.positionMs > 0 && length > 0)
-                    LinearProgressIndicator({ (episode.progress.positionMs.toFloat() / length).coerceIn(0f, 1f) }, Modifier.fillMaxWidth().height(3.dp))
+        var adding by remember { mutableStateOf(false) }
+        episode.libraryId?.takeIf { adding }?.let { AddDialog(api, it, episode = episode.id) { adding = false } }
+        Row(Modifier.fillMaxWidth().ruled(), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).clickable(enabled = enabled) { open(episode) }, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                EpisodeMark(episode)
+                Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
+                    Text(episode.title, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                        color = if (finished) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+                    Quiet(episode.facts)
+                }
             }
-            TextButton({ change {
-                val progress = api.progress(episode.id, finished = !finished, episode = true)
-                page.show = page.show.copy(episodes = page.show.episodes?.map { if (it.id == episode.id) it.copy(progress = progress) else it })
-            } }, Modifier.semantics { contentDescription = "Mark ${episode.title} as ${if (finished) "unplayed" else "played"}" }, enabled = enabled) {
-                Text(if (finished) "Mark new" else "Mark played")
-            }
+            Spacer(Modifier.width(8.dp))
+            SmallPlay(episode.title, !finished && episode.progress.positionMs > 0, enabled = enabled) { play(episode) }
+            More(episode.title, listOf(
+                "Mark as ${if (finished) "unplayed" else "played"}" to { change {
+                    val progress = api.progress(episode.id, finished = !finished, episode = true)
+                    page.show = page.show.copy(episodes = page.show.episodes?.map { if (it.id == episode.id) it.copy(progress = progress) else it })
+                } },
+                "Add to playlist" to { adding = true },
+            ), enabled = enabled)
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 internal fun LazyListScope.episode(api: Phone, page: EpisodePage, player: BookPlayer?, enabled: Boolean, openShow: (String) -> Unit, openTranscript: () -> Unit,
                                    play: (Long?) -> Unit, kept: Boolean, download: @Composable () -> Unit, boost: ((Payee) -> Unit)?, change: (suspend () -> Unit) -> Unit) {
     val episode = page.episode
@@ -195,17 +185,15 @@ internal fun LazyListScope.episode(api: Phone, page: EpisodePage, player: BookPl
             page.episode = page.episode.copy(progress = progress)
             player?.changed(book.copy(progress = progress), restart)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Picker("More", listOf(
-                // Un-playing puts the place back to the start, as on the web.
-                (if (finished) "Mark as unplayed" else "Mark as played") to { manage(finished) { api.progress(episode.id, finished = !finished, episode = true) } },
-                "Start over" to { manage(true) { api.startOver(episode.id, episode = true); BookProgress(positionMs = 0, finished = false) } },
-            ))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Un-playing puts the place back to the start, as on the web.
+            SideButton({ manage(finished) { api.progress(episode.id, finished = !finished, episode = true) } }, enabled = enabled) { Text(if (finished) "Mark as unplayed" else "Mark as played") }
+            if (finished || here > 0) SideButton({ manage(true) { api.startOver(episode.id, episode = true); BookProgress(positionMs = 0, finished = false) } }, enabled = enabled) { Text("Start over") }
             AddToPlaylist(api, episode.libraryId, episode = episode.id, enabled = enabled)
         }
     }
     val transcripts = episode.transcripts.orEmpty()
-    if (transcripts.any { it.ready }) item(key = "transcript") { OutlinedButton(openTranscript, Modifier.fillMaxWidth(), enabled = enabled) { Text("Transcript") } }
+    if (transcripts.any { it.ready }) item(key = "transcript") { SideButton(openTranscript, Modifier.fillMaxWidth(), enabled = enabled) { Text("Transcript") } }
     else if (transcripts.isNotEmpty()) item(key = "transcript") { Quiet("The feed lists a transcript for this episode, but Parlour doesn't have it yet.") }
     if (!episode.people.isNullOrEmpty()) item(key = "people") { Text(episode.people.credited) }
     if (!episode.funding.isNullOrEmpty()) item(key = "support") { SupportLinks(episode.funding) }

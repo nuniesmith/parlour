@@ -1,17 +1,26 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { api } from '$lib/api';
   import BookShelf from '$lib/BookShelf.svelte';
   import MusicShelf from '$lib/MusicShelf.svelte';
+  import Pick from '$lib/Pick.svelte';
   import PodcastShelf from '$lib/PodcastShelf.svelte';
   import Poster from '$lib/Poster.svelte';
   import type { Item } from '$lib/types';
 
   const PAGE = 60;
 
+  const SORTS = [
+    ['title', 'Title'],
+    ['added', 'Recently added'],
+    ['year', 'Newest'],
+    ['rating', 'Top rated'],
+  ];
+
   let items = $state<Item[]>([]);
+  let bothKinds = $state(false);
   let allGenres = $state<string[]>([]);
   let allRatings = $state<string[]>([]);
   let allYears = $state<number[]>([]);
@@ -24,7 +33,28 @@
   let rating = $state('');
   let year = $state('');
   let unwatched = $state(false);
+  let favorite = $state(false);
   let sort = $state('title');
+  const narrowed = $derived(!!(kind || genre || rating || year) || unwatched || favorite);
+
+  function clear() {
+    kind = genre = rating = year = '';
+    unwatched = favorite = false;
+    void load();
+  }
+
+  // The letters down the side (D163), in title order only.
+  const LETTERS = ['#', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
+  let grid: HTMLDivElement | null = $state(null);
+
+  async function jump(letter: string) {
+    const found = letter === '#' ? 0 : items.findIndex((i) => i.sort_title.localeCompare(letter, 'en', { sensitivity: 'base' }) >= 0);
+    // Nothing from this letter on: the end of the library.
+    const index = found < 0 ? items.length - 1 : found;
+    visible = Math.max(visible, index + PAGE);
+    await tick();
+    grid?.children[index]?.scrollIntoView({ block: 'start' });
+  }
 
   let sentinel: HTMLDivElement | null = $state(null);
 
@@ -36,6 +66,7 @@
     if (rating) params.set('rating', rating);
     if (year) params.set('year', year);
     if (unwatched) params.set('unwatched', 'true');
+    if (favorite) params.set('favorite', 'true');
     if (sort !== 'title') params.set('sort', sort);
     const qs = params.toString();
     const { data, error: err } = await api<Item[]>(
@@ -46,6 +77,7 @@
       items = data;
       visible = PAGE;
       if (allGenres.length === 0) {
+        bothKinds = new Set(data.map((i) => i.kind)).size > 1;
         allGenres = [...new Set(data.flatMap((i) => i.genres))].sort();
         allRatings = [...new Set(data.map((i) => i.content_rating).filter(Boolean) as string[])].sort();
         allYears = [...new Set(data.map((i) => i.year).filter(Boolean) as number[])].sort(
@@ -112,48 +144,23 @@
     <p class="dim">Loading…</p>
   {/if}
 {:else}
-  <div class="toolbar" role="group" aria-label="Filters">
-    <label>
-      Type
-      <select bind:value={kind} onchange={load}>
-        <option value="">All</option>
-        <option value="movie">Movies</option>
-        <option value="series">Series</option>
-      </select>
-    </label>
-    <label>
-      Genre
-      <select bind:value={genre} onchange={load}>
-        <option value="">All</option>
-        {#each allGenres as g (g)}<option value={g}>{g}</option>{/each}
-      </select>
-    </label>
-    <label>
-      Rating
-      <select bind:value={rating} onchange={load}>
-        <option value="">All</option>
-        {#each allRatings as r (r)}<option value={r}>{r}</option>{/each}
-      </select>
-    </label>
-    <label>
-      Year
-      <select bind:value={year} onchange={load}>
-        <option value="">All</option>
-        {#each allYears as y (y)}<option value={String(y)}>{y}</option>{/each}
-      </select>
-    </label>
-    <label>
-      Sort
-      <select bind:value={sort} onchange={load}>
-        <option value="title">Title</option>
-        <option value="added">Recently added</option>
-        <option value="year">Year (newest)</option>
-        <option value="rating">Top rated</option>
-      </select>
-    </label>
-    <label class="check">
-      <input type="checkbox" bind:checked={unwatched} onchange={load} /> Unwatched only
-    </label>
+  <div class="toolbar">
+    <div class="choices" role="group" aria-label="Sort">
+      {#each SORTS as [id, label] (id)}
+        <button type="button" aria-pressed={sort === id} onclick={() => { sort = id; void load(); }}>{label}</button>
+      {/each}
+    </div>
+    <div class="choices" role="group" aria-label="Filters">
+      <button type="button" aria-pressed={unwatched} onclick={() => { unwatched = !unwatched; void load(); }}>Unwatched</button>
+      <button type="button" aria-pressed={favorite} onclick={() => { favorite = !favorite; void load(); }}>Favourites</button>
+      {#if bothKinds}
+        <Pick name="Type" all="All types" bind:value={kind} options={[['movie', 'Movies'], ['series', 'Series']]} onchange={load} />
+      {/if}
+      <Pick name="Genre" all="All genres" bind:value={genre} options={allGenres} onchange={load} />
+      <Pick name="Rating" all="All ratings" bind:value={rating} options={allRatings} onchange={load} />
+      <Pick name="Year" all="All years" bind:value={year} options={allYears.map(String)} onchange={load} />
+      {#if narrowed}<button type="button" class="clear" onclick={clear}>Clear</button>{/if}
+    </div>
   </div>
 
   {#if error}
@@ -163,7 +170,14 @@
   {:else if items.length === 0}
     <p class="dim">Nothing matches. Try clearing a filter — or scan the library from Server → Library.</p>
   {:else}
-    <div class="grid">
+    {#if sort === 'title'}
+      <nav class="letters" aria-label="Jump to a letter">
+        {#each LETTERS as letter (letter)}
+          <button aria-label={letter === '#' ? 'Go to the start' : `Go to ${letter}`} onclick={() => jump(letter)}>{letter}</button>
+        {/each}
+      </nav>
+    {/if}
+    <div class="grid" class:lettered={sort === 'title'} bind:this={grid}>
       {#each items.slice(0, visible) as item (item.id)}
         <Poster {item} />
       {/each}
@@ -177,31 +191,58 @@
 
 <style>
   .toolbar {
-    display: flex;
-    gap: 1rem;
-    flex-wrap: wrap;
-    align-items: end;
+    display: grid;
+    gap: 0.6rem;
     margin: 1rem 0 1.4rem;
   }
-  .toolbar label {
-    display: grid;
-    gap: 0.25rem;
-    font-size: 0.82rem;
-    color: var(--text-dim);
+  .toolbar .clear {
+    border-color: transparent;
+    color: var(--accent);
   }
-  .toolbar select {
-    background: var(--bg-raise);
-    border: 1px solid var(--line);
-    border-radius: 0.5rem;
-    padding: 0.45rem 0.6rem;
+  /* One line each on a phone, scrolled sideways as in the apps. */
+  @media (max-width: 640px) {
+    .toolbar .choices {
+      flex-wrap: nowrap;
+      margin-right: 1.4rem;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .toolbar .choices > :global(*) {
+      flex: none;
+    }
   }
-  .toolbar .check {
+  .lettered {
+    padding-right: 1.4rem;
+  }
+  .grid > :global(*) {
+    scroll-margin-top: 5rem;
+  }
+  .letters {
+    position: fixed;
+    top: 5rem;
+    bottom: 1rem;
+    right: 0.2rem;
+    z-index: 2;
     display: flex;
-    align-items: center;
-    gap: 0.45rem;
-    font-size: 0.95rem;
-    color: var(--text);
-    padding-bottom: 0.5rem;
+    flex-direction: column;
+  }
+  .letters button {
+    flex: 1 1 0;
+    min-height: 0;
+    max-height: 1.6rem;
+    width: 1.6rem;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text-dim);
+    font-size: 0.72rem;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .letters button:hover,
+  .letters button:focus-visible {
+    color: var(--accent);
+    font-weight: 700;
   }
   .sentinel {
     height: 1px;

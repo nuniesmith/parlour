@@ -150,7 +150,7 @@ class ListeningTest {
             path == "auth/me" -> """{"active_profile":{"id":"p","name":"Alex","has_pin":false}}"""
             path == "feedback" -> "{}"
             path.startsWith("recommendations") || path.startsWith("requests") -> "[]"
-            path == "home" -> """{"libraries":[${if (musical) """{"name":"Music","id":"m","kind":"music"},""" else ""}{"name":"Books","id":"b","kind":"audiobooks"},{"name":"Podcasts","id":"o","kind":"podcasts"}]}"""
+            path == "home" -> """{"libraries":[${if (musical) """{"name":"Music","id":"m","kind":"music"},""" else ""}{"name":"Audiobooks","id":"b","kind":"audiobooks"},{"name":"Podcasts","id":"o","kind":"podcasts"}]}"""
             path == "music/albums" -> "[${album()}]"
             path == "music/albums/al" -> album(""","tracks":${songs}""")
             path == "music/artists/i" -> """{"id":"i","name":"Ivo Kerr","albums":[],"appears_on":[${album()}]}"""
@@ -210,7 +210,7 @@ class ListeningTest {
         }
         click("home.example.com")
         click("Alex")
-        shown("Books")
+        shown("Audiobooks")
     }
 
     private var purse: Purse? = null
@@ -389,12 +389,12 @@ class ListeningTest {
         loaded("/api/v1/t/two", 10_000)
         wrote("""POST playback/start 70000 "Parlour Android" "t"""")
         back()
-        shown("1 min left")
+        shown("50 s left")
         picture("listen-mini")
         // The same profile keeps its book.
         profiles()
         click("Alex")
-        shown("Books")
+        shown("Audiobooks")
         ui.runOnIdle { assertNotNull(listening.player); assertTrue(decoder.playWhenReady) }
         slow = 500
         profiles()
@@ -410,8 +410,7 @@ class ListeningTest {
     @Test fun booksAreSearchedMarkedAndFinished() {
         assumeFalse(isTv)
         start()
-        click("Books")
-        click("All books")
+        click("Audiobooks"); click("Books")
         ui.onNode(hasSetTextAction()).performTextInput("zzz")
         shown("No book matches that search.")
         assertTrue("$reads", "audiobooks?library_id=b&sort=title&q=zzz" in reads)
@@ -443,7 +442,7 @@ class ListeningTest {
         wrote("DELETE audiobooks/t/progress")
         shown("Mark as finished")
         back() // A field left with the focus keeps the next test from starting.
-        shown("All books")
+        until("not in the library") { ui.onAllNodesWithContentDescription("Sort: Title").fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test fun aCoveredPageResumesFromWhereThePlayerStopped() {
@@ -502,9 +501,9 @@ class ListeningTest {
         click("Current")
         until("a finished show stays") { ui.onAllNodesWithText("Finished Tales").fetchSemanticsNodes().isEmpty() }
         click("Calm Show")
-        shown("20 Dec 2026 · 1 min left")
+        shown("20 Dec 2026 · 40 s left")
         picture("podcast-show")
-        ui.onNodeWithContentDescription("Mark No length given as played").performClick()
+        change("No length given", "Mark as played")
         wrote("PUT podcast-episodes/e2/progress true")
         click("The longer cut")
         shown("Letters")
@@ -666,8 +665,8 @@ class ListeningTest {
     private fun gone(text: String) = until("still “$text”") { ui.onAllNodesWithText(text).fetchSemanticsNodes().isEmpty() }
     private fun field(label: String) = ui.onNode(hasSetTextAction() and hasText(label))
     private fun change(title: String, act: String) {
-        until("no $title") { ui.onAllNodesWithContentDescription("Change $title").fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithContentDescription("Change $title").performClick(); click(act)
+        until("no $title") { ui.onAllNodesWithContentDescription("More for $title").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithContentDescription("More for $title").performClick(); click(act)
     }
 
     // A narrow screen: on a wider one Robolectric never settles while any dialog shows a text field.
@@ -703,7 +702,7 @@ class ListeningTest {
         shown("Later")
         click("Walks")
         shown("1 episode · 2 min")
-        shown("Calm Show · 20 Dec 2026 · 1 min left")
+        shown("Calm Show · 20 Dec 2026 · 40 s left")
         click("The longer cut")
         shown("Resume at 0:20")
     }
@@ -713,8 +712,7 @@ class ListeningTest {
         kept += Kept("l", "b", "Evening", entries = mutableListOf("x" to "t", "y" to "h"))
         collections = """[{"id":"k","name":"Sea stories","book_count":2,"covers":[]}]"""
         start()
-        click("Books")
-        click("Playlists and collections")
+        click("Audiobooks"); click("Collections")
         shown("Sea stories")
         click("Sea stories")
         shown("2 books · shared with everyone who has this library")
@@ -724,11 +722,11 @@ class ListeningTest {
         shown("Play")
         back(); back()
         click("Evening")
-        shown("Mara Finch · 1 min left")
+        shown("Mara Finch · 50 s left")
         shown("Mara Finch · 2 min")
         change("Tidewater", "Move down")
         wrote("""PUT playlists/l/items ["y","x"]""")
-        until("not moved") { ui.onAllNodes(hasContentDescription("Change ", substring = true)).fetchSemanticsNodes().map { it.config[androidx.compose.ui.semantics.SemanticsProperties.ContentDescription].single() } == listOf("Change Harbour Lights", "Change Tidewater") }
+        until("not moved") { ui.onAllNodes(hasContentDescription("More for ", substring = true)).fetchSemanticsNodes().map { it.config[androidx.compose.ui.semantics.SemanticsProperties.ContentDescription].single() } == listOf("More for Harbour Lights", "More for Tidewater") }
         // Another device changed it first: say so, and show what it is now.
         refusal = "PUT playlists/l/items" to 409
         kept.single().entries += "z" to "t"
@@ -743,15 +741,15 @@ class ListeningTest {
         click("Save")
         wrote("""PATCH playlists/l "Night" "For the dark"""")
         shown("For the dark")
-        change("Harbour Lights", "Remove")
+        change("Harbour Lights", "Remove from playlist")
         wrote("DELETE playlists/l/items/y")
         gone("Harbour Lights")
-        change("Tidewater", "Remove")
+        change("Tidewater", "Remove from playlist")
         shown("Remove the last one?")
         click("Cancel")
         gone("Remove the last one?")
         assertFalse("$writes", "DELETE playlists/l/items/x" in writes)
-        change("Tidewater", "Remove")
+        change("Tidewater", "Remove from playlist")
         shown("Remove the last one?")
         click("Remove")
         wrote("DELETE playlists/l/items/x")
@@ -771,8 +769,7 @@ class ListeningTest {
             there()
             click("Done")
         }
-        click("Books")
-        click("Playlists and collections")
+        click("Audiobooks"); click("Collections")
         shown("Sea stories")
         opens("New collection", "library/b?view=collections")
         click("Sea stories")
@@ -792,12 +789,11 @@ class ListeningTest {
         assumeFalse(isTv)
         kept += Kept("l", "b", "Evening", entries = mutableListOf("x" to "t"))
         start()
-        click("Books")
-        click("Playlists and collections")
+        click("Audiobooks"); click("Collections")
         shown("1 book · 2 min")
         picture("lists-books")
         click("Evening")
-        shown("Mara Finch · 1 min left")
+        shown("Mara Finch · 50 s left")
         picture("lists-playlist")
         refusal = "DELETE playlists/l" to 404
         click("Delete")
@@ -830,7 +826,7 @@ class ListeningTest {
         focused("The longer cut")
         picture("lists-playlist")
         press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        fun on(title: String) = until("the remote isn't on $title") { ui.onAllNodes(isFocused() and hasContentDescription("Change $title")).fetchSemanticsNodes().isNotEmpty() }
+        fun on(title: String) = until("the remote isn't on $title") { ui.onAllNodes(isFocused() and hasContentDescription("More for $title")).fetchSemanticsNodes().isNotEmpty() }
         on("The longer cut")
         ui.onNode(isFocused()).performSemanticsAction(SemanticsActions.OnClick)
         focused("Move down")
@@ -838,11 +834,11 @@ class ListeningTest {
         wrote("""PUT playlists/l/items ["y","x"]""")
         // It stays with the episode it moved, to move it again.
         on("The longer cut")
-        change("The longer cut", "Remove")
+        change("The longer cut", "Remove from playlist")
         wrote("DELETE playlists/l/items/x")
         gone("The longer cut")
         on("No length given")
-        change("No length given", "Remove")
+        change("No length given", "Remove from playlist")
         shown("Remove the last one?")
         click("Remove")
         gone("Walks")
@@ -868,8 +864,7 @@ class ListeningTest {
         click("Done")
         back()
         focused("Tidewater")
-        click("Books")
-        click("Playlists and collections")
+        click("Audiobooks"); click("Collections")
         click("Sea stories")
         focused("Tidewater")
         press(KeyEvent.KEYCODE_DPAD_RIGHT)
@@ -885,7 +880,7 @@ class ListeningTest {
     @Test fun seriesAuthorsAndBooksLeadToEachOther() {
         assumeFalse(isTv)
         start()
-        click("Books")
+        click("Audiobooks")
         click("Series")
         ui.onNode(hasSetTextAction()).performTextInput("zzz")
         shown("No series matches that search.")
@@ -894,7 +889,7 @@ class ListeningTest {
         shown("2 books · 1 finished")
         picture("series-library")
         click("The Coast")
-        shown("Book 1.5 · 1 min left")
+        shown("Book 1.5")
         shown("2 min") // Harbour Lights has no number.
         picture("series-page")
         click("Mara Finch")
@@ -906,9 +901,9 @@ class ListeningTest {
         shown("Book 1.5 of The Coast")
         picture("series-book")
         click("Book 1.5 of The Coast")
-        shown("Book 1.5 · 1 min left")
+        shown("Book 1.5")
         back(); back(); back(); back()
-        shown("Shelves")
+        shown("Collections")
         click("Authors")
         shown("2 books")
         picture("authors")
@@ -991,8 +986,8 @@ class ListeningTest {
         assumeTrue(isTv)
         start()
         press(KeyEvent.KEYCODE_DPAD_CENTER)
-        focused("Shelves")
-        repeat(4) { press(KeyEvent.KEYCODE_DPAD_RIGHT) }
+        focused("Home")
+        repeat(2) { press(KeyEvent.KEYCODE_DPAD_RIGHT) }
         focused("Series")
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         shown("2 books · 1 finished")
@@ -1052,7 +1047,7 @@ class ListeningTest {
     fun theRemotePlaysAnEpisodeAndReturnsToIt() {
         assumeTrue(isTv)
         start()
-        focused("Books")
+        focused("Audiobooks")
         press(KeyEvent.KEYCODE_DPAD_RIGHT)
         focused("Podcasts")
         press(KeyEvent.KEYCODE_DPAD_CENTER)
@@ -1086,7 +1081,7 @@ class ListeningTest {
     fun theRemoteOpensPlaysAndScrollsABook() {
         assumeTrue(isTv)
         start()
-        focused("Books")
+        focused("Audiobooks")
         press(KeyEvent.KEYCODE_DPAD_DOWN)
         focused("Tidewater")
         press(KeyEvent.KEYCODE_DPAD_CENTER)
@@ -1209,7 +1204,7 @@ class ListeningTest {
         loaded("/api/v1/stream/w", 0)
         more("Undertow", "Move up")
         wrote("""PUT playlists/l/items ["n0","n2","n1"]""")
-        more("Kelp", "Remove")
+        more("Kelp", "Remove from playlist")
         wrote("DELETE playlists/l/items/n0")
         shown("2 songs · 4 min")
         ui.onAllNodesWithText("Undertow").onFirst().performSemanticsAction(SemanticsActions.OnClick)
@@ -1239,7 +1234,7 @@ class ListeningTest {
         press(KeyEvent.KEYCODE_DPAD_DOWN)
         focused("Low Water")
         picture("music-playlist")
-        more("Low Water", "Remove")
+        more("Low Water", "Remove from playlist")
         wrote("DELETE playlists/l/items/y")
         until("the remote isn't on Undertow") { ui.onAllNodes(isFocused() and hasContentDescription("More for Undertow")).fetchSemanticsNodes().isNotEmpty() }
         back()

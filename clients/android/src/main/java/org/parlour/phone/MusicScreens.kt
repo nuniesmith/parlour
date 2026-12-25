@@ -1,16 +1,18 @@
 package org.parlour.phone
 
 import ALBUM_SORTS
+import Chip
 import DownloadLine
+import Heart
 import Keep
 import Likes
 import LyricsPage
-import MusicFilter
 import MusicLibrary
 import MusicPlayer
 import MusicView
 import Repeat
 import SONG_SORTS
+import SideButton
 import albumCount
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -19,11 +21,13 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
@@ -37,6 +41,7 @@ import discs
 import facts
 import kotlinx.coroutines.CancellationException
 import names
+import ruled
 import parlour.api.*
 
 /** What every music page can do. [change] runs a request and shows its error. */
@@ -59,7 +64,7 @@ private fun LazyListScope.albumGrid(acts: MusicActs, albums: List<Album>, column
 
 private fun LazyListScope.artistGrid(acts: MusicActs, artists: List<MusicArtist>, columns: Int) =
     tileGrid(acts.page, artists, columns, MusicArtist::id, { acts.openArtist(it.id) }) { artist, modifier, click ->
-        Tile(artist.name, artist.albumCount?.let(::albumCount).orEmpty(), modifier, click) { PosterCover(acts.api, artist.coverItemId, artist.name, Modifier.fillMaxWidth()) }
+        Tile(artist.name, artist.albumCount?.let(::albumCount).orEmpty(), modifier, click) { PosterCover(acts.api, artist.coverItemId, artist.name, Modifier.fillMaxWidth().clip(CircleShape)) }
     }
 
 /** One song: a press plays [songs] from it on. [album]: on its album's page, with numbers in place of covers.
@@ -69,32 +74,29 @@ internal fun SongLine(acts: MusicActs, songs: List<Song>, index: Int, album: Alb
     val song = songs[index]
     val on = acts.player?.song?.id == song.id
     val liked = acts.likes.has(song)
-    var menu by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     song.libraryId?.takeIf { adding }?.let { AddDialog(acts.api, it, song.id) { adding = false } }
-    if (menu) Menu(song.title, listOfNotNull(
-        "Play next" to { acts.add(listOf(song), true) },
-        "Add to queue" to { acts.add(listOf(song), false) },
-        (if (liked) "Unlike" else "Like") to { acts.like(song.id, !liked) },
-        if (song.libraryId != null) "Add to playlist" to { adding = true } else null,
-        if (album == null) "Go to album" to { acts.page.left = song.id; acts.openAlbum(song.albumId) } else null,
-    ) + song.artists.map { "Go to ${it.name}" to { acts.page.left = song.id; acts.openArtist(it.id) } } + changes) { menu = false }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.ruled(), verticalAlignment = Alignment.CenterVertically) {
         val back = remember { acts.page.left == song.id }
-        Row(Modifier.weight(1f).remoteFocus(back).clickable { acts.page.left = song.id; acts.play(songs, index, false) }.padding(horizontal = if (isTv) 6.dp else 0.dp, vertical = 6.dp),
+        Row(Modifier.weight(1f).remoteFocus(back).clickable { acts.page.left = song.id; acts.play(songs, index, false) }.padding(if (isTv) 6.dp else 0.dp),
             Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
             if (album == null) PosterCover(acts.api, song.coverId, song.title, Modifier.width(44.dp))
             else Text(if (on) "♪" else song.number?.toString().orEmpty(), Modifier.width(28.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             Column(Modifier.weight(1f)) {
-                Text(song.title, color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(song.title, color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val names = song.artists.names
                 val line = if (album == null) listOf(names, song.album).filter { it.isNotEmpty() }.joinToString(" · ") else names.takeIf { it != album.artists.names }.orEmpty()
                 if (line.isNotEmpty()) Quiet(line)
             }
-            if (liked) Text("♥", Modifier.semantics { contentDescription = "Liked" }, color = MaterialTheme.colorScheme.primary)
             song.durationMs?.let { Quiet(clockTime(it)) }
         }
-        TextButton({ menu = true }, Modifier.remoteFocus(next).semantics { contentDescription = "More for ${song.title}" }) { Text("⋯") }
+        Heart(song.title, liked, Modifier.remoteFocus()) { acts.like(song.id, it) }
+        RowMenu(song.title, listOfNotNull(
+            "Play next" to { acts.add(listOf(song), true) },
+            "Add to queue" to { acts.add(listOf(song), false) },
+            if (song.libraryId != null) "Add to playlist" to { adding = true } else null,
+            if (album == null) "Go to album" to { acts.page.left = song.id; acts.openAlbum(song.albumId) } else null,
+        ) + song.artists.map { "Go to ${it.name}" to { acts.page.left = song.id; acts.openArtist(it.id) } } + changes, next)
     }
 }
 
@@ -122,7 +124,7 @@ internal fun LazyListScope.musicLibrary(library: MusicLibrary, acts: MusicActs, 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MusicView.entries.forEach { view ->
-                    FilterChip(filter.view == view, { library.show(filter.copy(view = view)) }, { Text(view.label) }, Modifier.remoteFocus(start && view == MusicView.Albums))
+                    Chip(filter.view == view, { library.show(filter.copy(view = view)) }, view.label, Modifier.remoteFocus(start && view == MusicView.Albums))
                 }
             }
             filter.view.find?.let { find -> OutlinedTextField(filter.query, { library.show(filter.copy(query = it)) }, Modifier.fillMaxWidth().remoteField().remoteFocus(), label = { Text(find) }, singleLine = true,
@@ -132,11 +134,11 @@ internal fun LazyListScope.musicLibrary(library: MusicLibrary, acts: MusicActs, 
                 Button({ acts.change { acts.play(library.shuffled(), 0, false) } }, Modifier.remoteFocus(), enabled = enabled && (library.albums.isNotEmpty() || library.songs.isNotEmpty())) { Text("Shuffle") }
                 val sorts = if (albums) ALBUM_SORTS else SONG_SORTS
                 val sort = sorts.indexOfFirst { it.first == if (albums) filter.albumSort else filter.songSort }
-                Picker(sorts[sort].second, "Sort", sorts.map { it.second }, sort) { i ->
+                Picker(sorts[sort].second, "Sort", sorts.map { it.second }, sort, filters = false) { i ->
                     library.show(if (albums) filter.copy(albumSort = sorts[i].first) else filter.copy(songSort = sorts[i].first))
                 }
-                if (!albums) FilterChip(filter.liked, { library.show(filter.copy(liked = !filter.liked)) }, { Text("Liked only") }, Modifier.align(Alignment.CenterVertically).remoteFocus())
-                else if (library.genres.isNotEmpty()) Picker(filter.genre ?: "Genre", "Genre", listOf("All") + library.genres, library.genres.indexOf(filter.genre) + 1) { i ->
+                if (!albums) Chip(filter.liked, { library.show(filter.copy(liked = !filter.liked)) }, "Liked", Modifier.align(Alignment.CenterVertically).remoteFocus())
+                else if (library.genres.isNotEmpty()) Picker(filter.genre ?: "Genre", "Genre", listOf("All") + library.genres, library.genres.indexOf(filter.genre) + 1, filters = filter.genre != null) { i ->
                     library.show(filter.copy(genre = library.genres.getOrNull(i - 1)))
                 }
             }
@@ -162,24 +164,24 @@ internal fun LazyListScope.album(album: Album, acts: MusicActs, enabled: Boolean
     item(key = "album") { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         val start = startHere(acts.page)
         Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
-            PosterCover(acts.api, album.coverId, album.title, Modifier.width(130.dp))
+            PosterCover(acts.api, album.coverId, album.title, Modifier.width(130.dp), large = true)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(album.title, style = MaterialTheme.typography.headlineSmall)
                 album.artists.forEach { NameLink(acts.page, it.id, it.name, acts.openArtist) }
                 Quiet(album.facts)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { album.genres.orEmpty().forEach { genre ->
+                    Chip(false, { acts.page.left = genre; acts.openGenre(album.libraryId, genre) }, genre, Modifier.remoteFocus(acts.page.left == genre), enabled = enabled)
+                } }
             }
         }
         if (songs.isNotEmpty()) acts.keep?.let { DownloadLine(it, album.id, false, album.title, album.artists.names, acts.remove, album = true) }
         val liked = acts.likes.has(album)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button({ player?.toggle() ?: acts.play(songs, 0, false) }, Modifier.remoteFocus(start), enabled = songs.isNotEmpty()) { Text(if (player?.on == true) "Pause" else "Play") }
-            OutlinedButton({ acts.play(songs, null, true) }, Modifier.remoteFocus(), enabled = songs.isNotEmpty()) { Text("Shuffle") }
-            OutlinedButton({ acts.add(songs, false) }, Modifier.remoteFocus(), enabled = songs.isNotEmpty()) { Text("Add to queue") }
+            SideButton({ acts.play(songs, null, true) }, Modifier.remoteFocus(), enabled = songs.isNotEmpty()) { Text("Shuffle") }
+            SideButton({ acts.add(songs, false) }, Modifier.remoteFocus(), enabled = songs.isNotEmpty()) { Text("Add to queue") }
             if (songs.isNotEmpty()) AddToPlaylist(acts.api, album.libraryId, album = album.id)
-            OutlinedButton({ acts.like(album.id, !liked) }, Modifier.remoteFocus()) { Text(if (liked) "♥ Liked" else "♡ Like") }
-            album.genres.orEmpty().forEach { genre ->
-                AssistChip({ acts.page.left = genre; acts.openGenre(album.libraryId, genre) }, { Text(genre) }, Modifier.align(Alignment.CenterVertically).remoteFocus(acts.page.left == genre), enabled = enabled)
-            }
+            SideButton({ acts.like(album.id, !liked) }, Modifier.remoteFocus()) { Text(if (liked) "♥ Liked" else "♡ Like") }
         }
     } }
     val discs = songs.discs()
@@ -195,7 +197,7 @@ internal fun LazyListScope.artist(artist: MusicArtist, acts: MusicActs, columns:
         Text(artist.name, style = MaterialTheme.typography.headlineSmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button({ acts.change { acts.play(acts.api.phone.songsBy(artist.id, false), 0, false) } }, Modifier.remoteFocus(start), enabled = enabled) { Text("Play") }
-            OutlinedButton({ acts.change { acts.play(acts.api.phone.songsBy(artist.id, true), 0, false) } }, Modifier.remoteFocus(), enabled = enabled) { Text("Shuffle") }
+            SideButton({ acts.change { acts.play(acts.api.phone.songsBy(artist.id, true), 0, false) } }, Modifier.remoteFocus(), enabled = enabled) { Text("Shuffle") }
         }
     } }
     val albums = artist.albums.orEmpty()
@@ -213,7 +215,7 @@ internal fun LazyListScope.nowPlaying(player: MusicPlayer, acts: MusicActs) {
     item(key = "song") { Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
         val start = startHere(acts.page)
         // On a TV the controls and the queue have to fit below it.
-        PosterCover(acts.api, song.coverId, song.title, Modifier.widthIn(max = if (isTv) 130.dp else 280.dp).fillMaxWidth())
+        PosterCover(acts.api, song.coverId, song.title, Modifier.widthIn(max = if (isTv) 130.dp else 280.dp).fillMaxWidth(), large = true)
         Text(song.title, style = MaterialTheme.typography.headlineSmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             song.artists.forEach { NameLink(acts.page, it.id, it.name, acts.openArtist) }
@@ -227,20 +229,20 @@ internal fun LazyListScope.nowPlaying(player: MusicPlayer, acts: MusicActs) {
             valueRange = 0f..length.coerceAtLeast(1).toFloat(), onValueChangeFinished = { dragged?.let { player.seek(it.toLong()) }; dragged = null })
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Quiet(clockTime(shown)); Quiet(clockTime(length)) }
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
-            OutlinedButton(player::previous, Modifier.remoteFocus()) { Text("Previous") }
+            SideButton(player::previous, Modifier.remoteFocus()) { Text("Previous") }
             Button(player::toggle, Modifier.remoteFocus(start)) { Text(if (player.on) "Pause" else "Play") }
             // Never disabled: the remote would lose its place on the last song.
-            OutlinedButton(player::next, Modifier.remoteFocus()) { Text("Next") }
+            SideButton(player::next, Modifier.remoteFocus()) { Text("Next") }
         }
         if (player.preparing) Quiet("The server is converting this song for this device. It is kept once made.")
         player.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         val liked = acts.likes.has(song)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(liked, { acts.like(song.id, !liked) }, { Text(if (liked) "♥ Liked" else "♡ Like") }, Modifier.remoteFocus())
-            FilterChip(player.shuffled, player::shuffle, { Text("Shuffle") }, Modifier.remoteFocus())
-            FilterChip(player.repeat != Repeat.Off, player::repeatNext, { Text(when (player.repeat) { Repeat.Off -> "Repeat"; Repeat.All -> "Repeat all"; Repeat.One -> "Repeat song" }) }, Modifier.remoteFocus())
-            FilterChip(player.even, acts.evenOut, { Text("Even volume") }, Modifier.remoteFocus())
-            FilterChip(false, acts.openLyrics, { Text("Lyrics") }, Modifier.remoteFocus(acts.page.left == "lyrics"))
+            Chip(liked, { acts.like(song.id, !liked) }, if (liked) "♥ Liked" else "♡ Like", Modifier.remoteFocus())
+            Chip(player.shuffled, player::shuffle, "Shuffle", Modifier.remoteFocus())
+            Chip(player.repeat != Repeat.Off, player::repeatNext, when (player.repeat) { Repeat.Off -> "Repeat"; Repeat.All -> "Repeat all"; Repeat.One -> "Repeat song" }, Modifier.remoteFocus())
+            Chip(player.even, acts.evenOut, "Even volume", Modifier.remoteFocus())
+            Chip(false, acts.openLyrics, "Lyrics", Modifier.remoteFocus(acts.page.left == "lyrics"))
         }
     } }
     item { Text("Queue", style = MaterialTheme.typography.titleLarge) }
@@ -285,7 +287,7 @@ internal fun LyricsHead(api: Connection, page: LyricsPage, list: LazyListState, 
     Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(song.title, style = MaterialTheme.typography.headlineSmall)
         Quiet(song.artists.names, 1)
-        if (page.timed) FilterChip(page.follow, { page.follow = !page.follow }, { Text("Follow the song") }, Modifier.remoteFocus(true))
+        if (page.timed) Chip(page.follow, { page.follow = !page.follow }, "Follow the song", Modifier.remoteFocus(true))
         if (failed) Retry("Could not load the lyrics.") { tries++ }
         else if (page.lines == null) LinearProgressIndicator(Modifier.fillMaxWidth())
         else if (page.lines!!.isEmpty()) Quiet("This song has no lyrics.")
@@ -312,7 +314,7 @@ internal fun LazyListScope.lyrics(page: LyricsPage, player: MusicPlayer) {
 /** Music that a search found. */
 internal fun LazyListScope.musicFound(hits: MusicHits, acts: MusicActs) {
     tileShelf(acts.page, "Artists", hits.artists, MusicArtist::id, { acts.openArtist(it.id) }) { artist, modifier, click ->
-        Tile(artist.name, artist.albumCount?.let(::albumCount).orEmpty(), modifier, click) { PosterCover(acts.api, artist.coverItemId, artist.name, Modifier.fillMaxWidth()) }
+        Tile(artist.name, artist.albumCount?.let(::albumCount).orEmpty(), modifier, click) { PosterCover(acts.api, artist.coverItemId, artist.name, Modifier.fillMaxWidth().clip(CircleShape)) }
     }
     tileShelf(acts.page, "Albums", hits.albums, Album::id, { acts.openAlbum(it.id) }) { album, modifier, click ->
         Tile(album.title, album.artists.names, modifier, click) { PosterCover(acts.api, album.coverId, album.title, Modifier.fillMaxWidth()) }

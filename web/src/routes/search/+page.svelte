@@ -138,14 +138,15 @@
   });
 </script>
 
-<form class="field search-box" role="search" onsubmit={onSubmit}>
-  <label for="q">Title, person, song, channel, station or something said in a podcast</label>
+<form role="search" onsubmit={onSubmit}>
   <input
     id="q"
+    class="find"
     type="search"
     bind:value={q}
     oninput={onInput}
-    placeholder="Start typing — at least 2 characters"
+    placeholder="Title, person or something said"
+    aria-label="Title, person or something said"
     autocomplete="off"
     aria-keyshortcuts="/"
   />
@@ -311,8 +312,8 @@
 </div>
 
 <style>
-  .search-box {
-    max-width: 34rem;
+  form {
+    margin: 0.4rem 0 1.4rem;
   }
   .results h2 {
     margin: 1.4rem 0 0.5rem;
@@ -426,11 +427,6 @@
   }
   .recent h2 {
     margin: 0 0 0.4rem;
-    font-size: 0.85rem;
-    font-weight: 600;
-    color: var(--text-dim);
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
   }
   .recent ul {
     list-style: none;

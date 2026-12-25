@@ -9,8 +9,11 @@
   // and a menu to hide it from the shelf (AB11's flag, which the next
   // change of position clears) or mark it finished.
   import { api } from './api';
+  import More from './More.svelte';
   import { RAIL_LABELS } from './preferences';
+  import Shelf from './Shelf.svelte';
   import {
+    formatListened,
     posterUrl,
     sequenceLabel,
     type AudioRail,
@@ -69,8 +72,6 @@
         : books.length,
   );
 
-  let menuFor = $state<string | null>(null);
-  let busy = $state<string | null>(null);
   let error = $state<string | null>(null);
 
   function authorsOf(b: Book): string | null {
@@ -84,11 +85,7 @@
 
   function timeLeft(b: Book): string | null {
     if (b.duration_ms <= 0) return authorsOf(b);
-    const left = Math.max(0, b.duration_ms - b.progress.position_ms);
-    const mins = Math.max(1, Math.round(left / 60_000));
-    const h = Math.floor(mins / 60);
-    const m = mins % 60;
-    return h > 0 ? `${h} h ${m} min left` : `${m} min left`;
+    return `${formatListened(b.duration_ms - b.progress.position_ms)} left`;
   }
 
   function initials(name: string): string {
@@ -101,141 +98,93 @@
   }
 
   async function write(b: Book, body: Record<string, unknown>) {
-    busy = b.id;
     error = null;
     const { data, error: err } = await api<BookProgress>(`/api/v1/audiobooks/${b.id}/progress`, {
       method: 'PUT',
       body: JSON.stringify({ ...body, client_updated_at: new Date().toISOString() }),
     });
-    busy = null;
-    menuFor = null;
     if (data) onchanged();
     else error = err ?? 'Could not change that book.';
   }
-
-  function onKey(e: KeyboardEvent) {
-    if (e.key === 'Escape') menuFor = null;
-  }
 </script>
 
-<svelte:window onkeydown={onKey} />
-
 {#if count > 0}
-  <section class="shelf" aria-label={title}>
-    <h2>{title}</h2>
-    {#if error}<p class="error" role="alert">{error}</p>{/if}
-    <ul class="track">
-      {#if id === 'recent_series'}
-        {#each shelves.recent_series as s (s.id)}
-          <li class="cell">
-            <a class="card" href={`/series/${s.id}`}>
-              <span class="cover">
-                {#if s.cover_book_id}
-                  <img src={posterUrl(s.cover_book_id)} alt="" loading="lazy" />
-                {:else}
-                  <span class="letter" aria-hidden="true">{s.name.charAt(0).toUpperCase()}</span>
-                {/if}
-                {#if s.finished_count > 0 && s.finished_count === s.book_count}
-                  <span class="badge left" title="Every book finished">✓</span>
-                {/if}
-                <span class="badge right" title={`${s.book_count} books`}>{s.book_count}</span>
-              </span>
-              <span class="name">{s.name}</span>
-            </a>
-          </li>
-        {/each}
-      {:else if id === 'newest_authors'}
-        {#each shelves.newest_authors as a (a.id)}
-          <li class="cell">
-            <a
-              class="card"
-              href={libraryId ? `/author/${a.id}?library_id=${libraryId}` : `/author/${a.id}`}
-            >
-              <span class="cover round">
-                <span class="letter" aria-hidden="true">{initials(a.name)}</span>
-              </span>
-              <span class="name center">{a.name}</span>
-              <span class="dim small center">{a.book_count} {a.book_count === 1 ? 'book' : 'books'}</span>
-            </a>
-          </li>
-        {/each}
-      {:else}
-        {#each books as { book: b, line } (b.id)}
-          <li class="cell">
-            <a class="card" href={`/book/${b.id}`}>
-              <span class="cover">
-                {#if b.has_cover}
-                  <img src={posterUrl(b.id)} alt="" loading="lazy" />
-                {:else}
-                  <span class="letter" aria-hidden="true">{b.title.charAt(0).toUpperCase()}</span>
-                {/if}
-                {#if id === 'continue_listening'}
-                  <span class="badge left">{percent(b)}%</span>
-                  <span class="progress" aria-hidden="true"
-                    ><span style={`width: ${percent(b)}%`}></span></span
-                  >
-                {:else if id === 'listen_again'}
-                  <span class="badge left" title="Finished">✓</span>
-                {/if}
-              </span>
-              <span class="name">{b.title}</span>
-              {#if line}<span class="dim small">{line}</span>{/if}
-            </a>
-            {#if id === 'continue_listening'}
-              <button
-                class="more"
-                type="button"
-                aria-haspopup="menu"
-                aria-expanded={menuFor === b.id}
-                aria-label={`More for ${b.title}`}
-                onclick={() => (menuFor = menuFor === b.id ? null : b.id)}>⋯</button
-              >
-              {#if menuFor === b.id}
-                <div class="menu" role="menu">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={busy === b.id}
-                    onclick={() => write(b, { hidden: true })}>Hide from Continue listening</button
-                  >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={busy === b.id}
-                    onclick={() => write(b, { finished: true })}>Mark as finished</button
-                  >
-                </div>
+  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  <Shelf {title}>
+    {#if id === 'recent_series'}
+      {#each shelves.recent_series as s (s.id)}
+        <div class="cell">
+          <a class="card" href={`/series/${s.id}`}>
+            <span class="cover">
+              {#if s.cover_book_id}
+                <img src={posterUrl(s.cover_book_id)} alt="" loading="lazy" />
+              {:else}
+                <span class="stand-in" aria-hidden="true">{s.name.charAt(0).toUpperCase()}</span>
               {/if}
-            {/if}
-          </li>
-        {/each}
-      {/if}
-    </ul>
-    {#if id === 'continue_listening'}
-      <p class="sr-only">
-        Hiding a book takes it off this shelf until you listen to it again. Its place is kept.
-      </p>
+              {#if s.finished_count > 0 && s.finished_count === s.book_count}
+                <span class="badge left" title="Every book finished">✓</span>
+              {/if}
+              <span class="badge right" title={`${s.book_count} books`}>{s.book_count}</span>
+            </span>
+            <span class="name">{s.name}</span>
+          </a>
+        </div>
+      {/each}
+    {:else if id === 'newest_authors'}
+      {#each shelves.newest_authors as a (a.id)}
+        <div class="cell">
+          <a
+            class="card"
+            href={libraryId ? `/author/${a.id}?library_id=${libraryId}` : `/author/${a.id}`}
+          >
+            <span class="cover round">
+              <span class="stand-in" aria-hidden="true">{initials(a.name)}</span>
+            </span>
+            <span class="name center">{a.name}</span>
+            <span class="dim small center">{a.book_count} {a.book_count === 1 ? 'book' : 'books'}</span>
+          </a>
+        </div>
+      {/each}
+    {:else}
+      {#each books as { book: b, line } (b.id)}
+        <div class="cell">
+          <a class="card" href={`/book/${b.id}`}>
+            <span class="cover">
+              {#if b.has_cover}
+                <img src={posterUrl(b.id)} alt="" loading="lazy" />
+              {:else}
+                <span class="stand-in" aria-hidden="true">{b.title.charAt(0).toUpperCase()}</span>
+              {/if}
+              {#if id === 'continue_listening'}
+                <span class="badge left">{percent(b)}%</span>
+                <span class="progress" aria-hidden="true"
+                  ><span style={`width: ${percent(b)}%`}></span></span
+                >
+              {:else if id === 'listen_again'}
+                <span class="badge left" title="Finished">✓</span>
+              {/if}
+            </span>
+            <span class="name">{b.title}</span>
+            {#if line}<span class="dim small">{line}</span>{/if}
+          </a>
+          {#if id === 'continue_listening'}
+            <More of={b.title} onPicture>
+              <button type="button" onclick={() => write(b, { hidden: true })}>Hide from Continue listening</button>
+              <button type="button" onclick={() => write(b, { finished: true })}>Mark as finished</button>
+            </More>
+          {/if}
+        </div>
+      {/each}
     {/if}
-  </section>
+  </Shelf>
+  {#if id === 'continue_listening'}
+    <p class="sr-only">
+      Hiding a book takes it off this shelf until you listen to it again. Its place is kept.
+    </p>
+  {/if}
 {/if}
 
 <style>
-  .shelf {
-    margin: 1.6rem 0;
-  }
-  h2 {
-    font-size: 1.15rem;
-    margin: 0 0 0.7rem;
-  }
-  .track {
-    list-style: none;
-    margin: 0;
-    padding: 0 0 0.4rem;
-    display: flex;
-    gap: 1rem;
-    overflow-x: auto;
-    scroll-snap-type: x proximity;
-  }
   .cell {
     position: relative;
     flex: 0 0 150px;
@@ -268,13 +217,6 @@
   .card:hover .cover,
   .card:focus-visible .cover {
     outline: 2px solid var(--accent);
-  }
-  .letter {
-    display: grid;
-    place-items: center;
-    height: 100%;
-    font-size: 2.2rem;
-    color: var(--text-dim);
   }
   .badge {
     position: absolute;
@@ -322,49 +264,6 @@
   .small {
     font-size: 0.82rem;
   }
-  .more {
-    position: absolute;
-    top: 0.35rem;
-    right: 0.35rem;
-    width: 1.9rem;
-    height: 1.9rem;
-    border-radius: 50%;
-    border: none;
-    background: rgba(0, 0, 0, 0.65);
-    color: #fff;
-    font-size: 1.1rem;
-    line-height: 1;
-    cursor: pointer;
-  }
-  .more:focus-visible {
-    outline: 2px solid var(--accent);
-  }
-  .menu {
-    position: absolute;
-    top: 2.5rem;
-    right: 0.35rem;
-    z-index: 5;
-    display: grid;
-    min-width: 13rem;
-    background: var(--bg-raise);
-    border: 1px solid var(--line);
-    border-radius: 0.5rem;
-    padding: 0.3rem;
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
-  }
-  .menu button {
-    text-align: left;
-    background: none;
-    border: none;
-    color: var(--text);
-    padding: 0.45rem 0.6rem;
-    border-radius: 0.35rem;
-    cursor: pointer;
-  }
-  .menu button:hover,
-  .menu button:focus-visible {
-    background: var(--bg-card);
-  }
   .sr-only {
     position: absolute;
     width: 1px;
@@ -374,7 +273,7 @@
   }
   @media (max-width: 640px) {
     .cell {
-      flex-basis: 112px;
+      flex-basis: 126px;
     }
   }
 </style>

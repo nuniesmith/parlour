@@ -36,8 +36,8 @@ changing the address list. No Google Play Services dependency is required.
 
 The phone has the same tabs as iOS (D162): **Home**, **Search**, **Live TV** when
 the profile has it, **Downloads** and **Settings**. Back from a tab leads to Home.
-Check that the tabs hide while you type and return after, and that a book playing
-stays in its bar above them. A Fire TV has no tabs: Home keeps its buttons.
+Check that the tabs hide while you type and return when you drag the page, and that a
+book playing stays in its bar above them. A Fire TV has no tabs: Home keeps its buttons.
 
 **Search** finds titles, episodes and people as you type, and offers recent
 searches before that, as on iOS. A library is a grid
@@ -226,21 +226,32 @@ bash ios/simulator.sh phone
 ```
 
 Enter one HTTPS origin without a path. Sign in, choose a profile and enter
-its PIN if required. Home lists Continue watching, Next up and Recently added.
+its PIN if required. Home has the same rows as on the web, in the profile's order
+(D167). A row's heading with a › opens the page it is a part of, and the picture in
+the corner opens **Settings**. Pull Home down to load it again; it also does that
+when you come back after five minutes. Hide **Libraries** in **Settings → Home
+Screen**: they should then be under **Search**.
 The device token and advertised addresses stay in Keychain. **Settings → Switch
-profile or server** returns to saved servers. Reopening checks the server ID over HTTPS in LAN, tailnet,
-public and original address order before sending the token. Forget removes the
-local entry. Revoke devices in web Settings → Devices.
+profile** offers the account's profiles again without signing in. Start a book
+first: it goes on until another profile is chosen, and its place is saved for the
+one who heard it. **Change server** returns to the saved servers. Reopening checks
+the server ID over HTTPS in LAN, tailnet, public and original address order before
+sending the token. Forget removes the local entry. Revoke devices in web
+Settings → Devices.
 
 Search finds titles, episodes and people as you type. Before you type, it
 offers the profile's recent searches, the same ones as on the web; a search is
 kept once you open something it found. A library is a grid of
 posters, loaded 60 at a time as you scroll, with four sort orders and filters
-for unwatched, genre, rating and year, and type where a library holds both
-movies and series (D127). Details show the artwork, rating, length, genres, cast and
+for unwatched, favourites, genre, rating and year, and type where a library
+holds both movies and series (D127). A tick marks what the profile watched, and a number the
+episodes left. In title order, tap or slide down the letters at the side to start
+there; on Fire TV use the **Letter** filter (D163). Mark an episode watched, go
+back, and check that its tick and the counts behind it changed. Details show the artwork, rating, length, genres, cast and
 similar titles.
 
-Open a movie or episode from Home, Search or a library. Play resumes the HLS
+Open a movie or episode from Home, Search or a library. A show's page has a Play
+button for the next episode the profile hasn't watched. Play resumes the HLS
 stream with the profile's default captions. The speech-bubble button changes
 the audio track or captions during playback. Done or the system ✕ closes the
 player. Check progress on another client after ten seconds and again after Done.
@@ -253,8 +264,9 @@ watching?" after three episodes nobody touched. The rules are in
 playing outside the app and goes on to the next episode, but shows no captions
 or buttons of ours. iPhone simulators don't offer it; use an iPad simulator.
 
-An audiobooks library opens on its shelves; **All books** lists and searches
-them. A book resumes where any client left it. The player goes from file to
+An audiobooks library opens on its shelves. **Books**, **Series** and **Authors**
+list and search them, and **Collections** has its playlists and collections. The
+⋯ on a Continue listening cover hides the book there or marks it finished. A book resumes where any client left it. The player goes from file to
 file, and keeps playing while you browse, in other apps and with the phone
 locked. A video pauses it. Speed is remembered per book on this phone; the
 sleep timer counts playing time. Files AVPlayer can't read play from the
@@ -263,7 +275,9 @@ server's AAC copy, so the first play may say "Preparing…". The rules are in
 the lock-screen controls: check those on an iPhone.
 
 A podcasts library lists its shows; **Current** leaves out those with nothing
-left to hear. An episode plays in the same player, with speed kept per show and
+left to hear. An episode has a dot while it is new, then a ring that fills, then a
+tick. Its row plays it, and marks it from the ⋯. It plays in the same player, with
+speed kept per show and
 15 seconds back. One the server hasn't downloaded plays from its publisher,
 always over HTTPS: iOS refuses plain HTTP, so a publisher without HTTPS plays
 only once the episode is downloaded. Notes show text and links, never the
@@ -289,7 +303,7 @@ show (D156). Try it with 1 sat a minute and a limit of 20: play eleven minutes
 with the phone locked, and see one payment of 10 sats in the wallet.
 
 **Download to this device** on a book's or an episode's page keeps it for
-listening without the server; **Downloads** on Home lists them (D135). iOS
+listening without the server; **Downloads** lists them (D135). iOS
 fetches the files itself, also while the app is closed, though swiping the app
 away in the app switcher stops it. An episode the server only streams is
 downloaded there first (D140); keep the app open until the percentage shows. Each file must match the server's SHA-256.
@@ -318,14 +332,13 @@ songs with the phone locked. Plays and likes made offline aren't sent later.
 **Download next 3 episodes** on a show's page keeps the next three this profile
 hasn't watched, and lists what became of each (D145).
 
-**Series** and **Authors** list and search an audiobooks library too, and the
-names on a book's page open them. An author's page keeps to the library it was
-opened from. **Your listening** on Home shows the profile's totals, last 14
+The names on a book's page open its series and authors. An author's page keeps to
+the library it was opened from. **Your listening** under **Settings** shows the profile's totals, last 14
 days, books, shows and sessions from every device, with days counted in the
 phone's time zone.
 
 Playlists sit above a podcasts library's shows, and have a view of their own in
-audiobooks (with collections) and music libraries. A playlist belongs to one profile and
+a music library. A playlist belongs to one profile and
 one library. **Add to playlist** is on every book, episode and album page
 and in a song's ⋯ menu; the ⋯
 button beside an entry moves or removes it, and removing the last one deletes
@@ -334,9 +347,10 @@ own page: as on the web, nothing plays those through.
 Admins change collections on the web's own pages, which **New collection**,
 **Edit collection** and a book's **Add to collection** open (D120).
 
-A film's or episode's page marks it watched or favourite, and films and shows
-take a thumbs up, thumbs down or **Not interested**; tapping a rating again
-clears it. Home has recommendations, and asks for up to five genres until the
+A title's page has its marks in a row under Play: **Watched** and **Favourite**,
+and on films and shows a thumbs up, thumbs down or **Not interested**. Tapping one
+again clears it. **Watched** on a show or season asks first, then marks every
+episode in it; check that the season's ticks and the show's count change (D165). Home has recommendations, and asks for up to five genres until the
 profile has watched or rated enough. **Settings** sets playback,
 subtitles, the profile's name and colour, and Home's rows, each on its own page. The server keeps
 all of it, so the web shows the same. Change a PIN, or add and delete
@@ -348,6 +362,7 @@ season. Home says when something arrived. When the server refuses, the app shows
 its reason, such as the request limit. Admins approve through **Review everyone's
 requests**, which opens the web page in Server admin (D125).
 
+Home's **On now** row opens a channel that has a programme on (D164).
 A Live TV library lists its channels with what is on now and next, and
 **Guide** shows today and up to seven days ahead. Tap a channel to watch it, or
 a programme to read about it. CH − and CH + change channel in the player. A
@@ -359,8 +374,8 @@ the server converts it (D151). The rules are in `Live.kt`;
 `App.swift` plays the streams (D126).
 
 A music library lists its albums, artists and songs (D147). Tap a song to play
-the list from there; its ⋯ button plays it next, adds it to the queue, likes it,
-puts it in a playlist or opens its artist. The bar at the bottom opens the player, with the queue,
+the list from there, and its heart to like it. Its ⋯ button plays it next, adds it
+to the queue, puts it in a playlist or opens its artist. The bar at the bottom opens the player, with the queue,
 shuffle and repeat. Search finds music too. On an iPhone, check an album with
 the phone locked for several songs, the lock screen's next, previous and
 scrubber, a phone call in the middle of a song, and unplugged headphones; then

@@ -21,6 +21,7 @@ plutil -insert CFBundleName -string Parlour "$plist"
 plutil -insert CFBundleExecutable -string Parlour "$plist"
 plutil -insert CFBundlePackageType -string APPL "$plist"
 plutil -insert UILaunchScreen -dictionary "$plist"
+plutil -insert UIUserInterfaceStyle -string Dark "$plist"
 plutil -insert UIBackgroundModes -json '["audio"]' "$plist"
 plutil -insert CADisableMinimumFrameDurationOnPhone -bool true "$plist"
 if [ "$target" = phone ]; then

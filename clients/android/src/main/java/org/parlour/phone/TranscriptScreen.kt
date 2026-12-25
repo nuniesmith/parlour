@@ -23,6 +23,7 @@ import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import Chip
 import asBook
 import clockTime
 import kotlinx.coroutines.CancellationException
@@ -104,7 +105,7 @@ internal fun TranscriptHead(api: Connection, page: TranscriptPage, list: LazyLis
             }
             if (player != null && passages.orEmpty().any { it.startMs != null }) {
                 val following = page.follow && page.found == null
-                FilterChip(following, { page.found = null; page.follow = !following }, { Text("Follow playback") }, Modifier.remoteFocus())
+                Chip(following, { page.found = null; page.follow = !following }, "Follow playback", Modifier.remoteFocus())
             }
         }
         if (failed) Retry("Could not load the transcript.") { tries++ }

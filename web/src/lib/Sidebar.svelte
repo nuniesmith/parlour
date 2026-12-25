@@ -7,12 +7,16 @@
   // pages under /settings (UI7).
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
+  import Icon from '$lib/Icon.svelte';
+  import type { IconName } from '$lib/icons';
+  import { kindLook } from '$lib/libraryKinds';
   import { loadRecent, recent, recordSearch } from '$lib/recentSearches.svelte';
   import { session } from '$lib/session.svelte';
 
   interface NavItem {
     href: string;
     label: string;
+    icon: IconName;
     active: boolean;
   }
   interface NavSection {
@@ -49,15 +53,15 @@
 
   const path = $derived(page.url.pathname);
 
-  function settingsItem(href: string, label: string): NavItem {
-    return { href, label, active: path === href };
+  function navItem(href: string, label: string, icon: IconName): NavItem {
+    return { href, label, icon, active: path === href };
   }
 
   // Server pages: Dashboard is exactly /admin; every other
   // entry also owns the pages beneath it (Library → Emby import).
-  function adminItem(href: string, label: string): NavItem {
+  function adminItem(href: string, label: string, icon: IconName): NavItem {
     const active = href === '/admin' ? path === '/admin' : path === href || path.startsWith(`${href}/`);
-    return { href, label, active };
+    return { href, label, icon, active };
   }
 
   // LTV7: Live TV libraries have their own section — Channels and Guide
@@ -75,11 +79,13 @@
         {
           href: `/livetv${q}`,
           label: several ? lib.name : 'Channels',
+          icon: 'signal',
           active: path === '/livetv' && mine,
         },
         {
           href: `/livetv/guide${q}`,
           label: several ? `${lib.name} · Guide` : 'Guide',
+          icon: 'guide',
           active: path === '/livetv/guide' && mine,
         },
       ];
@@ -97,6 +103,7 @@
       return {
         href: `/radio${several ? `?library=${lib.id}` : ''}`,
         label: several ? lib.name : 'Stations',
+        icon: 'radio',
         active: path === '/radio' && mine,
       };
     });
@@ -112,6 +119,7 @@
           .map((lib) => ({
             href: `/library/${lib.id}`,
             label: lib.name,
+            icon: kindLook(lib.kind).icon,
             active: path === `/library/${lib.id}`,
           })),
         empty: 'No libraries yet.',
@@ -128,7 +136,7 @@
         id: 'web',
         title: 'Web Settings',
         items: [
-          { href: '/web-settings', label: 'Keyboard', active: path === '/web-settings' },
+          navItem('/web-settings', 'Keyboard', 'keyboard'),
         ],
       },
     );
@@ -138,14 +146,14 @@
         id: 'preferences',
         title: `${profile.name} Preferences`,
         items: [
-          settingsItem('/settings/display', 'Display'),
-          settingsItem('/settings/home', 'Home Screen'),
-          settingsItem('/settings/playback', 'Playback'),
-          settingsItem('/settings/subtitles', 'Subtitles'),
-          settingsItem('/settings/listening', 'Listening'),
-          settingsItem('/settings/profile', 'Profile'),
-          settingsItem('/settings/account', 'Account'),
-          settingsItem('/settings/devices', 'Devices'),
+          navItem('/settings/display', 'Display', 'tv'),
+          navItem('/settings/home', 'Home Screen', 'home'),
+          navItem('/settings/playback', 'Playback', 'play'),
+          navItem('/settings/subtitles', 'Subtitles', 'captions'),
+          navItem('/settings/listening', 'Your listening', 'chart'),
+          navItem('/settings/profile', 'Profile', 'person'),
+          navItem('/settings/account', 'Account', 'key'),
+          navItem('/settings/devices', 'Devices', 'phone'),
         ],
       });
     }
@@ -154,19 +162,19 @@
         id: 'server',
         title: 'Server',
         items: [
-          adminItem('/admin', 'Dashboard'),
-          adminItem('/admin/general', 'General'),
-          adminItem('/admin/users', 'Users'),
-          adminItem('/admin/library', 'Library'),
-          adminItem('/admin/podcasts', 'Podcasts'),
-          adminItem('/admin/livetv', 'Live TV'),
-          adminItem('/admin/streaming', 'Streaming'),
-          adminItem('/admin/integrations', 'Integrations'),
-          adminItem('/admin/metadata', 'Metadata'),
-          adminItem('/admin/sessions', 'Sessions'),
-          adminItem('/admin/jobs', 'Jobs'),
-          adminItem('/admin/activity', 'Activity'),
-          adminItem('/admin/import-export', 'Import / Export'),
+          adminItem('/admin', 'Dashboard', 'dashboard'),
+          adminItem('/admin/general', 'General', 'settings'),
+          adminItem('/admin/users', 'Users', 'people'),
+          adminItem('/admin/library', 'Library', 'folder'),
+          adminItem('/admin/podcasts', 'Podcasts', 'microphone'),
+          adminItem('/admin/livetv', 'Live TV', 'tv'),
+          adminItem('/admin/streaming', 'Streaming', 'signal'),
+          adminItem('/admin/integrations', 'Integrations', 'link'),
+          adminItem('/admin/metadata', 'Metadata', 'tag'),
+          adminItem('/admin/sessions', 'Sessions', 'play'),
+          adminItem('/admin/jobs', 'Jobs', 'clock'),
+          adminItem('/admin/activity', 'Activity', 'chart'),
+          adminItem('/admin/import-export', 'Import / Export', 'swap'),
         ],
       });
     }
@@ -222,10 +230,16 @@
   </datalist>
 </form>
 
+{#snippet entry(item: NavItem)}
+  <a class="item" href={item.href} aria-current={item.active ? 'page' : undefined}>
+    <Icon name={item.icon} /><span class="label">{item.label}</span>
+  </a>
+{/snippet}
+
 <nav aria-label="Main">
-  <a class="item" href="/" aria-current={path === '/' ? 'page' : undefined}>Home</a>
-  <a class="item" href="/discover" aria-current={path === '/discover' ? 'page' : undefined}>Discover</a>
-  <a class="item" href="/requests" aria-current={path === '/requests' ? 'page' : undefined}>Requests</a>
+  {#each [navItem('/', 'Home', 'home'), navItem('/discover', 'Discover', 'compass'), navItem('/requests', 'Requests', 'inbox')] as item}
+    {@render entry(item)}
+  {/each}
 
   {#each sections as section (section.id)}
     {@const open = !collapsed.includes(section.id)}
@@ -242,11 +256,7 @@
       </button>
       <ul id={`nav-${section.id}`} hidden={!open}>
         {#each section.items as item (item.href)}
-          <li>
-            <a class="item" href={item.href} aria-current={item.active ? 'page' : undefined}
-              >{item.label}</a
-            >
-          </li>
+          <li>{@render entry(item)}</li>
         {:else}
           {#if section.empty}<li class="empty">{section.empty}</li>{/if}
         {/each}
@@ -341,10 +351,13 @@
   .item {
     display: flex;
     align-items: center;
+    gap: 0.75rem;
     min-height: 2.5rem;
     padding: 0.4rem 0.9rem;
     border-radius: 999px;
     color: var(--text-dim);
+  }
+  .label {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

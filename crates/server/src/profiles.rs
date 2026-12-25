@@ -45,6 +45,8 @@ pub struct ProfileRow {
 /// group, so the set of ids does not depend on which libraries
 /// exist.
 ///
+/// `on_now` (D164) is filled from `GET /api/v1/livetv/on-now`.
+///
 /// AB8 adds Audiobookshelf's seven book shelves (D29), after the video
 /// rails; Home fills them from `GET /api/v1/audiobooks/home`, and an
 /// audiobooks library's own Home view shows the same shelves in the
@@ -53,6 +55,7 @@ pub const HOME_RAILS: &[&str] = &[
     "libraries",
     "continue_watching",
     "next_up",
+    "on_now",
     "recommendations",
     "recently_added",
     "latest",
@@ -654,17 +657,18 @@ mod tests {
     fn stored_order_wins_and_missing_rails_go_last() {
         let rails = home_rails(&strings(&["recently_added"]), &strings(&["next_up"]));
         assert_eq!(
-            ids(&rails)[..6],
+            ids(&rails)[..7],
             [
                 "recently_added",
                 "libraries",
                 "continue_watching",
                 "next_up",
+                "on_now",
                 "recommendations",
                 "latest"
             ]
         );
-        assert_eq!(ids(&rails)[6..], BOOK_RAILS);
+        assert_eq!(ids(&rails)[7..], BOOK_RAILS);
         let hidden: Vec<&str> = rails
             .iter()
             .filter(|r| !r.visible)
@@ -680,17 +684,18 @@ mod tests {
             &strings(&["gone_rail"]),
         );
         assert_eq!(
-            ids(&rails)[..6],
+            ids(&rails)[..7],
             [
                 "next_up",
                 "continue_watching",
                 "libraries",
+                "on_now",
                 "recommendations",
                 "recently_added",
                 "latest"
             ]
         );
-        assert_eq!(ids(&rails)[6..], BOOK_RAILS);
+        assert_eq!(ids(&rails)[7..], BOOK_RAILS);
         assert!(rails.iter().all(|r| r.visible));
     }
 
@@ -722,8 +727,8 @@ mod tests {
         assert_eq!(hidden, strings(&["recently_added", "latest"]));
         let back = home_rails(&order, &hidden);
         assert_eq!(back[..5], wanted[..]);
-        assert_eq!(ids(&back)[5], "recommendations");
-        assert_eq!(ids(&back)[6..], BOOK_RAILS);
+        assert_eq!(ids(&back)[5..7], ["on_now", "recommendations"]);
+        assert_eq!(ids(&back)[7..], BOOK_RAILS);
         assert!(back[5..].iter().all(|r| r.visible));
     }
 

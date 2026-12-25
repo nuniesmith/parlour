@@ -1,7 +1,12 @@
 package org.parlour.phone
 
+import Chip
+import ChipRow
+import Every
 import HOUR
+import LocalMargin
 import RadioPlayer
+import Star
 import airing
 import android.text.format.DateFormat
 import androidx.compose.foundation.*
@@ -26,6 +31,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import card
 import guideDays
 import kotlinx.coroutines.*
 import label
@@ -34,6 +40,7 @@ import millis
 import parlour.api.*
 import progress
 import shownSpan
+import toEdges
 import wallClock
 import within
 import java.time.*
@@ -41,8 +48,6 @@ import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
 
-private val PANEL = Color(0xff171921)
-private val RAISED = Color(0xff232733)
 private val ON_NOW = Color(0xff4a3a20)
 private val HOUR_WIDTH = 180.dp
 private val NAME_WIDTH = if (isTv) 150.dp else 96.dp
@@ -126,9 +131,9 @@ internal class RadioPage(private val library: String) {
 }
 
 @Composable
-internal fun Logo(api: Connection, url: String?, name: String, modifier: Modifier) {
+internal fun Logo(api: Connection, url: String?, name: String, modifier: Modifier, behind: Color = Color(0xff0b0e14)) {
     val image = artwork(api, url?.takeIf { it.startsWith("/api/v1/") }?.removePrefix("/api/v1/"))
-    Box(modifier.clearAndSetSemantics {}.clip(RoundedCornerShape(6.dp)).background(Color(0xff0b0e14)), contentAlignment = Alignment.Center) {
+    Box(modifier.clearAndSetSemantics {}.clip(RoundedCornerShape(6.dp)).background(behind), contentAlignment = Alignment.Center) {
         if (image != null) Image(image, null, Modifier.fillMaxSize().padding(3.dp), contentScale = ContentScale.Fit)
         else Text(name.take(1).uppercase(), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -139,20 +144,17 @@ internal fun Logo(api: Connection, url: String?, name: String, modifier: Modifie
 private fun Loaded(vararg keys: Any?, again: Long, what: String, load: suspend () -> Unit) {
     var tries by remember { mutableIntStateOf(0) }
     var failed by remember { mutableStateOf(false) }
-    LaunchedEffect(*keys, tries) {
-        while (true) {
-            try { load(); failed = false }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { failed = true }
-            delay(again)
-        }
+    Every(again, *keys, tries) {
+        try { load(); failed = false }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { failed = true }
     }
     if (failed) Retry("Could not load $what.") { tries++ }
 }
 
 @Composable
 private fun Groups(groups: List<String>, chosen: String?, choose: (String?) -> Unit) {
-    if (groups.size > 1) Picker(chosen ?: "All groups", "Group", listOf("All groups") + groups, groups.indexOf(chosen) + 1) { choose(groups.getOrNull(it - 1)) }
+    if (groups.size > 1) Picker(chosen ?: "All groups", "Group", listOf("All groups") + groups, groups.indexOf(chosen) + 1, filters = chosen != null) { choose(groups.getOrNull(it - 1)) }
 }
 
 /** Counts up while its page is open. */
@@ -167,13 +169,13 @@ internal fun Progress(programme: Programme, now: Long) =
 internal fun LazyListScope.live(api: Connection, from: Page, page: LivePage, scope: CoroutineScope, watch: (Channel) -> Unit, open: (Channel, Programme) -> Unit) {
     item(key = "views") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(!page.guide, { page.guide = false }, { Text("Channels") }, Modifier.align(Alignment.CenterVertically).remoteFocus(from.left == null && !page.guide))
-            FilterChip(page.guide, { page.guide = true }, { Text("Guide") }, Modifier.align(Alignment.CenterVertically).remoteFocus(from.left == null && page.guide))
+            Chip(!page.guide, { page.guide = false }, "Channels", Modifier.align(Alignment.CenterVertically).remoteFocus(from.left == null && !page.guide))
+            Chip(page.guide, { page.guide = true }, "Guide", Modifier.align(Alignment.CenterVertically).remoteFocus(from.left == null && page.guide))
             Groups((if (page.guide) page.grid else page.channels).orEmpty().mapNotNull { it.group }.distinct().sorted(), page.group) { page.group = it }
         }
-        if (page.guide) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (page.guide) ChipRow {
             page.days.forEachIndexed { i, day ->
-                FilterChip(page.day == i, { page.choose(i) }, { Text(if (i == 0) "Today" else if (i == 1) "Tomorrow" else dayName(day.first, "EEEdMMM")) }, Modifier.remoteFocus())
+                Chip(page.day == i, { page.choose(i) }, if (i == 0) "Today" else if (i == 1) "Tomorrow" else dayName(day.first, "EEEdMMM"), Modifier.remoteFocus())
             }
         }
         Loaded(page, page.guide, page.day, again = if (page.guide) 300_000 else 60_000, what = if (page.guide) "the guide" else "the channels") { page.load(api) }
@@ -192,7 +194,7 @@ internal fun LazyListScope.live(api: Connection, from: Page, page: LivePage, sco
 private fun ChannelCard(api: Connection, from: Page, channel: Channel, watch: (Channel) -> Unit, open: (Programme) -> Unit) {
     val now by now()
     // One stop for the remote; the guide opens the programmes.
-    val card = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(PANEL)
+    val card = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surface)
     fun Modifier.about(programme: Programme) = if (isTv) this else clickable { open(programme) }
     Column(if (isTv) card.remoteFocus(from.left == channel.id).clickable { watch(channel) }.padding(6.dp) else card.padding(6.dp)) {
         ChannelLine(api, channel, if (isTv) Modifier else Modifier.clickable(onClickLabel = "Watch") { watch(channel) })
@@ -227,7 +229,7 @@ private fun Times(page: LivePage) {
     LaunchedEffect(page.grid) { page.place(hour) }
     val now by now()
     val half = HOUR / 2
-    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).height(28.dp)) {
+    Row(Modifier.toEdges().background(MaterialTheme.colorScheme.background).padding(start = LocalMargin.current).height(28.dp)) {
         Spacer(Modifier.width(NAME_WIDTH))
         // The rows scroll it: on a TV it would otherwise be a stop for the remote.
         Box(Modifier.weight(1f).horizontalScroll(page.scroll, enabled = !isTv)) { Box(Modifier.width(page.width).fillMaxHeight()) {
@@ -276,7 +278,7 @@ private suspend fun Page.goTo(page: LivePage, here: Channel, to: Channel, by: In
 
 @Composable
 private fun GuideRow(api: Connection, from: Page, page: LivePage, channel: Channel, scope: CoroutineScope, watch: (Channel) -> Unit, open: (Programme) -> Unit) =
-    Row(Modifier.fillMaxWidth().height(62.dp)) {
+    Row(Modifier.toEdges().padding(start = LocalMargin.current).height(62.dp)) {
         val now by now()
         Column(Modifier.width(NAME_WIDTH).fillMaxHeight().spot(from, page, channel, null, scope).clickable(onClickLabel = "Watch") { watch(channel) }.padding(horizontal = if (isTv) 6.dp else 0.dp),
             verticalArrangement = Arrangement.Center) {
@@ -293,7 +295,7 @@ private fun GuideRow(api: Connection, from: Page, page: LivePage, channel: Chann
                 val left = page.at(part.first)
                 val width = page.at(part.last) - left
                 Column(Modifier.offset(x = left).width(width).fillMaxHeight().padding(end = 2.dp)
-                    .clip(RoundedCornerShape(6.dp)).background(if (programme.airing(now)) ON_NOW else RAISED)
+                    .clip(RoundedCornerShape(6.dp)).background(if (programme.airing(now)) ON_NOW else MaterialTheme.colorScheme.surfaceContainer)
                     .spot(from, page, channel, one, scope).clickable { open(programme) }.inSight(page, left, width).padding(horizontal = 8.dp, vertical = 6.dp)) {
                     Text(programme.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Quiet(hours(programme), 1)
@@ -341,20 +343,19 @@ internal fun LazyListScope.radio(api: Connection, from: Page, page: RadioPage, p
         itemsIndexed(stations, key = { _, it -> "$title ${it.id}" }) { i, station ->
             val focus = LocalFocusManager.current
             val start = first && i == 0 && from.left == null
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                StationLine(api, station, playing?.takeIf { it.station.id == station.id }, Modifier.weight(1f).remoteFocus(start), listen)
+            val here = playing?.takeIf { it.station.id == station.id }
+            Row(Modifier.card(here != null), verticalAlignment = Alignment.CenterVertically) {
+                StationLine(api, station, here, Modifier.weight(1f).remoteFocus(start), listen)
                 // Only once: a new favourite at the top shouldn't pull the remote there.
                 if (start) LaunchedEffect(Unit) { from.left = "started" }
                 val on = station.favourite == true
-                TextButton({
+                Star(station.name, on, Modifier.remoteFocus()) {
                     // This row goes away, so the remote moves on first.
                     if (isTv && title == FAVOURITES) focus.moveFocus(FocusDirection.Down)
                     change {
                         api.phone.star(station.id, !on)
                         page.stations = page.stations?.map { if (it.id == station.id) it.copy(favourite = !on) else it }
                     }
-                }, Modifier.remoteFocus().semantics { contentDescription = "Favourite ${station.name}"; stateDescription = if (on) "On" else "Off" }) {
-                    Text(if (on) "★" else "☆", style = MaterialTheme.typography.titleLarge)
                 }
             }
         }
@@ -367,7 +368,7 @@ private const val FAVOURITES = "Favourites"
 
 @Composable
 private fun StationLine(api: Connection, station: Station, player: RadioPlayer?, modifier: Modifier, listen: (Station) -> Unit) =
-    Row(modifier.clickable(onClickLabel = "Listen") { listen(station) }.padding(vertical = 4.dp, horizontal = if (isTv) 6.dp else 0.dp),
+    Row(modifier.clickable(onClickLabel = "Listen") { listen(station) }.padding(8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Logo(api, station.logoUrl, station.name, Modifier.size(48.dp))
         Column(Modifier.weight(1f)) {
@@ -380,11 +381,11 @@ private fun StationLine(api: Connection, station: Station, player: RadioPlayer?,
 /** Channels and stations that a search found. */
 internal fun LazyListScope.liveFound(api: Connection, page: Page, results: Browse, watch: (Channel) -> Unit, listen: (Station) -> Unit) {
     val channels = results.channels.orEmpty()
-    if (channels.isNotEmpty()) item { Text("Channels", style = MaterialTheme.typography.titleLarge) }
+    if (channels.isNotEmpty()) item { Text("Live TV", style = MaterialTheme.typography.titleLarge) }
     items(channels, key = { "channel ${it.id}" }) { channel ->
-        ChannelLine(api, channel, Modifier.remoteFocus(page.left == channel.id).clickable(onClickLabel = "Watch") { page.left = channel.id; watch(channel) })
+        ChannelLine(api, channel, Modifier.remoteFocus(page.left == channel.id).card().clickable(onClickLabel = "Watch") { page.left = channel.id; watch(channel) })
     }
     val stations = results.stations.orEmpty()
-    if (stations.isNotEmpty()) item { Text("Radio stations", style = MaterialTheme.typography.titleLarge) }
-    items(stations, key = { "station ${it.id}" }) { StationLine(api, it, null, Modifier.fillMaxWidth().remoteFocus(), listen) }
+    if (stations.isNotEmpty()) item { Text("Radio", style = MaterialTheme.typography.titleLarge) }
+    items(stations, key = { "station ${it.id}" }) { StationLine(api, it, null, Modifier.fillMaxWidth().remoteFocus().card(), listen) }
 }

@@ -4,85 +4,41 @@
   // Who's watching screen.
   import { session } from '$lib/session.svelte';
   import { PROFILE_COLORS, updateActiveProfile } from '$lib/preferences';
+  import Setting from '$lib/Setting.svelte';
 
-  const p = session.me?.active_profile;
-  let form = $state({
-    name: p?.name ?? '',
-    avatar_color: p?.avatar_color ?? PROFILE_COLORS[0],
-    pin: '',
-    clear_pin: false,
-  });
-  let notice = $state<string | null>(null);
+  const p = $derived(session.me?.active_profile);
   let error = $state<string | null>(null);
-  let saving = $state(false);
-  const hasPin = $derived(session.me?.active_profile?.has_pin ?? false);
 
-  async function save(event: SubmitEvent) {
-    event.preventDefault();
-    error = null;
-    notice = null;
-    const body: Record<string, unknown> = {
-      name: form.name.trim(),
-      avatar_color: form.avatar_color,
-    };
-    if (form.clear_pin) body.clear_pin = true;
-    else if (form.pin) body.pin = form.pin;
-    saving = true;
+  async function save(body: Record<string, unknown>) {
     const r = await updateActiveProfile(body);
-    saving = false;
-    if (r.ok) {
-      notice = 'Saved.';
-      form.pin = '';
-      form.clear_pin = false;
-    } else {
-      error = r.error;
-    }
+    error = r.error;
+    return r.ok;
   }
 </script>
 
 <h2>Profile</h2>
-
-<form class="form" onsubmit={save}>
+<div class="form">
   {#if error}<p class="error" role="alert">{error}</p>{/if}
-  {#if notice}<p class="notice" role="status">{notice}</p>{/if}
-  <div class="field">
-    <label for="pname">Name</label>
-    <input id="pname" bind:value={form.name} required maxlength="40" />
+  <Setting label="Profile name" saved={p?.name} maxlength={40} required save={(name) => save({ name })} />
+  <div class="colors" role="group" aria-label="Colour">
+    {#each PROFILE_COLORS as [c, name] (c)}
+      <button
+        type="button"
+        class="swatch"
+        style={`background: ${c}`}
+        aria-label={name}
+        aria-pressed={p?.avatar_color === c}
+        onclick={() => save({ avatar_color: c })}
+      ></button>
+    {/each}
   </div>
-  <fieldset>
-    <legend>Colour</legend>
-    <div class="colors">
-      {#each PROFILE_COLORS as c (c)}
-        <button
-          type="button"
-          class="swatch"
-          class:chosen={form.avatar_color === c}
-          style={`background: ${c}`}
-          aria-label={c}
-          aria-pressed={form.avatar_color === c}
-          onclick={() => (form.avatar_color = c)}
-        ></button>
-      {/each}
-    </div>
-  </fieldset>
-  <div class="field">
-    <label for="ppin">{hasPin ? 'New PIN (blank keeps the current one)' : 'PIN (optional)'}</label>
-    <input
-      id="ppin"
-      type="password"
-      inputmode="numeric"
-      autocomplete="off"
-      bind:value={form.pin}
-      disabled={form.clear_pin}
-    />
+  <div>
+    <Setting label={p?.has_pin ? 'New PIN' : 'PIN (optional)'} pin save={(pin) => save({ pin })} />
+    {#if p?.has_pin}
+      <p><button class="btn small danger" type="button" onclick={() => save({ clear_pin: true })}>Remove the PIN</button></p>
+    {/if}
   </div>
-  {#if hasPin}
-    <label class="check">
-      <input type="checkbox" bind:checked={form.clear_pin} /> Remove the PIN
-    </label>
-  {/if}
-  <p><button class="btn primary" type="submit" disabled={saving}>Save</button></p>
-</form>
+</div>
 
 <p class="dim">
   To add or delete profiles, use <a class="link" href="/profiles">Who's watching → Manage profiles</a>.
@@ -98,13 +54,13 @@
     flex-wrap: wrap;
   }
   .swatch {
-    width: 2rem;
-    height: 2rem;
+    width: 2.4rem;
+    height: 2.4rem;
     border-radius: 50%;
-    border: 2px solid transparent;
+    border: 3px solid transparent;
     cursor: pointer;
   }
-  .swatch.chosen {
+  .swatch[aria-pressed='true'] {
     border-color: #fff;
   }
 </style>

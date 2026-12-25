@@ -230,9 +230,6 @@
     flex: 1;
     min-width: 0;
   }
-  input[type='range'] {
-    accent-color: var(--accent);
-  }
   .row {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr);
@@ -366,7 +363,6 @@
   }
   .level {
     padding: 0.4rem 0.5rem;
-    accent-color: var(--accent);
     cursor: pointer;
   }
   .jump {

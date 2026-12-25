@@ -45,13 +45,43 @@ class FindingTest {
         phone.restore("""{"token":"fixture"}""")
         paths.clear()
         val all = phone.filters("l")
-        val filter = TitleFilter(sort = "added", kind = "movie", genre = all.genres.single(), rating = all.ratings.single(), year = all.years.last())
+        val filter = TitleFilter(sort = "added", favorite = true, kind = "movie", genre = all.genres.single(), rating = all.ratings.single(), year = all.years.last())
         phone.library("l", filter, "v")
         assertEquals(listOf("libraries/l/filters",
-            "libraries/l/items?sort=added&kind=movie&genre=Sci-Fi%20%26%20Fantasy&rating=PG-13&year=1999&limit=60&after=v"), paths)
+            "libraries/l/items?sort=added&favorite=true&kind=movie&genre=Sci-Fi%20%26%20Fantasy&rating=PG-13&year=1999&limit=60&after=v"), paths)
         assertTrue(filter.narrowed)
         assertEquals(TitleFilter(sort = "added"), filter.cleared)
         assertFalse(filter.cleared.narrowed)
+    }
+
+    @Test fun anEmptyListSaysWhy() {
+        val all = TitleFilter(sort = "title")
+        assertEquals("No titles here yet.", all.nothing)
+        assertEquals("Everything here is watched.", all.copy(unwatched = true).nothing)
+        assertEquals("No favourites here yet.", all.copy(favorite = true).nothing)
+        assertEquals("Nothing matches. Try clearing a filter.", all.copy(unwatched = true, favorite = true).nothing)
+        assertEquals("Nothing from Z on.", all.copy(from = 'Z').nothing)
+        assertFalse(all.copy(from = 'Z').narrowed, "Clear is for filters")
+    }
+
+    @Test fun aLetterStartsTheTitleOrderAndWatchedTitlesKeepTheirPlace() = runTest {
+        val at = TitleFilter(genre = "Drama", from = 'H')
+        assertEquals("sort=title&from=H&genre=Drama", at.query)
+        assertEquals("sort=year&genre=Drama", at.copy(sort = "year").query)
+        val titles = LibraryTitles({ error("not asked") }) { _, _ -> listOf(video("a"), video("b").copy(year = 1999)) }
+        titles.more()
+        titles.learned(Video(id = "b", title = "b", kind = "movie", userState = UserState(played = true, isFavorite = false)))
+        titles.learned(video("elsewhere"))
+        assertEquals(listOf("a" to null, "b" to true), titles.videos.map { it.id to it.userState?.played })
+        assertEquals(1999, titles.videos.last().year)
+    }
+
+    @Test fun playSaysWhetherItResumes() {
+        fun label(played: Boolean, position: Long) = video("a").copy(userState = UserState(played, false, position)).playLabel
+        assertEquals("Resume", label(false, 60_000))
+        assertEquals("Play", label(true, 60_000), "watched, it starts over")
+        assertEquals("Play", label(false, 0))
+        assertEquals("Unavailable", video("a").copy(available = false).playLabel)
     }
 
     @Test fun recentSearchesAreOfferedUntilSomethingIsTyped() = runTest {
@@ -121,8 +151,8 @@ class FindingTest {
 
     @Test fun factsShowOnlyWhatIsKnown() {
         assertEquals("", video("a").facts)
-        assertEquals("2024 · PG-13 · ★ 8.0 · 1h 42m", video("a").copy(year = 2024, contentRating = "PG-13", voteAverage = 7.96,
+        assertEquals("2024 · PG-13 · ★ 8.0 · 1 h 43 min", video("a").copy(year = 2024, contentRating = "PG-13", voteAverage = 7.96,
             files = listOf(MediaFile(), MediaFile(durationMs = 6_150_000))).facts)
-        assertEquals("45m", video("a").copy(voteAverage = 0.0, files = listOf(MediaFile(durationMs = 2_700_000))).facts)
+        assertEquals("45 min", video("a").copy(voteAverage = 0.0, files = listOf(MediaFile(durationMs = 2_700_000))).facts)
     }
 }

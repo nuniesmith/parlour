@@ -96,6 +96,7 @@ pub const BEARER_ROUTES: &[(&str, &[&str])] = &[
     // Live TV, its guide, and radio (D126). The stream itself goes by
     // the token in the address playback-info answers.
     ("/api/v1/livetv/channels", &["GET"]),
+    ("/api/v1/livetv/on-now", &["GET"]),
     ("/api/v1/livetv/channels/{id}", &["GET"]),
     ("/api/v1/livetv/channels/{id}/logo", &["GET"]),
     ("/api/v1/livetv/channels/{id}/playback-info", &["GET"]),

@@ -69,6 +69,23 @@ pub struct ItemDto {
     pub updated_at: DateTime<Utc>,
 }
 
+/// A title in a list, with what the profile did with it (D163).
+#[derive(Debug, Serialize, FromRow)]
+struct ListedDto {
+    #[sqlx(flatten)]
+    #[serde(flatten)]
+    item: ItemDto,
+    /// A series or season is played once no episode is left.
+    #[sqlx(flatten)]
+    user_state: crate::playback::UserStateDto,
+    /// Series and seasons: the episodes left. Null for the rest.
+    unwatched_episodes: Option<i64>,
+    /// Episodes in a season's list: the length, when known.
+    duration_ms: Option<i64>,
+    /// Episodes in a season's list: their still, as a path under `/api/v1/`.
+    wide_artwork: Option<String>,
+}
+
 #[derive(Deserialize)]
 struct ItemsQuery {
     kind: Option<String>,
@@ -76,6 +93,7 @@ struct ItemsQuery {
     year: Option<i32>,
     rating: Option<String>,
     unwatched: Option<bool>,
+    favorite: Option<bool>,
     sort: Option<String>,
     /// Review L14: at most this many items (1 to [`MAX_ITEMS_PAGE`]);
     /// without it, every item.
@@ -83,6 +101,8 @@ struct ItemsQuery {
     /// The last item of the previous page: the page starts after it, in
     /// the same sort. A short page (fewer than `limit`) is the last.
     after: Option<Uuid>,
+    /// D163: start at the first title from this letter on. Title order only.
+    from: Option<char>,
 }
 
 /// The largest page `limit` may ask for.
@@ -101,7 +121,7 @@ async fn list_items(
     user: AuthUser,
     Path(id): Path<String>,
     Query(q): Query<ItemsQuery>,
-) -> Result<Json<Vec<ItemDto>>, AppError> {
+) -> Result<Json<Vec<ListedDto>>, AppError> {
     let Some(profile_id) = user.active_profile_id else {
         return Err(AppError::BadRequest("select a profile first".into()));
     };
@@ -110,6 +130,13 @@ async fn list_items(
         return Err(AppError::BadRequest(format!(
             "limit must be from 1 to {MAX_ITEMS_PAGE}"
         )));
+    }
+    if q.from.is_some_and(|c| !c.is_ascii_alphabetic())
+        || q.from.is_some() && q.sort.as_deref().is_some_and(|sort| sort != "title")
+    {
+        return Err(AppError::BadRequest(
+            "from takes a letter from a to z, in title order".into(),
+        ));
     }
     if let Some(after) = q.after {
         let (visible,): (bool,) = sqlx::query_as(
@@ -131,7 +158,7 @@ async fn list_items(
             ));
         }
     }
-    let rows = sqlx::query_as::<_, ItemDto>(
+    let rows = sqlx::query_as::<_, ListedDto>(
         "WITH keyed AS (
              SELECT m.*,
                     CASE $8::text
@@ -145,17 +172,24 @@ async fn list_items(
          )
          SELECT i.id, i.library_id, i.parent_id, i.kind, i.title, i.sort_title,
                 i.year, i.season_number, i.episode_number, i.episode_number_end, i.aired_on, i.overview, i.content_rating,
-                i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider, EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id AND im.kind = 'poster' AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_poster, i.created_at, i.updated_at
+                i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider, EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id AND im.kind = 'poster' AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_poster, i.created_at, i.updated_at,
+                COALESCE(w.unwatched = 0, u.played, false) AS played,
+                COALESCE(u.is_favorite, false) AS is_favorite,
+                COALESCE(u.position_ms, 0) AS position_ms, COALESCE(u.play_count, 0) AS play_count,
+                w.unwatched AS unwatched_episodes, NULL::bigint AS duration_ms, NULL::text AS wide_artwork
          FROM keyed i
          JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $2
            AND parlour_rating_allows(a.max_rating, i.id)
+         LEFT JOIN user_data u ON u.profile_id = $2 AND u.item_id = i.id
+         CROSS JOIN LATERAL (SELECT CASE WHEN i.kind = 'series'
+                                    THEN parlour_unwatched(i.id, $2) END AS unwatched) w
          WHERE ($3::text IS NULL OR i.kind = $3)
            AND ($4::text IS NULL OR $4 = ANY(i.genres))
            AND ($5::integer IS NULL OR i.year = $5)
            AND ($6::text IS NULL OR i.content_rating = $6)
-           AND (NOT $7::boolean OR NOT EXISTS (
-               SELECT 1 FROM user_data u
-               WHERE u.profile_id = $2 AND u.item_id = i.id AND u.played))
+           AND (NOT $7::boolean OR NOT COALESCE(w.unwatched = 0, u.played, false))
+           AND ($11::text IS NULL OR i.sort_title >= $11)
+           AND (NOT $12::boolean OR COALESCE(u.is_favorite, false))
            AND ($9::uuid IS NULL OR (i.sort_key, i.sort_title, i.id) >
                 (SELECT k.sort_key, k.sort_title, k.id FROM keyed k WHERE k.id = $9))
          ORDER BY i.sort_key, i.sort_title, i.id
@@ -171,6 +205,8 @@ async fn list_items(
     .bind(&q.sort)
     .bind(q.after)
     .bind(q.limit)
+    .bind(q.from.map(|c| c.to_ascii_lowercase().to_string()))
+    .bind(q.favorite.unwrap_or(false))
     .fetch_all(&state.pool)
     .await
     .map_err(AppError::from)?;
@@ -344,7 +380,10 @@ struct ImageDto {
 struct ItemDetailDto {
     #[serde(flatten)]
     item: ItemDto,
-    children: Vec<ItemDto>,
+    /// Seasons and episodes: their show.
+    series_id: Option<Uuid>,
+    series_title: Option<String>,
+    children: Vec<ListedDto>,
     files: Vec<FileDto>,
     /// What the viewer chooses between (D158). Empty for one edition.
     editions: Vec<EditionDto>,
@@ -352,6 +391,8 @@ struct ItemDetailDto {
     cast: Vec<CastDto>,
     similar: Vec<ItemDto>,
     user_state: Option<crate::playback::UserStateDto>,
+    /// Series and seasons: the episodes left (D163). Null for the rest.
+    unwatched_episodes: Option<i64>,
 }
 
 async fn get_item(
@@ -379,15 +420,28 @@ async fn get_item(
     .map_err(AppError::from)?
     .ok_or_else(|| AppError::NotFound("no such item".into()))?;
 
-    let children = sqlx::query_as::<_, ItemDto>(
+    let children = sqlx::query_as::<_, ListedDto>(
         "SELECT i.id, i.library_id, i.parent_id, i.kind, i.title, i.sort_title,
                 i.year, i.season_number, i.episode_number, i.episode_number_end, i.aired_on, i.overview, i.content_rating,
-                i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider, EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id AND im.kind = 'poster' AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_poster, i.created_at, i.updated_at
+                i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider, EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id AND im.kind = 'poster' AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_poster, i.created_at, i.updated_at,
+                COALESCE(w.unwatched = 0, u.played, false) AS played,
+                COALESCE(u.is_favorite, false) AS is_favorite,
+                COALESCE(u.position_ms, 0) AS position_ms, COALESCE(u.play_count, 0) AS play_count,
+                w.unwatched AS unwatched_episodes,
+                (SELECT f.duration_ms FROM media_files f
+                  WHERE f.id = parlour_main_file(i.id)) AS duration_ms,
+                (SELECT 'items/' || i.id || '/artwork/still?v=w780' FROM images im
+                  WHERE im.item_id = i.id AND im.kind = 'still'
+                    AND im.path <> '' AND im.path NOT LIKE 'pending:%' LIMIT 1) AS wide_artwork
          FROM media_items i
+         LEFT JOIN user_data u ON u.profile_id = $2 AND u.item_id = i.id
+         LEFT JOIN LATERAL (SELECT parlour_unwatched(i.id, $2) AS unwatched
+                            WHERE i.kind = 'season') w ON true
          WHERE i.parent_id = $1
          ORDER BY i.season_number NULLS LAST, i.episode_number NULLS LAST, i.sort_title",
     )
     .bind(item_id)
+    .bind(profile_id)
     .fetch_all(&state.pool)
     .await
     .map_err(AppError::from)?;
@@ -463,9 +517,31 @@ async fn get_item(
 
     let user_state = crate::playback::load_user_state(&state.pool, profile_id, item_id).await?;
 
+    let (unwatched_episodes,): (Option<i64>,) = sqlx::query_as("SELECT parlour_unwatched($1, $2)")
+        .bind(item_id)
+        .bind(profile_id)
+        .fetch_one(&state.pool)
+        .await
+        .map_err(AppError::from)?;
+
+    let (series_id, series_title) = sqlx::query_as::<_, (Uuid, String)>(
+        "SELECT s.id, s.title
+         FROM media_items i
+         JOIN media_items p ON p.id = i.parent_id
+         JOIN media_items s ON s.id IN (p.id, p.parent_id) AND s.kind = 'series'
+         WHERE i.id = $1",
+    )
+    .bind(item_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(AppError::from)?
+    .unzip();
+
     let editions = editions(&state.pool, profile_id, item_id, &files).await?;
     Ok(Json(ItemDetailDto {
         item,
+        series_id,
+        series_title,
         children,
         files,
         editions,
@@ -473,6 +549,7 @@ async fn get_item(
         cast,
         similar,
         user_state,
+        unwatched_episodes,
     }))
 }
 

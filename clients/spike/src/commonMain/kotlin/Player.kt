@@ -28,7 +28,7 @@ interface Audio {
 
 @Composable
 fun Parlour(audio: Audio) {
-    val amber = Color(0xffedb266)
+    val amber = parlourColors.primary
     val books = remember {
         val first = sample.continueListening.single()
         listOf(first) + (2..100).map { first.copy(id = "$it", title = "North Channel · Part $it") }

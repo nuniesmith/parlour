@@ -4,13 +4,17 @@ import parlour.api.*
 
 /** Home's rows in the default order, by the ids the server knows them by. */
 internal val RAIL_LABELS = linkedMapOf(
-    "libraries" to "Libraries", "continue_watching" to "Continue watching", "next_up" to "Next up", "recommendations" to "Recommendations",
+    "libraries" to "Libraries", "continue_watching" to "Continue watching", "next_up" to "Next up", "on_now" to "On now", "recommendations" to "Recommendations",
     "recently_added" to "Recently added", "latest" to "Latest in each library", "continue_listening" to "Continue listening",
     "continue_series" to "Continue series", "recently_added_books" to "Recently added audiobooks", "recent_series" to "Recent series",
     "discover_books" to "Discover audiobooks", "listen_again" to "Listen again", "newest_authors" to "Newest authors")
 
 /** The server refuses to hide this one. */
 internal const val ALWAYS_SHOWN = "continue_listening"
+
+/** The web's colours, by a name to read aloud. */
+internal val PROFILE_COLORS = listOf("#7c5cbf" to "Purple", "#2f7fc4" to "Blue", "#3d9970" to "Green", "#c4512f" to "Orange",
+    "#b03a6b" to "Pink", "#8a6d2f" to "Gold", "#4d8091" to "Teal")
 
 internal const val MOST_GENRES = 5
 
@@ -42,6 +46,12 @@ internal class Personal(private val api: Phone, viewer: Viewer) {
         private set
     /** Home's rows no longer match what was marked, rated or chosen. */
     var stale by mutableStateOf(true)
+        private set
+    /** Counts what was watched or marked, for the pages under the one it happened on. */
+    var changes by mutableIntStateOf(0)
+        private set
+
+    fun changed() { stale = true; changes++ }
 
     suspend fun load() {
         feedback = api.feedback()
@@ -84,3 +94,10 @@ internal suspend fun related(api: Phone, video: Video): List<Video>? =
     else try { api.recommendations(video.id).firstOrNull()?.items.orEmpty() }
     catch (e: kotlinx.coroutines.CancellationException) { throw e }
     catch (_: Exception) { video.similar.orEmpty() }
+
+/** What a show's Play button opens: the episode this profile watches next. */
+internal suspend fun upNext(api: Phone, video: Video): Video? =
+    if (video.kind != "series") null
+    else try { api.nextEpisodes(video.id).firstOrNull() }
+    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+    catch (_: Exception) { null }

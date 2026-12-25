@@ -13,14 +13,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import SideButton
 import counted
 import device
-import heardTime
+import spokenLength
 import kotlinx.coroutines.CancellationException
 import name
 import on
@@ -113,9 +113,9 @@ internal fun LazyListScope.heard(api: Connection, page: Page, open: HeardPage, o
     }
     val stats = open.stats ?: return
     item(key = "totals") { Column(if (isTv) Modifier.remoteFocus(page.left == null).focusable() else Modifier, Arrangement.spacedBy(8.dp)) {
-        listOf("Today" to heardTime(stats.todayMs), "All time" to heardTime(stats.totalMs), "Days listened" to "${stats.daysListened}", "Sessions" to "${stats.sessions}")
+        listOf("Today" to spokenLength(stats.todayMs), "All time" to spokenLength(stats.totalMs), "Days listened" to "${stats.daysListened}", "Sessions" to "${stats.sessions}")
             .chunked(if (isTv) 4 else 2).forEach { part -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { part.forEach { (label, value) ->
-                Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(Color(0xff171921)).semantics(mergeDescendants = true) {}.padding(12.dp)) {
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface).semantics(mergeDescendants = true) {}.padding(12.dp)) {
                     Quiet(label)
                     Text(value, style = MaterialTheme.typography.titleLarge)
                 }
@@ -132,17 +132,17 @@ internal fun LazyListScope.heard(api: Connection, page: Page, open: HeardPage, o
                 Box(Modifier.weight(1f)) {
                     if (ms > 0) Box(Modifier.fillMaxWidth(ms.toFloat() / longest).height(10.dp).clip(RoundedCornerShape(3.dp)).background(MaterialTheme.colorScheme.primary))
                 }
-                Text(if (ms > 0) heardTime(ms) else "None", Modifier.width(84.dp), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.End)
+                Text(if (ms > 0) spokenLength(ms) else "None", Modifier.width(84.dp), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.End)
             } }
         }
     }
     top(page, "By book", stats.books, { it.itemId }, open.everyBook, { open.everyBook = true }) { book ->
-        Entry(page, book.itemId, book.title, listOf("${heardTime(book.listenedMs)} over ${counted(book.sessions, "session")}", "Last ${localTime(book.lastListenedAt)}"), { openBook(book.itemId) }) {
+        Entry(page, book.itemId, book.title, listOf("${spokenLength(book.listenedMs)} over ${counted(book.sessions, "session")}", "Last ${localTime(book.lastListenedAt)}"), { openBook(book.itemId) }) {
             PosterCover(api, book.itemId.takeIf { book.hasCover == true }, book.title, it)
         }
     }
     top(page, "By show", stats.shows, { it.podcastId }, open.everyShow, { open.everyShow = true }) { show ->
-        Entry(page, show.podcastId, show.title, listOf("${heardTime(show.listenedMs)} over ${counted(show.episodes, "episode")}", "Last ${localTime(show.lastListenedAt)}"), { openShow(show.podcastId) }) {
+        Entry(page, show.podcastId, show.title, listOf("${spokenLength(show.listenedMs)} over ${counted(show.episodes, "episode")}", "Last ${localTime(show.lastListenedAt)}"), { openShow(show.podcastId) }) {
             ShowCover(api, show.artworkUrl, show.title, it)
         }
     }
@@ -157,6 +157,6 @@ internal fun LazyListScope.heard(api: Connection, page: Page, open: HeardPage, o
         }
     }
     if (open.before != null) item(key = "older") {
-        OutlinedButton({ change { open.more(api)?.let { page.left = it } } }, Modifier.remoteFocus()) { Text("Load older") }
+        SideButton({ change { open.more(api)?.let { page.left = it } } }, Modifier.remoteFocus()) { Text("Load older") }
     }
 }

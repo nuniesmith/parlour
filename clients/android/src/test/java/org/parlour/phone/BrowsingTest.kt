@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.core.view.drawToBitmap
@@ -50,8 +51,12 @@ class BrowsingTest {
         putJsonArray("home_rails") { RAIL_LABELS.keys.forEach { addJsonObject { put("id", it); put("visible", true) } } }
     }
     private var state = """{"played":false,"is_favorite":false}"""
+    private var wholeShow = false
     private var genres = emptyList<String>()
     private var rowKind = "because"
+
+    /** A row for the newest films. */
+    private var latest = ""
 
     // Asking for titles.
     private var admin = false
@@ -76,6 +81,7 @@ class BrowsingTest {
         return when {
             path == "auth/me" -> """{"active_profile":$profile}"""
             path == "profiles/p" && method == "PATCH" -> { profile = JsonObject(profile + sent!!.jsonObject.filterKeys { !it.startsWith("clear_") }); "$profile" }
+            path == "items/h/mark" -> { wholeShow = sent!!.jsonObject["played"]!!.jsonPrimitive.boolean; """{"played":$wholeShow,"is_favorite":false}""" }
             path.endsWith("/mark") -> { state = JsonObject(Json.parseToJsonElement(state).jsonObject + sent!!.jsonObject.mapKeys { if (it.key == "favorite") "is_favorite" else it.key }).toString(); state }
             path == "recommendations/genres" -> { if (sent != null) genres = sent.jsonArray.map { it.jsonPrimitive.content }
                 listOf("Action", "Comedy", "Crime", "Drama", "Horror", "War").joinToString(",", "[", "]") { """{"genre":"$it","selected":${it in genres}}""" } }
@@ -91,7 +97,7 @@ class BrowsingTest {
             path == "server/identity" -> """{"server_id":"test"}"""
             path == "profiles" -> """[{"id":"p","name":"Alex","has_pin":false}]"""
             path == "home" -> """{"libraries":[{"name":"Movies","id":"m","kind":"movies"},{"name":"Books","id":"b","kind":"audiobooks"}],
-                "continue_watching":[{"id":"e3","kind":"episode","title":"Storm","series_title":"Harbour","season_number":1,"episode_number":3,"position_ms":600000,"duration_ms":2400000,"wide_artwork":"items/e3/artwork/still"}],"next_up":[$episode],"recently_added":[${film(1)},${film(2)}]}"""
+                "continue_watching":[{"id":"e3","kind":"episode","title":"Storm","series_title":"Harbour","season_number":1,"episode_number":3,"position_ms":600000,"duration_ms":2400000,"wide_artwork":"items/e3/artwork/still"}],"next_up":[$episode],"recently_added":[${film(1)},${film(2)}]$latest}"""
             path == "libraries/m/filters" -> """{"kinds":["movie","series"],"genres":["Drama","Sci-Fi & Fantasy"],"ratings":["PG"],"years":[2024,1999]}"""
             path == "libraries/m/items" -> {
                 val from = url.queryParameter("after")?.drop(1)?.toInt()?.plus(1) ?: 1
@@ -101,10 +107,12 @@ class BrowsingTest {
             path == "search" -> if (url.queryParameter("q") == "harbour & sons") """{"items":[]}"""
                 else if (url.queryParameter("q") == "harbour") """{"items":[{"id":"h","kind":"series","title":"Harbour"}]}"""
                 else """{"items":[${film(7)}],"episodes":[$episode],"people":[{"id":"n","name":"Nora Quill","items":[${film(8)}]}]}"""
-            path == "items/s1" -> """{"id":"s1","kind":"season","title":"Season 1","children":[$episode,
-                {"id":"e3","kind":"episode","title":"Storm","season_number":1,"episode_number":3,"episode_number_end":4}]}"""
-            path == "items/h" -> """{"id":"h","kind":"series","title":"Harbour","has_poster":true,"children":[{"id":"s1","kind":"season","title":"Season 1"}]}"""
-            path == "items/e2" -> """{"id":"e2","kind":"episode","title":"Low Tide","season_number":1,"episode_number":2}"""
+            path == "items/s1" -> """{"id":"s1","kind":"season","title":"Season 1","unwatched_episodes":2,"children":[${episode.dropLast(1)},"user_state":$state},
+                {"id":"e3","duration_ms":2520000,"wide_artwork":"items/e3/artwork/still","kind":"episode","title":"Storm","season_number":1,"episode_number":3,"episode_number_end":4}]}"""
+            path == "items/h/next-episodes" -> if ("\"played\":true" in state) """[{"id":"e3","kind":"episode","title":"Storm","season_number":1,"episode_number":3,"episode_number_end":4}]""" else "[$episode]"
+            path == "items/h" -> """{"id":"h","kind":"series","title":"Harbour","has_poster":true,"user_state":{"played":$wholeShow,"is_favorite":false},"unwatched_episodes":${if (wholeShow) 0 else 2},
+                "images":[{"kind":"backdrop","path":"/h.jpg"}],"children":[{"id":"s1","kind":"season","title":"Season 1","unwatched_episodes":${if (wholeShow) 0 else if ("\"played\":true" in state) 1 else 2}}]}"""
+            path == "items/e2" -> """{"id":"e2","kind":"episode","title":"Low Tide","series_id":"h","series_title":"Harbour","season_number":1,"episode_number":2}"""
             path == "items/f2" -> film(2).dropLast(1) + ""","editions":[{"file_id":"std","name":null,"duration_ms":6120000,"selected":true},{"file_id":"cut","name":"Final Cut","duration_ms":7500000,"selected":false}]}"""
             path.startsWith("items/") -> film(path.substringAfter("items/f").toInt()).dropLast(1) + ""","overview":"A lighthouse keeper’s daughter finds letters that were never sent.",
                 "user_state":$state,"genres":["Drama","Mystery"],"content_rating":"PG-13","vote_average":7.96,"files":[{"id":"x","duration_ms":6120000}],
@@ -198,8 +206,17 @@ class BrowsingTest {
         until("not filtered") { "libraries/m/items?sort=title&genre=Sci-Fi%20%26%20Fantasy&limit=60" in pages() }
         click("Newest")
         until("the filter went away") { "libraries/m/items?sort=year&genre=Sci-Fi%20%26%20Fantasy&limit=60" in pages() }
+        click("Favourites")
+        until("not only favourites") { "libraries/m/items?sort=year&favorite=true&genre=Sci-Fi%20%26%20Fantasy&limit=60" in pages() }
         click("Clear")
         until("not cleared") { "libraries/m/items?sort=year&limit=60" in pages() }
+
+        // The letters go with the title order.
+        ui.onNodeWithContentDescription("Go to H").assertDoesNotExist()
+        click("Title")
+        until("no letters") { ui.onAllNodesWithContentDescription("Go to H").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithContentDescription("Go to H").performClick()
+        until("not at the letter") { "libraries/m/items?sort=title&from=H&limit=60" in pages() }
     }
 
     @Test fun searchFindsTitlesEpisodesAndPeople() {
@@ -212,14 +229,17 @@ class BrowsingTest {
         ui.onNode(hasSetTextAction()).performTextReplacement("tide")
         for (text in listOf("Film 7", "S1:E2 · Low Tide", "Nora Quill", "Film 8")) shown(text)
         picture("find-search")
-        // The show names an episode opened from here, though its own answer doesn't.
+        // An episode's page names its show, which leads there.
         ui.onNodeWithText("S1:E2 · Low Tide").performClick()
-        shown("Play")
-        ui.onNodeWithText("Harbour").assertIsDisplayed()
+        shown("S1:E2")
+        ui.onNodeWithText("Harbour").performClick()
+        shown("Season 1")
+        back()
+        shown("S1:E2")
         back()
         shown("tide")
         click("Film 7")
-        shown("1907 · PG-13 · ★ 8.0 · 1h 42m")
+        shown("1907 · PG-13 · ★ 8.0 · 1 h 42 min")
         picture("find-detail")
         for (text in listOf("Drama, Mystery", "Amélie")) ui.onNodeWithText(text).assertExists()
         ui.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(4)
@@ -238,14 +258,14 @@ class BrowsingTest {
             press(KeyEvent.KEYCODE_DPAD_CENTER)
             focused("Play")
             press(KeyEvent.KEYCODE_DPAD_RIGHT)
-            focused("Standard · 1h 42m")
+            focused("Standard · 1 h 42 min")
             press(KeyEvent.KEYCODE_DPAD_CENTER)
         } else {
             click("Film 2")
-            click("Standard · 1h 42m")
+            click("Standard · 1 h 42 min")
         }
-        click("Final Cut · 2h 5m")
-        gone("Standard · 1h 42m")
+        click("Final Cut · 2 h 5 min")
+        gone("Standard · 1 h 42 min")
         picture("find-editions")
         click("Play")
         called("plays client=android&file_id=cut")
@@ -258,12 +278,48 @@ class BrowsingTest {
         click("Search")
         ui.onNode(hasSetTextAction()).performTextInput("harbour")
         click("Harbour")
+        shown("2 episodes left")
+        shown("Play S1:E2")
+        picture("find-show")
         click("Season 1")
-        shown("2. Low Tide")
         shown("3–4. Storm")
+        shown("42 min")
+        // Marked on its own page, it is ticked in the pages behind.
+        click("2. Low Tide")
+        click("Watched")
+        marked("Watched")
+        back()
+        until("not ticked") { ui.onAllNodesWithText("Watched").fetchSemanticsNodes().size == 2 } // Its row, beside the season's own.
         picture("find-season")
+        back()
+        shown("1 episode left")
+        // Play goes on with what is left.
+        click("Play S1:E3–4")
+        until("the episode didn't open") { calls.any { it.startsWith("plays ") } }
     }
 
+    /** D165: a show's page marks every episode, once that is confirmed. */
+    @Test fun aWholeShowIsMarked() {
+        assumeFalse(isTv)
+        start()
+        click("Search")
+        ui.onNode(hasSetTextAction()).performTextInput("harbour")
+        click("Harbour")
+        click("Watched")
+        shown("Mark all of “Harbour” as watched?")
+        click("Cancel")
+        gone("Cancel")
+        assertTrue("$calls", calls.none { "/mark" in it })
+        click("Watched")
+        click("Mark watched")
+        called("""POST items/h/mark {"played":true}""")
+        marked("Watched")
+        until("its seasons are as they were") { calls.count { it == "items/h" } == 2 }
+        gone("2 episodes left")
+    }
+
+    private fun marked(text: String, on: Boolean = true) =
+        until("“$text” isn't ${if (on) "on" else "off"}") { ui.onAllNodes(hasText(text) and if (on) isSelected() else isNotSelected()).fetchSemanticsNodes().size == 1 }
     private fun called(call: String) = until("no “$call”") { call in calls }
     private fun rails() = profile["home_rails"]!!.jsonArray.map { it.jsonObject["id"]!!.jsonPrimitive.content }
     private fun gone(text: String) = until("still “$text”") { ui.onAllNodesWithText(text).fetchSemanticsNodes().isEmpty() }
@@ -282,25 +338,25 @@ class BrowsingTest {
         shown("Film 12") // More like this comes from the recommendations.
         assertTrue("$calls", "recommendations?seed=f11" in calls)
         ui.onNodeWithText("Film 9").assertDoesNotExist()
-        click("Mark watched")
+        click("Watched")
         called("""POST items/f11/mark {"played":true}""")
-        shown("Mark unwatched")
-        click("☆ Favourite")
+        marked("Watched")
+        click("Favourite")
         called("""POST items/f11/mark {"favorite":true}""")
-        shown("★ Favourite")
+        marked("Favourite")
         click("Thumbs up")
         called("""PUT items/f11/feedback {"signal":"up"}""")
-        until("not rated") { ui.onAllNodes(hasText("Thumbs up") and isSelected()).fetchSemanticsNodes().size == 1 }
+        marked("Thumbs up")
         picture("personal-detail")
         click("Thumbs up")
         called("DELETE items/f11/feedback")
-        until("still rated") { ui.onAllNodes(hasText("Thumbs up") and isNotSelected()).fetchSemanticsNodes().size == 1 }
+        marked("Thumbs up", on = false)
         val before = calls.count { it == "home" }
         back()
         until("Home kept its old rows") { calls.count { it == "home" } == before + 1 }
         // Nothing changed this time.
         click("Film 11")
-        shown("Mark unwatched")
+        marked("Watched")
         back()
         shown("Next up")
         assertEquals(before + 1, calls.count { it == "home" })
@@ -349,14 +405,22 @@ class BrowsingTest {
         shown("You already have a profile with that name.")
         shown("For Alex, on every device.")
         back(); picture("shell-settings-listener"); click("Home Screen")
-        ui.onNodeWithContentDescription("Continue listening").assertIsNotEnabled()
-        ui.onNodeWithContentDescription("Next up").performClick()
+        ui.onNodeWithText("Continue listening (always shown)").assertIsNotEnabled()
+        ui.onNodeWithText("Next up").performClick()
         until("not hidden") { profile["home_rails"]!!.jsonArray[2].jsonObject["visible"]!!.jsonPrimitive.boolean.not() }
         ui.onNodeWithContentDescription("Move Recently added up").performClick()
         until("not moved") { rails().indexOf("recently_added") < rails().indexOf("recommendations") }
+        ui.onNodeWithText("Libraries").performClick()
+        until("still visible") { profile["home_rails"]!!.jsonArray.map { it.jsonObject }.first { it["id"]!!.jsonPrimitive.content == "libraries" }["visible"]!!.jsonPrimitive.boolean.not() }
         click("Home")
         gone("Next up")
         assertTrue(top("Recently added") < top("Because you watched Film 1"))
+        gone("Movies")
+        shown("Discover")
+        // The libraries are still one tab away.
+        click("Search")
+        click("Movies")
+        shown("Newest")
         click("Settings"); click("Home Screen")
         click("Reset Home to default")
         until("not reset") { rails() == RAIL_LABELS.keys.toList() }
@@ -368,8 +432,9 @@ class BrowsingTest {
     fun theTabsLeadEverywhereAndAnAdminManagesTheServer() {
         assumeFalse(isTv)
         admin = true
+        latest = ""","latest":[{"library_id":"m","library_name":"Movies","items":[${film(21)}]}]"""
         start()
-        ui.onNodeWithContentDescription("25% watched").assertExists()
+        ui.onNodeWithText("25% watched").assertExists()
         assertTrue("no Live TV library, no tab", ui.onAllNodesWithText("Live TV").fetchSemanticsNodes().isEmpty())
         picture("shell-home")
         click("Movies"); shown("Newest")
@@ -389,6 +454,13 @@ class BrowsingTest {
         // A tab's own page goes back to Home.
         back()
         shown("Discover")
+        // So does the picture in Home's corner to Settings, and a row's heading to its library.
+        ui.onNodeWithContentDescription("Settings for Alex").performClick()
+        shown("Home Screen")
+        back()
+        ui.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToIndex(6)
+        click("Latest in Movies")
+        shown("Newest")
     }
 
     @Test @Config(qualifiers = "w390dp-h2400dp-xhdpi")
@@ -536,16 +608,15 @@ class BrowsingTest {
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         focused("Play")
         press(KeyEvent.KEYCODE_DPAD_DOWN)
-        focused("☆ Favourite") // The nearer one.
-        press(KeyEvent.KEYCODE_DPAD_LEFT)
-        focused("Mark watched")
+        focused("Thumbs up") // The nearer one.
+        press(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_LEFT)
+        focused("Watched")
         press(KeyEvent.KEYCODE_DPAD_CENTER)
-        focused("Mark unwatched")
+        marked("Watched")
+        focused("Watched")
         press(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER)
-        focused("★ Favourite")
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        ui.onNode(isFocused()).assert(hasText("Thumbs", substring = true))
-        press(KeyEvent.KEYCODE_DPAD_LEFT)
+        marked("Favourite")
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
         focused("Thumbs up")
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         called("""PUT items/f1/feedback {"signal":"up"}""")
@@ -571,9 +642,8 @@ class BrowsingTest {
         fun on(name: String) = until("the remote isn't on $name") { ui.onAllNodes(isFocused() and hasContentDescription(name)).fetchSemanticsNodes().isNotEmpty() }
         press(KeyEvent.KEYCODE_DPAD_DOWN)
         focused("Play the next episode after a countdown")
-        fun isOn(name: String) = ui.onAllNodes(isFocused() and hasContentDescription(name)).fetchSemanticsNodes().isNotEmpty()
         var presses = 0
-        while (!isOn("Next up")) { press(KeyEvent.KEYCODE_DPAD_DOWN); ui.mainClock.advanceTimeBy(300); assertTrue("never got to Next up", ++presses < 20) }
+        while (ui.onAllNodes(isFocused() and hasText("Next up")).fetchSemanticsNodes().isEmpty()) { press(KeyEvent.KEYCODE_DPAD_DOWN); ui.mainClock.advanceTimeBy(300); assertTrue("never got to Next up", ++presses < 20) }
         press(KeyEvent.KEYCODE_DPAD_RIGHT)
         on("Move Next up up")
         for (place in listOf(1, 0)) {
@@ -608,7 +678,7 @@ class BrowsingTest {
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         focused("Play")
         picture("find-detail")
-        repeat(3) { press(KeyEvent.KEYCODE_DPAD_DOWN) } // Past the marks and the ratings.
+        repeat(2) { press(KeyEvent.KEYCODE_DPAD_DOWN) } // Past the marks and ratings.
         focused("A lighthouse keeper’s daughter finds letters that were never sent.")
         back()
         focused(row)
@@ -623,6 +693,8 @@ class BrowsingTest {
         shown("Genre")
         focused("Title")
         press(KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("Unwatched")
+        press(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_RIGHT)
         focused("Type")
         press(KeyEvent.KEYCODE_DPAD_RIGHT)
         focused("Genre")
@@ -712,5 +784,23 @@ class BrowsingTest {
         until("not in the search box") { ui.onAllNodes(isFocused() and hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
         back()
         shown("Movies")
+    }
+
+    private fun drag(down: Float) = ui.onAllNodes(hasScrollToNodeAction()).onFirst().performTouchInput {
+        down(center); repeat(20) { advanceEventTime(16); moveBy(Offset(0f, down / 20)) }; up()
+    }
+
+    @Test fun aDragLoadsHomeAgainAndClosesTheKeyboard() {
+        assumeFalse(isTv)
+        start()
+        val before = calls.count { it == "home" }
+        drag(800f)
+        until("not loaded again") { calls.count { it == "home" } == before + 1 }
+        click("Search")
+        ui.onNode(hasSetTextAction()).assertIsNotFocused().performClick().assertIsFocused()
+        drag(-400f)
+        ui.onNode(hasSetTextAction()).assertIsNotFocused()
+        // A test that ends in the middle of something stalls the next one.
+        click("Home"); shown("Discover")
     }
 }

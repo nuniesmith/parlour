@@ -384,6 +384,16 @@ should show the same anatomy with *its* reasons
   row (`web/src/lib/LibraryTiles.svelte`) replaces Home's old
   "Browse <library> →" links; each Latest rail's heading
   links to its library.
+  *Alike in the apps (D167):* every row is a `Shelf.svelte`. It
+  scrolls to the page's edges, and has ‹ › buttons for a mouse.
+  Live TV and radio tiles count their channels (`item_count`).
+- **One of each control (D168)**: the styles are classes in
+  `web/src/app.css`: `.choices` (pills), `.pick` (a pill that opens
+  a list), `.find` (a text field), `.switch`, `.btn`, `.stand-in`
+  and `.title-head`. `Pick.svelte` is a filter, `More.svelte` a
+  row's ⋯ menu and `Setting.svelte` a text with its own Save. The
+  apps' counterparts are in `Shell.kt` and `Rows.kt`. Use these
+  before writing another.
 - **Search (UI9)**: `/` focuses search from anywhere; recent
   searches per profile.
   *Shipped (UI9):* the root layout answers `/` on every shell

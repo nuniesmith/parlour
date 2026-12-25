@@ -14,14 +14,24 @@ internal fun queryValue(text: String) = text.encodeToByteArray().joinToString(""
 
 /** What a library's grid shows, and in which order. Null leaves a filter off. */
 data class TitleFilter(
-    val sort: String = "title", val unwatched: Boolean = false,
+    val sort: String = "title", val unwatched: Boolean = false, val favorite: Boolean = false,
     val kind: String? = null, val genre: String? = null, val rating: String? = null, val year: Int? = null,
+    /** Start at this letter; only the title order has them. */
+    val from: Char? = null,
 ) {
-    /** The filters alone, without the order or "Unwatched only", which have their own chips. */
-    val narrowed get() = kind != null || genre != null || rating != null || year != null
-    val cleared get() = TitleFilter(sort, unwatched)
+    val cleared get() = TitleFilter(sort)
+    val narrowed get() = copy(from = null) != cleared
 
-    val query get() = "sort=$sort" + (if (unwatched) "&unwatched=true" else "") +
+    /** What an empty list says. */
+    val nothing get() = when (this) {
+        cleared -> "No titles here yet."
+        cleared.copy(unwatched = true) -> "Everything here is watched."
+        cleared.copy(favorite = true) -> "No favourites here yet."
+        cleared.copy(from = from) -> "Nothing from $from on."
+        else -> "Nothing matches. Try clearing a filter."
+    }
+
+    val query get() = "sort=$sort" + (if (unwatched) "&unwatched=true" else "") + (if (favorite) "&favorite=true" else "") + (if (from != null && sort == "title") "&from=$from" else "") +
         listOf("kind" to kind, "genre" to genre, "rating" to rating, "year" to year?.toString())
             .joinToString("") { (name, value) -> if (value == null) "" else "&$name=${queryValue(value)}" }
 }
@@ -42,6 +52,13 @@ class LibraryTitles(private val choices: suspend () -> LibraryFilters, private v
         this.filter = filter
         videos.clear()
         done = false
+    }
+
+    /** [video] was watched or marked since it was listed. */
+    fun learned(video: Video) {
+        val index = videos.indexOfFirst { it.id == video.id }
+        if (index >= 0) videos[index] = videos[index].copy(userState = video.userState, unwatchedEpisodes = video.unwatchedEpisodes,
+            available = video.available)
     }
 
     suspend fun loadFilters() { if (filters == null) filters = choices() }
@@ -116,9 +133,6 @@ internal val Browse.foundNothing get() =
 /** The item whose poster stands for this one: an episode row names its show. */
 internal val Video.posterId get() = posterItemId ?: id.takeIf { hasPoster == true }
 
-internal val Video.hasBackdrop get() =
-    images.orEmpty().any { it.kind == "backdrop" && it.path.isNotEmpty() && !it.path.startsWith("pending:") }
-
 /** "2", or "1–2" for a file that holds several episodes (D134). */
 internal val Video.episodeNumbers get() = episodeNumber?.let { first -> episodeNumberEnd?.let { "$first–$it" } ?: "$first" }
 
@@ -135,14 +149,21 @@ internal val Video.episodeLabel get() = aired ?: episodeNumbers?.takeIf { kind =
     listOfNotNull(seasonNumber?.let { "S$it" }, "E$episode").joinToString(":")
 }
 
-/** "2024 · PG-13 · ★ 7.8 · 1h 42m", with only what is known. */
-internal val Video.facts: String get() {
-    val stars = voteAverage?.takeIf { it > 0 }?.let { (it * 10).roundToInt() }
-    return listOfNotNull(episodeLabel, year?.toString(), contentRating, stars?.let { "★ ${it / 10}.${it % 10}" },
-        runtime(files.orEmpty().firstNotNullOfOrNull { it.durationMs })).joinToString(" · ")
-}
+private val Video.stars get() = voteAverage?.takeIf { it > 0 }?.let { (it * 10).roundToInt() }?.let { "★ ${it / 10}.${it % 10}" }
 
-private fun runtime(ms: Long?) = ms?.let { it / 60_000 }?.takeIf { it > 0 }?.let { if (it < 60) "${it}m" else "${it / 60}h ${it % 60}m" }
+/** "2024 · PG-13 · ★ 7.8 · 1 h 42 min", with only what is known. */
+internal val Video.facts get() = listOfNotNull(episodeLabel, year?.toString(), contentRating, stars,
+    runtime(files.orEmpty().firstNotNullOfOrNull { it.durationMs })).joinToString(" · ")
+
+/** Under its name on a tile, as on the web: which episode, else its facts, else what it is. */
+internal val Video.tileLine get() = if (seriesTitle != null) named
+    else listOfNotNull(year?.toString(), stars, contentRating).joinToString(" · ").ifEmpty { kind.replaceFirstChar { it.uppercase() } }
+
+/** Play goes on from where a film or an episode was left. */
+internal val Video.playLabel get() =
+    if (available == false) "Unavailable" else if (userState?.played != true && (userState?.positionMs ?: 0) > 0) "Resume" else "Play"
+
+internal fun runtime(ms: Long?) = ms?.takeIf { it > 0 }?.let(::spokenLength)
 
 /** "Final Cut", or "Standard" for the plain film (D158). */
 internal val Edition.title get() = name ?: "Standard"

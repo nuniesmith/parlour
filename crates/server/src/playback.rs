@@ -4687,8 +4687,13 @@ pub async fn load_user_state(
     item_id: Uuid,
 ) -> Result<Option<UserStateDto>, AppError> {
     let row = sqlx::query_as::<_, UserStateDto>(
-        "SELECT played, is_favorite, position_ms, play_count FROM user_data
-         WHERE profile_id = $1 AND item_id = $2",
+        // A series or season is played once no episode is left (D163).
+        "SELECT COALESCE(w.unwatched = 0, u.played, false) AS played,
+                COALESCE(u.is_favorite, false) AS is_favorite,
+                COALESCE(u.position_ms, 0) AS position_ms, COALESCE(u.play_count, 0) AS play_count
+         FROM (SELECT parlour_unwatched($2, $1) AS unwatched) w
+         LEFT JOIN user_data u ON u.profile_id = $1 AND u.item_id = $2
+         WHERE u.item_id IS NOT NULL OR w.unwatched = 0",
     )
     .bind(profile_id)
     .bind(item_id)
@@ -4707,9 +4712,13 @@ async fn mark(
     let profile_id = active_profile(&user)?;
     require_item_access(&app, profile_id, item_id).await?;
     if let Some(played) = body.played {
+        // A series or season is its episodes (D165).
         sqlx::query(
             "INSERT INTO user_data (profile_id, item_id, played, position_ms, updated_at, position_at)
-             VALUES ($1, $2, $3, 0, now(), now())
+             SELECT $1, i.id, $3, 0, now(), now() FROM media_items i
+             WHERE (i.id = $2 AND i.kind NOT IN ('series', 'season'))
+                OR (i.kind = 'episode' AND i.parent_id IN (
+                      SELECT s.id FROM media_items s WHERE s.id = $2 OR s.parent_id = $2))
              ON CONFLICT (profile_id, item_id) DO UPDATE SET
                 played = EXCLUDED.played,
                 position_ms = CASE WHEN EXCLUDED.played THEN user_data.position_ms ELSE 0 END,

@@ -41,7 +41,7 @@
     '/settings/home': 'Home Screen',
     '/settings/playback': 'Playback',
     '/settings/subtitles': 'Subtitles',
-    '/settings/listening': 'Listening',
+    '/settings/listening': 'Your listening',
     '/settings/profile': 'Profile',
     '/settings/account': 'Account',
     '/settings/devices': 'Devices',
@@ -167,12 +167,20 @@
 
 <svelte:window onkeydown={onKey} />
 
+{#snippet account()}
+  {#if session.me?.active_profile}<a class="action" href="/profiles">Switch</a>{/if}
+  {#if session.me}
+    <button type="button" class="action" onclick={logout}>Sign out</button>
+  {/if}
+{/snippet}
+
 {#if bare}
   {@render children()}
 {:else}
   <div class="shell">
     <aside id="sidebar" class="sidebar" class:open={drawerOpen}>
       <Sidebar bind:searchInput />
+      <div class="account">{@render account()}</div>
     </aside>
     {#if drawerOpen}
       <button
@@ -212,11 +220,8 @@
               >
               <span class="who-name">{session.me.active_profile.name}</span>
             </a>
-            <a class="action" href="/profiles">Switch</a>
           {/if}
-          {#if session.me}
-            <button type="button" class="action" onclick={logout}>Sign out</button>
-          {/if}
+          <span class="actions">{@render account()}</span>
         </div>
       </header>
       <main>
@@ -338,6 +343,16 @@
     gap: 0.9rem;
     flex: none;
   }
+  .actions {
+    display: contents;
+  }
+  .account {
+    display: none;
+    gap: 1.4rem;
+    margin-top: 1rem;
+    padding: 0.9rem 0.75rem 0;
+    border-top: 1px solid var(--line);
+  }
   .chip-profile {
     display: inline-flex;
     align-items: center;
@@ -365,11 +380,13 @@
     color: var(--text);
   }
   main {
+    /* Rows of tiles run past this margin, to the page's edges. */
+    --side: 1.4rem;
     flex: 1;
     width: 100%;
     max-width: 1400px;
     margin: 0 auto;
-    padding: 1.2rem 1.4rem 3rem;
+    padding: 1.2rem var(--side) 3rem;
   }
   /* UI11: every page starts the same distance below the top bar —
      the first block (and the first block inside a section layout
@@ -420,7 +437,8 @@
   }
   @media (max-width: 640px) {
     main {
-      padding: 1rem 0.9rem 2.4rem;
+      --side: 1.1rem;
+      padding: 1rem var(--side) 2.4rem;
     }
     .topbar {
       padding: 0.4rem 0.6rem;
@@ -429,8 +447,12 @@
     .who {
       gap: 0.7rem;
     }
-    .who-name {
+    .who-name,
+    .actions {
       display: none;
+    }
+    .account {
+      display: flex;
     }
   }
   @media (prefers-reduced-motion: reduce) {

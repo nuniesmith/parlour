@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { api } from '$lib/api';
   import AudioShelf from '$lib/AudioShelf.svelte';
   import LibraryTiles from '$lib/LibraryTiles.svelte';
+  import OnNowRail from '$lib/OnNowRail.svelte';
   import Rail from '$lib/Rail.svelte';
   import GenrePicks from '$lib/GenrePicks.svelte';
   import type { RecommendationRow } from '$lib/types';
@@ -14,6 +15,7 @@
     type ContinueItem,
     type HomeData,
     type Item,
+    type LiveChannel,
   } from '$lib/types';
 
   // Rails in the active profile's order, minus the ones it hid
@@ -25,6 +27,7 @@
     'libraries',
     'continue_watching',
     'next_up',
+    'on_now',
     'recommendations',
     'recently_added',
     'latest',
@@ -66,6 +69,18 @@
     else shelvesFailed = true;
   }
 
+  // D164: what is on changes as programmes end, so ask every minute.
+  let onNow = $state<LiveChannel[]>([]);
+  let now = $state(Date.now());
+  async function loadOnNow() {
+    if (!rails.includes('on_now') || !home?.libraries.some((l) => l.kind === 'livetv')) return;
+    const { data } = await api<LiveChannel[]>('/api/v1/livetv/on-now');
+    if (data) onNow = data;
+    now = Date.now();
+  }
+  const timer = setInterval(() => void loadOnNow(), 60_000);
+  onDestroy(() => clearInterval(timer));
+
   onMount(() => {
     void Promise.allSettled([
       rails.includes('recommendations') && loadRows(),
@@ -75,7 +90,10 @@
       loadingShelves = false;
     });
     void api<HomeData>('/api/v1/home').then(({ data, error: err }) => {
-      if (data) home = data;
+      if (data) {
+        home = data;
+        void loadOnNow();
+      }
       else error = err ?? 'Could not load Home.';
     }).catch(() => { error = 'Could not load Home. Check your connection and reload.'; });
   });
@@ -109,6 +127,7 @@
         if (id === 'libraries') return home!.libraries.length > 0;
         if (id === 'continue_watching') return home!.continue_watching.length > 0;
         if (id === 'next_up') return home!.next_up.length > 0;
+        if (id === 'on_now') return onNow.length > 0;
         if (id === 'recommendations') return rows.length > 0;
         if (id === 'recently_added') return home!.recently_added.length > 0;
         if (id === 'latest') return home!.latest.length > 0;
@@ -154,9 +173,12 @@
         title="Continue watching"
         items={home.continue_watching as ContinueItem[]}
         {progressFor}
+        wide
       />
     {:else if id === 'next_up'}
       <Rail title="Next up" items={home.next_up} />
+    {:else if id === 'on_now'}
+      <OnNowRail channels={onNow} {now} />
     {:else if id === 'recommendations'}
       {#if rows.some((r) => r.kind === 'popular')}<GenrePicks refresh={loadRows} />{/if}
       {#each rows as row (`${row.kind}:${row.seed_id}`)}

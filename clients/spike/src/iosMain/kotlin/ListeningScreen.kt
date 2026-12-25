@@ -9,7 +9,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -102,9 +101,9 @@ internal fun LazyListScope.listening(api: Phone, page: ListeningPage, enabled: B
     }
     val stats = page.stats ?: return
     item(key = "totals") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("Today" to heardTime(stats.todayMs), "All time" to heardTime(stats.totalMs), "Days listened" to "${stats.daysListened}", "Sessions" to "${stats.sessions}")
+        listOf("Today" to spokenLength(stats.todayMs), "All time" to spokenLength(stats.totalMs), "Days listened" to "${stats.daysListened}", "Sessions" to "${stats.sessions}")
             .chunked(2).forEach { pair -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { pair.forEach { (label, value) ->
-                Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(Color(0xff171921)).semantics(mergeDescendants = true) {}.padding(12.dp)) {
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface).semantics(mergeDescendants = true) {}.padding(12.dp)) {
                     Quiet(label)
                     Text(value, style = MaterialTheme.typography.titleLarge)
                 }
@@ -121,17 +120,17 @@ internal fun LazyListScope.listening(api: Phone, page: ListeningPage, enabled: B
                 Box(Modifier.weight(1f)) {
                     if (ms > 0) Box(Modifier.fillMaxWidth(ms.toFloat() / longest).height(10.dp).clip(RoundedCornerShape(3.dp)).background(MaterialTheme.colorScheme.primary))
                 }
-                Text(if (ms > 0) heardTime(ms) else "None", Modifier.width(84.dp), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.End)
+                Text(if (ms > 0) spokenLength(ms) else "None", Modifier.width(84.dp), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.End)
             } }
         }
     }
     top("By book", stats.books, page.everyBook, { page.everyBook = true }) { book ->
-        Entry(book.title, listOf("${heardTime(book.listenedMs)} over ${counted(book.sessions, "session")}", "Last ${localTime(book.lastListenedAt)}"), enabled, { openBook(book.itemId) }) {
+        Entry(book.title, listOf("${spokenLength(book.listenedMs)} over ${counted(book.sessions, "session")}", "Last ${localTime(book.lastListenedAt)}"), enabled, { openBook(book.itemId) }) {
             PosterCover(api, book.itemId.takeIf { book.hasCover == true }, book.title, it)
         }
     }
     top("By show", stats.shows, page.everyShow, { page.everyShow = true }) { show ->
-        Entry(show.title, listOf("${heardTime(show.listenedMs)} over ${counted(show.episodes, "episode")}", "Last ${localTime(show.lastListenedAt)}"), enabled, { openShow(show.podcastId) }) {
+        Entry(show.title, listOf("${spokenLength(show.listenedMs)} over ${counted(show.episodes, "episode")}", "Last ${localTime(show.lastListenedAt)}"), enabled, { openShow(show.podcastId) }) {
             ShowCover(api, show.artworkUrl, show.title, it)
         }
     }
@@ -145,5 +144,5 @@ internal fun LazyListScope.listening(api: Phone, page: ListeningPage, enabled: B
             else ShowCover(api, session.artworkUrl, session.name, it)
         }
     }
-    if (page.before != null) item(key = "older") { OutlinedButton({ change { page.more(api) } }, enabled = enabled) { Text("Load older") } }
+    if (page.before != null) item(key = "older") { SideButton({ change { page.more(api) } }, enabled = enabled) { Text("Load older") } }
 }

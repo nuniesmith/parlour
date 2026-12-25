@@ -465,7 +465,7 @@ class MusicPlayer {
       title: track.title,
       artist: artistNames(track.artists),
       album: track.album,
-      artwork: track.has_cover ? [{ src: posterUrl(track.album_id) }] : [],
+      artwork: track.has_cover ? [{ src: posterUrl(track.album_id, true) }] : [],
     });
     const actions: [MediaSessionAction, MediaSessionActionHandler][] = [
       ['play', () => !this.playing && this.toggle()],

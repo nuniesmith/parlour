@@ -42,7 +42,7 @@ private fun Actions(keep: Keep, item: Kept, remove: (String) -> Unit) {
 internal fun DownloadLine(keep: Keep, id: String, episode: Boolean, title: String, by: String, remove: (String) -> Unit, video: Boolean = false, album: Boolean = false, edition: Edition? = null) {
     val item = keep.find(id)
     if (item == null) Column {
-        OutlinedButton({ keep.download(id, episode, title, by, video, album, edition) }, Modifier.fillMaxWidth()) { Text("Download to this device") }
+        SideButton({ keep.download(id, episode, title, by, video, album, edition) }, Modifier.fillMaxWidth()) { Text("Download to this device") }
         keep.note(id)?.let { Quiet(it) }
     }
     else Row(verticalAlignment = Alignment.CenterVertically) {
@@ -54,7 +54,7 @@ internal fun DownloadLine(keep: Keep, id: String, episode: Boolean, title: Strin
 /** On a show's page. Says of each episode it chose what became of it. */
 @Composable
 internal fun NextDownloads(keep: Keep, series: Video) = Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    OutlinedButton({ keep.downloadNext(series) }, Modifier.fillMaxWidth()) { Text("Download next 3 episodes") }
+    SideButton({ keep.downloadNext(series) }, Modifier.fillMaxWidth()) { Text("Download next 3 episodes") }
     keep.note(series.id)?.let { Quiet(it) }
     keep.chosen[series.id].orEmpty().forEach { episode ->
         val item = keep.find(episode.id)

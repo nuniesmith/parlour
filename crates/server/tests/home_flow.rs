@@ -179,6 +179,7 @@ async fn home_flow() {
             "libraries",
             "continue_watching",
             "next_up",
+            "on_now",
             "recommendations",
             "recently_added",
             "latest",
@@ -383,12 +384,12 @@ async fn home_flow() {
     assert_eq!(cw[1]["poster_item_id"], old_film.to_string());
     assert_eq!(
         cw[0]["wide_artwork"],
-        format!("items/{show_b}/artwork/backdrop")
+        format!("items/{show_b}/artwork/backdrop?v=w780")
     );
     assert_eq!(cw[0]["duration_ms"], 1_200_000);
     assert_eq!(
         cw[1]["wide_artwork"],
-        format!("items/{old_film}/artwork/backdrop")
+        format!("items/{old_film}/artwork/backdrop?v=w780")
     );
     let next_up = home["next_up"].as_array().unwrap();
     assert_eq!(titles(&home["next_up"]), ["Show A S01E02"], "{home}");
@@ -399,7 +400,7 @@ async fn home_flow() {
     let (_, home, _) = client.req(Method::GET, "/api/v1/home", c, None).await;
     assert_eq!(
         home["continue_watching"][0]["wide_artwork"],
-        format!("items/{show_b_ep1}/artwork/still")
+        format!("items/{show_b_ep1}/artwork/still?v=w780")
     );
 
     // D134: once a file holding episodes 1 to 3 is watched, 4 is next.
@@ -418,6 +419,173 @@ async fn home_flow() {
     }
     let (_, home, _) = client.req(Method::GET, "/api/v1/home", c, None).await;
     assert_eq!(titles(&home["next_up"]), ["Show A S01E04"], "{home}");
+
+    // D163: a library says what is left of each title. Of Show A, E1 is
+    // watched, E2 and E4 aren't, and an episode whose file is gone doesn't
+    // count. Show B's only episode is part-way through.
+    let gone = item(&pool, shows, Some(season), "episode", "Show A S01E05", 2).await;
+    sqlx::query("UPDATE media_items SET available = (id <> $1), sort_title = lower(sort_title) WHERE library_id = $2")
+        .bind(gone)
+        .bind(shows)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let list = format!("/api/v1/libraries/{shows}/items");
+    let left = |list: &Value| -> Vec<(String, Value, bool)> {
+        let rows = list.as_array().unwrap().iter();
+        rows.map(|i| {
+            (
+                i["title"].as_str().unwrap().to_string(),
+                i["unwatched_episodes"].clone(),
+                i["user_state"]["played"].as_bool().unwrap(),
+            )
+        })
+        .collect()
+    };
+    let (_, all, _) = client.req(Method::GET, &list, c, None).await;
+    assert_eq!(
+        left(&all),
+        [
+            ("Show A".to_string(), json!(2), false),
+            ("Show B".to_string(), json!(1), false)
+        ],
+        "{all}"
+    );
+    let (_, detail, _) = client
+        .req(Method::GET, &format!("/api/v1/items/{show_a}"), c, None)
+        .await;
+    assert_eq!(detail["unwatched_episodes"], 2);
+    assert_eq!(detail["children"][0]["unwatched_episodes"], 2, "{detail}");
+    let (_, episodes, _) = client
+        .req(Method::GET, &format!("/api/v1/items/{season_b}"), c, None)
+        .await;
+    let episode = &episodes["children"][0];
+    assert_eq!(episode["user_state"]["position_ms"], 60_000, "{episode}");
+    assert_eq!(
+        episode["wide_artwork"],
+        format!("items/{show_b_ep1}/artwork/still?v=w780")
+    );
+    // The last episode watched, the show is: it leaves "unwatched".
+    let (status, _, _) = client
+        .req(
+            Method::POST,
+            &format!("/api/v1/items/{show_b_ep1}/mark"),
+            c,
+            Some(json!({"played": true})),
+        )
+        .await;
+    assert_eq!(status, 200);
+    let (_, all, _) = client.req(Method::GET, &list, c, None).await;
+    assert_eq!(left(&all)[1], ("Show B".to_string(), json!(0), true));
+    let (_, watched, _) = client
+        .req(Method::GET, &format!("/api/v1/items/{season_b}"), c, None)
+        .await;
+    assert_eq!(watched["user_state"]["played"], true, "{watched}");
+    let (_, some, _) = client
+        .req(Method::GET, &format!("{list}?unwatched=true"), c, None)
+        .await;
+    assert_eq!(titles(&some), ["Show A"]);
+    // D165: marking a show marks its episodes, the one without a row too,
+    // and leaves the other show alone. A season does the same for its own.
+    let mark = |id: Uuid, body: Value| {
+        let (client, path) = (&client, format!("/api/v1/items/{id}/mark"));
+        async move { client.req(Method::POST, &path, c, Some(body)).await }
+    };
+    let (status, state, _) = mark(show_a, json!({"played": true})).await;
+    assert_eq!(status, 200, "{state}");
+    assert_eq!(state["played"], true);
+    let (_, state, _) = mark(season_b, json!({"played": false})).await;
+    assert_eq!(state["played"], false);
+    let (_, all, _) = client.req(Method::GET, &list, c, None).await;
+    assert_eq!(
+        left(&all),
+        [
+            ("Show A".to_string(), json!(0), true),
+            ("Show B".to_string(), json!(1), false)
+        ],
+        "{all}"
+    );
+    let (_, home, _) = client.req(Method::GET, "/api/v1/home", c, None).await;
+    assert_eq!(
+        titles(&home["continue_watching"]),
+        ["Old Film"],
+        "B starts afresh"
+    );
+    // A favourite show, and the list of favourites.
+    let (_, state, _) = mark(show_b, json!({"favorite": true})).await;
+    assert_eq!(
+        (&state["is_favorite"], &state["played"]),
+        (&json!(true), &json!(false))
+    );
+    let (_, some, _) = client
+        .req(Method::GET, &format!("{list}?favorite=true"), c, None)
+        .await;
+    assert_eq!(titles(&some), ["Show B"]);
+
+    // The letter index starts the list further down, in title order only.
+    sqlx::query("UPDATE media_items SET sort_title = 'harbour' WHERE id = $1")
+        .bind(show_a)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (from, expected) in [("h", 2), ("I", 1), ("t", 0)] {
+        let (_, some, _) = client
+            .req(Method::GET, &format!("{list}?from={from}"), c, None)
+            .await;
+        assert_eq!(some.as_array().unwrap().len(), expected, "{from}: {some}");
+    }
+    for bad in ["from=5", "from=h&sort=year"] {
+        let (status, _, _) = client
+            .req(Method::GET, &format!("{list}?{bad}"), c, None)
+            .await;
+        assert_eq!(status, 400, "{bad}");
+    }
+
+    // Next Up has one tile a show, whatever season it is at: the episode
+    // after the furthest one watched that has a file. Last watched is first.
+    for (show, seasons, episodes, watched, days_ago) in [
+        ("Long", 1..=3, 3, vec![(1, 1)], 10),
+        ("Gap", 1..=1, 4, vec![(1, 1), (1, 3)], 2),
+        ("Late", 5..=5, 3, vec![(5, 1)], 1),
+    ] {
+        let series = item(&pool, shows, None, "series", show, 500).await;
+        for s in seasons {
+            let title = format!("{show} {s}");
+            let season = item(&pool, shows, Some(series), "season", &title, 500).await;
+            for e in 1..=episodes {
+                let title = format!("{show} {s}x{e}");
+                let id = item(&pool, shows, Some(season), "episode", &title, 500).await;
+                sqlx::query(
+                    "UPDATE media_items SET season_number = $2, episode_number = $3,
+                         available = title <> 'Late 5x2' WHERE id = $1",
+                )
+                .bind(id)
+                .bind(s)
+                .bind(e)
+                .execute(&pool)
+                .await
+                .unwrap();
+                if watched.contains(&(s, e)) {
+                    sqlx::query(
+                        "INSERT INTO user_data (profile_id, item_id, played, last_played_at)
+                         VALUES ($1, $2, true, now() - make_interval(days => $3))",
+                    )
+                    .bind(profile)
+                    .bind(id)
+                    .bind(days_ago)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                }
+            }
+        }
+    }
+    let (_, home, _) = client.req(Method::GET, "/api/v1/home", c, None).await;
+    assert_eq!(
+        titles(&home["next_up"]),
+        ["Late 5x3", "Gap 1x4", "Long 1x2"],
+        "{home}"
+    );
 
     // The new rails can be hidden and reordered like the others.
     let (status, body, _) = client

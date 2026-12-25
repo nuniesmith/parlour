@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -14,16 +15,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.put
-
-/** The web's colours, by a name to read aloud. */
-private val COLORS = listOf("#7c5cbf" to "Purple", "#2f7fc4" to "Blue", "#3d9970" to "Green", "#c4512f" to "Orange",
-    "#b03a6b" to "Pink", "#8a6d2f" to "Gold", "#4d8091" to "Teal")
 
 /** Starting tastes, while there is too little watched to go on. */
 internal fun LazyListScope.genrePicks(personal: Personal, enabled: Boolean, change: (suspend () -> Unit) -> Unit) {
@@ -33,7 +31,7 @@ internal fun LazyListScope.genrePicks(personal: Personal, enabled: Boolean, chan
         Quiet("Choose up to $MOST_GENRES genres to get started.")
         val full = personal.genres.count { it.selected } >= MOST_GENRES
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { personal.genres.forEach { pick ->
-            FilterChip(pick.selected, { change { personal.toggle(pick.genre) } }, { Text(pick.genre) }, enabled = enabled && (pick.selected || !full))
+            Chip(pick.selected, { change { personal.toggle(pick.genre) } }, pick.genre, enabled = enabled && (pick.selected || !full))
         } }
     } }
 }
@@ -55,7 +53,7 @@ private fun Setting(label: String, saved: String, longest: Int, enabled: Boolean
 @Composable
 private fun Choice(chosen: String?, choices: List<Pair<String, String>>, enabled: Boolean, choose: (String) -> Unit) =
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        choices.forEach { (id, label) -> FilterChip(chosen == id, { if (chosen != id) choose(id) }, { Text(label) }, enabled = enabled) }
+        choices.forEach { (id, label) -> Chip(chosen == id, { if (chosen != id) choose(id) }, label, enabled = enabled) }
     }
 
 /** The profile's settings. The server keeps them, so every device follows. */
@@ -67,10 +65,9 @@ internal fun LazyListScope.preferences(personal: Personal, part: Preference, ena
         Choice(viewer.segmentSkip, listOf("button" to "Show a Skip button", "auto" to "Skip automatically", "off" to "Don't offer to skip"), enabled) {
             change { personal.save { put("segment_skip", it) } }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.toggleable(viewer.autoplayNext == true, enabled, Role.Switch) { change { personal.save { put("autoplay_next", it) } } }, verticalAlignment = Alignment.CenterVertically) {
             Text("Play the next episode after a countdown", Modifier.weight(1f))
-            Switch(viewer.autoplayNext == true, { change { personal.save { put("autoplay_next", it) } } },
-                Modifier.semantics { contentDescription = "Play the next episode after a countdown" }, enabled = enabled)
+            OnOff(viewer.autoplayNext == true, enabled)
         }
         Setting("Audio language", viewer.audioLang.orEmpty(), 8, enabled, true) { change { personal.language("audio_lang", it) } }
         Quiet("Such as en. Blank plays the file's default.")
@@ -84,7 +81,7 @@ internal fun LazyListScope.preferences(personal: Personal, part: Preference, ena
     } }
     if (part == Preference.PROFILE) item(key = "profile") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Setting("Profile name", viewer.name, 40, enabled, false) { change { personal.save { put("name", it) } } }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { COLORS.forEach { (color, name) ->
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { PROFILE_COLORS.forEach { (color, name) ->
             val chosen = viewer.avatarColor == color
             Box(Modifier.size(40.dp).clip(CircleShape).background(Color(0xff000000 or color.drop(1).toLong(16)))
                 .border(3.dp, if (chosen) Color.White else Color.Transparent, CircleShape)
@@ -96,19 +93,21 @@ internal fun LazyListScope.preferences(personal: Personal, part: Preference, ena
     if (part != Preference.HOME) return
     val rails = viewer.homeRails.orEmpty()
     item(key = "home") { Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Quiet("The rows on Home and their order. The audiobook rows also order an audiobooks library. This app always shows your libraries at the top.")
+        Quiet("The rows on Home and their order. The audiobook rows also order an audiobooks library. Your libraries are under Search too.")
     } }
     itemsIndexed(rails, key = { _, rail -> "rail-${rail.id}" }) { index, rail ->
         val name = RAIL_LABELS[rail.id] ?: rail.id
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Switch(rail.visible, { shown -> change { personal.arrange(rails.map { if (it.id == rail.id) it.copy(visible = shown) else it }) } },
-                Modifier.semantics { contentDescription = name }, enabled = enabled && rail.id != ALWAYS_SHOWN)
-            Text(name + if (rail.id == ALWAYS_SHOWN) " (always shown)" else "", Modifier.weight(1f).padding(start = 12.dp))
+            val optional = enabled && rail.id != ALWAYS_SHOWN
+            Row(Modifier.weight(1f).toggleable(rail.visible, optional, Role.Switch) { shown -> change { personal.arrange(rails.map { if (it.id == rail.id) it.copy(visible = shown) else it }) } }, verticalAlignment = Alignment.CenterVertically) {
+                OnOff(rail.visible, optional)
+                Text(name + if (rail.id == ALWAYS_SHOWN) " (always shown)" else "", Modifier.padding(start = 12.dp))
+            }
             listOf(Triple("↑", "up", -1), Triple("↓", "down", 1)).forEach { (arrow, way, by) ->
                 TextButton({ change { personal.arrange(rails.shifted(index, by)) } }, Modifier.semantics { contentDescription = "Move $name $way" },
                     enabled = enabled && index + by in rails.indices) { Text(arrow) }
             }
         }
     }
-    item(key = "reset") { OutlinedButton({ change { personal.arrange(RAIL_LABELS.keys.map { parlour.api.HomeRail(it, true) }) } }, enabled = enabled) { Text("Reset Home to default") } }
+    item(key = "reset") { SideButton({ change { personal.arrange(RAIL_LABELS.keys.map { parlour.api.HomeRail(it, true) }) } }, enabled = enabled) { Text("Reset Home to default") } }
 }

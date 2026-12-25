@@ -1,7 +1,10 @@
 package org.parlour.phone
 
 import ALWAYS_SHOWN
+import Chip
 import MOST_GENRES
+import OnOff
+import PROFILE_COLORS
 import Personal
 import RAIL_LABELS
 import androidx.compose.foundation.background
@@ -30,11 +33,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.put
 import parlour.api.HomeRail
 import Preference
+import SideButton
 import shifted
-
-/** The web's colours, by a name to read aloud. */
-private val COLORS = listOf("#7c5cbf" to "Purple", "#2f7fc4" to "Blue", "#3d9970" to "Green", "#c4512f" to "Orange",
-    "#b03a6b" to "Pink", "#8a6d2f" to "Gold", "#4d8091" to "Teal")
 
 /** Starting tastes, while there is too little watched to go on. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -45,7 +45,7 @@ internal fun LazyListScope.genrePicks(personal: Personal, change: (suspend () ->
         Quiet("Choose up to $MOST_GENRES genres to get started.")
         val full = personal.genres.count { it.selected } >= MOST_GENRES
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { personal.genres.forEach { pick ->
-            FilterChip(pick.selected, { change { personal.toggle(pick.genre) } }, { Text(pick.genre) }, Modifier.remoteFocus(), enabled = pick.selected || !full)
+            Chip(pick.selected, { change { personal.toggle(pick.genre) } }, pick.genre, Modifier.remoteFocus(), enabled = pick.selected || !full)
         } }
     } }
 }
@@ -70,7 +70,7 @@ private fun Setting(label: String, saved: String, longest: Int, optional: Boolea
 private fun Options(chosen: String?, choices: List<Pair<String, String>>, start: Boolean = false, choose: (String) -> Unit) =
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         choices.forEachIndexed { i, (id, label) ->
-            FilterChip(chosen == id, { if (chosen != id) choose(id) }, { Text(label) }, Modifier.remoteFocus(start && i == 0))
+            Chip(chosen == id, { if (chosen != id) choose(id) }, label, Modifier.remoteFocus(start && i == 0))
         }
     }
 
@@ -93,7 +93,7 @@ internal fun LazyListScope.preferences(page: Page, personal: Personal, part: Pre
         Row(Modifier.fillMaxWidth().remoteFocus().toggleable(viewer.autoplayNext == true, role = Role.Switch) { change { personal.save { put("autoplay_next", it) } } }
             .padding(if (isTv) 8.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Play the next episode after a countdown", Modifier.weight(1f))
-            Switch(viewer.autoplayNext == true, null)
+            OnOff(viewer.autoplayNext == true)
         }
         Setting("Audio language", viewer.audioLang.orEmpty(), 8, true) { change { personal.language("audio_lang", it) } }
         Quiet("Such as en. Blank plays the file's default.")
@@ -109,7 +109,7 @@ internal fun LazyListScope.preferences(page: Page, personal: Personal, part: Pre
     if (part == null || part == Preference.PROFILE) item(key = "profile") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (part == null) Text("Profile", style = MaterialTheme.typography.titleLarge)
         Setting("Profile name", viewer.name, 40, false) { change { personal.save { put("name", it) } } }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { COLORS.forEach { (color, name) ->
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { PROFILE_COLORS.forEach { (color, name) ->
             val chosen = viewer.avatarColor == color
             Box(Modifier.remoteFocus().padding(if (isTv) 5.dp else 0.dp).size(40.dp).clip(CircleShape).background(Color(0xff000000 or color.drop(1).toLong(16)))
                 .border(3.dp, if (chosen) Color.White else Color.Transparent, CircleShape)
@@ -122,14 +122,17 @@ internal fun LazyListScope.preferences(page: Page, personal: Personal, part: Pre
     val rails = viewer.homeRails.orEmpty()
     item(key = "home") { Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (part == null) Text("Home Screen", style = MaterialTheme.typography.titleLarge)
-        Quiet("The rows on Home and their order. The audiobook rows also order an audiobooks library. This app always shows your libraries at the top.")
+        Quiet("The rows on Home and their order. The audiobook rows also order an audiobooks library. " + if (isTv) "This app always shows your libraries at the top." else "Your libraries are under Search too.")
     } }
     itemsIndexed(rails, key = { _, rail -> "rail-${rail.id}" }) { index, rail ->
         val name = RAIL_LABELS[rail.id] ?: rail.id
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Switch(rail.visible, { shown -> change { personal.arrange(rails.map { if (it.id == rail.id) it.copy(visible = shown) else it }) } },
-                Modifier.remoteFocus().semantics { contentDescription = name }, enabled = rail.id != ALWAYS_SHOWN)
-            Text(name + if (rail.id == ALWAYS_SHOWN) " (always shown)" else "", Modifier.weight(1f).padding(start = 12.dp))
+            val optional = rail.id != ALWAYS_SHOWN
+            Row(Modifier.weight(1f).remoteFocus().toggleable(rail.visible, optional, Role.Switch) { shown -> change { personal.arrange(rails.map { if (it.id == rail.id) it.copy(visible = shown) else it }) } }
+                .padding(if (isTv) 8.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
+                OnOff(rail.visible, optional)
+                Text(name + if (optional) "" else " (always shown)", Modifier.padding(start = 12.dp))
+            }
             listOf(Triple("↑", "up", -1), Triple("↓", "down", 1)).forEach { (arrow, way, by) ->
                 val room = index + by in rails.indices
                 TextButton({ if (room) change { personal.arrange(rails.shifted(index, by)) } }, Modifier.remoteFocus().semantics { contentDescription = "Move $name $way" },
@@ -138,6 +141,6 @@ internal fun LazyListScope.preferences(page: Page, personal: Personal, part: Pre
         }
     }
     item(key = "reset") {
-        OutlinedButton({ change { personal.arrange(RAIL_LABELS.keys.map { HomeRail(it, true) }) } }, Modifier.remoteFocus()) { Text("Reset Home to default") }
+        SideButton({ change { personal.arrange(RAIL_LABELS.keys.map { HomeRail(it, true) }) } }, Modifier.remoteFocus()) { Text("Reset Home to default") }
     }
 }

@@ -13,6 +13,7 @@
   const moderation = '/api/v1/admin/requests';
   const admin = $derived(session.me?.user.is_admin);
   let rows = $state<RequestRow[]>([]), limits = $state<Limit[]>([]);
+  const KINDS = [['movie', 'Movies'], ['series', 'TV shows'], ['ebooks', 'Ebooks'], ['audiobooks', 'Audiobooks']];
   let kind = $state('movie'), q = $state('');
   const book = $derived(kind === 'ebooks' || kind === 'audiobooks');
   let results = $state<Search | null>(null);
@@ -81,8 +82,12 @@
 <fieldset disabled={busy}>
   <h2>Find a title</h2>
   <form onsubmit={e => { e.preventDefault(); void run(search); }}>
-    <select aria-label="Media type" bind:value={kind} onchange={reset}><option value="movie">Movies</option><option value="series">TV shows</option><option value="ebooks">Ebooks</option><option value="audiobooks">Audiobooks</option></select>
-    <input type="search" aria-label="Title" placeholder={book ? 'Book title and author' : 'Search TMDB'} bind:value={q} maxlength="200" oninput={reset} />
+    <div class="choices" role="group" aria-label="Media type">
+      {#each KINDS as [id, label] (id)}
+        <button type="button" aria-pressed={kind === id} onclick={() => { kind = id; reset(); }}>{label}</button>
+      {/each}
+    </div>
+    <input class="find" type="search" aria-label="Title" placeholder={book ? 'Book title and author' : 'Search TMDB'} bind:value={q} maxlength="200" oninput={reset} />
     <button class="btn primary" disabled={!q.trim()}>{book ? 'Request book' : 'Search'}</button>
   </form>
   {#if book}<p class="dim">An administrator chooses the release. Books count toward your movie and book limit.</p>{/if}
@@ -161,8 +166,9 @@
   fieldset { max-width: 58rem; border: 0; padding: 0; margin: 0; min-width: 0; }
   form, header, article { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem; padding: .9rem 0; }
   article, details form { border-bottom: 1px solid #8884; overflow-wrap: anywhere; }
-  article > div, article > strong, input[type=search] { flex: 1 1 12rem; min-width: 0; }
-  input:not([type=checkbox]), select { color: inherit; background: var(--bg-raise); padding: .6rem; border: 1px solid #8886; border-radius: .5rem; }
+  article > div, article > strong, .find { flex: 1 1 12rem; min-width: 0; }
+  .choices { flex: 1 0 100%; }
+  input:not([type=checkbox], .find), select { color: inherit; background: var(--bg-raise); padding: .6rem; border: 1px solid #8886; border-radius: .5rem; }
   input[type=number] { width: 5rem; }
   header { justify-content: space-between; margin-top: 1rem; }
   .status, article button { text-transform: capitalize; }

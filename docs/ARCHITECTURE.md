@@ -881,8 +881,8 @@ The owner uses subtitles on most playback.
   for a movie, the last episode, and episodes without both
   numbers. It is shaped like a Home Next Up row (series
   title, poster pick) and sent whatever `autoplay_next`
-  says. The 1.6 Next Up query is not used: its
-  unplayed-only filter would stop a rewatch from rolling.
+  says. Home's Next Up query is not used: it starts after the
+  furthest episode watched, so a rewatch would never roll.
   In the player, with autoplay on, a next episode, and not
   a preview, the countdown card is up while the playhead is
   in the credits — from their start to their end, or on to
@@ -989,7 +989,8 @@ The owner uses subtitles on most playback.
   `parlour_catalog::book_meta` / `book_sync`), plus an admin's
   manual match against Google Books or Open Library
   (`parlour_metadata::books`), kept server-side in `book_sidecars`;
-  embedded cover art is extracted into the artwork cache when the
+  embedded cover art is extracted into the artwork cache (whose
+  pictures are sent at the size a page shows, D166) when the
   folder has no image. A book with any new, changed
   or missing file is re-probed and rebuilt whole; unchanged books
   are skipped. Listening progress is `book_progress`, per profile

@@ -93,6 +93,7 @@ class TelevisionTest {
             path == "podcasts/transcript-search" -> "[]"
             path == "search" -> """{"items":[],"channels":[${channel("a")}],"stations":[${station("n", "Night Radio", "Late")}]}"""
             path == "livetv/channels" -> "[${channel("a")},${channel("b")},${channel("c")},${channel("d")}]"
+            path == "livetv/on-now" -> "[${channel("a")},${channel("b")},${channel("d")}]"
             path == "livetv/guide" -> {
                 val later = Instant.parse(request.url.queryParameter("from")!!).isAfter(Instant.now())
                 val a = if (later) programme("a9", "Tomorrow’s Tides", 1440, 1500) else "$tides,$report,${programme("a2", "Weather at Sea", 60, 120)}"
@@ -185,8 +186,12 @@ class TelevisionTest {
     @Test fun channelsLeadToTheGuideAndAProgramme() {
         assumeFalse(isTv)
         start()
+        // Home has what is on, a tap away.
+        shown("The Salt Road")
+        shown("102 Little Boats")
+        picture("home-on-now")
         click("Live TV")
-        shown("101 Harbour News")
+        shown("103 Night Films")
         shown("Morning Tides")
         shown("No guide information")
         picture("live-channels")
@@ -213,6 +218,20 @@ class TelevisionTest {
         // Not on yet: Watch says it is the channel that opens.
         click("Harbour Report")
         shown("Watch 101 Harbour News now")
+    }
+
+    @Test fun whatIsOnNowIsAskedForWhileHomeIsSeen() {
+        start()
+        shown("The Salt Road")
+        fun asked() = calls.count { it == "livetv/on-now" }
+        assertEquals(1, asked())
+        ui.mainClock.advanceTimeBy(61_000)
+        until("not asked again") { asked() == 2 }
+        ui.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        ui.mainClock.advanceTimeBy(300_000)
+        assertEquals("nobody sees it", 2, asked())
+        ui.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        until("not asked on return") { asked() == 3 }
     }
 
     @Test @Config(qualifiers = "w820dp-h390dp-land-xhdpi") fun aChannelPlaysAndChangesWithoutKeepingTheOldOne() {
@@ -416,9 +435,9 @@ class TelevisionTest {
         start()
         click("Search")
         ui.onNode(hasSetTextAction()).performTextInput("night")
-        shown("Channels")
+        shown("Live TV")
         shown("101 Harbour News")
-        shown("Radio stations")
+        shown("Radio")
         picture("live-search")
         click("Night Radio")
         tuned("n")

@@ -3669,3 +3669,90 @@ with a word.
     server names the picture: the episode's still, else a backdrop.
   - Fire TV keeps its buttons on Home, because a remote would have to cross the
     whole page to reach a bar at the bottom.
+- **D163. A library shows what is left to watch.** Decided 2026-12-25.
+  - A watched film, episode, season or series has a tick on its picture. A
+    series or season with episodes left shows how many. The web and every app
+    show the same.
+  - A series or season is watched when no available episode is left, whatever
+    its own mark says, and **Unwatched only** follows that. So a new episode
+    brings a finished show back. An episode whose file is gone doesn't count.
+  - The letters down the side go with the title order only. In the apps a letter
+    starts the list there (`from` on a library's items), because they load 60
+    titles at a time. The web already has the whole list and scrolls to it. Fire
+    TV has a **Letter** filter instead: a remote would have to cross every row
+    to reach the side.
+  - A season lists its episodes with their stills, length and place.
+- **D164. Home shows what is on Live TV now.** Decided 2026-12-25.
+  - **On now** is a Home row like the others: it can be moved and hidden. By
+    default it follows Next up; a profile that has arranged its Home gets it
+    last.
+  - It holds the first 20 channels with a programme on, in channel order, and is
+    asked for every minute while Home is open. Channels without a guide are left
+    out, because the row would have nothing to say about them.
+  - An admin sees what the profile was granted, without hidden channels, as in
+    Home's other rows.
+- **D165. A show or season can be marked as a whole, and its page leads with its
+  picture.** Decided 2026-12-25.
+  - **Watched** on a show or season marks every episode in it, also those whose
+    file is gone. The mark is kept on the episodes only, so D163's counts stay
+    right when a new one arrives. It asks first, because it ticks episodes nobody
+    saw. Taking it away starts every episode from the beginning.
+  - A title's wide picture lies behind the top of its page: its backdrop, else an
+    episode's still. Its marks and ratings are one row under Play. The web and
+    every app show the same.
+  - **Favourites** is one more filter on a library, not a page of its own.
+  - On phones, rows of pictures run to the screen's edge. Fire TV keeps a margin,
+    because some screens cut their edge off.
+- **D166. A picture is sent at the size it is shown.** Decided 2026-12-25.
+  - `?v=w300` (a tile), `w780` (a card or a large cover) or `w1280` (behind a
+    page) on an item's artwork asks for a copy no wider than that. The `w300`
+    posters TMDB gave are used where they are cached. FFmpeg makes every other
+    copy the first time a page asks for it. Copies are kept in the artwork folder,
+    never beside the media. A backdrop from TMDB is 0.3 to 1.6 MB, and about
+    60 kB as `w780`.
+  - Podcast artwork is sent at most 780 pixels wide, whatever the publisher made.
+  - Artwork comes with an `ETag` and `no-cache`: browsers and apps keep it, and ask
+    each time whether it changed. So a new match shows at once. The phone apps
+    keep up to 100 MB of pictures between runs, and no other answers.
+- **D167. Home is the same page on the web and in every app.** Decided
+  2026-12-25.
+  - The rows, their order, tiles, icons and colours are the same. A library's
+    tile has its kind's colour and icon, a backdrop if a title has one, and how
+    much it holds. A › after a row's heading means that it opens the page the row
+    is a part of.
+  - A phone has no room for the web's sidebar. So Discover and Requests are on
+    Home, the profile's picture in the corner opens Settings, and a profile that
+    hides **Libraries** finds them under Search.
+  - Home has no Refresh button. Pulling it down loads it again, and so does
+    coming back to the app after five minutes. The apps ask for what is on now
+    only while they are in view.
+  - Fire TV keeps Search, Discover, Requests and the libraries first, whatever
+    the profile chose, because it has no other way to them.
+  - Parlour is always dark, so the iPhone's keyboard and the browser's own
+    controls are too.
+- **D168. Every page is laid out and worded the same on the web and in every
+  app.** Decided 2026-12-25.
+  - A list's choices are pills, amber once chosen: its views or orders first,
+    then its filters. A filter with many values is a pill that opens a list, named
+    by what it filters until something is chosen.
+  - A page has one amber button, for what the page is about. Its other buttons are
+    dark, and one that deletes is red. What a row offers besides opening or
+    playing is behind its ⋯.
+  - An audiobooks library has the same views everywhere: Home, Books, Series,
+    Authors and Collections.
+  - Lengths read "1 h 42 min" and release dates "20 Dec 2026". A title without a
+    picture shows its first letter.
+  - Preferences save as they are chosen. Only text has a Save button.
+  - The apps' Settings have a row for switching profile and one for changing
+    server. A book that plays goes on until another profile is chosen; then its
+    place is saved for the one who heard it. Downloads stay with their profile.
+  - Some differences stay. The web keeps its sidebar and the thumbs under its
+    posters (D50). Fire TV opens a row's ⋯ as a dialog, which a remote walks more
+    easily, and leaves it off Continue listening, because the book's page has the
+    same buttons.
+- **D169. Next up has one tile for each show.** Decided 2026-12-25, in the full
+  review. It is the episode after the furthest one the profile has watched that
+  has a file, so an episode skipped before that isn't offered (as in D145). The
+  show watched last comes first, twelve at most. Specials never lead: they have no
+  place in the running order. Postgres's `jit` is off for Parlour's connections,
+  because compiling a page's query took longer than running it.

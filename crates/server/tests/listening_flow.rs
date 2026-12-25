@@ -774,18 +774,16 @@ async fn listening_flow() {
         .iter()
         .map(|r| r["id"].as_str().unwrap().to_string())
         .collect();
-    assert_eq!(
-        rails[6..],
-        [
-            "continue_listening",
-            "continue_series",
-            "recently_added_books",
-            "recent_series",
-            "discover_books",
-            "listen_again",
-            "newest_authors"
-        ]
-    );
+    let books = [
+        "continue_listening",
+        "continue_series",
+        "recently_added_books",
+        "recent_series",
+        "discover_books",
+        "listen_again",
+        "newest_authors",
+    ];
+    assert!(rails.ends_with(&books.map(String::from)), "{rails:?}");
     let (status, v) = app
         .req(
             Method::PATCH,

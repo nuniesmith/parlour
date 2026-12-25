@@ -3,48 +3,44 @@
   // language to prefer. Playback-info reads both.
   import { session } from '$lib/session.svelte';
   import { updateActiveProfile } from '$lib/preferences';
+  import Setting from '$lib/Setting.svelte';
 
-  const p = session.me?.active_profile;
-  let form = $state({
-    subtitle_mode: p?.subtitle_mode ?? 'auto',
-    subtitle_lang: p?.subtitle_lang ?? '',
-  });
-  let notice = $state<string | null>(null);
+  const MODES = [
+    ['auto', 'Auto'],
+    ['always', 'Always on'],
+    ['never', 'Never'],
+  ];
+
+  const p = $derived(session.me?.active_profile);
   let error = $state<string | null>(null);
-  let saving = $state(false);
 
-  async function save(event: SubmitEvent) {
-    event.preventDefault();
-    error = null;
-    notice = null;
-    const body: Record<string, unknown> = { subtitle_mode: form.subtitle_mode };
-    const lang = form.subtitle_lang.trim();
-    if (lang) body.subtitle_lang = lang;
-    else body.clear_subtitle_lang = true;
-    saving = true;
+  async function save(body: Record<string, unknown>) {
     const r = await updateActiveProfile(body);
-    saving = false;
-    if (r.ok) notice = 'Saved.';
-    else error = r.error;
+    error = r.error;
+    return r.ok;
   }
 </script>
 
 <h2>Subtitles</h2>
-
-<form class="form" onsubmit={save}>
+<div class="form">
   {#if error}<p class="error" role="alert">{error}</p>{/if}
-  {#if notice}<p class="notice" role="status">{notice}</p>{/if}
-  <div class="field">
-    <label for="submode">Subtitles</label>
-    <select id="submode" bind:value={form.subtitle_mode}>
-      <option value="auto">Auto (forced / language match)</option>
-      <option value="always">Always on</option>
-      <option value="never">Never</option>
-    </select>
+  <div>
+    <div class="choices" role="group" aria-label="Subtitles">
+      {#each MODES as [id, label] (id)}
+        <button type="button" aria-pressed={p?.subtitle_mode === id} onclick={() => save({ subtitle_mode: id })}
+          >{label}</button
+        >
+      {/each}
+    </div>
+    <p class="hint">Auto shows forced subtitles, or those in your language.</p>
   </div>
-  <div class="field">
-    <label for="sublang">Preferred subtitle language (e.g. en; blank = no preference)</label>
-    <input id="sublang" bind:value={form.subtitle_lang} maxlength="8" />
+  <div>
+    <Setting
+      label="Subtitle language"
+      saved={p?.subtitle_lang ?? ''}
+      maxlength={8}
+      save={(lang) => save(lang ? { subtitle_lang: lang } : { clear_subtitle_lang: true })}
+    />
+    <p class="hint">Such as en. Blank prefers none.</p>
   </div>
-  <p><button class="btn primary" type="submit" disabled={saving}>Save</button></p>
-</form>
+</div>

@@ -3,17 +3,20 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { api } from '$lib/api';
-  import Poster from '$lib/Poster.svelte';
+  import Pill from '$lib/Pill.svelte';
   import Feedback from '$lib/Feedback.svelte';
   import Rail from '$lib/Rail.svelte';
+  import WatchedMark from '$lib/WatchedMark.svelte';
   import SegmentEditor from '$lib/SegmentEditor.svelte';
   import { session } from '$lib/session.svelte';
   import {
-    backdropUrl,
-    airedDate,
+    episodeLabel,
     episodeNumbers,
     formatBytes,
-    formatDurationMs,
+    formatLength,
+    posterUrl,
+    watchedLabel,
+    wideUrl,
     type Item,
     type ItemDetail,
     type RecommendationRow,
@@ -22,24 +25,53 @@
 
   let detail = $state<ItemDetail | null>(null);
   let related = $state<Item[]>([]);
+  /** The episode a show's Play button opens. */
+  let next = $state<Item | null>(null);
   let error = $state<string | null>(null);
   /** The edition chosen here (D158), by its file. */
   let edition = $state<string | null>(null);
   let seasons = $state<Record<string, Item[]>>({});
 
-  async function mark(body: { played?: boolean; favorite?: boolean }) {
-    if (!detail) return;
-    const { data } = await api<UserState>(`/api/v1/items/${detail.id}/mark`, {
+  /** A show or season marks every episode in it (D165), so that asks first. */
+  async function mark(item: Item, body: { played?: boolean; favorite?: boolean }) {
+    const all = body.played !== undefined && ['series', 'season'].includes(item.kind);
+    if (
+      all &&
+      !confirm(
+        body.played
+          ? `Mark all of “${item.title}” as watched? Every episode gets a tick, also the ones you haven’t seen.`
+          : `Mark all of “${item.title}” as unwatched? Every episode loses its tick and starts from the beginning.`,
+      )
+    )
+      return;
+    const { data } = await api<UserState>(`/api/v1/items/${item.id}/mark`, {
       method: 'POST',
       body: JSON.stringify(body),
     });
-    if (data && detail) detail = { ...detail, user_state: data };
+    if (!data || !detail) return;
+    if (item.id === detail.id) detail = { ...detail, user_state: data };
+    if (all) await recount(detail.id);
+  }
+
+  /** What is left of a show, after its episodes changed. */
+  async function recount(id: string) {
+    const open = openSeason;
+    const [show, left, season] = await Promise.all([
+      api<ItemDetail>(`/api/v1/items/${id}`),
+      api<Item[]>(`/api/v1/items/${id}/next-episodes`),
+      open ? api<ItemDetail>(`/api/v1/items/${open}`) : null,
+    ]);
+    if (page.params.id !== id) return;
+    if (show.data) detail = show.data;
+    next = left.data?.[0] ?? null;
+    seasons = open && season?.data ? { [open]: season.data.children } : {};
   }
   let openSeason = $state<string | null>(null);
 
   async function load(id: string) {
     detail = null;
     related = [];
+    next = null;
     seasons = {};
     openSeason = null;
     const { data, error: err } = await api<ItemDetail>(`/api/v1/items/${id}`);
@@ -52,6 +84,10 @@
     if (data) {
       detail = data;
       edition = data.editions.find((e) => e.selected)?.file_id ?? null;
+      if (data.kind === 'series') {
+        const left = await api<Item[]>(`/api/v1/items/${id}/next-episodes`);
+        if (page.params.id === id) next = left.data?.[0] ?? null;
+      }
       if (data.kind === 'movie' || data.kind === 'series') {
         const result = await api<RecommendationRow[]>(`/api/v1/recommendations?seed=${id}`);
         if (page.params.id === id) related = result.data?.[0]?.items ?? [];
@@ -67,11 +103,15 @@
     if (id && detail && detail.id !== id) void load(id);
   });
 
-  const hasBackdrop = $derived(
-    detail?.images.some(
-      (i) => i.kind === 'backdrop' && i.path !== '' && !i.path.startsWith('pending:'),
-    ) ?? false,
-  );
+  /** "2. Pilot" in a season's list, or "5 Mar 2024 · Ann". */
+  function listed(ep: Item): string | null {
+    if (ep.aired_on) return episodeLabel(null, null, ep.title, null, ep.aired_on);
+    const number = ep.episode_number === null ? null : episodeNumbers(ep.episode_number, ep.episode_number_end);
+    return [number, ep.title].filter(Boolean).join('. ');
+  }
+
+  const wide = $derived(detail && wideUrl(detail));
+  const length = $derived(detail?.files.find((f) => f.duration_ms)?.duration_ms);
 
   async function toggleSeason(season: Item) {
     if (openSeason === season.id) {
@@ -86,64 +126,115 @@
   }
 </script>
 
+{#snippet episodeList(episodes: Item[])}
+  {@const pictured = episodes.some((e) => e.wide_artwork)}
+  <ul class="episodes">
+    {#each episodes as ep (ep.id)}
+      <li>
+        <a href={`/item/${ep.id}`}>
+          {#if pictured}
+            <span class="still">
+              {#if ep.wide_artwork}<img src={`/api/v1/${ep.wide_artwork}`} alt="" loading="lazy" />{/if}
+              <WatchedMark item={ep} />
+              {#if !ep.user_state?.played && ep.user_state?.position_ms && ep.duration_ms}
+                <span class="part" style={`width: ${Math.min(100, (ep.user_state.position_ms / ep.duration_ms) * 100)}%`}></span>
+              {/if}
+            </span>
+          {/if}
+          <span class="ep">
+            <span>{listed(ep)}</span>
+            <span class="ep-state">
+              {#if !ep.available}<span class="error">Unavailable</span>{/if}
+              {[formatLength(ep.duration_ms), watchedLabel(ep)].filter(Boolean).join(' · ')}
+            </span>
+          </span>
+        </a>
+      </li>
+    {/each}
+  </ul>
+{/snippet}
+
 {#if error}
   <p class="error" role="alert">{error}</p>
 {:else if !detail}
   <p class="dim">Loading…</p>
 {:else}
-  <div class="hero">
-    {#if hasBackdrop}
-      <img class="backdrop" src={backdropUrl(detail)} alt="" />
+  {@const item = detail}
+  <div class="hero" class:pictured={wide}>
+    {#if wide}
+      <img class="wide" src={wide} srcset={`${wide}?v=w1280 1280w, ${wide} 1920w`} alt="" />
     {/if}
-    <div class="hero-inner">
-      <div class="poster-wrap"><Poster item={detail} controls={false} /></div>
+    <div class="title-head" class:bare={!detail.has_poster}>
+      {#if detail.has_poster}<img class="cover" src={posterUrl(detail.id)} alt="" />{/if}
       <div class="info">
+        {#if detail.series_id}<a class="show" href={`/item/${detail.series_id}`}>{detail.series_title}</a>{/if}
         <h1>{detail.title}</h1>
         <p class="meta">
+          {#if detail.kind === 'episode'}
+            {@const where = episodeLabel(detail.season_number, detail.episode_number, null, detail.episode_number_end, detail.aired_on)}
+            {#if where && where !== detail.title}<span>{where}</span>{/if}
+          {/if}
           {#if detail.year}<span>{detail.year}</span>{/if}
           {#if detail.content_rating}<span class="chip">{detail.content_rating}</span>{/if}
           {#if detail.vote_average}<span>★ {detail.vote_average.toFixed(1)}</span>{/if}
-          {#if detail.metadata_status !== 'matched'}<span class="chip">{detail.metadata_status}</span>{/if}
+          {#if length}<span>{formatLength(length)}</span>{/if}
+          {#if session.me?.user.is_admin && detail.metadata_status !== 'matched'}<span class="chip">{detail.metadata_status}</span>{/if}
         </p>
         {#if detail.genres.length}
           <p class="genres">
             {#each detail.genres as g (g)}<span class="chip">{g}</span>{/each}
           </p>
         {/if}
-        {#if detail.overview}<p class="overview">{detail.overview}</p>{/if}
-        <Feedback item={detail} />
+      </div>
+      <div class="about">
         {#if detail.files.length > 0}
           <p class="actions">
             <a
               class="btn primary big"
-              href={`/watch/${detail.id}${edition ? `?file=${edition}` : ''}`}>▶ Play</a
+              href={`/watch/${detail.id}${edition ? `?file=${edition}` : ''}`}
+              >{!detail.user_state?.played && detail.user_state?.position_ms ? 'Resume' : 'Play'}</a
             >
             {#if detail.editions.length}
-              <select aria-label="Edition" bind:value={edition}>
+              <select class="pick" aria-label="Edition" bind:value={edition}>
                 {#each detail.editions as e (e.file_id)}
                   <option value={e.file_id}
-                    >{e.name ?? 'Standard'} · {formatDurationMs(e.duration_ms)}</option
+                    >{e.name ?? 'Standard'} · {formatLength(e.duration_ms)}</option
                   >
                 {/each}
               </select>
             {/if}
-            <button
-              class="btn"
-              onclick={() => mark({ played: !(detail?.user_state?.played ?? false) })}
-            >
-              {detail.user_state?.played ? 'Mark unplayed' : 'Mark played'}
-            </button>
-            <button
-              class="btn"
-              aria-pressed={detail.user_state?.is_favorite ?? false}
-              onclick={() => mark({ favorite: !(detail?.user_state?.is_favorite ?? false) })}
-            >
-              {detail.user_state?.is_favorite ? '★ Favourite' : '☆ Favourite'}
-            </button>
           </p>
         {:else if detail.kind === 'series'}
-          <p class="dim">Pick an episode below to play.</p>
+          {#if next}
+            <p class="actions">
+              <a class="btn primary big" href={`/watch/${next.id}`}
+                >Play {episodeLabel(next.season_number, next.episode_number, null, next.episode_number_end, next.aired_on)}</a
+              >
+            </p>
+          {:else}
+            <p class="dim">Pick an episode below to play.</p>
+          {/if}
         {/if}
+        <div class="marks">
+          {#if !['series', 'season'].includes(item.kind) || typeof item.unwatched_episodes === 'number'}
+            {@const played = item.user_state?.played ?? false}
+            <Pill label="Watched" of={item.title} on={played} onclick={() => mark(item, { played: !played })}>
+              <path d="M5 12.5 10 17.5 19.5 7" />
+            </Pill>
+          {/if}
+          {#if item.kind !== 'season'}
+            <Pill
+              label="Favourite"
+              of={item.title}
+              on={item.user_state?.is_favorite ?? false}
+              onclick={() => mark(item, { favorite: !(item.user_state?.is_favorite ?? false) })}
+            >
+              <path d="M12 3.8 14.5 9.2 20.4 9.9 16 14 17.2 19.8 12 16.9 6.8 19.8 8 14 3.6 9.9 9.5 9.2Z" />
+            </Pill>
+          {/if}
+          <Feedback {item} />
+        </div>
+        {#if detail.overview}<p class="overview">{detail.overview}</p>{/if}
       </div>
     </div>
   </div>
@@ -166,31 +257,25 @@
       <div class="season">
         <button class="season-head" onclick={() => toggleSeason(season)}>
           {season.title}
-          <span class="dim">{openSeason === season.id ? '▾' : '▸'}</span>
+          <span class="dim">{watchedLabel(season) ?? ''} {openSeason === season.id ? '▾' : '▸'}</span>
         </button>
         {#if openSeason === season.id}
           {#if seasons[season.id]}
-            <ul class="episodes">
-              {#each seasons[season.id] as ep (ep.id)}
-                <li>
-                  <a href={`/item/${ep.id}`}>
-                    <span class="ep-num">{ep.aired_on
-                        ? airedDate(ep.aired_on)
-                        : ep.episode_number === null
-                        ? ''
-                        : episodeNumbers(ep.episode_number, ep.episode_number_end)}</span>
-                    <span class="ep-title">{ep.aired_on && ep.title === airedDate(ep.aired_on) ? '' : ep.title}</span>
-                    {#if !ep.available}<span class="error">Unavailable</span>{/if}
-                  </a>
-                </li>
-              {/each}
-            </ul>
+            <p class="season-mark">
+              <button class="btn small" onclick={() => mark(season, { played: !season.user_state?.played })}>
+                {season.user_state?.played ? 'Mark season unwatched' : 'Mark season watched'}
+              </button>
+            </p>
+            {@render episodeList(seasons[season.id])}
           {:else}
             <p class="dim">Loading episodes…</p>
           {/if}
         {/if}
       </div>
     {/each}
+  {:else if detail.kind === 'season' && detail.children.length}
+    <h2>Episodes</h2>
+    <div class="season">{@render episodeList(detail.children)}</div>
   {/if}
 
   {#if detail.files.length}
@@ -199,9 +284,7 @@
       <div class="file">
         <p class="file-name">{file.relative_path}</p>
         <p class="dim">
-          {file.container ?? 'unknown container'} · {formatBytes(file.size_bytes)} · {formatDurationMs(
-            file.duration_ms,
-          )}
+          {file.container ?? 'unknown container'} · {formatBytes(file.size_bytes)} · {formatLength(file.duration_ms)}
           {#if file.probe_error}<span class="error">probe failed: {file.probe_error}</span>{/if}
         </p>
         <p class="dim streams">
@@ -240,45 +323,49 @@
     background: var(--bg-raise);
     border: 1px solid var(--line);
   }
-  .backdrop {
+  /* At the right, fading into the words. A phone has it above them. */
+  .wide {
     position: absolute;
-    inset: 0;
-    width: 100%;
+    top: 0;
+    right: 0;
+    width: 72%;
     height: 100%;
     object-fit: cover;
-    opacity: 0.32;
+    mask-image: linear-gradient(to right, transparent, rgb(0 0 0 / 0.8) 70%);
   }
-  .hero-inner {
+  .title-head {
     position: relative;
-    display: flex;
-    gap: 1.6rem;
+    margin: 0;
     padding: 1.6rem;
+  }
+  .bare {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cover {
+    width: 100%;
+    aspect-ratio: var(--poster-ratio);
+    object-fit: cover;
+    border-radius: var(--radius);
+  }
+  .marks {
+    display: flex;
     flex-wrap: wrap;
+    gap: 0.4rem;
+    margin: 0.9rem 0;
   }
-  .poster-wrap {
-    width: 200px;
-    flex: 0 0 auto;
+  .season-mark {
+    margin: 0;
+    padding: 0 1rem 0.8rem;
   }
-  .actions select {
-    background: var(--bg-raise);
-    border: 1px solid var(--line);
-    border-radius: 0.6rem;
-    padding: 0.55rem 0.8rem;
-    max-width: 100%;
-  }
-  .info {
-    flex: 1 1 320px;
-    min-width: 0;
-  }
-  .info h1 {
-    margin: 0.2rem 0 0.6rem;
-    font-size: 2rem;
+  .show {
+    font-weight: 600;
   }
   .meta {
     display: flex;
-    gap: 0.8rem;
+    gap: 0.4rem 0.8rem;
     align-items: center;
     flex-wrap: wrap;
+    margin: 0.4rem 0;
   }
   .genres {
     display: flex;
@@ -330,21 +417,49 @@
   .episodes {
     list-style: none;
     margin: 0;
-    padding: 0 1rem 0.8rem;
+    padding: 0 1rem 0.4rem;
   }
   .episodes a {
     display: flex;
+    align-items: center;
     gap: 0.8rem;
-    padding: 0.45rem 0.2rem;
+    padding: 0.55rem 0.2rem;
+  }
+  .episodes li + li {
     border-top: 1px solid var(--line);
   }
   .episodes a:hover {
     color: var(--accent);
   }
-  .ep-num {
+  .still {
+    position: relative;
+    flex: 0 0 9rem;
+    aspect-ratio: 16 / 9;
+    border-radius: 0.5rem;
+    overflow: hidden;
+    background: linear-gradient(160deg, #2a3350, #171c2a);
+  }
+  .still img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .part {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    height: 4px;
+    background: var(--accent);
+  }
+  .ep {
+    display: grid;
+    gap: 0.15rem;
+    min-width: 0;
+  }
+  .ep-state {
     color: var(--text-dim);
-    min-width: 1.6rem;
-    white-space: nowrap;
+    font-size: 0.85rem;
   }
   .file {
     background: var(--bg-raise);
@@ -367,12 +482,46 @@
     gap: 0.4rem;
     flex-wrap: wrap;
   }
+  /* As in the apps: the picture to the screen's edges, the words on the page. */
   @media (max-width: 640px) {
-    .poster-wrap {
-      width: 130px;
+    .still {
+      flex-basis: 7.5rem;
     }
-    .info h1 {
-      font-size: 1.5rem;
+    .hero {
+      margin-inline: calc(-1 * var(--side));
+      border: 0;
+      border-radius: 0;
+      background: none;
+    }
+    .pictured {
+      margin-top: -1rem !important;
+    }
+    .wide {
+      width: 100%;
+      height: auto;
+      aspect-ratio: 16 / 9;
+      mask-image: linear-gradient(to top, transparent, #000 60%);
+    }
+    .title-head {
+      padding: 0 var(--side);
+    }
+    .bare {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .pictured .title-head {
+      padding-top: 34vw;
+    }
+    .info {
+      align-self: end;
+    }
+    .big {
+      flex: 1 1 100%;
+      justify-content: center;
+    }
+    .marks {
+      flex-wrap: nowrap;
+      gap: 0;
+      margin-left: -1rem;
     }
   }
 </style>

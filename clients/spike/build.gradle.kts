@@ -29,6 +29,8 @@ kotlin {
             kotlin.srcDir(tasks.openApiGenerate.map { file("${it.outputDir.get()}/src/commonMain/kotlin") })
             dependencies {
                 implementation(compose.material3)
+                // Compose 1.8.2's own.
+                implementation("org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose:2.8.4")
                 implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
                 // The last release for Kotlin 2.1.
                 implementation("fr.acinq.secp256k1:secp256k1-kmp:0.19.0")

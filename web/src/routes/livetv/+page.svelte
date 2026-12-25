@@ -9,6 +9,7 @@
   import { page } from '$app/state';
   import { api } from '$lib/api';
   import { programmeProgress } from '$lib/liveMode';
+  import Pick from '$lib/Pick.svelte';
   import ProgrammeDialog from '$lib/ProgrammeDialog.svelte';
   import { session } from '$lib/session.svelte';
   import { clockTime, timeRange, type LiveChannel, type LiveProgramme } from '$lib/types';
@@ -58,20 +59,14 @@
 
 <div class="head">
   <h1>{library?.name ?? 'Live TV'}</h1>
-  <nav class="tabs" aria-label="Live TV">
-    <a class="btn small primary" aria-current="page" href={`/livetv${libraryId ? `?library=${libraryId}` : ''}`}
+  <nav class="choices" aria-label="Live TV">
+    <a aria-current="page" href={`/livetv${libraryId ? `?library=${libraryId}` : ''}`}
       >Channels</a
     >
-    <a class="btn small" href={`/livetv/guide${libraryId ? `?library=${libraryId}` : ''}`}>Guide</a>
+    <a href={`/livetv/guide${libraryId ? `?library=${libraryId}` : ''}`}>Guide</a>
   </nav>
   {#if groups.length > 1}
-    <label class="group">
-      Group
-      <select bind:value={group}>
-        <option value="">All</option>
-        {#each groups as g (g)}<option value={g}>{g}</option>{/each}
-      </select>
-    </label>
+    <Pick name="All groups" all="All groups" bind:value={group} options={groups} />
   {/if}
 </div>
 
@@ -102,6 +97,7 @@
             {c.name}
             {#if c.hidden}<span class="chip">Hidden</span>{/if}
           </span>
+          <span class="go" aria-hidden="true">▶</span>
         </a>
         <div class="progs">
           {#if c.now}
@@ -152,22 +148,6 @@
   }
   h1 {
     margin: 0;
-  }
-  .tabs {
-    display: flex;
-    gap: 0.4rem;
-  }
-  .group {
-    display: flex;
-    gap: 0.4rem;
-    align-items: center;
-    color: var(--text-dim);
-  }
-  .group select {
-    background: var(--bg-raise);
-    border: 1px solid var(--line);
-    border-radius: 0.5rem;
-    padding: 0.3rem 0.5rem;
   }
   .channels {
     list-style: none;
@@ -277,9 +257,49 @@
     height: 100%;
     background: var(--accent);
   }
+  .go {
+    display: none;
+  }
+  /* A phone's card reads as in the apps: what is on, how far through
+     it is, and what is next on one line. */
   @media (max-width: 760px) {
     .channel {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0.3rem;
+    }
+    .name {
+      flex: 1;
+    }
+    .go {
+      display: inline;
+      color: var(--accent);
+      font-size: 0.8rem;
+    }
+    .num {
+      min-width: 0;
+    }
+    .progs {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0;
+    }
+    .prog {
+      background: none;
+      padding: 0.25rem 0.4rem;
+    }
+    .now .when {
+      order: 1;
+    }
+    .now .bar {
+      order: 2;
+    }
+    .next {
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 0.3rem;
+      font-size: 0.8rem;
+      color: var(--text-dim);
+    }
+    .next .title::before {
+      content: '· ';
     }
   }
 </style>

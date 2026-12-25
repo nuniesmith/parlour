@@ -1,6 +1,6 @@
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
-import parlour.api.Book
 import kotlin.test.*
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -225,6 +225,20 @@ class KeepTest {
         rig.reachable = true; rig.manifest = "gone"; rig.keep.check()
         assertNull(rig.keep.find("b"))
         assertFalse(rig.folder.held.keys.any { it.startsWith("srv-me/b/") })
+    }
+
+    @Test fun anotherProfileNeitherLosesNorTakesWhatIsKept() = runTest {
+        val rig = Rig(this); rig.signIn(); rig.downloaded()
+        rig.keep.at("b", false, 20_000, false)
+        rig.sent.clear(); rig.slow = 100
+        // The next profile can't reach the book, and is chosen while it is being looked up.
+        val checking = launch { rig.keep.check() }; rig.after(1)
+        rig.keep.leave { rig.manifest = "gone" }
+        checking.join(); rig.keep.check(); rig.keep.push()
+        assertNotNull(rig.item().copy, "it was dropped for them")
+        assertTrue(rig.sent.isEmpty(), "its place was saved as theirs")
+        rig.open(); rig.keep.push()
+        assertEquals(1, rig.bodies("POST sync/progress").size, "sent once its own profile is back")
     }
 
     @Test fun aSlowServerIsNotWaitedForWhenThePageIsHere() = runTest {
@@ -463,6 +477,12 @@ class KeepTest {
         folder.held["srv-me/kept.json"] = """{"owner":{"server":"srv","viewer":"me","name":"Jo","hasPin":false,"address":"https://h"},
             "kept":[{"id":"b","episode":false,"title":"Tides","by":"Ann","copy":{"version":"v1","files":[{"name":"0.MP3","sha256":"aa","bytes":100,"startMs":0}]},"wanted":false}]}"""
         assertEquals("Jo", folder.owners().single().name)
+        // Its page didn't name the show then; the list did.
+        val old = Kept("e", false, "S2:E1 · Harbour", "Lantern Bay · Season 2", video = true)
+        val page = parlour.api.Video(id = "e", title = "Harbour", kind = "episode", seasonNumber = 2)
+        assertEquals("Lantern Bay", page.keptAs(old).seriesTitle)
+        assertEquals("Its own name", page.copy(seriesTitle = "Its own name").keptAs(old).seriesTitle)
+        assertEquals(null, page.keptAs(old.copy(by = "")).seriesTitle, "a film is in no show")
     }
 
     @Test fun sizesReadNaturally() = assertEquals(listOf("1 kB", "312 MB", "1.0 GB", "1.3 GB"), listOf(100L, 312_400_000L, 1_000_000_000L, 1_250_000_000L).map(::size))

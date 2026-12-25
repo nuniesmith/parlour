@@ -52,9 +52,9 @@ class ListenedTest {
         assertEquals("listening/stats?tz=America%2FToronto", calls.last())
     }
 
-    @Test fun timeHeardRoundsDown() {
-        assertEquals(listOf("0 s", "59 s", "1 min", "59 min", "1 h", "2 h 5 min"),
-            listOf(0L, 59_999, 60_000, 3_599_999, 3_600_000, 7_500_000).map(::heardTime))
+    @Test fun lengthsAreRoundedToTheMinuteAsOnTheWeb() {
+        assertEquals(listOf("0 s", "59 s", "1 min", "1 min", "2 min", "1 h", "2 h 5 min"),
+            listOf(0L, 59_999, 60_000, 89_999, 90_000, 3_599_999, 7_500_000).map(::spokenLength))
         assertEquals(listOf("MF", "UK", "P", ""), listOf("Mara Finch", "ursula  k. le guin", "Plato", "").map(::initials))
     }
 }

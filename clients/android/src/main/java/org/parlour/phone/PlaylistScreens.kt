@@ -11,19 +11,24 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import Lists
+import More
+import Named
+import SideButton
 import bookCount
+import byline
 import counts
 import facts
+import heardLine
 import held
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import lines
 import moved
 import oneHeld
+import ruled
 import parlour.api.*
 
 @Stable
@@ -48,8 +53,7 @@ internal fun Refresh(page: Any, load: suspend () -> Unit) = LaunchedEffect(page)
 private fun ListTile(api: Connection, name: String, line: String, covers: List<String>, modifier: Modifier, open: () -> Unit) = ShelfCard(modifier, open) {
     if (covers.size < 4) ShowCover(api, covers.firstOrNull(), name, Modifier.fillMaxWidth())
     else covers.take(4).chunked(2).forEach { pair -> Row { pair.forEach { ShowCover(api, it, name, Modifier.weight(1f).padding(1.dp)) } } }
-    Text(name, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-    Quiet(line, 2)
+    Named(name, line)
 }
 
 /** [change] runs a request and shows its error. [manage] opens a page of the web UI, for admins. */
@@ -90,7 +94,7 @@ internal fun LazyListScope.lists(api: Connection, page: Page, lists: Lists, open
     tileShelf(page, "Collections", lists.collections, BookCollection::id, { openCollection(it.id) }) { collection, modifier, click ->
         ListTile(api, collection.name, bookCount(collection.bookCount), collection.covers, modifier, click)
     }
-    manage?.let { item(key = "manage-collections") { OutlinedButton({ it("/library/${lists.library}?view=collections") }) { Text("New collection") } } }
+    manage?.let { item(key = "manage-collections") { SideButton({ it("/library/${lists.library}?view=collections") }) { Text("New collection") } } }
 }
 
 /** Asks for a name, and with [description] for that too. */
@@ -110,9 +114,13 @@ private fun Sure(title: String, text: String, action: String, close: () -> Unit,
     { TextButton({ close(); act() }, Modifier.remoteFocus()) { Text(action) } },
     dismissButton = { TextButton(close, Modifier.remoteFocus(true)) { Text("Cancel") } }, title = { Text(title) }, text = { Text(text) })
 
-/** Things to do with one entry. */
+/** A row's ⋯ button; on a TV its menu is a dialog, which a remote walks more easily. [here]: the remote moves to it. */
 @Composable
-internal fun Menu(title: String, acts: List<Pair<String, () -> Unit>>, close: () -> Unit) = AlertDialog(close,
+internal fun RowMenu(of: String, acts: List<Pair<String, () -> Unit>>, here: Boolean = false, enabled: Boolean = true) =
+    More(of, acts, Modifier.remoteFocus(here), enabled, instead = if (isTv) ({ close -> Menu(of, acts, close) }) else null)
+
+@Composable
+private fun Menu(title: String, acts: List<Pair<String, () -> Unit>>, close: () -> Unit) = AlertDialog(close,
     { TextButton(close, Modifier.remoteFocus()) { Text("Close") } }, title = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) }, text = { Column {
         acts.forEachIndexed { i, (name, act) ->
             TextButton({ close(); act() }, Modifier.fillMaxWidth().remoteFocus(i == 0)) { Text(name, Modifier.fillMaxWidth()) }
@@ -144,10 +152,10 @@ internal fun LazyListScope.playlist(api: Connection, page: Page, open: PlaylistP
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (acts != null && songs.isNotEmpty()) {
                     Button({ acts.play(songs, 0, false) }, Modifier.remoteFocus(startHere(page))) { Text("Play") }
-                    OutlinedButton({ acts.play(songs, null, true) }, Modifier.remoteFocus()) { Text("Shuffle") }
+                    SideButton({ acts.play(songs, null, true) }, Modifier.remoteFocus()) { Text("Shuffle") }
                 }
-                OutlinedButton({ renaming = true }, Modifier.remoteFocus(page.left == null && songs.isEmpty())) { Text("Rename") }
-                OutlinedButton({ deleting = true }, Modifier.remoteFocus()) { Text("Delete") }
+                SideButton({ renaming = true }, Modifier.remoteFocus(page.left == null && songs.isEmpty())) { Text("Rename") }
+                SideButton({ deleting = true }, Modifier.remoteFocus(), danger = true) { Text("Delete") }
             }
         }
     }
@@ -157,7 +165,6 @@ internal fun LazyListScope.playlist(api: Connection, page: Page, open: PlaylistP
         val episode = entry.episode
         val song = entry.track
         val title = book?.title ?: episode?.title ?: song?.title.orEmpty()
-        var changing by remember { mutableStateOf(false) }
         var removing by remember { mutableStateOf(false) }
         fun remove() {
             open.next = (entries.getOrNull(index + 1) ?: entries.getOrNull(index - 1))?.id
@@ -167,14 +174,13 @@ internal fun LazyListScope.playlist(api: Connection, page: Page, open: PlaylistP
         val changes = listOfNotNull(
             if (index > 0) "Move up" to { edit { api.phone.orderPlaylist(playlist.id, entries.moved(index, -1)) } } else null,
             if (index < entries.lastIndex) "Move down" to { edit { api.phone.orderPlaylist(playlist.id, entries.moved(index, 1)) } } else null,
-            "Remove" to { if (entries.size == 1) removing = true else remove() },
+            "Remove from playlist" to { if (entries.size == 1) removing = true else remove() },
         )
-        if (changing) Menu(title, changes) { changing = false }
         // Once, so moving entries doesn't pull the remote along.
         val back = remember { page.left == entry.id }
         val next = open.next == entry.id
         if (song != null && acts != null) SongLine(acts, songs, songs.indexOf(song), changes = changes, next = next)
-        else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        else Row(Modifier.fillMaxWidth().ruled(), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).remoteFocus(back).clickable { page.left = entry.id; if (book != null) openBook(book.id) else episode?.let { openEpisode(it.id) } }
                 .padding(if (isTv) 6.dp else 0.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                 if (book != null) BookCover(api, book, Modifier.width(52.dp)) else ShowCover(api, episode?.artworkUrl, episode?.showTitle.orEmpty(), Modifier.width(52.dp))
@@ -184,7 +190,7 @@ internal fun LazyListScope.playlist(api: Connection, page: Page, open: PlaylistP
                         ?: episode?.let { "${it.showTitle} · ${it.facts}" }.orEmpty(), 2)
                 }
             }
-            TextButton({ changing = true }, Modifier.remoteFocus(next).semantics { contentDescription = "Change $title" }) { Text("⋯") }
+            RowMenu(title, changes, next)
         }
         if (next) LaunchedEffect(Unit) { open.next = null }
     }
@@ -199,19 +205,19 @@ internal fun LazyListScope.collection(api: Connection, page: Page, open: Collect
             Text(collection.name, style = MaterialTheme.typography.headlineSmall)
             collection.description?.let { Text(it, Modifier.remoteStop()) }
             Quiet(bookCount(collection.bookCount) + " · shared with everyone who has this library")
-            manage?.let { OutlinedButton({ it("/collection/${collection.id}") }) { Text("Edit collection") } }
+            manage?.let { SideButton({ it("/collection/${collection.id}") }) { Text("Edit collection") } }
         }
     }
     val books = collection.books.orEmpty()
     if (books.isEmpty()) item { Text("No books in it yet.") }
-    tileGrid(page, books, columns, Book::id, openBook) { book, modifier, click -> BookTile(api, book, book.byline, modifier, click) }
+    tileGrid(page, books, columns, Book::id, openBook) { book, modifier, click -> BookTile(api, book, book.lines, modifier, open = click) }
 }
 
 @Composable
 internal fun AddToPlaylist(api: Connection, library: String?, book: String? = null, episode: String? = null, album: String? = null) {
     if (library == null) return
     var open by remember { mutableStateOf(false) }
-    OutlinedButton({ open = true }, Modifier.remoteFocus()) { Text("Add to playlist") }
+    SideButton({ open = true }, Modifier.remoteFocus()) { Text("Add to playlist") }
     if (open) AddDialog(api, library, book, episode, album) { open = false }
 }
 

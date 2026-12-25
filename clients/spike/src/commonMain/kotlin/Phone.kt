@@ -57,11 +57,11 @@ class Phone(private val client: String = "ios", private var token: String? = nul
 
     suspend fun home() = phoneWire.decodeFromString<Browse>(send("home", null, checkNotNull(token)))
 
-    suspend fun poster(id: String) = send("items/$id/artwork/poster?v=w300", null, checkNotNull(token))
+    /** [large]: for a cover at the head of a page, a player or the lock screen (D166). */
+    suspend fun poster(id: String, large: Boolean = false) = send(posterPath(id, large), null, checkNotNull(token))
 
     /** [path]: a picture the server named. */
     suspend fun artwork(path: String) = send(path, null, checkNotNull(token))
-    suspend fun backdrop(id: String) = send("items/$id/artwork/backdrop", null, checkNotNull(token))
 
     suspend fun save(): String = buildJsonObject {
         put("identity", Json.parseToJsonElement(send("server/identity", null, null)).also { server = serverId(it) })
@@ -76,8 +76,11 @@ class Phone(private val client: String = "ios", private var token: String? = nul
         server = saved["identity"]?.let(::serverId)
         // Sign-ins saved before D120 don't say, so they get the button too.
         admin = saved["admin"]?.jsonPrimitive?.booleanOrNull ?: true
-        return phoneWire.decodeFromString(send("profiles", null, token))
+        return profiles()
     }
+
+    /** Everyone this sign-in can be used as. */
+    suspend fun profiles() = phoneWire.decodeFromString<List<Viewer>>(send("profiles", null, checkNotNull(token)))
 
     suspend fun select(viewer: Viewer, pin: String) {
         send("profiles/${viewer.id}/select", buildJsonObject {
@@ -320,6 +323,9 @@ class Phone(private val client: String = "ios", private var token: String? = nul
     /** The channels the profile may watch, in channel order. */
     suspend fun channels(library: String) = phoneWire.decodeFromString<List<Channel>>(
         send("livetv/channels?library=$library", null, checkNotNull(token)))
+
+    /** Channels with something on, for Home (D164). */
+    suspend fun onNow() = phoneWire.decodeFromString<List<Channel>>(send("livetv/on-now", null, checkNotNull(token)))
 
     /** One channel, with channel up and down. */
     suspend fun channel(id: String) = phoneWire.decodeFromString<Channel>(send("livetv/channels/$id", null, checkNotNull(token)))

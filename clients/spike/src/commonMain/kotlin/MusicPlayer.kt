@@ -210,7 +210,7 @@ class MusicPlayer(private val api: Phone, private val origin: String, private va
         if (pictured != song.albumId) speaker.cover(null)
         show()
         if (pictured != song.albumId) { pictured = song.albumId; if (song.hasCover) scope.launch {
-            try { api.poster(song.albumId).let { if (this@MusicPlayer.song?.albumId == song.albumId) speaker.cover(it) } }
+            try { api.poster(song.albumId, large = true).let { if (this@MusicPlayer.song?.albumId == song.albumId) speaker.cover(it) } }
             catch (e: CancellationException) { throw e } catch (_: Exception) { pictured = null }
         } }
         lineUp()

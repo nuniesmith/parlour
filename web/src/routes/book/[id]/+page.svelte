@@ -37,11 +37,13 @@
   import AddToPlaylist from '$lib/AddToPlaylist.svelte';
   import BookMatch from '$lib/BookMatch.svelte';
   import ListenControls from '$lib/ListenControls.svelte';
+  import ShowArt from '$lib/ShowArt.svelte';
   import { session } from '$lib/session.svelte';
   import {
     chapterAt,
     deviceLabel,
     formatDurationMs,
+    formatLength,
     locateInBook,
     posterUrl,
     usesFallback,
@@ -509,29 +511,25 @@
 {:else if !book}
   <p class="dim">Loading…</p>
 {:else}
-  <div class="head">
+  <div class="title-head">
     <div class="cover">
-      {#if book.has_cover}
-        <img
-          src={coverKey ? `${posterUrl(book.id, 'original')}&r=${coverKey}` : posterUrl(book.id, 'original')}
-          alt=""
-        />
-      {:else}
-        <span class="tile" aria-hidden="true">{book.title.charAt(0).toUpperCase()}</span>
-      {/if}
+      <ShowArt
+        url={book.has_cover ? posterUrl(book.id, true) + (coverKey ? `&r=${coverKey}` : '') : null}
+        title={book.title}
+        size="lg"
+      />
     </div>
     <div class="info">
       <h1>{book.title}</h1>
       {#if book.subtitle}<p class="subtitle">{book.subtitle}</p>{/if}
       {#if book.author_refs.length}
         <p class="by">
-          by
           {#each book.author_refs as a, i (a.id)}{i > 0 ? ', ' : ''}<a
               href={`/author/${a.id}?library_id=${book.library_id}`}>{a.name}</a
             >{/each}
         </p>
       {:else if book.authors.length}
-        <p class="by">by {book.authors.join(', ')}</p>
+        <p class="by">{book.authors.join(', ')}</p>
       {/if}
       {#if book.series.length}
         <p class="series">
@@ -542,7 +540,7 @@
       {/if}
       {#if book.narrators.length}<p class="dim">Read by {book.narrators.join(', ')}</p>{/if}
       <p class="dim">
-        {[book.year, formatDurationMs(book.duration_ms), `${book.chapter_count} chapters`]
+        {[book.year, formatLength(book.duration_ms), `${book.chapter_count} ${book.chapter_count === 1 ? 'chapter' : 'chapters'}`]
           .filter(Boolean)
           .join(' · ')}
       </p>
@@ -551,6 +549,8 @@
       {:else if resumable && !started}
         <p class="status">Resumes at {formatDurationMs(book.progress.position_ms)}</p>
       {/if}
+    </div>
+    <div class="about">
       {#if book.progress.hidden && !book.progress.finished}
         <p class="dim hidden-note">
           Hidden from Continue listening until you listen again.
@@ -560,27 +560,14 @@
       {#if stoppedByAdmin}
         <p class="error" role="alert">An administrator stopped this listening session.</p>
       {/if}
-      {#if book.overview}<p class="overview">{book.overview}</p>{/if}
-      {#if book.publisher || book.language || book.isbn}
-        <p class="dim facts">
-          {[book.publisher, book.language, book.isbn ? `ISBN ${book.isbn}` : null]
-            .filter(Boolean)
-            .join(' · ')}
-        </p>
-      {/if}
+      <div class="lists">
+        <AddToPlaylist libraryId={book.library_id} itemId={book.id} />
+        {#if session.me?.user.is_admin}
+          <AddToCollection libraryId={book.library_id} itemId={book.id} />
+        {/if}
+      </div>
     </div>
   </div>
-
-  <div class="lists">
-    <AddToPlaylist libraryId={book.library_id} itemId={book.id} />
-    {#if session.me?.user.is_admin}
-      <AddToCollection libraryId={book.library_id} itemId={book.id} />
-    {/if}
-  </div>
-
-  {#if session.me?.user.is_admin}
-    <BookMatch {book} onchanged={reloadMetadata} />
-  {/if}
 
   {#if !book.available || book.tracks.length === 0}
     <p class="error" role="alert">This book's files are not available right now.</p>
@@ -643,7 +630,7 @@
         back={SKIP_MS / 1000}
         title={chapter?.title ?? book.title}
         subtitle={[book.title, book.authors.join(', ')].filter(Boolean).join(' · ')}
-        artwork={book.has_cover ? posterUrl(book.id, 'original') : null}
+        artwork={book.has_cover ? posterUrl(book.id, true) : null}
         ontoggle={toggle}
         onseek={(ms) => {
           loadAt(ms, playing);
@@ -733,7 +720,22 @@
       {/if}
       {#if saveError}<p class="error" role="alert">{saveError}</p>{/if}
     </section>
+  {/if}
 
+  {#if book.overview}<p class="overview">{book.overview}</p>{/if}
+  {#if book.publisher || book.language || book.isbn}
+    <p class="dim facts">
+      {[book.publisher, book.language, book.isbn ? `ISBN ${book.isbn}` : null]
+        .filter(Boolean)
+        .join(' · ')}
+    </p>
+  {/if}
+
+  {#if session.me?.user.is_admin}
+    <BookMatch {book} onchanged={reloadMetadata} />
+  {/if}
+
+  {#if book.available && book.tracks.length > 0}
     <section aria-label="Chapters">
       <h2>Chapters</h2>
       <ol class="chapters">
@@ -757,52 +759,11 @@
 {/if}
 
 <style>
-  .head {
-    display: grid;
-    grid-template-columns: minmax(140px, 220px) 1fr;
-    gap: 1.6rem;
-    margin: 1rem 0 1.6rem;
-  }
-  @media (max-width: 640px) {
-    .head {
-      grid-template-columns: 1fr;
-    }
-    .cover {
-      max-width: 220px;
-    }
-  }
-  .cover {
-    aspect-ratio: 1;
-    border-radius: var(--radius);
-    overflow: hidden;
-    background: var(--bg-raise);
-    border: 1px solid var(--line);
-  }
-  .cover img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
-  }
-  .tile {
-    display: grid;
-    place-items: center;
-    height: 100%;
-    font-size: 3rem;
-    color: var(--text-dim);
-  }
-  h1 {
-    margin: 0 0 0.4rem;
-  }
-  .info p {
+  .title-head p {
     margin: 0.2rem 0;
   }
   .by {
     font-size: 1.05rem;
-  }
-  .by a,
-  .series a {
-    color: inherit;
   }
   .series {
     color: var(--text-dim);
@@ -826,7 +787,6 @@
     gap: 0.5rem;
   }
   .overview {
-    margin-top: 0.8rem !important;
     max-width: 60ch;
     line-height: 1.5;
   }
@@ -848,7 +808,6 @@
   }
   .scrub {
     width: 100%;
-    accent-color: var(--accent);
   }
   .times {
     display: flex;
@@ -866,14 +825,10 @@
   .controls.secondary {
     justify-content: flex-start;
   }
-  h2 {
-    font-size: 1.15rem;
-  }
   .lists {
     display: flex;
     gap: 0.5rem;
     flex-wrap: wrap;
-    margin: -0.6rem 0 1.2rem;
   }
   .bookmarks {
     margin-top: 0.8rem;
