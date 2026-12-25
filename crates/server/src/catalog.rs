@@ -294,13 +294,16 @@ async fn editions(
     }
     let mut editions = sqlx::query_as::<_, EditionDto>(
         "SELECT DISTINCT ON (f.edition IS NOT NULL, f.edition)
-                f.id AS file_id, f.edition AS name, f.duration_ms,
+                f.id AS file_id, f.edition AS name,
+                COALESCE((SELECT max(p.total_ms) FROM parlour_parts(f.id) p), f.duration_ms)
+                    AS duration_ms,
                 COALESCE((SELECT l.edition IS NOT DISTINCT FROM f.edition
                           FROM user_data u JOIN media_files l
                             ON l.id = u.file_id AND l.item_id = u.item_id
                           WHERE u.profile_id = $2 AND u.item_id = $1), false) AS selected
          FROM media_files f WHERE f.item_id = $1 AND f.available
-         ORDER BY f.edition IS NOT NULL, f.edition, f.relative_path, f.path",
+         ORDER BY f.edition IS NOT NULL, f.edition, f.part_index NULLS FIRST,
+                  f.relative_path, f.path",
     )
     .bind(item_id)
     .bind(profile_id)

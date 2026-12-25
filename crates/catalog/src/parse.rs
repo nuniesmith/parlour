@@ -208,18 +208,67 @@ fn words(stem: &str) -> Vec<(usize, usize)> {
 /// A film's edition, and its name without it (D158). A phrase counts only
 /// after the year, so the film *Final Cut (2022)* keeps its title.
 fn film_edition(stem: &str) -> (Option<String>, String) {
-    let words = words(stem);
-    let is_year = |&(a, b): &(usize, usize)| is_year_token(&stem[a..b]).is_some();
-    let year = words
-        .iter()
-        .position(|w| stem[..w.0].ends_with('(') && is_year(w))
-        .or_else(|| words.iter().position(is_year));
-    let phrase = year.and_then(|at| phrase_edition(stem, at + 1));
+    let phrase = film_year(stem, &words(stem)).and_then(|at| phrase_edition(stem, at + 1));
     let tagged = tagged_edition(stem);
     match phrase {
         Some((name, rest)) => (tagged.or(Some(name)), rest),
         None => (tagged, stem.to_string()),
     }
+}
+
+/// The part a file's name gives (D159): its path without the part, and the
+/// number. `None` before the year or the episode's number, where "Part 2"
+/// belongs to a title. Only the scan knows whether the other parts exist.
+pub fn split_part(rel_path: &str) -> Option<(String, i32)> {
+    let name_at = rel_path.rfind('/').map_or(0, |i| i + 1);
+    let stem_end = rel_path[name_at..]
+        .rfind('.')
+        .map_or(rel_path.len(), |i| name_at + i);
+    let stem = &rel_path[name_at..stem_end];
+    let words = words(stem);
+    let from = match find_episode_pattern(stem).or_else(|| find_x_pattern(stem)) {
+        Some((.., end)) => words.iter().position(|w| w.0 >= end)?,
+        None => film_year(stem, &words)? + 1,
+    };
+    for i in from..words.len() {
+        let word = stem[words[i].0..words[i].1].to_ascii_lowercase();
+        let Some(rest) = ["cd", "dvd", "disc", "disk", "part", "pt"]
+            .iter()
+            .find_map(|kind| word.strip_prefix(kind))
+        else {
+            continue;
+        };
+        let (number, end) = match rest {
+            "" => match words.get(i + 1) {
+                Some(&(a, b)) => (stem[a..b].to_string(), b),
+                None => continue,
+            },
+            number => (number.to_string(), words[i].1),
+        };
+        if number.len() > 2 || !number.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let Some(number) = number.parse().ok().filter(|n| *n > 0) else {
+            continue;
+        };
+        let whole = format!(
+            "{}{}{}",
+            &rel_path[..name_at + words[i].0],
+            &stem[end..],
+            &rel_path[stem_end..]
+        );
+        return Some((whole, number));
+    }
+    None
+}
+
+/// Which word of a film's name is its year: the one in brackets first.
+fn film_year(stem: &str, words: &[(usize, usize)]) -> Option<usize> {
+    let is_year = |&(a, b): &(usize, usize)| is_year_token(&stem[a..b]).is_some();
+    words
+        .iter()
+        .position(|w| stem[..w.0].ends_with('(') && is_year(w))
+        .or_else(|| words.iter().position(is_year))
 }
 
 /// The number at `from` in `b`, of at most `max` digits, and where it ends.
@@ -1005,6 +1054,39 @@ mod tests {
         assert_eq!(
             (p.episode, p.edition.as_deref()),
             (Some(5), Some("Extended"))
+        );
+    }
+
+    #[test]
+    fn parts_follow_the_year_or_the_episode() {
+        for (path, whole, part) in [
+            ("F/Heat (1995) - cd1.avi", "F/Heat (1995) - .avi", 1),
+            (
+                "F/Heat (1995) CD 2 [720p].avi",
+                "F/Heat (1995)  [720p].avi",
+                2,
+            ),
+            ("Heat.1995.disc02.mkv", "Heat.1995..mkv", 2),
+            ("Show/S01E07 - pt2.mkv", "Show/S01E07 - .mkv", 2),
+        ] {
+            assert_eq!(split_part(path), Some((whole.to_string(), part)), "{path}");
+        }
+        for path in [
+            "Dune Part 2 (2021).mkv",
+            "Dune Part Two (2021).mkv",
+            "Heat cd1/Heat (1995).mkv",
+            "Heat (1995) part100.mkv",
+            "Heat (1995) cd0.mkv",
+            "Heat (1995) party 2.mkv",
+            "Show/Part 1 - S01E07.mkv",
+        ] {
+            assert_eq!(split_part(path), None, "{path}");
+        }
+        let (whole, _) = split_part("F/Heat (1995) - cd1 {edition-Final Cut}.avi").unwrap();
+        let p = parse_file_name(&whole);
+        assert_eq!(
+            (p.title.as_str(), p.edition.as_deref()),
+            ("Heat", Some("Final Cut"))
         );
     }
 }

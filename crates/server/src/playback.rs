@@ -864,6 +864,8 @@ struct PlaybackInfoQuery {
     /// D158: a file of the edition the viewer chose. Without it, the
     /// edition last played, then the plain one.
     file_id: Option<Uuid>,
+    /// D159: with `file_id`, exactly this part of the film.
+    part: Option<i32>,
     // No `network`: the server decides it from the client's address
     // (T19); a `network=` the client sends is ignored.
 }
@@ -1056,11 +1058,14 @@ struct SegmentDto {
 /// rather than failing playback.
 ///
 /// The times are from the item's main file. An edition of another length
-/// has other times, so it gets none (D158).
+/// has other times, so it gets none (D158). Nor does a part (D159).
 async fn load_segments(app: &AppState, file: &FileRow) -> Result<Vec<SegmentDto>, AppError> {
     let (fits,): (bool,) = sqlx::query_as(
         "SELECT COALESCE((SELECT m.id = $2 OR abs(m.duration_ms - $3) <= 2000
-                          FROM media_files m WHERE m.id = parlour_main_file($1)), false)",
+                          FROM media_files m
+                          WHERE m.id = parlour_main_file($1) AND m.part_index IS NULL), false)
+                AND NOT EXISTS (SELECT 1 FROM media_files f
+                                WHERE f.id = $2 AND f.part_index IS NOT NULL)",
     )
     .bind(file.item_id)
     .bind(file.id)
@@ -1110,6 +1115,11 @@ struct PlaybackInfo {
     last_bandwidth_kbps: Option<i32>,
     resume_position_ms: i64,
     played: bool,
+    /// D159: which part of the film this file is. Null for a whole film.
+    /// `duration_ms` and `resume_position_ms` are this file's own.
+    part: Option<PartDto>,
+    /// The part to open when this one ends, with `?file_id=&part=`.
+    next_part: Option<NextPartDto>,
     subtitles: Vec<SubtitleDto>,
     default_subtitle_id: Option<Uuid>,
     /// T2 (review M1): the audio stream the plan carries, by its
@@ -1139,6 +1149,65 @@ struct PlaybackInfo {
     burned_subtitle_id: Option<Uuid>,
     /// T28 (D90): the file's scrub thumbnails, once made; else null.
     trickplay: Option<crate::trickplay::Sheets>,
+}
+
+/// One row of `parlour_parts` (D159).
+#[derive(Debug, Clone, FromRow)]
+struct Part {
+    id: Uuid,
+    part_index: i32,
+    available: bool,
+    duration_ms: Option<i64>,
+    /// Where it starts in the whole film; null when a length is unknown.
+    start_ms: Option<i64>,
+    total_ms: Option<i64>,
+}
+
+/// The parts of the version `file_id` belongs to. Empty for a whole film.
+async fn load_parts(pool: &parlour_db::PgPool, file_id: Uuid) -> Result<Vec<Part>, AppError> {
+    sqlx::query_as(
+        "SELECT id, part_index, available, duration_ms, start_ms, total_ms
+         FROM parlour_parts($1)",
+    )
+    .bind(file_id)
+    .fetch_all(pool)
+    .await
+    .map_err(AppError::from)
+}
+
+/// A place this close to a part's end belongs to the next part: players
+/// stop a little short of the end.
+const PART_END_MS: i64 = 2000;
+
+/// The part a film's saved place is in, and the place within it.
+/// `file` is the one last played: without every length, the place is
+/// counted from its start.
+fn place_in_parts(parts: &[Part], file: Option<Uuid>, position: i64) -> (usize, i64) {
+    let at = match parts.iter().all(|p| p.start_ms.is_some()) {
+        true => parts.iter().rposition(|p| p.start_ms <= Some(position)),
+        false => parts.iter().position(|p| Some(p.id) == file),
+    }
+    .unwrap_or(0);
+    let within = position - parts[at].start_ms.unwrap_or(0);
+    let ended = parts[at]
+        .duration_ms
+        .is_some_and(|d| d > 0 && within >= d - PART_END_MS);
+    match ended && at + 1 < parts.len() {
+        true => (at + 1, 0),
+        false => (at, within),
+    }
+}
+
+#[derive(Serialize)]
+struct PartDto {
+    index: i32,
+    count: usize,
+}
+
+#[derive(Serialize)]
+struct NextPartDto {
+    file_id: Uuid,
+    index: i32,
 }
 
 /// What playback-info reads from the active profile on every call, so
@@ -1305,11 +1374,29 @@ pub(crate) struct VideoSource {
     audio_place: Option<usize>,
     video_facts: Option<VideoFacts>,
     pub(crate) facts: FileFacts,
-    /// Whether the saved position is in this edition (D158).
-    resumes: bool,
+    /// The film's parts, if it is in parts (D159).
+    parts: Vec<Part>,
+    /// Where in this file the profile left off.
+    resume_ms: i64,
+    played: bool,
 }
 
 impl VideoSource {
+    /// Whether this is one file of several (D159).
+    pub(crate) fn in_parts(&self) -> bool {
+        !self.parts.is_empty()
+    }
+
+    /// The part after this one that can be played.
+    fn next_part(&self) -> Option<NextPartDto> {
+        let at = self.parts.iter().position(|p| p.id == self.file.id)?;
+        let next = self.parts[at + 1..].iter().find(|p| p.available)?;
+        Some(NextPartDto {
+            file_id: next.id,
+            index: next.part_index,
+        })
+    }
+
     /// The picture's size when the device plays it unconverted, for
     /// choosing between copies of one edition.
     fn picture_unconverted(&self, caps: &DeviceCaps) -> Option<i64> {
@@ -1331,11 +1418,16 @@ impl VideoSource {
 /// the item's. Without it, that is the edition last played, then the main
 /// file's. Of several copies of the edition, the one with the largest
 /// picture that `caps` plays unconverted, else the first by path.
+///
+/// D159: of a film in parts, `part` of the version `file_id` belongs to,
+/// or else the part the saved place is in.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn load_video(
     app: &AppState,
     profile_id: Uuid,
     item_id: Uuid,
     file_id: Option<Uuid>,
+    part: Option<i32>,
     wanted_audio: Option<i32>,
     caps: &DeviceCaps,
 ) -> Result<Option<VideoSource>, AppError> {
@@ -1356,9 +1448,9 @@ pub(crate) async fn load_video(
     }
 
     // In `parlour_main_file`'s order.
-    let files: Vec<(Uuid, Option<String>)> = sqlx::query_as(
-        "SELECT id, edition FROM media_files WHERE item_id = $1 AND available
-         ORDER BY edition IS NOT NULL, relative_path, path",
+    let files: Vec<(Uuid, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT id, edition, version_key FROM media_files WHERE item_id = $1 AND available
+         ORDER BY edition IS NOT NULL, part_index NULLS FIRST, relative_path, path",
     )
     .bind(item_id)
     .fetch_all(&app.pool)
@@ -1368,17 +1460,18 @@ pub(crate) async fn load_video(
         Some(id) => Some(
             files
                 .iter()
-                .find(|(file, _)| *file == id)
+                .find(|(file, ..)| *file == id)
                 .ok_or_else(|| AppError::NotFound("this title has no such file".into()))?,
         ),
         None => None,
     };
-    let Some((_, main)) = files.first() else {
+    let Some((_, main, _)) = files.first() else {
         return Ok(None);
     };
-    let last: Option<(Option<String>,)> = sqlx::query_as(
-        "SELECT f.edition FROM user_data u
-         JOIN media_files f ON f.id = u.file_id AND f.item_id = u.item_id
+    type Saved = (i64, bool, Option<Uuid>, Option<String>);
+    let saved: Option<Saved> = sqlx::query_as(
+        "SELECT u.position_ms, u.played, f.id, f.edition FROM user_data u
+         LEFT JOIN media_files f ON f.id = u.file_id AND f.item_id = u.item_id
          WHERE u.profile_id = $1 AND u.item_id = $2",
     )
     .bind(profile_id)
@@ -1387,10 +1480,13 @@ pub(crate) async fn load_video(
     .await
     .map_err(AppError::from)?;
     // A position from before D158 is the main file's.
-    let last = last.as_ref().map_or(main, |(edition,)| edition);
+    let last = match &saved {
+        Some((_, _, Some(_), edition)) => edition,
+        _ => main,
+    };
     let edition = match named {
-        Some((_, edition)) => edition,
-        None if files.iter().any(|(_, e)| e == last) => last,
+        Some((_, edition, _)) => edition,
+        None if files.iter().any(|(_, e, _)| e == last) => last,
         None => main,
     };
 
@@ -1403,9 +1499,21 @@ pub(crate) async fn load_video(
     .await
     .map_err(AppError::from)?;
     let mut best: Option<VideoSource> = None;
-    for (id, _) in files.iter().filter(|(_, e)| e == edition) {
-        let mut copy = read_video(app, *id, profile.clone(), wanted_audio).await?;
-        copy.resumes = edition == last;
+    let mut seen: Vec<&String> = Vec::new();
+    for (id, _, version) in files.iter().filter(|(_, e, _)| e == edition) {
+        if let (Some(_), Some((_, _, wanted))) = (part, named) {
+            if version != wanted {
+                continue;
+            }
+        }
+        // A version in parts is weighed by its first part.
+        if let Some(version) = version {
+            if seen.contains(&version) {
+                continue;
+            }
+            seen.push(version);
+        }
+        let copy = read_video(app, *id, profile.clone(), wanted_audio).await?;
         let better = best
             .as_ref()
             .is_none_or(|b| copy.picture_unconverted(caps) > b.picture_unconverted(caps));
@@ -1413,7 +1521,41 @@ pub(crate) async fn load_video(
             best = Some(copy);
         }
     }
-    Ok(best)
+    let Some(mut best) = best else {
+        return Ok(None);
+    };
+    let (position, played, last_file) = match saved {
+        Some((position, played, file, _)) => (position, played, file),
+        None => (0, false, None),
+    };
+    let resume = if played || edition != last {
+        0
+    } else {
+        position
+    };
+    let parts = load_parts(&app.pool, best.file.id).await?;
+    if parts.is_empty() {
+        best.resume_ms = resume;
+        best.played = played;
+        return Ok(Some(best));
+    }
+    let (at, within) = place_in_parts(&parts, last_file, resume);
+    let chosen = match part {
+        Some(wanted) => parts
+            .iter()
+            .position(|p| p.part_index == wanted && p.available)
+            .ok_or_else(|| AppError::NotFound("this film has no such part".into()))?,
+        // A part that is gone is passed over, as when the one before ends.
+        None => (at..parts.len())
+            .chain(0..at)
+            .find(|&i| parts[i].available)
+            .unwrap_or(0),
+    };
+    let mut file = read_video(app, parts[chosen].id, profile, wanted_audio).await?;
+    file.resume_ms = if chosen == at { within } else { 0 };
+    file.played = played;
+    file.parts = parts;
+    Ok(Some(file))
 }
 
 /// One file as [`load_video`] weighs it, with the sound `profile` hears.
@@ -1492,7 +1634,9 @@ async fn read_video(
         audio_place,
         video_facts,
         facts,
-        resumes: true,
+        parts: Vec::new(),
+        resume_ms: 0,
+        played: false,
     })
 }
 
@@ -1569,6 +1713,10 @@ async fn plan_playback(
     // T23 (D60): the plan is made from the client's own report, or from
     // its kind's table when it sent none.
     let (caps, hardware_hevc) = caps.unwrap_or_else(|| (DeviceCaps::table(client), false));
+    let video = load_video(&app, profile_id, item_id, q.file_id, q.part, q.audio, &caps)
+        .await?
+        .ok_or_else(|| AppError::BadRequest("this item has no playable file yet".into()))?;
+    let next_part = video.next_part();
     let VideoSource {
         file,
         profile,
@@ -1576,10 +1724,14 @@ async fn plan_playback(
         audio_place,
         video_facts,
         facts,
-        resumes,
-    } = load_video(&app, profile_id, item_id, q.file_id, q.audio, &caps)
-        .await?
-        .ok_or_else(|| AppError::BadRequest("this item has no playable file yet".into()))?;
+        parts,
+        resume_ms: resume_position_ms,
+        played,
+    } = video;
+    let part = parts.iter().find(|p| p.id == file.id).map(|p| PartDto {
+        index: p.part_index,
+        count: parts.len(),
+    });
     let bitrate_kbps = facts.bitrate_kbps;
     let audio_facts: Option<AudioFacts> = sqlx::query_as(
         "SELECT codec, language, channels, is_default FROM media_streams
@@ -1867,21 +2019,13 @@ async fn plan_playback(
             .chain(burn_note)
             .collect(),
     };
-    let user_data: Option<(i64, bool)> = sqlx::query_as(
-        "SELECT position_ms, played FROM user_data WHERE profile_id = $1 AND item_id = $2",
-    )
-    .bind(profile_id)
-    .bind(item_id)
-    .fetch_optional(&app.pool)
-    .await
-    .map_err(AppError::from)?;
-    let (resume_position_ms, played) = match user_data {
-        Some((pos, played)) => (if played || !resumes { 0 } else { pos }, played),
-        None => (0, false),
-    };
     let segments = load_segments(&app, &file).await?;
     let trickplay = crate::trickplay::sheets(&app, file.id, &token).await?;
-    let next_episode = crate::discover::next_episode(&app.pool, profile_id, item_id).await?;
+    // The next part comes first, also for an app that doesn't know parts.
+    let next_episode = match next_part {
+        Some(_) => None,
+        None => crate::discover::next_episode(&app.pool, profile_id, item_id).await?,
+    };
     let last_bandwidth_kbps = crate::qoe::last_bandwidth(&app.pool, &user, network_name(network))
         .await
         .map_err(AppError::from)?;
@@ -1925,6 +2069,8 @@ async fn plan_playback(
         last_bandwidth_kbps,
         resume_position_ms,
         played,
+        part,
+        next_part,
         subtitles,
         default_subtitle_id,
         audio_stream_index: audio_place.map(|i| audio[i].stream_index),
@@ -3596,9 +3742,25 @@ async fn upsert_position(
     body: &ReportBody,
     bump_count: bool,
 ) -> Result<(), AppError> {
-    let position = body.position_ms.unwrap_or(0).max(0);
-    let duration = body.duration_ms;
-    let played = watched(position, duration);
+    let mut position = body.position_ms.unwrap_or(0).max(0);
+    let mut duration = body.duration_ms;
+    let mut played = watched(position, duration);
+    let mut bump_count = bump_count;
+    // D159: a part reports its own place. The film's is saved.
+    let parts = match body.file_id {
+        Some(file) => load_parts(&app.pool, file).await?,
+        None => Vec::new(),
+    };
+    if let Some(at) = parts.iter().position(|p| Some(p.id) == body.file_id) {
+        bump_count &= at == 0;
+        if let (Some(start), Some(total)) = (parts[at].start_ms, parts[at].total_ms) {
+            position += start;
+            duration = Some(total);
+            played = watched(position, duration);
+        } else {
+            played &= at + 1 == parts.len();
+        }
+    }
     sqlx::query(
         "INSERT INTO user_data (profile_id, item_id, position_ms, duration_ms, played, last_played_at, play_count, updated_at, position_at, file_id)
          VALUES ($1, $2, $3, $4, $5, now(), $6, now(), now(),
@@ -5346,5 +5508,41 @@ mod tests {
         assert_eq!(tokened_playlist(media, None), media);
         // A value that isn't a token's shape is never echoed back.
         assert_eq!(tokened_playlist(media, Some("a\"\nseg")), media);
+    }
+
+    #[test]
+    fn a_films_place_opens_the_right_part() {
+        let parts = |lengths: &[Option<i64>]| -> Vec<Part> {
+            let known: Option<Vec<i64>> = lengths.iter().copied().collect();
+            (0..lengths.len())
+                .map(|i| Part {
+                    id: Uuid::from_u128(i as u128),
+                    part_index: i as i32 + 1,
+                    available: true,
+                    duration_ms: lengths[i],
+                    start_ms: known.as_ref().map(|k| k[..i].iter().sum()),
+                    total_ms: known.as_ref().map(|k| k.iter().sum()),
+                })
+                .collect()
+        };
+        let known = parts(&[Some(10_000), Some(20_000), Some(5_000)]);
+        for (position, place) in [
+            (0, (0, 0)),
+            (7_999, (0, 7_999)),
+            (8_000, (1, 0)),
+            (10_000, (1, 0)),
+            (17_000, (1, 7_000)),
+            (28_500, (2, 0)),
+            // The last part has no next one.
+            (34_900, (2, 4_900)),
+        ] {
+            assert_eq!(place_in_parts(&known, None, position), place, "{position}");
+        }
+        // One length unknown: the place is in the file last played.
+        let loose = parts(&[Some(10_000), None]);
+        let file = |i: u128| Some(Uuid::from_u128(i));
+        assert_eq!(place_in_parts(&loose, file(1), 3_000), (1, 3_000));
+        assert_eq!(place_in_parts(&loose, file(0), 9_000), (1, 0));
+        assert_eq!(place_in_parts(&loose, None, 3_000), (0, 3_000));
     }
 }

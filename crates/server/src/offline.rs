@@ -112,6 +112,8 @@ pub enum NotDownloadable {
     NeedsConversion,
     /// D141: a video's copy doesn't fit on the server's cache disk.
     NoRoom,
+    /// D159: the film is in several files, and a phone keeps one per film.
+    InParts,
 }
 
 /// CL5: how many AAC copies one book's manifest keeps in the making at
@@ -978,7 +980,8 @@ async fn video_manifest(
     .ok_or_else(|| AppError::NotFound("no such video".into()))?;
     // 404 for a video this profile can't reach.
     let source =
-        crate::playback::load_video(&app, profile_id, item_id, q.file_id, q.audio, &caps).await?;
+        crate::playback::load_video(&app, profile_id, item_id, q.file_id, None, q.audio, &caps)
+            .await?;
     let mut manifest = Manifest {
         kind: "video",
         id: item_id,
@@ -1002,6 +1005,9 @@ async fn video_manifest(
     let Some(source) = source else {
         return no(manifest, NotDownloadable::Unavailable);
     };
+    if source.in_parts() {
+        return no(manifest, NotDownloadable::InParts);
+    }
     let delivery = video_delivery(&source.facts, &caps);
     let (path, size_bytes, copy) = match source.download(&app, delivery) {
         VideoFile::Ready(path, size, copy) => (path.to_string_lossy().to_string(), size, copy),

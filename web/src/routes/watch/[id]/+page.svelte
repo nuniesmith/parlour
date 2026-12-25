@@ -45,6 +45,7 @@
     formatDurationMs,
     type ItemDetail,
     type MediaSegment,
+    type PartFile,
     type PlaybackInfo,
     type RailItem,
     type SegmentKind,
@@ -136,6 +137,7 @@
   // is loading — and where to; or why it could not start.
   let rolling = $state(false);
   let rollingTo = $state.raw<RailItem | null>(null);
+  let rollingPart = $state<number | null>(null);
   let rollError = $state<string | null>(null);
   let destroyed = false;
 
@@ -194,7 +196,7 @@
     if (previewMs !== null) return Promise.resolve();
     if (!info || !video || stoppedByAdmin) return Promise.resolve();
     if (kind === 'progress' && !reported) return Promise.resolve();
-    const sentFor = info.item_id;
+    const sentFor = info.file_id;
     const lengthMs = mediaDurationMs();
     const body: Record<string, unknown> = {
       item_id: info.item_id,
@@ -218,9 +220,9 @@
       keepalive: kind === 'stopped',
     })
       .then(({ status, data }) => {
-        // Answers about an episode the player has since rolled on from
-        // are stale.
-        if (info?.item_id !== sentFor) return;
+        // Answers about an episode or a part the player has since rolled
+        // on from are stale.
+        if (info?.file_id !== sentFor) return;
         if (kind === 'start' && data) sessionId = data.session_id;
         // 409: the server stopped this session and revoked its stream.
         if (kind === 'progress' && status === 409) onStoppedByAdmin();
@@ -403,12 +405,17 @@
    *  stays: a partly watched one from where the viewer left off, with no
    *  resume prompt, a played one from the beginning. Its start report
    *  goes out once it plays from there. The URL moves to it, replacing
-   *  this history entry, without remounting the page. */
-  async function rollToNext() {
-    const next = info?.next_episode;
-    if (!video || !info || !next || rolling || destroyed) return;
+   *  this history entry, without remounting the page.
+   *
+   *  With `part` it opens the film's next part (D159) the same way: the
+   *  page, its address and the count towards asking stay as they are. */
+  async function rollToNext(part?: PartFile) {
+    const next = part ? null : info?.next_episode;
+    if (!video || !info || (!next && !part) || rolling || destroyed) return;
+    const nextId = next?.id ?? info.item_id;
     rolling = true;
-    rollingTo = next;
+    rollingTo = next ?? null;
+    rollingPart = part?.index ?? null;
     rollError = null;
     offer = null;
     skippedNotice = null;
@@ -444,8 +451,8 @@
     // A picture subtitle chosen here was this episode's track.
     burnChoice = null;
     const loaded = await Promise.all([
-      api<ItemDetail>(`/api/v1/items/${next.id}`),
-      playbackInfo(next.id),
+      api<ItemDetail>(`/api/v1/items/${nextId}`),
+      playbackInfo(nextId, part),
     ]).then(
       ([d, p]) =>
         d.data && p.data
@@ -468,9 +475,11 @@
     autoplay = new Autoplay(p.segments, p.autoplay_next && p.next_episode !== null);
     positioned = false;
     endReported = false;
-    const path = `/watch/${p.item_id}`;
-    carryView(mountPath, path);
-    void goto(path, { replaceState: true, noScroll: true, keepFocus: true });
+    if (!part) {
+      const path = `/watch/${p.item_id}`;
+      carryView(mountPath, path);
+      void goto(path, { replaceState: true, noScroll: true, keepFocus: true });
+    }
     await tick(); // the next episode's subtitle <track>s
     meter.asked(performance.now());
     try {
@@ -488,6 +497,7 @@
     if (destroyed) return;
     rolling = false;
     rollingTo = null;
+    rollingPart = null;
     video.play().catch(() => {});
   }
 
@@ -722,9 +732,11 @@
     setCard(null);
     meter.jumped();
     const sentFor = info.item_id;
+    // The same part again (D159): the saved place may be a little behind.
+    const part = info.part ? { file_id: info.file_id, index: info.part.index } : undefined;
     const p = sameSession
       ? { data: info, error: null }
-      : await playbackInfo(sentFor).catch((e: unknown) => ({
+      : await playbackInfo(sentFor, part).catch((e: unknown) => ({
           data: null,
           error: errorText(e),
         }));
@@ -944,6 +956,10 @@
   }
   function onEnded() {
     if (rolling) return;
+    if (info?.next_part && previewMs === null && !stoppedByAdmin) {
+      void rollToNext(info.next_part);
+      return;
+    }
     endPlayback();
     // ...and keeps running once it has ended.
     checkPlayhead();
@@ -1007,11 +1023,12 @@
   /** Playback-info for an item, planned from this browser's own report
    *  of what it plays (T23, D60). Without a report, a GET: the server
    *  plans from its table for browsers. */
-  async function playbackInfo(id: string) {
+  async function playbackInfo(id: string, part?: PartFile) {
     const burn = burnChoice ? `&subtitle=${encodeURIComponent(burnChoice)}` : '';
     // The edition chosen on the film's page (D158), not the next video's.
-    const file = id === itemId ? page.url.searchParams.get('file') : null;
-    const edition = file ? `&file_id=${encodeURIComponent(file)}` : '';
+    const file = part?.file_id ?? (id === itemId ? page.url.searchParams.get('file') : null);
+    const edition =
+      (file ? `&file_id=${encodeURIComponent(file)}` : '') + (part ? `&part=${part.index}` : '');
     const path = `/api/v1/items/${id}/playback-info?client=web${burn}${edition}`;
     const caps = await deviceCaps();
     return caps
@@ -1091,7 +1108,7 @@
     </p>
   {/if}
   <p class="dim plan">
-    {info.video_sentence ?? planLine(info.action, info.reason)}
+    {info.part ? `Part ${info.part.index} of ${info.part.count} · ` : ''}{info.video_sentence ?? planLine(info.action, info.reason)}
     {#each info.warnings as w (w)}<br /><span class="warn">{w}</span>{/each}
   </p>
   {#if info.subtitles.some((s) => s.burnable)}
@@ -1167,6 +1184,20 @@
     {#if rolling && rollingTo}
       <div class="rolling" role="status">
         <p>Starting {nextLabel(rollingTo)}…</p>
+      </div>
+    {:else if rolling && rollingPart}
+      <div class="rolling" role="status"><p>Starting part {rollingPart}…</p></div>
+    {:else if rollError && rollingPart}
+      <div class="rolling" role="alert">
+        <p>Part {rollingPart} didn't start: {rollError}</p>
+        <div class="row">
+          <button
+            type="button"
+            class="btn"
+            onclick={() => info?.next_part && rollToNext(info.next_part)}>Try again</button
+          >
+          <button type="button" class="btn" onclick={() => (rollError = null)}>Close</button>
+        </div>
       </div>
     {:else if rollError && rollingTo}
       <div class="rolling" role="alert">

@@ -829,6 +829,154 @@ async fn playback_flow() {
     assert_eq!(gone["file_id"], best.as_str());
     assert_eq!(gone["resume_position_ms"], 0);
 
+    // --- D159: films and episodes in parts
+    let folder = fixtures.join("Long Night (1991)");
+    let (cd1, cd2) = (
+        folder.join("Long Night (1991) - cd1.mp4"),
+        folder.join("Long Night (1991) - cd2.mp4"),
+    );
+    // The second disc comes first, and is a film of its own until then.
+    make_video(&cd2, "libx264", "320x240", 10);
+    scan().await;
+    let film_named = |title: &'static str| {
+        let pool = &pool;
+        async move {
+            let rows: Vec<(String,)> = sqlx::query_as(
+                "SELECT id::text FROM media_items WHERE title LIKE $1 AND kind = 'movie'",
+            )
+            .bind(title)
+            .fetch_all(pool)
+            .await
+            .unwrap();
+            assert_eq!(rows.len(), 1, "{title}");
+            rows[0].0.clone()
+        }
+    };
+    let get = |path: String| {
+        let app = &app;
+        async move { app.req(reqwest::Method::GET, &path, None).await }
+    };
+    let report = |kind: &'static str, item: String, file: String, position: i64, length: i64| {
+        let app = &app;
+        async move {
+            let body = json!({"item_id": item, "file_id": file, "position_ms": position,
+                              "duration_ms": length});
+            let path = format!("/api/v1/playback/{kind}");
+            let (status, _) = app.req(reqwest::Method::POST, &path, Some(body)).await;
+            assert!(status < 300, "{status}");
+        }
+    };
+    let alone = film_named("Long Night%").await;
+    let (_, d) = get(format!("/api/v1/items/{alone}")).await;
+    let second = file_named(&d, "cd2");
+    report("start", alone.clone(), second.clone(), 0, 10_000).await;
+    report("stopped", alone.clone(), second.clone(), 4000, 10_000).await;
+
+    make_video(&cd1, "libx264", "320x240", 9);
+    scan().await;
+    let film = film_named("Long Night").await;
+    let (_, d) = get(format!("/api/v1/items/{film}")).await;
+    let first = file_named(&d, "cd1");
+    let length = |id: &str| {
+        let file = d["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["id"] == id);
+        file.unwrap()["duration_ms"].as_i64().unwrap()
+    };
+    let (one, two) = (length(&first), length(&second));
+    assert_eq!(d["editions"], json!([]));
+    assert_eq!(
+        d["user_state"]["position_ms"],
+        one + 4000,
+        "counted from the film's start"
+    );
+    let info = |query: String| {
+        get(format!(
+            "/api/v1/items/{film}/playback-info?client=web{query}"
+        ))
+    };
+    let (_, there) = info(String::new()).await;
+    assert_eq!(there["file_id"], second.as_str(), "{there}");
+    assert_eq!(there["resume_position_ms"], 4000);
+    assert_eq!(there["part"], json!({"index": 2, "count": 2}));
+    assert_eq!(there["next_part"], Value::Null);
+    let (_, start) = info(format!("&file_id={first}&part=1")).await;
+    assert_eq!(start["file_id"], first.as_str());
+    assert_eq!(start["resume_position_ms"], 0);
+    assert_eq!(start["next_part"], json!({"file_id": second, "index": 2}));
+    assert_eq!(info(format!("&file_id={first}&part=3")).await.0, 404);
+
+    // The end of part 1 isn't the end of the film, and Play goes on in part
+    // 2, also for an app that knows nothing of parts.
+    report("start", film.clone(), first.clone(), 0, one).await;
+    report("stopped", film.clone(), first.clone(), one, one).await;
+    let state = |film: String| async move {
+        get(format!("/api/v1/items/{film}")).await.1["user_state"].clone()
+    };
+    let left = state(film.clone()).await;
+    assert_eq!(
+        (&left["played"], &left["position_ms"]),
+        (&json!(false), &json!(one))
+    );
+    let (_, on) = info(String::new()).await;
+    assert_eq!(
+        (&on["file_id"], &on["resume_position_ms"]),
+        (&json!(second), &json!(0))
+    );
+    let plays = left["play_count"].clone();
+    report("start", film.clone(), second.clone(), 0, two).await;
+    report("stopped", film.clone(), second.clone(), two, two).await;
+    let done = state(film.clone()).await;
+    assert_eq!(done["played"], true);
+    assert_eq!(done["play_count"], plays, "one film, one play");
+    assert_eq!(
+        info(String::new()).await.1["file_id"],
+        first.as_str(),
+        "from the start again"
+    );
+
+    let (_, kept) = app
+        .req(
+            reqwest::Method::POST,
+            &format!("/api/v1/items/{film}/download?client=ios"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(kept["reason"], "in_parts", "{kept}");
+
+    // Without its second disc it stays the same film.
+    std::fs::remove_file(&cd2).unwrap();
+    scan().await;
+    assert_eq!(film_named("Long Night").await, film);
+    let (_, half) = info(String::new()).await;
+    assert_eq!(
+        (&half["file_id"], &half["next_part"]),
+        (&json!(first), &Value::Null)
+    );
+
+    // An episode's second part comes before the next episode.
+    for name in ["S01E03 - pt1", "S01E03 - pt2", "S01E04"] {
+        let path = season.join(format!("Test Show {name}.mp4"));
+        make_video(&path, "libx264", "320x240", 4);
+    }
+    scan().await;
+    let (episode, title): (String, String) = sqlx::query_as(
+        "SELECT id::text, title FROM media_items WHERE kind = 'episode' AND episode_number = 3",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(title, "Episode 3");
+    let path = format!("/api/v1/items/{episode}/playback-info?client=web");
+    let (_, part) = get(path.clone()).await;
+    assert_eq!(part["part"]["index"], 1);
+    assert_eq!(part["next_episode"], Value::Null);
+    let next = part["next_part"]["file_id"].as_str().unwrap();
+    let (_, part) = get(format!("{path}&file_id={next}&part=2")).await;
+    assert_eq!(part["next_episode"]["episode_number"], 4);
+
     let _ = std::fs::remove_dir_all(&fixtures);
     server.abort();
 }
