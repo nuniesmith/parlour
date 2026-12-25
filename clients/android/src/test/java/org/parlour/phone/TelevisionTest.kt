@@ -93,6 +93,7 @@ class TelevisionTest {
             path == "podcasts/transcript-search" -> "[]"
             path == "search" -> """{"items":[],"channels":[${channel("a")}],"stations":[${station("n", "Night Radio", "Late")}]}"""
             path == "livetv/channels" -> "[${channel("a")},${channel("b")},${channel("c")},${channel("d")}]"
+            path == "livetv/on-now" -> "[${channel("a")},${channel("b")},${channel("d")}]"
             path == "livetv/guide" -> {
                 val later = Instant.parse(request.url.queryParameter("from")!!).isAfter(Instant.now())
                 val a = if (later) programme("a9", "Tomorrow’s Tides", 1440, 1500) else "$tides,$report,${programme("a2", "Weather at Sea", 60, 120)}"
@@ -185,8 +186,12 @@ class TelevisionTest {
     @Test fun channelsLeadToTheGuideAndAProgramme() {
         assumeFalse(isTv)
         start()
+        // Home has what is on, a tap away.
+        shown("The Salt Road")
+        shown("102 Little Boats")
+        picture("home-on-now")
         click("Live TV")
-        shown("101 Harbour News")
+        shown("103 Night Films")
         shown("Morning Tides")
         shown("No guide information")
         picture("live-channels")

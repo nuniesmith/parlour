@@ -466,6 +466,8 @@ async fn livetv_viewer_flow() {
     // ------------------------------------------------ 1. no grant, nothing
     let list = sam.ok(Method::GET, "/api/v1/livetv/channels", None).await;
     assert_eq!(list, json!([]), "no grant, no channels");
+    let on = sam.ok(Method::GET, "/api/v1/livetv/on-now", None).await;
+    assert_eq!(on, json!([]), "nor on Home");
     let grid = sam
         .ok(
             Method::GET,
@@ -524,6 +526,12 @@ async fn livetv_viewer_flow() {
         ],
         "by number, the unnumbered last; the hidden one left out"
     );
+    // D164: Home's row has only the channels with something on.
+    let on = sam.ok(Method::GET, "/api/v1/livetv/on-now", None).await;
+    assert_eq!(names(&on), ["Seven", "Harbour News"], "{on}");
+    assert!(on[0]["now"]["title"].is_string(), "{on}");
+    let on = admin.ok(Method::GET, "/api/v1/livetv/on-now", None).await;
+    assert_eq!(on, json!([]), "an admin's Home too needs the grant");
     let same = sam
         .ok(
             Method::GET,

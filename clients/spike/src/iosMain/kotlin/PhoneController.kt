@@ -226,6 +226,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { /* The rest of Home still shows. */ }
     }
+    val onNow = rememberOnNow(phone, personal?.viewer?.id, home, pages.isEmpty() && !offline)
     // Requests that arrived, each time Home comes back into view.
     LaunchedEffect(asking, pages.isEmpty()) {
         if (pages.isEmpty()) try { asking?.news() }
@@ -641,11 +642,12 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                         home?.let { data ->
                             val heard = shelves?.takeIf { libraries.any { it.kind == "audiobooks" } }
                             val own = personal
-                            if (listOf(data.continueWatching, data.nextUp, data.recentlyAdded, heard?.continueListening, own?.rows).all { it.isNullOrEmpty() })
+                            if (listOf(data.continueWatching, data.nextUp, data.recentlyAdded, heard?.continueListening, own?.rows, onNow).all { it.isNullOrEmpty() })
                                 item { Text("Nothing on Home yet.") }
                             own.rails.forEach { rail -> when (rail) {
                                 "continue_watching" -> wideShelf(phone!!, RAIL_LABELS.getValue(rail), data.continueWatching, !busy, ::open)
                                 "next_up" -> shelf(phone!!, RAIL_LABELS.getValue(rail), data.nextUp, !busy, ::open)
+                                "on_now" -> onNow(phone!!, onNow, !busy, ::watch)
                                 "recently_added" -> shelf(phone!!, RAIL_LABELS.getValue(rail), data.recentlyAdded, !busy, ::open)
                                 "latest" -> data.latest.orEmpty().forEach { shelf(phone!!, "Latest in ${it.libraryName}", it.items, !busy, ::open) }
                                 "recommendations" -> own?.let {

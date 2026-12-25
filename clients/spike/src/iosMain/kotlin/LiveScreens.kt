@@ -1,6 +1,7 @@
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -103,6 +104,20 @@ private fun Logo(api: Phone, url: String?, name: String, modifier: Modifier) {
         if (logo != null) Image(logo, null, Modifier.fillMaxSize().padding(3.dp), contentScale = ContentScale.Fit)
         else Text(name.take(1).uppercase(), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+/** Home's On now row (D164). */
+internal fun LazyListScope.onNow(api: Phone, channels: List<Channel>, enabled: Boolean, watch: (Channel) -> Unit) {
+    if (channels.isNotEmpty()) item(key = "on_now") { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(RAIL_LABELS.getValue("on_now"), style = MaterialTheme.typography.titleLarge)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(channels, key = { it.id }) { channel ->
+                Column(Modifier.width(180.dp).clickable(enabled = enabled, onClickLabel = "Watch") { watch(channel) }) {
+                    OnNowTile(channel) { Logo(api, channel.logoUrl, channel.name, it) }
+                }
+            }
+        }
+    } }
 }
 
 /** Loads now and every [again] ms while its page is open. */

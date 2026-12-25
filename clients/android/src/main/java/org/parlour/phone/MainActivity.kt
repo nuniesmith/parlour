@@ -35,6 +35,8 @@ import edition
 import rails
 import related
 import upNext
+import OnNowTile
+import rememberOnNow
 import title
 import Wish
 import androidx.activity.ComponentActivity
@@ -224,6 +226,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { /* The rest of Home still shows. */ }
     }
+    val onNow = rememberOnNow(api?.phone, personal?.viewer?.id, home, home != null && playing == null && tuned == null)
     // Its page goes with the queue, whatever closed it.
     LaunchedEffect(listening.music == null) { if (listening.music == null) pages.removeAll { it.nowPlaying || it.lyrics != null } }
     // Chapters can arrive after playing started.
@@ -528,6 +531,9 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
                     personal.rails.forEach { rail -> when (rail) {
                         "continue_watching" -> if (!isTv) wideShelf(active, RAIL_LABELS.getValue(rail), data.continueWatching, ::open) else shelf(active, page, RAIL_LABELS.getValue(rail), data.continueWatching, ::open, rail)
                         "next_up" -> shelf(active, page, RAIL_LABELS.getValue(rail), data.nextUp, ::open, rail)
+                        "on_now" -> tileShelf(page, RAIL_LABELS.getValue(rail), onNow, Channel::id, ::watch, rail, width = 180.dp) { channel, modifier, click ->
+                            ShelfCard(modifier, click) { OnNowTile(channel) { Logo(active, channel.logoUrl, channel.name, it) } }
+                        }
                         "recently_added" -> shelf(active, page, RAIL_LABELS.getValue(rail), data.recentlyAdded, ::open, rail)
                         "latest" -> data.latest.orEmpty().forEach { shelf(active, page, "Latest in ${it.libraryName}", it.items, ::open, "latest-${it.libraryId}") }
                         "recommendations" -> personal?.let { own ->

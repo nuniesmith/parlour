@@ -4,7 +4,7 @@ import parlour.api.*
 
 /** Home's rows in the default order, by the ids the server knows them by. */
 internal val RAIL_LABELS = linkedMapOf(
-    "libraries" to "Libraries", "continue_watching" to "Continue watching", "next_up" to "Next up", "recommendations" to "Recommendations",
+    "libraries" to "Libraries", "continue_watching" to "Continue watching", "next_up" to "Next up", "on_now" to "On now", "recommendations" to "Recommendations",
     "recently_added" to "Recently added", "latest" to "Latest in each library", "continue_listening" to "Continue listening",
     "continue_series" to "Continue series", "recently_added_books" to "Recently added audiobooks", "recent_series" to "Recent series",
     "discover_books" to "Discover audiobooks", "listen_again" to "Listen again", "newest_authors" to "Newest authors")

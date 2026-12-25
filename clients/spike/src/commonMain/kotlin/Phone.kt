@@ -321,6 +321,9 @@ class Phone(private val client: String = "ios", private var token: String? = nul
     suspend fun channels(library: String) = phoneWire.decodeFromString<List<Channel>>(
         send("livetv/channels?library=$library", null, checkNotNull(token)))
 
+    /** Channels with something on, for Home (D164). */
+    suspend fun onNow() = phoneWire.decodeFromString<List<Channel>>(send("livetv/on-now", null, checkNotNull(token)))
+
     /** One channel, with channel up and down. */
     suspend fun channel(id: String) = phoneWire.decodeFromString<Channel>(send("livetv/channels/$id", null, checkNotNull(token)))
 

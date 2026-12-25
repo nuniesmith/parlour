@@ -30,6 +30,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import parlour.api.Browse
+import parlour.api.Channel
 import parlour.api.Library
 import parlour.api.Video
 import parlour.api.Viewer
@@ -223,6 +227,37 @@ internal fun ChildRow(video: Video, pictured: Boolean, modifier: Modifier, enabl
         }
         if (video.kind == "season") Text("›", Modifier.clearAndSetSemantics {}, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleLarge)
     }
+
+/** Home's On now row, kept current while [shown] (D164). */
+@Composable
+internal fun rememberOnNow(api: Phone?, profile: String?, home: Browse?, shown: Boolean): List<Channel> {
+    var channels by remember(api, profile) { mutableStateOf(emptyList<Channel>()) }
+    val asks = shown && home?.libraries.orEmpty().any { it.kind == "livetv" }
+    LaunchedEffect(api, profile, asks) {
+        while (asks && api != null) {
+            try { channels = api.onNow() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* The rest of Home still shows. */ }
+            delay(60_000)
+        }
+    }
+    return channels
+}
+
+/** What is on a channel, its logo in the middle. */
+@Composable
+internal fun OnNowTile(channel: Channel, logo: @Composable (Modifier) -> Unit) {
+    val on = channel.now ?: return
+    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(12.dp)).background(Brush.verticalGradient(listOf(Color(0xff232733), Color(0xff171921)))), Alignment.Center) {
+        logo(Modifier.fillMaxWidth(.5f).fillMaxHeight(.6f))
+        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color(0x99000000))) {
+            Box(Modifier.fillMaxWidth(on.progress(wallClock())).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    Text(on.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(channel.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
 
 private val LETTERS = listOf<Char?>(null) + ('A'..'Z')
 

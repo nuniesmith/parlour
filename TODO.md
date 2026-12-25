@@ -2250,8 +2250,10 @@ the shared screens. The S tasks below stay as the iOS checklist.
     index, and seasons with stills, on the web and in every app (D163).
   - [x] A show's page plays the next unwatched episode, and Play says Resume
     where there is a place to go back to, on the web and in every app.
-  - [ ] Polish, in this order: the rest of the film and show pages; Live TV's On now row on
-    Home; rows that scroll to the screen's edge.
+  - [x] An On now row on Home with the channels' programmes, on the web and in
+    every app (D164).
+  - [ ] Polish, in this order: the rest of the film and show pages; rows that
+    scroll to the screen's edge.
   - [ ] Check the tabs and Settings on an iPhone and an Android phone: the steps
     are in `clients/README.md`.
   - [x] Find on iOS: search for titles, episodes and people, library

@@ -17,6 +17,8 @@
 //!   order ([`channel_order`]), each with its logo, whether it has a
 //!   guide, and the programme on now and the one after ([`now_next`]).
 //!   `library` limits the list to one Live TV library.
+//! - `GET /api/v1/livetv/on-now` — the first [`ON_NOW`] of the profile's
+//!   channels with a programme on, for Home (D164).
 //! - `GET /api/v1/livetv/channels/{id}` — one channel as above, with the
 //!   channel up and channel down from it in its library's order
 //!   ([`neighbours`]: it wraps round, as a TV's does).
@@ -63,6 +65,8 @@ pub const MAX_SPAN_HOURS: i64 = 36;
 /// What the guide shows when asked for no stretch: from the half hour
 /// now is in, this many hours on.
 pub const DEFAULT_SPAN_HOURS: i64 = 3;
+/// How many channels Home's On now row holds.
+const ON_NOW: usize = 20;
 /// How long an icon that couldn't be fetched is left before it is tried
 /// again.
 pub const ICON_RETRY: Duration = Duration::from_secs(6 * 3600);
@@ -241,10 +245,10 @@ impl Timed for ProgrammeBrief {
 /// hidden, or an admin.
 async fn visible_channels(
     app: &AppState,
-    user: &AuthUser,
+    profile_id: Uuid,
+    admin: bool,
     library: Option<Uuid>,
 ) -> Result<Vec<ChannelRow>, AppError> {
-    let profile_id = profile_of(user)?;
     let mut rows = sqlx::query_as::<_, ChannelRow>(
         "SELECT c.id, c.library_id, c.number, c.name, c.group_name, c.logo_path, c.hidden,
                 c.guide_channel_id
@@ -257,7 +261,7 @@ async fn visible_channels(
     )
     .bind(library)
     .bind(profile_id)
-    .bind(user.is_admin)
+    .bind(admin)
     .fetch_all(&app.pool)
     .await
     .map_err(db)?;
@@ -389,7 +393,7 @@ async fn list_channels(
     Query(q): Query<LibraryQuery>,
 ) -> Result<Json<Vec<ViewerChannel>>, AppError> {
     let library = library_param(q.library.as_deref())?;
-    let channels = visible_channels(&app, &user, library).await?;
+    let channels = visible_channels(&app, profile_of(&user)?, user.is_admin, library).await?;
     let guides: Vec<Uuid> = channels.iter().filter_map(|c| c.guide_channel_id).collect();
     let now = Utc::now();
     let upcoming = upcoming(&app, &guides, now).await?;
@@ -397,6 +401,27 @@ async fn list_channels(
         channels
             .iter()
             .map(|c| viewer_channel(c, &upcoming, now))
+            .collect(),
+    ))
+}
+
+/// Home's On now row (D164): the first [`ON_NOW`] channels with a
+/// programme on, in channel order. An admin gets what the profile was
+/// granted, as in Home's other rows: no hidden channels.
+async fn on_now(
+    State(app): State<AppState>,
+    user: AuthUser,
+) -> Result<Json<Vec<ViewerChannel>>, AppError> {
+    let channels = visible_channels(&app, profile_of(&user)?, false, None).await?;
+    let guides: Vec<Uuid> = channels.iter().filter_map(|c| c.guide_channel_id).collect();
+    let now = Utc::now();
+    let upcoming = upcoming(&app, &guides, now).await?;
+    Ok(Json(
+        channels
+            .iter()
+            .map(|c| viewer_channel(c, &upcoming, now))
+            .filter(|c| c.now.is_some())
+            .take(ON_NOW)
             .collect(),
     ))
 }
@@ -425,7 +450,13 @@ async fn get_channel(
 ) -> Result<Json<ChannelDetail>, AppError> {
     let channel_id = parse_id(&id, "channel")?;
     let channel = visible_channel(&app, &user, channel_id).await?;
-    let order = visible_channels(&app, &user, Some(channel.library_id)).await?;
+    let order = visible_channels(
+        &app,
+        profile_of(&user)?,
+        user.is_admin,
+        Some(channel.library_id),
+    )
+    .await?;
     let ids: Vec<Uuid> = order.iter().map(|c| c.id).collect();
     let (down, up) = neighbours(&ids, channel_id);
     let neighbour = |id: Option<Uuid>| {
@@ -496,7 +527,7 @@ async fn guide(
         now,
     )
     .map_err(|why| AppError::BadRequest(why.into()))?;
-    let channels = visible_channels(&app, &user, library).await?;
+    let channels = visible_channels(&app, profile_of(&user)?, user.is_admin, library).await?;
     let guides: Vec<Uuid> = channels.iter().filter_map(|c| c.guide_channel_id).collect();
     let mut in_span: HashMap<Uuid, Vec<ProgrammeBrief>> = HashMap::new();
     let (mut first_start, mut last_end) = (None, None);
@@ -838,6 +869,7 @@ pub fn spawn_icon_prune(pool: parlour_db::PgPool, artwork_dir: PathBuf) {
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/livetv/channels", get(list_channels))
+        .route("/api/v1/livetv/on-now", get(on_now))
         .route("/api/v1/livetv/channels/{id}", get(get_channel))
         .route("/api/v1/livetv/guide", get(guide))
         .route("/api/v1/livetv/programmes/{id}", get(get_programme))

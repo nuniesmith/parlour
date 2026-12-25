@@ -686,6 +686,12 @@ paths:
         '200':
           description: The channels this profile may watch, in channel order, with what is on now and next
           content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Channel'}}}}
+  /api/v1/livetv/on-now:
+    get:
+      responses:
+        '200':
+          description: For Home (D164), up to 20 of the profile's channels with a programme on, in channel order
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Channel'}}}}
   /api/v1/livetv/channels/{id}:
     parameters: [{$ref: '#/components/parameters/Id'}]
     get:

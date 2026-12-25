@@ -158,7 +158,7 @@ internal fun LazyListScope.shelf(api: Connection, page: Page, title: String, vid
     tileShelf(page, title, videos, Video::id, open, key) { video, modifier, click -> Cover(api, video, modifier, click) }
 
 /** [key] keeps the remote on a tile when rows come and go above it. */
-internal fun <T> LazyListScope.tileShelf(page: Page, title: String, all: List<T>?, id: (T) -> String, open: (T) -> Unit, key: String? = null, titled: Boolean = true,
+internal fun <T> LazyListScope.tileShelf(page: Page, title: String, all: List<T>?, id: (T) -> String, open: (T) -> Unit, key: String? = null, titled: Boolean = true, width: Dp = if (isTv) 112.dp else 126.dp,
                                          tile: @Composable (T, Modifier, () -> Unit) -> Unit) {
     if (all.isNullOrEmpty()) return
     item(key) { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -167,7 +167,7 @@ internal fun <T> LazyListScope.tileShelf(page: Page, title: String, all: List<T>
         LazyRow(state = rememberLazyListState(back.coerceAtLeast(0)), horizontalArrangement = Arrangement.spacedBy(GAP),
             contentPadding = PaddingValues(vertical = 6.dp)) {
             itemsIndexed(all) { i, one ->
-                tile(one, Modifier.width(if (isTv) 112.dp else 126.dp).remoteFocus(i == back)) { page.left = "$title/${id(one)}"; open(one) }
+                tile(one, Modifier.width(width).remoteFocus(i == back)) { page.left = "$title/${id(one)}"; open(one) }
             }
         }
     } }

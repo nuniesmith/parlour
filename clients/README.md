@@ -352,6 +352,7 @@ season. Home says when something arrived. When the server refuses, the app shows
 its reason, such as the request limit. Admins approve through **Review everyone's
 requests**, which opens the web page in Server admin (D125).
 
+Home's **On now** row opens a channel that has a programme on (D164).
 A Live TV library lists its channels with what is on now and next, and
 **Guide** shows today and up to seven days ahead. Tap a channel to watch it, or
 a programme to read about it. CH − and CH + change channel in the player. A

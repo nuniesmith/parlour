@@ -3682,3 +3682,12 @@ with a word.
     TV has a **Letter** filter instead: a remote would have to cross every row
     to reach the side.
   - A season lists its episodes with their stills, length and place.
+- **D164. Home shows what is on Live TV now.** Decided 2026-12-25.
+  - **On now** is a Home row like the others: it can be moved and hidden. By
+    default it follows Next up; a profile that has arranged its Home gets it
+    last.
+  - It holds the first 20 channels with a programme on, in channel order, and is
+    asked for every minute while Home is open. Channels without a guide are left
+    out, because the row would have nothing to say about them.
+  - An admin sees what the profile was granted, without hidden channels, as in
+    Home's other rows.

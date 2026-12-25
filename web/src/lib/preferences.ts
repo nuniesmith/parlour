@@ -20,6 +20,7 @@ export const RAIL_LABELS: Record<string, string> = {
   libraries: 'Libraries',
   continue_watching: 'Continue watching',
   next_up: 'Next up',
+  on_now: 'On now',
   recommendations: 'Recommendations',
   recently_added: 'Recently added',
   latest: 'Latest in each library',

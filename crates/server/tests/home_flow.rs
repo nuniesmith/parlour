@@ -179,6 +179,7 @@ async fn home_flow() {
             "libraries",
             "continue_watching",
             "next_up",
+            "on_now",
             "recommendations",
             "recently_added",
             "latest",
