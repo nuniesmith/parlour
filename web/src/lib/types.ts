@@ -146,9 +146,20 @@ export interface CastMember {
   sort_order: number;
 }
 
+/** One edition of a film; `name` is null for the plain one. */
+export interface Edition {
+  file_id: string;
+  name: string | null;
+  duration_ms: number | null;
+  /** The one Play opens by itself. */
+  selected: boolean;
+}
+
 export interface ItemDetail extends Item {
   children: Item[];
   files: FileInfo[];
+  /** What the viewer chooses between (D158); empty for one edition. */
+  editions: Edition[];
   images: ImageInfo[];
   cast: CastMember[];
   similar: Item[];

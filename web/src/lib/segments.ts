@@ -56,9 +56,11 @@ export function parseSegmentTime(text: string): number | null {
 }
 
 /** "Preview from here" (D21): the player, opened at that time, in a
- *  mode that reports nothing — no watch state, no play count. */
-export function previewHref(itemId: string, ms: number): string {
-  return `/watch/${itemId}?preview=${Math.max(0, Math.round(ms))}`;
+ *  mode that reports nothing — no watch state, no play count. `file` is
+ *  the one the times are in: another edition would show the wrong place. */
+export function previewHref(itemId: string, ms: number, file?: string): string {
+  const edition = file ? `&file=${file}` : '';
+  return `/watch/${itemId}?preview=${Math.max(0, Math.round(ms))}${edition}`;
 }
 
 /** The player's `?preview=` value in milliseconds, or null for

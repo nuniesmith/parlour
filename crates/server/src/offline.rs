@@ -942,6 +942,8 @@ struct VideoQuery {
     client: Option<String>,
     /// The `stream_index` of the sound to keep (D121).
     audio: Option<i32>,
+    /// A file of the edition to keep (D158), as playback-info takes it.
+    file_id: Option<Uuid>,
 }
 
 /// `POST /api/v1/items/{id}/download` (D141): a film's or an episode's
@@ -975,7 +977,8 @@ async fn video_manifest(
     .map_err(AppError::from)?
     .ok_or_else(|| AppError::NotFound("no such video".into()))?;
     // 404 for a video this profile can't reach.
-    let source = crate::playback::load_video(&app, profile_id, item_id, q.audio).await?;
+    let source =
+        crate::playback::load_video(&app, profile_id, item_id, q.file_id, q.audio, &caps).await?;
     let mut manifest = Manifest {
         kind: "video",
         id: item_id,

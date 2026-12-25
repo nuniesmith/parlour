@@ -220,7 +220,7 @@ async fn recipe(app: &AppState, item: Uuid) -> Result<Option<(Uuid, Ladder)>, sq
     let Some(f)=sqlx::query_as::<_,Source>("SELECT f.id,f.path,f.size_bytes,f.mtime,f.duration_ms,v.codec,v.width,v.height,v.frame_rate,v.rotation,v.bit_depth,v.hdr_format,v.dv_compat,
         (SELECT n FROM (SELECT row_number() OVER (ORDER BY stream_index)-1 AS n,is_default FROM media_streams WHERE file_id=f.id AND kind='audio') a ORDER BY is_default DESC,n LIMIT 1) AS audio
         FROM media_files f CROSS JOIN LATERAL (SELECT * FROM media_streams WHERE file_id=f.id AND kind='video' ORDER BY stream_index LIMIT 1) v
-        WHERE f.item_id=$1 AND f.available AND f.duration_ms>0 ORDER BY f.relative_path,f.path LIMIT 1").bind(item).fetch_optional(&app.pool).await? else {return Ok(None)};
+        WHERE f.id=parlour_main_file($1) AND f.duration_ms>0").bind(item).fetch_optional(&app.pool).await? else {return Ok(None)};
     let facts = FileFacts {
         video_codec: f.codec.clone(),
         width: f.width,

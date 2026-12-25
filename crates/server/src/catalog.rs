@@ -253,6 +253,8 @@ struct SubtitleDto {
 #[derive(Debug, Serialize, FromRow)]
 struct FileDto {
     id: Uuid,
+    /// "Final Cut"; null for the plain film (D158).
+    edition: Option<String>,
     path: String,
     relative_path: String,
     size_bytes: i64,
@@ -264,6 +266,60 @@ struct FileDto {
     streams: Vec<StreamDto>,
     #[sqlx(skip)]
     subtitles: Vec<SubtitleDto>,
+}
+
+/// One edition of a title. `file_id` names it to playback-info, which may
+/// answer with a better copy of the same edition.
+#[derive(Debug, Serialize, FromRow)]
+struct EditionDto {
+    file_id: Uuid,
+    /// Null for the plain film.
+    name: Option<String>,
+    duration_ms: Option<i64>,
+    /// The one Play opens by itself.
+    selected: bool,
+}
+
+/// The editions of a title with more than one, the plain film first.
+async fn editions(
+    pool: &parlour_db::PgPool,
+    profile_id: Uuid,
+    item_id: Uuid,
+    files: &[FileDto],
+) -> Result<Vec<EditionDto>, AppError> {
+    let mut list = files.iter().filter(|f| f.available).map(|f| &f.edition);
+    let first = list.next();
+    if list.all(|e| Some(e) == first) {
+        return Ok(Vec::new());
+    }
+    let mut editions = sqlx::query_as::<_, EditionDto>(
+        "SELECT DISTINCT ON (f.edition IS NOT NULL, f.edition)
+                f.id AS file_id, f.edition AS name, f.duration_ms,
+                COALESCE((SELECT l.edition IS NOT DISTINCT FROM f.edition
+                          FROM user_data u JOIN media_files l
+                            ON l.id = u.file_id AND l.item_id = u.item_id
+                          WHERE u.profile_id = $2 AND u.item_id = $1), false) AS selected
+         FROM media_files f WHERE f.item_id = $1 AND f.available
+         ORDER BY f.edition IS NOT NULL, f.edition, f.relative_path, f.path",
+    )
+    .bind(item_id)
+    .bind(profile_id)
+    .fetch_all(pool)
+    .await
+    .map_err(AppError::from)?;
+    // Nothing played yet, or it is gone: the main file's edition.
+    if !editions.iter().any(|e| e.selected) {
+        let (main,): (Option<Uuid>,) = sqlx::query_as("SELECT parlour_main_file($1)")
+            .bind(item_id)
+            .fetch_one(pool)
+            .await
+            .map_err(AppError::from)?;
+        let name = files.iter().find(|f| Some(f.id) == main);
+        for edition in &mut editions {
+            edition.selected = name.is_some_and(|f| f.edition == edition.name);
+        }
+    }
+    Ok(editions)
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -287,6 +343,8 @@ struct ItemDetailDto {
     item: ItemDto,
     children: Vec<ItemDto>,
     files: Vec<FileDto>,
+    /// What the viewer chooses between (D158). Empty for one edition.
+    editions: Vec<EditionDto>,
     images: Vec<ImageDto>,
     cast: Vec<CastDto>,
     similar: Vec<ItemDto>,
@@ -332,7 +390,7 @@ async fn get_item(
     .map_err(AppError::from)?;
 
     let mut files = sqlx::query_as::<_, FileDto>(
-        "SELECT id, path, relative_path, size_bytes, container, duration_ms,
+        "SELECT id, edition, path, relative_path, size_bytes, container, duration_ms,
                 probe_error, available
          FROM media_files WHERE item_id = $1 ORDER BY path",
     )
@@ -402,10 +460,12 @@ async fn get_item(
 
     let user_state = crate::playback::load_user_state(&state.pool, profile_id, item_id).await?;
 
+    let editions = editions(&state.pool, profile_id, item_id, &files).await?;
     Ok(Json(ItemDetailDto {
         item,
         children,
         files,
+        editions,
         images,
         cast,
         similar,

@@ -75,6 +75,7 @@ type TargetRow = (
     String,
     String,
     i64,
+    bool,
 );
 
 /// Every item of a library (or only `only` and, for a series, its
@@ -88,7 +89,7 @@ pub(super) async fn load_targets(
 ) -> Result<Vec<Target>, sqlx::Error> {
     let rows: Vec<TargetRow> = sqlx::query_as(
         "SELECT i.id, i.kind, i.season_number, i.episode_number, sr.id,
-                f.path, f.relative_path, f.size_bytes
+                f.path, f.relative_path, f.size_bytes, f.id = parlour_main_file(i.id)
          FROM media_items i
          JOIN media_files f ON f.item_id = i.id AND f.available
          LEFT JOIN media_items se ON se.id = i.parent_id AND i.kind = 'episode'
@@ -104,7 +105,7 @@ pub(super) async fn load_targets(
 
     let mut leaves: BTreeMap<Uuid, Target> = BTreeMap::new();
     let mut series: BTreeMap<Uuid, BTreeSet<PathBuf>> = BTreeMap::new();
-    for (item_id, kind, season, episode, series_id, path, rel, size) in rows {
+    for (item_id, kind, season, episode, series_id, path, rel, size, is_playback) in rows {
         let Some(kind) = SidecarKind::for_item(&kind) else {
             continue;
         };
@@ -124,27 +125,19 @@ pub(super) async fn load_targets(
                 push_nfo(&mut target.nfos, folder.join(MOVIE_NFO), true);
             }
         }
-        // Rows come in playback order: the first file of an item is
-        // the one the player and the segment editor use.
-        let is_playback = target.files.is_empty();
         if let Some(sidecar) = file_sidecar_path(Path::new(&path)) {
             let playback_size = is_playback.then_some(size);
             match target.files.iter_mut().find(|f| f.path == sidecar) {
-                Some(f) => f.video_sizes.push(size),
+                Some(f) => {
+                    f.video_sizes.push(size);
+                    f.playback_size = f.playback_size.or(playback_size);
+                }
                 None => target.files.push(SidecarFile {
                     path: sidecar,
                     video_sizes: vec![size],
                     playback_size,
                 }),
             }
-        } else if is_playback {
-            // A `series.*` video has no sidecar of its own; keep the
-            // slot so "first file" still means the playback file.
-            target.files.push(SidecarFile {
-                path: PathBuf::new(),
-                video_sizes: Vec::new(),
-                playback_size: None,
-            });
         }
         if kind == SidecarKind::Episode {
             if let (Some(series_id), Some(folder)) = (series_id, series_folder(&path, &rel)) {
@@ -179,10 +172,7 @@ pub(super) async fn load_targets(
                 .collect(),
         });
     }
-    for mut t in leaves.into_values() {
-        t.files.retain(|f| !f.path.as_os_str().is_empty());
-        targets.push(t);
-    }
+    targets.extend(leaves.into_values());
     Ok(targets)
 }
 

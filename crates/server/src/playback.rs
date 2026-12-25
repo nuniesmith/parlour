@@ -861,6 +861,9 @@ struct PlaybackInfoQuery {
     /// D121: the audio track the viewer chose, by its `stream_index`. One
     /// the file doesn't have leaves the usual choice.
     audio: Option<i32>,
+    /// D158: a file of the edition the viewer chose. Without it, the
+    /// edition last played, then the plain one.
+    file_id: Option<Uuid>,
     // No `network`: the server decides it from the client's address
     // (T19); a `network=` the client sends is ignored.
 }
@@ -1051,8 +1054,24 @@ struct SegmentDto {
 /// the SEG4 editor reports from (`crate::segments`). Unknown kind or
 /// source strings (a newer schema than this binary) are skipped
 /// rather than failing playback.
-async fn load_segments(app: &AppState, item_id: Uuid) -> Result<Vec<SegmentDto>, AppError> {
-    Ok(crate::segments::effective_for(&app.pool, item_id)
+///
+/// The times are from the item's main file. An edition of another length
+/// has other times, so it gets none (D158).
+async fn load_segments(app: &AppState, file: &FileRow) -> Result<Vec<SegmentDto>, AppError> {
+    let (fits,): (bool,) = sqlx::query_as(
+        "SELECT COALESCE((SELECT m.id = $2 OR abs(m.duration_ms - $3) <= 2000
+                          FROM media_files m WHERE m.id = parlour_main_file($1)), false)",
+    )
+    .bind(file.item_id)
+    .bind(file.id)
+    .bind(file.duration_ms)
+    .fetch_one(&app.pool)
+    .await
+    .map_err(AppError::from)?;
+    if !fits {
+        return Ok(Vec::new());
+    }
+    Ok(crate::segments::effective_for(&app.pool, file.item_id)
         .await?
         .into_iter()
         .map(|s| SegmentDto {
@@ -1124,7 +1143,7 @@ struct PlaybackInfo {
 
 /// What playback-info reads from the active profile on every call, so
 /// a change made on another device applies to the next playback.
-#[derive(FromRow)]
+#[derive(Clone, FromRow)]
 struct ProfilePrefs {
     audio_lang: Option<String>,
     subtitle_lang: Option<String>,
@@ -1286,16 +1305,39 @@ pub(crate) struct VideoSource {
     audio_place: Option<usize>,
     video_facts: Option<VideoFacts>,
     pub(crate) facts: FileFacts,
+    /// Whether the saved position is in this edition (D158).
+    resumes: bool,
+}
+
+impl VideoSource {
+    /// The picture's size when the device plays it unconverted, for
+    /// choosing between copies of one edition.
+    fn picture_unconverted(&self, caps: &DeviceCaps) -> Option<i64> {
+        use parlour_core::{PlaybackAction, PlaybackReason};
+        let plan = parlour_playback::decide(&self.facts, caps);
+        let converted = plan.action == PlaybackAction::Transcode
+            && plan.reason != PlaybackReason::AudioCodecUnsupported;
+        (!converted).then(|| {
+            i64::from(self.facts.width.unwrap_or(0)) * i64::from(self.facts.height.unwrap_or(0))
+        })
+    }
 }
 
 /// Load `item_id` for `profile_id`, with the audio track asked for, if
 /// any. 404 when the profile can't reach it; `None` when it has no
 /// available file.
+///
+/// D158: `file_id` names the edition, and is a 404 when it isn't one of
+/// the item's. Without it, that is the edition last played, then the main
+/// file's. Of several copies of the edition, the one with the largest
+/// picture that `caps` plays unconverted, else the first by path.
 pub(crate) async fn load_video(
     app: &AppState,
     profile_id: Uuid,
     item_id: Uuid,
+    file_id: Option<Uuid>,
     wanted_audio: Option<i32>,
+    caps: &DeviceCaps,
 ) -> Result<Option<VideoSource>, AppError> {
     // Access-checked item load (no access = 404).
     let item: Option<(Uuid,)> = sqlx::query_as(
@@ -1313,40 +1355,81 @@ pub(crate) async fn load_video(
         return Err(AppError::NotFound("not found".into()));
     }
 
-    // The playback file: first available by relative path, then path —
-    // the file segment detection (SEG2/SEG3) and the editor (SEG4)
-    // take the item's segment times from.
-    let file = sqlx::query_as::<_, FileRow>(
-        "SELECT f.id, f.library_id, f.item_id, f.path, f.size_bytes, f.mtime, f.container,
-                f.duration_ms,
-                (SELECT s.codec FROM media_streams s
-                 WHERE s.file_id = f.id AND s.kind = 'video'
-                 ORDER BY s.stream_index LIMIT 1) AS video_codec
-         FROM media_files f WHERE f.item_id = $1 AND f.available
-         ORDER BY f.relative_path, f.path LIMIT 1",
+    // In `parlour_main_file`'s order.
+    let files: Vec<(Uuid, Option<String>)> = sqlx::query_as(
+        "SELECT id, edition FROM media_files WHERE item_id = $1 AND available
+         ORDER BY edition IS NOT NULL, relative_path, path",
     )
+    .bind(item_id)
+    .fetch_all(&app.pool)
+    .await
+    .map_err(AppError::from)?;
+    let named = match file_id {
+        Some(id) => Some(
+            files
+                .iter()
+                .find(|(file, _)| *file == id)
+                .ok_or_else(|| AppError::NotFound("this title has no such file".into()))?,
+        ),
+        None => None,
+    };
+    let Some((_, main)) = files.first() else {
+        return Ok(None);
+    };
+    let last: Option<(Option<String>,)> = sqlx::query_as(
+        "SELECT f.edition FROM user_data u
+         JOIN media_files f ON f.id = u.file_id AND f.item_id = u.item_id
+         WHERE u.profile_id = $1 AND u.item_id = $2",
+    )
+    .bind(profile_id)
     .bind(item_id)
     .fetch_optional(&app.pool)
     .await
     .map_err(AppError::from)?;
-    let Some(file) = file else {
-        return Ok(None);
+    // A position from before D158 is the main file's.
+    let last = last.as_ref().map_or(main, |(edition,)| edition);
+    let edition = match named {
+        Some((_, edition)) => edition,
+        None if files.iter().any(|(_, e)| e == last) => last,
+        None => main,
     };
 
-    let audio = sqlx::query_as::<_, AudioDto>(
-        "SELECT stream_index, codec, language, is_default FROM media_streams
-         WHERE file_id = $1 AND kind = 'audio' ORDER BY stream_index",
-    )
-    .bind(file.id)
-    .fetch_all(&app.pool)
-    .await
-    .map_err(AppError::from)?;
     let profile = sqlx::query_as::<_, ProfilePrefs>(
         "SELECT audio_lang, subtitle_lang, subtitle_mode, segment_skip, autoplay_next
          FROM profiles WHERE id = $1",
     )
     .bind(profile_id)
     .fetch_one(&app.pool)
+    .await
+    .map_err(AppError::from)?;
+    let mut best: Option<VideoSource> = None;
+    for (id, _) in files.iter().filter(|(_, e)| e == edition) {
+        let mut copy = read_video(app, *id, profile.clone(), wanted_audio).await?;
+        copy.resumes = edition == last;
+        let better = best
+            .as_ref()
+            .is_none_or(|b| copy.picture_unconverted(caps) > b.picture_unconverted(caps));
+        if better {
+            best = Some(copy);
+        }
+    }
+    Ok(best)
+}
+
+/// One file as [`load_video`] weighs it, with the sound `profile` hears.
+async fn read_video(
+    app: &AppState,
+    file_id: Uuid,
+    profile: ProfilePrefs,
+    wanted_audio: Option<i32>,
+) -> Result<VideoSource, AppError> {
+    let file = load_file(app, file_id).await?;
+    let audio = sqlx::query_as::<_, AudioDto>(
+        "SELECT stream_index, codec, language, is_default FROM media_streams
+         WHERE file_id = $1 AND kind = 'audio' ORDER BY stream_index",
+    )
+    .bind(file.id)
+    .fetch_all(&app.pool)
     .await
     .map_err(AppError::from)?;
 
@@ -1402,14 +1485,15 @@ pub(crate) async fn load_video(
         rotation: video_facts.as_ref().and_then(|v| v.rotation),
         duration_ms: file.duration_ms,
     };
-    Ok(Some(VideoSource {
+    Ok(VideoSource {
         file,
         profile,
         audio,
         audio_place,
         video_facts,
         facts,
-    }))
+        resumes: true,
+    })
 }
 
 /// A file's subtitle tracks, as stored and as listed for a player, with
@@ -1480,6 +1564,11 @@ async fn plan_playback(
     let Some(profile_id) = user.active_profile_id else {
         return Err(AppError::BadRequest("select a profile first".into()));
     };
+    // Video reads a missing or unknown profile name as the browser's.
+    let client = parse_client(q.client.as_deref()).unwrap_or(ClientKind::Web);
+    // T23 (D60): the plan is made from the client's own report, or from
+    // its kind's table when it sent none.
+    let (caps, hardware_hevc) = caps.unwrap_or_else(|| (DeviceCaps::table(client), false));
     let VideoSource {
         file,
         profile,
@@ -1487,7 +1576,8 @@ async fn plan_playback(
         audio_place,
         video_facts,
         facts,
-    } = load_video(&app, profile_id, item_id, q.audio)
+        resumes,
+    } = load_video(&app, profile_id, item_id, q.file_id, q.audio, &caps)
         .await?
         .ok_or_else(|| AppError::BadRequest("this item has no playable file yet".into()))?;
     let bitrate_kbps = facts.bitrate_kbps;
@@ -1501,11 +1591,6 @@ async fn plan_playback(
     .await
     .map_err(AppError::from)?;
 
-    // Video reads a missing or unknown profile name as the browser's.
-    let client = parse_client(q.client.as_deref()).unwrap_or(ClientKind::Web);
-    // T23 (D60): the plan is made from the client's own report, or from
-    // its kind's table when it sent none.
-    let (caps, hardware_hevc) = caps.unwrap_or_else(|| (DeviceCaps::table(client), false));
     let decided_from = match caps.source {
         CapsSource::Report => "report",
         CapsSource::Table => "table",
@@ -1791,10 +1876,10 @@ async fn plan_playback(
     .await
     .map_err(AppError::from)?;
     let (resume_position_ms, played) = match user_data {
-        Some((pos, played)) => (if played { 0 } else { pos }, played),
+        Some((pos, played)) => (if played || !resumes { 0 } else { pos }, played),
         None => (0, false),
     };
-    let segments = load_segments(&app, item_id).await?;
+    let segments = load_segments(&app, &file).await?;
     let trickplay = crate::trickplay::sheets(&app, file.id, &token).await?;
     let next_episode = crate::discover::next_episode(&app.pool, profile_id, item_id).await?;
     let last_bandwidth_kbps = crate::qoe::last_bandwidth(&app.pool, &user, network_name(network))
@@ -2682,7 +2767,7 @@ impl VideoSource {
                 .filter(|id| subtitles.iter().any(|t| t.id == *id)),
             subtitles,
             picture_subtitles_left_out: pictures.len(),
-            segments: load_segments(app, self.file.item_id).await?,
+            segments: load_segments(app, &self.file).await?,
             segment_skip: self.profile.segment_skip.clone(),
             next_episode: crate::discover::next_episode(&app.pool, profile_id, self.file.item_id)
                 .await?,
@@ -3515,8 +3600,9 @@ async fn upsert_position(
     let duration = body.duration_ms;
     let played = watched(position, duration);
     sqlx::query(
-        "INSERT INTO user_data (profile_id, item_id, position_ms, duration_ms, played, last_played_at, play_count, updated_at, position_at)
-         VALUES ($1, $2, $3, $4, $5, now(), $6, now(), now())
+        "INSERT INTO user_data (profile_id, item_id, position_ms, duration_ms, played, last_played_at, play_count, updated_at, position_at, file_id)
+         VALUES ($1, $2, $3, $4, $5, now(), $6, now(), now(),
+                 (SELECT id FROM media_files WHERE id = $7 AND item_id = $2))
          ON CONFLICT (profile_id, item_id) DO UPDATE SET
             position_ms = EXCLUDED.position_ms,
             duration_ms = COALESCE(EXCLUDED.duration_ms, user_data.duration_ms),
@@ -3524,7 +3610,8 @@ async fn upsert_position(
             last_played_at = now(),
             play_count = user_data.play_count + $6,
             updated_at = now(),
-            position_at = now()",
+            position_at = now(),
+            file_id = COALESCE(EXCLUDED.file_id, user_data.file_id)",
     )
     .bind(profile_id)
     .bind(body.item_id)
@@ -3532,6 +3619,7 @@ async fn upsert_position(
     .bind(duration)
     .bind(played)
     .bind(if bump_count { 1 } else { 0 })
+    .bind(body.file_id)
     .execute(&app.pool)
     .await
     .map_err(AppError::from)?;

@@ -1009,7 +1009,10 @@
    *  plans from its table for browsers. */
   async function playbackInfo(id: string) {
     const burn = burnChoice ? `&subtitle=${encodeURIComponent(burnChoice)}` : '';
-    const path = `/api/v1/items/${id}/playback-info?client=web${burn}`;
+    // The edition chosen on the film's page (D158), not the next video's.
+    const file = id === itemId ? page.url.searchParams.get('file') : null;
+    const edition = file ? `&file_id=${encodeURIComponent(file)}` : '';
+    const path = `/api/v1/items/${id}/playback-info?client=web${burn}${edition}`;
     const caps = await deviceCaps();
     return caps
       ? api<PlaybackInfo>(path, { method: 'POST', body: JSON.stringify({ caps }) })

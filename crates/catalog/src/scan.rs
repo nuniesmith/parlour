@@ -395,9 +395,10 @@ async fn move_file(
         sqlx::query(
             "INSERT INTO user_data
                  (profile_id, item_id, position_ms, duration_ms, played, is_favorite,
-                  play_count, last_played_at, created_at, updated_at, position_at)
+                  play_count, last_played_at, created_at, updated_at, position_at, file_id)
              SELECT profile_id, $2, position_ms, duration_ms, played, is_favorite,
-                    play_count, last_played_at, created_at, updated_at, position_at
+                    play_count, last_played_at, created_at, updated_at, position_at,
+                    COALESCE(file_id, $3)
              FROM user_data WHERE item_id = $1
              ON CONFLICT (profile_id, item_id) DO UPDATE SET
                  position_ms = CASE
@@ -408,6 +409,10 @@ async fn move_file(
                      WHEN EXCLUDED.last_played_at
                           > COALESCE(user_data.last_played_at, '-infinity')
                      THEN EXCLUDED.position_at ELSE user_data.position_at END,
+                 file_id = CASE
+                     WHEN EXCLUDED.last_played_at
+                          > COALESCE(user_data.last_played_at, '-infinity')
+                     THEN EXCLUDED.file_id ELSE user_data.file_id END,
                  duration_ms = CASE
                      WHEN EXCLUDED.last_played_at
                           > COALESCE(user_data.last_played_at, '-infinity')
@@ -421,6 +426,7 @@ async fn move_file(
         )
         .bind(from)
         .bind(to)
+        .bind(file_id)
         .execute(&mut *conn)
         .await?;
         sqlx::query("DELETE FROM user_data WHERE item_id = $1")
@@ -864,11 +870,14 @@ pub async fn scan_library_with(
                         .await?;
                         touched.insert(known.item_id);
                     }
-                    sqlx::query("UPDATE media_files SET parse_version = $2 WHERE id = $1")
-                        .bind(file_id)
-                        .bind(PARSE_VERSION)
-                        .execute(&mut *tx)
-                        .await?;
+                    sqlx::query(
+                        "UPDATE media_files SET parse_version = $2, edition = $3 WHERE id = $1",
+                    )
+                    .bind(file_id)
+                    .bind(PARSE_VERSION)
+                    .bind(&parsed.edition)
+                    .execute(&mut *tx)
+                    .await?;
                     tx.commit().await?;
                 }
                 if known.probe_version < PROBE_VERSION {
@@ -941,15 +950,16 @@ pub async fn scan_library_with(
             "INSERT INTO media_files
                  (item_id, library_id, path, relative_path, size_bytes, mtime,
                   container, duration_ms, probe_error, probe_version, parse_version,
-                  available, last_seen_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, true, now())
+                  edition, available, last_seen_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, true, now())
              ON CONFLICT (library_id, path) DO UPDATE
                  SET item_id = EXCLUDED.item_id, relative_path = EXCLUDED.relative_path,
                      size_bytes = EXCLUDED.size_bytes, mtime = EXCLUDED.mtime,
                      container = EXCLUDED.container, duration_ms = EXCLUDED.duration_ms,
                      probe_error = EXCLUDED.probe_error,
                      probe_version = EXCLUDED.probe_version,
-                     parse_version = EXCLUDED.parse_version, available = true,
+                     parse_version = EXCLUDED.parse_version, edition = EXCLUDED.edition,
+                     available = true,
                      segments_detected_at = NULL, file_hash = NULL,
                      last_seen_at = now(), updated_at = now()
              RETURNING id",
@@ -965,6 +975,7 @@ pub async fn scan_library_with(
         .bind(&probe_error)
         .bind(PROBE_VERSION)
         .bind(PARSE_VERSION)
+        .bind(&parsed.edition)
         .fetch_one(&mut *tx)
         .await?;
 

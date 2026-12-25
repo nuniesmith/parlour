@@ -96,6 +96,31 @@ fn make_mkv_with_subs(dir: &Path, name: &str, srt: &Path) {
     ]);
 }
 
+/// `seconds` of a test picture, as `codec`, with sound.
+fn make_video(path: &Path, codec: &str, size: &str, seconds: u32) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    ffmpeg(&[
+        "-y",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        &format!("color=c=teal:s={size}:d={seconds}"),
+        "-f",
+        "lavfi",
+        "-i",
+        &format!("sine=frequency=440:duration={seconds}"),
+        "-c:v",
+        codec,
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        path.to_str().unwrap(),
+    ]);
+}
+
 struct TestApp {
     base: String,
     client: reqwest::Client,
@@ -632,6 +657,177 @@ async fn playback_flow() {
         .req(reqwest::Method::GET, "/api/v1/admin/sessions", None)
         .await;
     assert_eq!(sessions.as_array().unwrap().len(), 0);
+
+    // --- D158: editions of one film
+    let folder = fixtures.join("Two Cuts (1999)");
+    let cut = folder.join("Two Cuts (1999) - Director's Cut.mp4");
+    make_video(&cut, "libx264", "320x240", 9);
+    // Three copies of the plain film: the largest must be converted.
+    make_video(&folder.join("Two Cuts (1999).mp4"), "libx264", "320x240", 4);
+    make_video(
+        &folder.join("Two Cuts (1999) [480p].mp4"),
+        "libx264",
+        "640x480",
+        4,
+    );
+    make_video(
+        &folder.join("Two Cuts (1999) [720p].mkv"),
+        "mpeg2video",
+        "1280x720",
+        4,
+    );
+    let scan = || async {
+        let (status, job) = app
+            .req(
+                reqwest::Method::POST,
+                &format!("/api/v1/admin/libraries/{library_id}/scan"),
+                None,
+            )
+            .await;
+        assert_eq!(status, 202);
+        wait_for_job(&app, job["id"].as_str().unwrap()).await;
+    };
+    scan().await;
+    let films: Vec<(String,)> =
+        sqlx::query_as("SELECT id::text FROM media_items WHERE title LIKE 'Two Cuts%'")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(films.len(), 1, "one film, however many files");
+    let film = films[0].0.clone();
+    let detail = || async {
+        app.req(reqwest::Method::GET, &format!("/api/v1/items/{film}"), None)
+            .await
+            .1
+    };
+    let info = |file: Option<String>| {
+        let query = file.map_or(String::new(), |f| format!("&file_id={f}"));
+        let path = format!("/api/v1/items/{film}/playback-info?client=web{query}");
+        let app = &app;
+        async move { app.req(reqwest::Method::GET, &path, None).await }
+    };
+    let played = |file: String, position: i64, length: i64| {
+        let body = json!({"item_id": film, "file_id": file, "position_ms": position,
+                          "duration_ms": length});
+        let app = &app;
+        async move {
+            let (status, _) = app
+                .req(
+                    reqwest::Method::POST,
+                    "/api/v1/playback/stopped",
+                    Some(body),
+                )
+                .await;
+            assert_eq!(status, 204);
+        }
+    };
+    let file_named = |d: &Value, part: &str| {
+        let files = d["files"].as_array().unwrap();
+        let file = files
+            .iter()
+            .find(|f| f["relative_path"].as_str().unwrap().contains(part))
+            .unwrap();
+        file["id"].as_str().unwrap().to_string()
+    };
+    let chosen = |d: &Value| -> Vec<(Value, bool)> {
+        let list = d["editions"].as_array().unwrap();
+        list.iter()
+            .map(|e| (e["name"].clone(), e["selected"].as_bool().unwrap()))
+            .collect()
+    };
+    let d = detail().await;
+    let (cut_id, best) = (file_named(&d, "Director's Cut"), file_named(&d, "480p"));
+    let directors = json!("Director's Cut");
+    assert_eq!(
+        chosen(&d),
+        [(Value::Null, true), (directors.clone(), false)]
+    );
+
+    // Skip times are the plain film's.
+    sqlx::query(
+        "INSERT INTO media_segments (item_id, kind, source, start_ms, end_ms, confidence)
+         VALUES ($1::uuid, 'credits', 'manual', 1000, 3000, 1)",
+    )
+    .bind(&film)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (_, plain) = info(None).await;
+    assert_eq!(plain["file_id"], best.as_str(), "{plain}");
+    assert_eq!(plain["segments"].as_array().unwrap().len(), 1);
+    let (_, longer) = info(Some(cut_id.clone())).await;
+    assert_eq!(longer["file_id"], cut_id.as_str(), "{longer}");
+    assert_eq!(longer["segments"], json!([]), "another length, other times");
+
+    // Resuming returns to the edition last played, and only to that one.
+    played(best.clone(), 1500, 4000).await;
+    let (_, same) = info(Some(file_named(&d, "720p"))).await;
+    assert_eq!(same["file_id"], best.as_str(), "a copy of the same edition");
+    assert_eq!(same["resume_position_ms"], 1500);
+    let (_, other) = info(Some(cut_id.clone())).await;
+    assert_eq!(other["resume_position_ms"], 0);
+    played(cut_id.clone(), 6000, 9000).await;
+    let (_, back) = info(None).await;
+    assert_eq!(back["file_id"], cut_id.as_str());
+    assert_eq!(back["resume_position_ms"], 6000);
+    assert_eq!(
+        chosen(&detail().await),
+        [(Value::Null, false), (directors.clone(), true)]
+    );
+
+    // A file of another title is refused.
+    let (_, direct) = app
+        .req(
+            reqwest::Method::GET,
+            &format!("/api/v1/items/{movie_id}"),
+            None,
+        )
+        .await;
+    assert_eq!(direct["editions"], json!([]));
+    let stranger = direct["files"][0]["id"].as_str().unwrap().to_string();
+    assert_eq!(info(Some(stranger)).await.0, 404);
+
+    // An edition an older scan made a film of its own joins the film, and
+    // its place comes along.
+    sqlx::query("DELETE FROM user_data WHERE item_id = $1::uuid")
+        .bind(&film)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "WITH old AS (
+             INSERT INTO media_items (library_id, kind, stable_key, title, sort_title, year)
+             SELECT library_id, 'movie', stable_key || '-old', 'Two Cuts Director''s Cut',
+                    'two cuts director''s cut', 1999
+             FROM media_items WHERE id = $1::uuid RETURNING id),
+         moved AS (
+             UPDATE media_files SET item_id = (SELECT id FROM old), edition = NULL,
+                    parse_version = 3
+             WHERE id = $2::uuid)
+         INSERT INTO user_data (profile_id, item_id, position_ms, duration_ms, last_played_at)
+         SELECT $3::uuid, id, 5000, 9000, now() FROM old",
+    )
+    .bind(&film)
+    .bind(&cut_id)
+    .bind(&profile_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(chosen(&detail().await), []);
+    scan().await;
+    assert_eq!(
+        chosen(&detail().await),
+        [(Value::Null, false), (directors, true)]
+    );
+    let (_, joined) = info(None).await;
+    assert_eq!(joined["resume_position_ms"], 5000);
+
+    // Without its file, the plain film plays, from the start.
+    std::fs::remove_file(&cut).unwrap();
+    scan().await;
+    let (_, gone) = info(None).await;
+    assert_eq!(gone["file_id"], best.as_str());
+    assert_eq!(gone["resume_position_ms"], 0);
 
     let _ = std::fs::remove_dir_all(&fixtures);
     server.abort();
