@@ -26,6 +26,7 @@ unit tests.** Android and Fire TV have not run on a real device yet
 | Playlists | Yes | Yes | Yes | Yes |
 | Collections | Yes | Yes; changed on the web pages | Yes; changed on the web pages | Read only (D120) |
 | Live TV with the XMLTV guide | Yes | Yes | Yes | Yes |
+| 4K HDR and other 10-bit films as they are (D170) | When the browser decodes them | Converted (R25-56) | When the phone decodes them | When the TV decodes them |
 | Channels the player can't decode, such as MPEG-2 from an antenna | Converted (D151) | Converted | Converted when the phone can't | Converted when the TV can't |
 | Internet radio, favourites, now playing | Yes | Yes | Yes | Yes |
 | Music | Yes | Yes | Yes | Yes |

@@ -185,12 +185,20 @@ internal suspend fun download(url: String, cookie: String?, client: OkHttpClient
     }
 }
 
+/** Settings that are encrypted with a key Android keeps for this app. */
 @Suppress("DEPRECATION")
+internal fun sealed(context: Context, name: String) = EncryptedSharedPreferences.create(context, name,
+    MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
+    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM)
+
 class Accounts(private val store: android.content.SharedPreferences, private val client: OkHttpClient = http) {
-    constructor(context: Context) : this(EncryptedSharedPreferences.create(context, "servers",
-        MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
-        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM), keeping(context))
+    constructor(context: Context) : this(try { sealed(context, "servers") } catch (_: Exception) {
+        // The key stayed behind on the old phone, or Android dropped it. Nothing can
+        // read these sign-ins again, so they go, and the app asks for one.
+        context.deleteSharedPreferences("servers")
+        sealed(context, "servers")
+    }, keeping(context))
 
     fun at(address: String, token: String? = null) = Connection(origin(address), token, client)
 
