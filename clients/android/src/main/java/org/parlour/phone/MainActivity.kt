@@ -304,7 +304,8 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
             api = signed
             signed
         } else {
-            existing.bytes("profiles/${chosen.id}/select", buildJsonObject { if (chosen.hasPin) put("pin", pin) })
+            val select: suspend () -> Unit = { existing.bytes("profiles/${chosen.id}/select", buildJsonObject { if (chosen.hasPin) put("pin", pin) }) }
+            listening.keep?.takeIf { it.owner.viewer != chosen.id }?.leave(select) ?: select()
             existing
         }
         accounts.server(address)?.let { listening.hold(active, Owner(it, chosen.id, chosen.name, chosen.hasPin, address)) }
@@ -378,10 +379,10 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
         Column(Modifier.weight(1f).fillMaxWidth()) { if (profiles != null) {
             LazyColumn(contentPadding = PaddingValues(horizontal = side), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item { Profiles(profiles.orEmpty(), !busy, { Modifier.remoteFocus(it && !busy) }) { viewer ->
-                    pin = ""; selected = viewer
+                    pin = ""; selected = viewer.takeIf { it.hasPin }
                     if (!viewer.hasPin) choose(viewer)
                 } }
-                selected?.takeIf { it.hasPin }?.let { viewer ->
+                selected?.let { viewer ->
                     item { OutlinedTextField(pin, { pin = it }, Modifier.fillMaxWidth().remoteField().remoteFocus(true), enabled = !busy, label = { Text("PIN for ${viewer.name}") }, singleLine = true,
                         visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go), keyboardActions = KeyboardActions { if (pin.isNotEmpty()) choose(viewer) }) }
                     item { Button({ choose(viewer) }, Modifier.fillMaxWidth().remoteFocus(), enabled = !busy && pin.isNotEmpty()) { Text("Continue") } }

@@ -232,9 +232,12 @@ the corner opens **Settings**. Pull Home down to load it again; it also does tha
 when you come back after five minutes. Hide **Libraries** in **Settings → Home
 Screen**: they should then be under **Search**.
 The device token and advertised addresses stay in Keychain. **Settings → Switch
-profile or server** returns to saved servers. Reopening checks the server ID over HTTPS in LAN, tailnet,
-public and original address order before sending the token. Forget removes the
-local entry. Revoke devices in web Settings → Devices.
+profile** offers the account's profiles again without signing in. Start a book
+first: it goes on until another profile is chosen, and its place is saved for the
+one who heard it. **Change server** returns to the saved servers. Reopening checks
+the server ID over HTTPS in LAN, tailnet, public and original address order before
+sending the token. Forget removes the local entry. Revoke devices in web
+Settings → Devices.
 
 Search finds titles, episodes and people as you type. Before you type, it
 offers the profile's recent searches, the same ones as on the web; a search is

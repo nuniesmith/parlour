@@ -274,7 +274,7 @@ internal fun LazyListScope.musicFound(hits: MusicHits, acts: MusicActs, columns:
 
 /** Always in reach while music is loaded. */
 @Composable
-internal fun MiniMusic(api: Phone, player: MusicPlayer, open: () -> Unit, close: () -> Unit) {
+internal fun MiniMusic(api: Phone, player: MusicPlayer, open: (() -> Unit)?, close: () -> Unit) {
     val song = player.song ?: return
     MiniBar({ PosterCover(api, song.albumId.takeIf { song.hasCover }, song.title, Modifier.width(44.dp)) }, song.title,
         player.error ?: if (player.preparing) "Preparing…" else song.artists.names,

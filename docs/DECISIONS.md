@@ -3743,6 +3743,9 @@ with a word.
   - Lengths read "1 h 42 min" and release dates "20 Dec 2026". A title without a
     picture shows its first letter.
   - Preferences save as they are chosen. Only text has a Save button.
+  - The apps' Settings have a row for switching profile and one for changing
+    server. A book that plays goes on until another profile is chosen; then its
+    place is saved for the one who heard it. Downloads stay with their profile.
   - Some differences stay. The web keeps its sidebar and the thumbs under its
     posters (D50). Fire TV opens a row's ⋯ as a dialog, which a remote walks more
     easily, and leaves it off Continue listening, because the book's page has the

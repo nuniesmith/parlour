@@ -1,3 +1,4 @@
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
@@ -224,6 +225,20 @@ class KeepTest {
         rig.reachable = true; rig.manifest = "gone"; rig.keep.check()
         assertNull(rig.keep.find("b"))
         assertFalse(rig.folder.held.keys.any { it.startsWith("srv-me/b/") })
+    }
+
+    @Test fun anotherProfileNeitherLosesNorTakesWhatIsKept() = runTest {
+        val rig = Rig(this); rig.signIn(); rig.downloaded()
+        rig.keep.at("b", false, 20_000, false)
+        rig.sent.clear(); rig.slow = 100
+        // The next profile can't reach the book, and is chosen while it is being looked up.
+        val checking = launch { rig.keep.check() }; rig.after(1)
+        rig.keep.leave { rig.manifest = "gone" }
+        checking.join(); rig.keep.check(); rig.keep.push()
+        assertNotNull(rig.item().copy, "it was dropped for them")
+        assertTrue(rig.sent.isEmpty(), "its place was saved as theirs")
+        rig.open(); rig.keep.push()
+        assertEquals(1, rig.bodies("POST sync/progress").size, "sent once its own profile is back")
     }
 
     @Test fun aSlowServerIsNotWaitedForWhenThePageIsHere() = runTest {

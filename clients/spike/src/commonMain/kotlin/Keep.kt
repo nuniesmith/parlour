@@ -116,6 +116,13 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
     /** Stops following the downloads, before another [Keep] does. What is being fetched goes on. */
     fun close() = jobs.cancel()
 
+    /** The sign-in is another profile's now: what wasn't sent yet waits for this one's next. */
+    private var left = false
+
+    /** Moves the sign-in to another profile with [select], while nothing of this one is on its way:
+     *  its places would be saved as theirs, and what they can't reach would be dropped here. */
+    suspend fun leave(select: suspend () -> Unit) = sending.withLock { select(); left = true; close() }
+
     internal fun find(id: String) = kept.find { it.id == id }
 
     /** A file of the edition that is kept, or is coming. */
@@ -320,6 +327,7 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
 
     /** Sends what was heard while away. Throws when the server can't be reached; nothing is lost then. */
     suspend fun push() = sending.withLock {
+        if (left) return@withLock
         while (true) {
             val places = heard.places.filter { !it.sent }.take(100)
             if (places.isEmpty()) break
@@ -341,15 +349,15 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
     }
 
     /** Looks for newer versions, and drops what this profile can no longer reach (API-AUDIO §7.2). */
-    suspend fun check() = kept.filter { it.copy != null && !it.wanted }.forEach { item ->
-        try {
+    suspend fun check() = kept.filter { it.copy != null && !it.wanted }.forEach { item -> sending.withLock {
+        if (!left) try {
             // Asking for a film's manifest can start a copy, so only its page is asked for.
-            if (item.video) { api.text(detail(item)); return@forEach }
+            if (item.video) { api.text(detail(item)); return@withLock }
             val manifest = api.manifest(item.id, item.episode, item.album)
             if (manifest.downloadable && manifest.version != item.copy?.version) { if (item.id !in changed) changed.add(item.id) }
             else if (manifest.downloadable) changed.remove(item.id)
         } catch (_: Gone) { remove(item.id) }
-    }
+    } }
 
     private fun work(id: String) { working[id] = scope.launch(jobs) { try { fetch(id) } catch (e: CancellationException) { throw e } catch (e: Exception) {
         stop(id, (e as? TransportError)?.message ?: "Could not download this. Try again.")

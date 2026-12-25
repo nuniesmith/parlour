@@ -197,6 +197,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     val webAdmin = remember { WebAdmin { page, closed -> transport.admin(origin, page, closed) } }
     val pages = remember { mutableStateListOf<Page>() }
     val homeScroll = rememberLazyListState()
+    val profileScroll = rememberLazyListState()
     var shelves by remember { mutableStateOf<Shelves?>(null) }
     var player by remember { mutableStateOf<BookPlayer?>(null) }
     var radio by remember { mutableStateOf<RadioPlayer?>(null) }
@@ -208,6 +209,8 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     val purse = remember { PhonePurse(transport) }
     var boosts by remember { mutableStateOf<Boosts?>(null) }
     var keep by remember { mutableStateOf<Keep?>(null) }
+    /** What the open player asks and sends. It goes on after the player is closed, until its last place is saved. */
+    var sending by remember { mutableStateOf<CompletableJob?>(null) }
     /** Opened from the sign-in screen without the server: nothing is sent. */
     var offline by remember { mutableStateOf(false) }
     /** The saved sign-in in use, by the address it is kept under. */
@@ -264,12 +267,14 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         }
         player = null; radio?.close(); radio = null
         music?.close(); music = null
+        sending?.complete()
         pages.removeAll { it.nowPlaying || it.lyrics != null }
     }
     fun connect(address: String) = Phone { method, path, body, token ->
         val send: suspend () -> String = { transport.call(address, path, method, body, token) }
         keep?.answer(method, path, send) ?: send()
     }
+    fun forPlayer() = SupervisorJob(scope.coroutineContext[Job]).let { sending = it; scope + it }
     fun removeDownload(id: String) {
         if (player?.book?.id == id && player?.local == true || music?.playsFrom(id) == true) closePlayer()
         keep?.remove(id)
@@ -301,30 +306,41 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
             finally { busy = false }
         }
     }
+    /** Opens [viewer]'s Home: after signing in, or from another profile. */
     suspend fun enter(viewer: Viewer) {
         val api = phone!!
-        if (restored) api.select(viewer, pin) else api.signIn(name, password, viewer, pin)
         val entered = pin
-        signed = true; password = ""; pin = ""
+        val other = viewer.id != personal?.viewer?.id
+        // Another profile's book stops, and its last place is saved while the server still counts it as theirs.
+        if (other) { closePlayer(); sending?.join() }
         if (restored) {
-            val record = transport.load(saved)
-            if (viewer.hasPin && record != null) transport.store(saved, record.withPin(viewer.id, entered))
+            val select = suspend { api.select(viewer, entered) }
+            keep?.takeIf { other }?.leave(select) ?: select()
+            if (viewer.hasPin) transport.load(saved)?.let { transport.store(saved, it.withPin(viewer.id, entered)) }
         } else {
-            saved = origin
+            api.signIn(name, password, viewer, entered)
+            // Signing in once more would add a device, so trying again only selects.
+            restored = true; password = ""; saved = origin
             try {
                 if (!transport.store(origin, api.save().withPin(viewer.id, entered))) error = "Could not save sign-in."
                 entries = transport.entries()
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { error = "Signed in for this session only." }
         }
-        val viewer = api.viewer()
-        openKeep(api, viewer)
-        home = api.home()
-        personal = Personal(api, viewer)
-        likes = Likes(api)
-        recent = RecentSearches(api)
-        asking = Asking(api)
-        boosts = api.server?.let { Boosts.of(api, purse, it, viewer.id) }?.also { it.startSettling() }
+        if (other) {
+            val viewer = api.viewer()
+            val first = api.home()
+            pages.clear(); shelves = null; homeScroll.requestScrollToItem(0)
+            openKeep(api, viewer)
+            home = first
+            personal = Personal(api, viewer)
+            likes = Likes(api)
+            recent = RecentSearches(api)
+            asking = Asking(api)
+            boosts = api.server?.let { Boosts.of(api, purse, it, viewer.id) }?.also { it.startSettling() }
+            signed = true
+        }
+        profiles = null; selected = null; pin = ""
     }
     suspend fun choose(viewers: List<Viewer>) {
         require(viewers.isNotEmpty())
@@ -360,7 +376,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         if (player?.book?.id != book.id) {
             closePlayer()
             // Speed is kept per book, and per show.
-            player = BookPlayer(phone!!, keep?.local(book, episode) ?: book, origin, transport.speaker(), scope, savedSpeed(episode?.podcastId ?: book.id), episode, keep = keep,
+            player = BookPlayer(phone!!, keep?.local(book, episode) ?: book, origin, transport.speaker(), forPlayer(), savedSpeed(episode?.podcastId ?: book.id), episode, keep = keep,
                 heard = boosts?.let { { heard, ms -> heard.payee?.let { to -> it.heard(to, ms) } } })
         }
         from?.let { player?.seek(it) }
@@ -460,13 +476,13 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     fun watch(channel: Channel) { chosen(); transport.watch(LiveTv(phone!!, origin, channel, scope)) }
     fun listen(station: Station) {
         chosen()
-        if (radio?.station?.id != station.id) { closePlayer(); radio = RadioPlayer(phone!!, station, origin, transport.speaker(), scope) }
+        if (radio?.station?.id != station.id) { closePlayer(); radio = RadioPlayer(phone!!, station, origin, transport.speaker(), forPlayer()) }
         if (radio?.playing == false && radio?.tuning == false) radio?.play()
     }
     /** The player that is open, or a new one in place of whatever else plays. */
     fun songs(): MusicPlayer {
         chosen()
-        if (music == null) { closePlayer(); music = MusicPlayer(phone!!, origin, transport.speaker(), scope, local = { keep?.song(it) }, even = savedEven()) }
+        if (music == null) { closePlayer(); music = MusicPlayer(phone!!, origin, transport.speaker(), forPlayer(), local = { keep?.song(it) }, even = savedEven()) }
         return music!!
     }
     fun openAlbum(id: String) {
@@ -522,6 +538,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         origin = ""; signed = false; home = null; profiles = null; selected = null; error = ""; phone = null; restored = false
         keep?.close(); keep = null; owners = transport.files().owners()
     }
+    fun switchProfile() = run { profiles = phone!!.profiles() }
     fun openRequests() {
         // From a title found on Requests, go back to it.
         if (pages.getOrNull(pages.lastIndex - 1)?.requests == true) pages.removeAt(pages.lastIndex)
@@ -540,6 +557,14 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         closePlayer()
         offline = false; keep?.close(); keep = null; phone = null; origin = ""
         owners = transport.files().owners()
+    }
+    fun back() {
+        error = ""; pin = ""
+        when {
+            selected != null -> selected = null
+            profiles != null -> { profiles = null; if (!signed) { password = ""; restored = false; phone = null } }
+            else -> { pages.removeAt(pages.lastIndex); if (offline && pages.isEmpty()) leaveOffline() }
+        }
     }
     fun openWish(wish: Wish) { pages.add(Page(wish.title.title, wish = wish)) }
     val tiles = @Composable { LibraryTiles(home.opened, !busy, ::openLibrary) { path, modifier ->
@@ -567,20 +592,29 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
             CompositionLocalProvider(LocalMargin provides side) { Column(Modifier.padding(top = top)) {
             Column(Modifier.padding(horizontal = side)) {
             // Above the list, so they stay in reach and in sight however far it is scrolled.
-            if (pages.isNotEmpty() && pages.last().tab == null) TextButton({
-                pages.removeAt(pages.lastIndex); error = ""
-                if (offline && pages.isEmpty()) leaveOffline()
-            }, Modifier.offset(x = (-12).dp), enabled = !busy) { if (offline && pages.size == 1) Text("Sign in") else { Icon(Icons.back, null, Modifier.size(20.dp)); Text("Back") } }
+            if (profiles != null || pages.isNotEmpty() && pages.last().tab == null) TextButton(::back, Modifier.offset(x = (-12).dp), enabled = !busy) { if (offline && pages.size == 1) Text("Sign in") else { Icon(Icons.back, null, Modifier.size(20.dp)); Text("Back") } }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (error.isNotEmpty()) Text(error, Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.error)
             }
             Pulled({ run { home = phone!!.home(); personal?.load(); asking?.news() } }.takeIf { signed && pages.isEmpty() }, busy, Modifier.weight(1f).fillMaxWidth()) {
-            val list = pages.lastOrNull()?.scroll ?: homeScroll
+            val list = if (profiles != null) profileScroll else pages.lastOrNull()?.scroll ?: homeScroll
             Dragged(list)
             LazyColumn(Modifier.fillMaxSize(), list,
                 contentPadding = PaddingValues(side, if (pages.isEmpty() && !signed) 24.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(PAGE_GAP)) {
-                if (pages.isEmpty()) item { HomeHead(personal?.viewer, !busy) { show(Tab.SETTINGS) } }
+                if (pages.isEmpty() || profiles != null) item { HomeHead(personal?.viewer.takeIf { profiles == null }, !busy) { show(Tab.SETTINGS) } }
                 when {
+                    profiles != null -> {
+                        item { Profiles(profiles.orEmpty(), !busy) { viewer ->
+                            pin = ""; selected = viewer.takeIf { it.hasPin }
+                            if (!viewer.hasPin) run { enter(viewer) }
+                        } }
+                        selected?.let { viewer ->
+                            item { OutlinedTextField(pin, { pin = it }, Modifier.fillMaxWidth(), enabled = !busy,
+                                label = { Text("PIN for ${viewer.name}") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go), keyboardActions = KeyboardActions { if (pin.isNotEmpty()) run { enter(viewer) } }) }
+                            item { Button({ run { enter(viewer) } }, Modifier.fillMaxWidth(), enabled = !busy && pin.isNotEmpty()) { Text("Continue") } }
+                        }
+                    }
                     pages.isNotEmpty() -> {
                         val page = pages.last()
                         val api = phone!!
@@ -614,7 +648,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                                 SettingsRow("Your listening", Icons.chart) { pages.add(Page("Your listening", listening = ListeningPage())) }
                                     .takeIf { home?.libraries.orEmpty().any { it.kind == "audiobooks" || it.kind == "podcasts" } }),
                             manage?.let { { page -> it.open(page) } },
-                            listOf(SettingsRow("Switch profile or server", Icons.swap, ::disconnect))) }
+                            listOf(SettingsRow("Switch profile", Icons.people, ::switchProfile), SettingsRow("Change server", Icons.swap, ::disconnect))) }
                         asking?.let { asking ->
                             if (page.discover) discover(asking, transport::picture, !busy, ::openWish)
                             if (page.requests) requests(asking, !busy, manage?.let { { it.open("requests") } }, ::openWish) { change -> run(change) }
@@ -677,19 +711,6 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                             } }
                         }
                     }
-                    profiles != null -> {
-                        item { Profiles(profiles.orEmpty(), !busy) { viewer ->
-                            pin = ""; selected = viewer
-                            if (!viewer.hasPin) run { enter(viewer) }
-                        } }
-                        selected?.takeIf { it.hasPin }?.let { viewer ->
-                            item { OutlinedTextField(pin, { pin = it }, Modifier.fillMaxWidth(), enabled = !busy,
-                                label = { Text("PIN for ${viewer.name}") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go), keyboardActions = KeyboardActions { if (pin.isNotEmpty()) run { enter(viewer) } }) }
-                            item { Button({ run { enter(viewer) } }, Modifier.fillMaxWidth(), enabled = !busy && pin.isNotEmpty()) { Text("Continue") } }
-                        }
-                        item { TextButton({ profiles = null; selected = null; pin = ""; password = ""; error = ""; restored = false; phone = null }, enabled = !busy) { Text("Back") } }
-                    }
                     else -> {
                         if (owners.isNotEmpty()) item { Text("Downloads on this device", style = MaterialTheme.typography.headlineSmall) }
                         items(owners) { owner ->
@@ -749,15 +770,17 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
             Column(Modifier.padding(horizontal = side)) {
             // Its own page has the full controls.
             player?.takeIf { it.book.id != pages.lastOrNull()?.heard }?.let { playing ->
-                MiniPlayer(phone!!, playing, { if (playing.episode == null) openBook(playing.book.id) else openEpisode(playing.book.id) }, ::closePlayer)
+                fun open() { if (playing.episode == null) openBook(playing.book.id) else openEpisode(playing.book.id) }
+                MiniPlayer(phone!!, playing, ::open.takeIf { profiles == null }, ::closePlayer)
             }
             radio?.let { MiniRadio(phone!!, it, ::closePlayer) }
-            music?.takeIf { pages.lastOrNull()?.nowPlaying != true }?.let { MiniMusic(phone!!, it, {
+            music?.takeIf { pages.lastOrNull()?.nowPlaying != true }?.let {
                 // From its lyrics, go back to it.
-                if (pages.lastOrNull()?.lyrics != null) pages.removeAt(pages.lastIndex) else pages.add(Page("Now playing", nowPlaying = true))
-            }, ::closePlayer) }
+                fun open() { if (pages.lastOrNull()?.lyrics != null) pages.removeAt(pages.lastIndex) else pages.add(Page("Now playing", nowPlaying = true)) }
+                MiniMusic(phone!!, it, ::open.takeIf { profiles == null }, ::closePlayer)
+            }
             // Out of the keyboard's way.
-            if (signed && WindowInsets.ime.getBottom(LocalDensity.current) == 0) TabBar(tabs(home?.libraries.orEmpty()), pages.firstOrNull()?.tab ?: Tab.HOME, !busy, ::show)
+            if (signed && profiles == null && WindowInsets.ime.getBottom(LocalDensity.current) == 0) TabBar(tabs(home?.libraries.orEmpty()), pages.firstOrNull()?.tab ?: Tab.HOME, !busy, ::show)
             }
             } }
             }

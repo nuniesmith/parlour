@@ -153,7 +153,7 @@ internal fun <T> LazyListScope.tileGrid(all: List<T>, columns: Int, tile: @Compo
 
 /** Always in reach while a book is loaded. */
 @Composable
-internal fun MiniPlayer(api: Phone, player: BookPlayer, open: () -> Unit, close: () -> Unit) = MiniBar({
+internal fun MiniPlayer(api: Phone, player: BookPlayer, open: (() -> Unit)?, close: () -> Unit) = MiniBar({
     val episode = player.episode
     if (episode == null) BookCover(api, player.book, Modifier.width(44.dp))
     else ShowCover(api, episode.artworkUrl, episode.showTitle, Modifier.width(44.dp))

@@ -76,8 +76,11 @@ class Phone(private val client: String = "ios", private var token: String? = nul
         server = saved["identity"]?.let(::serverId)
         // Sign-ins saved before D120 don't say, so they get the button too.
         admin = saved["admin"]?.jsonPrimitive?.booleanOrNull ?: true
-        return phoneWire.decodeFromString(send("profiles", null, token))
+        return profiles()
     }
+
+    /** Everyone this sign-in can be used as. */
+    suspend fun profiles() = phoneWire.decodeFromString<List<Viewer>>(send("profiles", null, checkNotNull(token)))
 
     suspend fun select(viewer: Viewer, pin: String) {
         send("profiles/${viewer.id}/select", buildJsonObject {
