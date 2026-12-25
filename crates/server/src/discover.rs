@@ -51,6 +51,9 @@ struct ContinueDto {
     /// episode when it has one, else the item's own; null if
     /// neither has a cached poster (same rule as Now Playing).
     poster_item_id: Option<Uuid>,
+    /// A wide picture for the tile, as a path under `/api/v1/`: the
+    /// episode's still, else its own or its series' backdrop.
+    wide_artwork: Option<String>,
 }
 
 /// A Next Up row: the episode plus what its tile needs (UI11). Also
@@ -257,6 +260,10 @@ async fn home(State(state): State<AppState>, user: AuthUser) -> Result<Json<Home
                                  WHERE im.item_id = c.id AND im.kind = 'poster'
                                    AND im.path <> '' AND im.path NOT LIKE 'pending:%')
                   ORDER BY (c.id = sr.id) DESC LIMIT 1) AS poster_item_id,
+                (SELECT 'items/' || im.item_id || '/artwork/' || im.kind FROM images im
+                  WHERE im.item_id IN (i.id, sr.id) AND im.kind IN ('still', 'backdrop')
+                    AND im.path <> '' AND im.path NOT LIKE 'pending:%'
+                  ORDER BY (im.item_id = i.id) DESC, im.kind DESC LIMIT 1) AS wide_artwork,
                 i.created_at, i.updated_at, u.position_ms, u.duration_ms
          FROM user_data u
          JOIN media_items i ON i.id = u.item_id

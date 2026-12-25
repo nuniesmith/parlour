@@ -59,6 +59,8 @@ class Phone(private val client: String = "ios", private var token: String? = nul
 
     suspend fun poster(id: String) = send("items/$id/artwork/poster?v=w300", null, checkNotNull(token))
 
+    /** [path]: a picture the server named. */
+    suspend fun artwork(path: String) = send(path, null, checkNotNull(token))
     suspend fun backdrop(id: String) = send("items/$id/artwork/backdrop", null, checkNotNull(token))
 
     suspend fun save(): String = buildJsonObject {

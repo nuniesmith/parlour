@@ -34,6 +34,11 @@ Forget removes the local copy; revoke the sign-in in web Settings → Devices.
 The phone skips HTTP entries, even on a private network. Sign in again after
 changing the address list. No Google Play Services dependency is required.
 
+The phone has the same tabs as iOS (D162): **Home**, **Search**, **Live TV** when
+the profile has it, **Downloads** and **Settings**. Back from a tab leads to Home.
+Check that the tabs hide while you type and return after, and that a book playing
+stays in its bar above them. A Fire TV has no tabs: Home keeps its buttons.
+
 **Search** finds titles, episodes and people as you type, and offers recent
 searches before that, as on iOS. A library is a grid
 of posters, loaded 60 at a time as you scroll, with four sort orders and the
@@ -111,7 +116,7 @@ As an admin, make a collection, add a book to it and delete it: the app should
 show each change once you tap Done. Check that the keyboard leaves the name fields in sight. Move an entry twice,
 then remove the last one: the playlist goes with it.
 
-**Your listening** is near the end of Home, as on iOS. Check that a session from
+**Your listening** is under Settings, as on iOS. Check that a session from
 late in the evening counts for that day and shows the phone's own time, then
 load older sessions, open one and go back: they should still be there.
 
@@ -150,8 +155,8 @@ lock the phone, use the notification's button, and take a call: the station
 should come back by itself. Stop it and check in Now Playing that it has gone.
 Then start a book: the station stops.
 
-Admin accounts see **Server admin** at the end of Home (D120): the server's
-web admin, with its own sign-in that lasts 30 days, until Sign out there or
+Admin accounts find the web admin's pages under **Settings → Server** (D120),
+with its own sign-in that lasts 30 days, until Sign out there or
 Forget. Back goes back a page, then closes it. Downloads ask where to save.
 The unit tests use a stand-in for the web view, so check on a phone: sign in and
 choose a profile, and the admin pages should open; delete an export and try both
@@ -222,8 +227,8 @@ bash ios/simulator.sh phone
 
 Enter one HTTPS origin without a path. Sign in, choose a profile and enter
 its PIN if required. Home lists Continue watching, Next up and Recently added.
-The device token and advertised addresses stay in Keychain. Disconnect returns
-to saved servers. Reopening checks the server ID over HTTPS in LAN, tailnet,
+The device token and advertised addresses stay in Keychain. **Settings → Switch
+profile or server** returns to saved servers. Reopening checks the server ID over HTTPS in LAN, tailnet,
 public and original address order before sending the token. Forget removes the
 local entry. Revoke devices in web Settings → Devices.
 
@@ -332,8 +337,8 @@ Admins change collections on the web's own pages, which **New collection**,
 A film's or episode's page marks it watched or favourite, and films and shows
 take a thumbs up, thumbs down or **Not interested**; tapping a rating again
 clears it. Home has recommendations, and asks for up to five genres until the
-profile has watched or rated enough. **Preferences** on Home sets playback,
-subtitles, the profile's name and colour, and Home's rows. The server keeps
+profile has watched or rated enough. **Settings** sets playback,
+subtitles, the profile's name and colour, and Home's rows, each on its own page. The server keeps
 all of it, so the web shows the same. Change a PIN, or add and delete
 profiles, on the web (D124).
 
@@ -366,11 +371,11 @@ Shuffle old and new albums: they should sound equally loud, until you turn
 line should keep up with the song, also after you tap another line (D153)
 ([how it works](../docs/MUSIC.md)).
 
-Admin accounts see **Server admin** on Home (D120). It opens the server's web
-admin with its own username and password, because a device token is never an
+Admin accounts find the server's pages under **Settings → Server** (D120), such as
+Users and Jobs. Each opens that page of the web admin, with its own username and password, because a device token is never an
 admin. The sign-in lasts 30 days, until Sign out there, or until Forget.
 Confirmations appear as alerts and downloaded files open the share sheet.
-Sign-ins saved by older builds show the button to everyone; the server still
+Sign-ins saved by older builds show them to everyone; the server still
 refuses accounts that aren't admins.
 
 Use `bash ios/simulator.sh spike` for the separate offline audio prototype.

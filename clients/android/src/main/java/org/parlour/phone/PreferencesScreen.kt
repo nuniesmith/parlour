@@ -29,6 +29,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.put
 import parlour.api.HomeRail
+import Preference
 import shifted
 
 /** The web's colours, by a name to read aloud. */
@@ -73,14 +74,15 @@ private fun Options(chosen: String?, choices: List<Pair<String, String>>, start:
         }
     }
 
-/** The profile's settings. The server keeps them, so every device follows.
+/** [part]: the one a phone's page is about; a TV shows them all.
+ *  The profile's settings. The server keeps them, so every device follows.
  *  On a TV nothing turns itself off, or the remote would lose its place. */
 @OptIn(ExperimentalLayoutApi::class)
-internal fun LazyListScope.preferences(page: Page, personal: Personal, change: (suspend () -> Unit) -> Unit) {
+internal fun LazyListScope.preferences(page: Page, personal: Personal, part: Preference?, change: (suspend () -> Unit) -> Unit) {
     val viewer = personal.viewer
     item { Quiet("For ${viewer.name}, on every device.") }
-    item(key = "playback") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Playback", style = MaterialTheme.typography.titleLarge)
+    if (part == null || part == Preference.PLAYBACK) item(key = "playback") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (part == null) Text("Playback", style = MaterialTheme.typography.titleLarge)
         Text("Intros, recaps and credits")
         Options(viewer.segmentSkip, listOf("button" to "Show a Skip button", "auto" to "Skip automatically", "off" to "Don't offer to skip"), page.left == null) {
             change { personal.save { put("segment_skip", it) } }
@@ -96,16 +98,16 @@ internal fun LazyListScope.preferences(page: Page, personal: Personal, change: (
         Setting("Audio language", viewer.audioLang.orEmpty(), 8, true) { change { personal.language("audio_lang", it) } }
         Quiet("Such as en. Blank plays the file's default.")
     } }
-    item(key = "subtitles") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Subtitles", style = MaterialTheme.typography.titleLarge)
+    if (part == null || part == Preference.SUBTITLES) item(key = "subtitles") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (part == null) Text("Subtitles", style = MaterialTheme.typography.titleLarge)
         Options(viewer.subtitleMode, listOf("auto" to "Auto", "always" to "Always on", "never" to "Never")) {
             change { personal.save { put("subtitle_mode", it) } }
         }
         Quiet("Auto shows forced subtitles, or those in your language.")
         Setting("Subtitle language", viewer.subtitleLang.orEmpty(), 8, true) { change { personal.language("subtitle_lang", it) } }
     } }
-    item(key = "profile") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Profile", style = MaterialTheme.typography.titleLarge)
+    if (part == null || part == Preference.PROFILE) item(key = "profile") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (part == null) Text("Profile", style = MaterialTheme.typography.titleLarge)
         Setting("Profile name", viewer.name, 40, false) { change { personal.save { put("name", it) } } }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { COLORS.forEach { (color, name) ->
             val chosen = viewer.avatarColor == color
@@ -116,9 +118,10 @@ internal fun LazyListScope.preferences(page: Page, personal: Personal, change: (
         } }
         Quiet("Change the PIN on the web.")
     } }
+    if (part != null && part != Preference.HOME) return
     val rails = viewer.homeRails.orEmpty()
     item(key = "home") { Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Home Screen", style = MaterialTheme.typography.titleLarge)
+        if (part == null) Text("Home Screen", style = MaterialTheme.typography.titleLarge)
         Quiet("The rows on Home and their order. The audiobook rows also order an audiobooks library. This app always shows your libraries at the top.")
     } }
     itemsIndexed(rails, key = { _, rail -> "rail-${rail.id}" }) { index, rail ->

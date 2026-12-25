@@ -13,9 +13,12 @@ import LibraryTitles
 import MusicLibrary
 import RecentSearches
 import offered
+import Preference
 import SIGNALS
+import Tab
 import TitleFilter
 import Wish
+import WideCard
 import android.util.LruCache
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -75,7 +78,7 @@ internal class Page(val title: String, browse: Browse? = null, detail: Video? = 
                     val books: BookLibrary? = null, val book: BookPage? = null,
                     val shows: ShowLibrary? = null, val show: ShowPage? = null, val episode: EpisodePage? = null, val transcript: TranscriptPage? = null,
                     val playlist: PlaylistPage? = null, val collection: CollectionPage? = null,
-                    val series: SeriesPage? = null, val author: AuthorPage? = null, val listened: HeardPage? = null, val preferences: Boolean = false,
+                    val series: SeriesPage? = null, val author: AuthorPage? = null, val listened: HeardPage? = null, val preferences: Boolean = false, val preference: Preference? = null, val tab: Tab? = null,
                     val discover: Boolean = false, val requests: Boolean = false, val wish: Wish? = null,
                     val live: LivePage? = null, val programme: ProgrammePage? = null, val radio: RadioPage? = null, val downloads: Boolean = false,
                     val music: MusicLibrary? = null, val album: Album? = null, val artist: MusicArtist? = null, val nowPlaying: Boolean = false, val lyrics: LyricsPage? = null,
@@ -157,6 +160,20 @@ internal fun <T> LazyListScope.tileShelf(page: Page, title: String, all: List<T>
             itemsIndexed(all) { i, one ->
                 tile(one, Modifier.width(if (isTv) 112.dp else 126.dp).remoteFocus(i == back)) { page.left = "$title/${id(one)}"; open(one) }
             }
+        }
+    } }
+}
+
+/** Continue watching on a phone, as wide pictures. */
+internal fun LazyListScope.wideShelf(api: Connection, title: String, videos: List<Video>?, open: (Video) -> Unit) {
+    if (videos.isNullOrEmpty()) return
+    item(key = "continue_watching") { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(title, style = MaterialTheme.typography.titleLarge)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(GAP)) {
+            items(videos, key = { it.id }) { video -> WideCard(video, Modifier.width(250.dp), true, open) { modifier ->
+                artwork(api, video.wideArtwork ?: video.posterId?.let { "items/$it/artwork/poster?v=w300" })
+                    ?.let { Image(it, null, modifier, contentScale = ContentScale.Crop) }
+            } }
         }
     } }
 }

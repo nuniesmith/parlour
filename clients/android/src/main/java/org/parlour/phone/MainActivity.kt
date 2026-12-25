@@ -20,6 +20,15 @@ import Personal
 import RecentSearches
 import downloads
 import RAIL_LABELS
+import Icons
+import LibraryTiles
+import SettingsRow
+import Tab
+import TabBar
+import parlourColors
+import parlourType
+import settings
+import tabs
 import asBook
 import edition
 import rails
@@ -41,6 +50,7 @@ import androidx.compose.ui.focus.*
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -86,8 +96,7 @@ class MainActivity : ComponentActivity() {
 internal fun ParlourPhone(accounts: Accounts, listening: Listening,
                           // A TV has no keyboard to paste a wallet address with, and anyone in the room could spend.
                           purse: Purse? = LocalContext.current.let { remember { if (isTv) null else PhonePurse(it.applicationContext) } }) {
-    MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xffefb76b),
-                background = Color(0xff0b0e14), surface = Color(0xff171c2a))) {
+    MaterialTheme(colorScheme = parlourColors, typography = if (isTv) MaterialTheme.typography else parlourType) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Phone(accounts, listening, purse)
         }
@@ -228,6 +237,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
         return
     }
 
+    // The web's admin pages need a touch screen.
     val manage: ((String) -> Unit)? = { start: String -> managing = start }.takeIf { admin && !isTv }
     managing?.let { start ->
         Admin(api!!.base, start) { managing = null }
@@ -288,15 +298,32 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
 
     val page = pages.lastOrNull()
     val busy = job != null
+    /** A phone's tab: nothing to go back to that its tab bar doesn't show. */
+    val rooted = !isTv && (page?.browse != null || page?.tab != null)
+    fun switchProfile() = request { profiles = api!!.read<List<Viewer>>("profiles") }
+    /** Home is under every tab, so leaving one starts it afresh. */
+    fun show(tab: Tab) {
+        val active = api ?: return
+        val home = pages.first()
+        if (tab == Tab.HOME && pages.size == 1) scope.launch { home.scroll.animateScrollToItem(0) }
+        error = null
+        while (pages.size > 1) pages.removeAt(pages.lastIndex)
+        when (tab) {
+            Tab.HOME -> {}
+            Tab.SEARCH -> pages.add(Page(tab.label, finder = active.finder(), tab = tab))
+            Tab.LIVE -> home.browse?.libraries.orEmpty().first { it.kind == "livetv" }.let { pages.add(Page(it.name, live = LivePage(it.id), tab = tab)) }
+            Tab.DOWNLOADS -> pages.add(Page(tab.label, downloads = true, tab = tab))
+            Tab.SETTINGS -> pages.add(Page(tab.label, tab = tab))
+        }
+    }
     Column(Modifier.safeDrawingPadding().imePadding().padding(horizontal = if (isTv) 44.dp else 18.dp,
         vertical = if (isTv) 16.dp else 0.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            if (page != null || profiles != null) TextButton(onClick = { back() }, Modifier.remoteFocus()) { Text("Back") }
-            Text("Parlour", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.headlineMedium,
+            if ((page != null || profiles != null) && !(rooted && profiles == null)) TextButton(onClick = { back() }, Modifier.remoteFocus()) { Text("Back") }
+            // A phone's other pages are named by their own headings.
+            if (isTv || page == null || page.browse != null || profiles != null) Text("Parlour", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.headlineMedium,
                 modifier = Modifier.weight(1f).padding(vertical = 16.dp))
-            if (page != null && profiles == null && api?.offline != true) TextButton(onClick = { request {
-                profiles = api!!.read<List<Viewer>>("profiles")
-            } }, Modifier.remoteFocus()) { Text("Profiles") }
+            if (isTv && page != null && profiles == null && api?.offline != true) TextButton(onClick = ::switchProfile, Modifier.remoteFocus()) { Text("Profiles") }
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 12.dp)) }
@@ -445,6 +472,14 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
                 { page.left = "lyrics"; pages.add(Page("Lyrics", lyrics = LyricsPage())) }, active.keep, listening::remove, listening::evenOut) { change -> request { change() } } }
             fun openBoost(to: Payee) { pages.add(Page("Boost", boost = BoostPage(to))) }
             fun openWish(wish: Wish) { pages.add(Page(wish.title.title, wish = wish)) }
+            fun openLibrary(lib: Library) { pages.add(when (lib.kind) {
+                "audiobooks" -> Page(lib.name, books = BookLibrary(lib.id))
+                "podcasts" -> Page(lib.name, shows = ShowLibrary(lib.id, settings))
+                "music" -> Page(lib.name, music = MusicLibrary(active.phone, lib.id))
+                "livetv" -> Page(lib.name, live = LivePage(lib.id))
+                "radio" -> Page(lib.name, radio = RadioPage(lib.id))
+                else -> Page(lib.name, library = active.titles(lib.id))
+            }) }
             fun openRequests() { if (page.browse != null) page.left = "requests"; pages.add(Page("Requests", requests = true)) }
             val columns = coverColumns(LocalConfiguration.current.screenWidthDp.dp - if (isTv) 88.dp else 36.dp)
             val loading = page.library?.let { loadAhead(it, it.filter to it.videos.size, it::done, page.scroll, it::more) }
@@ -453,11 +488,12 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
             page.transcript?.let { open -> key(page) { TranscriptHead(active, open, page.scroll, reading, !busy) { from -> listen(open.open, from) } } }
             page.lyrics?.let { open -> listening.music?.let { LyricsHead(active, open, page.scroll, it) } }
             key(page) { LazyColumn(state = page.scroll, verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
-                if (page.detail == null && page.heard == null && page.show == null && page.playlist == null && page.collection == null && page.series == null && page.author == null && page.wish == null && page.programme == null && page.transcript == null && page.album == null && page.artist == null && !page.nowPlaying && page.lyrics == null && page.boost == null) item { Heading(page.title) }
+                if (page.detail == null && page.heard == null && page.show == null && page.playlist == null && page.collection == null && page.series == null && page.author == null && page.wish == null && page.programme == null && page.transcript == null && page.album == null && page.artist == null && !page.nowPlaying && page.lyrics == null && page.boost == null && (isTv || page.browse == null)) item { Heading(page.title) }
                 page.browse?.let { data ->
                     val libraries = data.libraries.orEmpty().filter { it.kind in listOf("movies", "shows", "audiobooks", "podcasts", "music", "livetv", "radio") }
-                    item(key = "search") { OutlinedButton({ page.left = "search"; pages.add(Page("Search", finder = active.finder())) },
+                    if (isTv) item(key = "search") { OutlinedButton({ page.left = "search"; pages.add(Page("Search", finder = active.finder())) },
                         Modifier.fillMaxWidth().remoteFocus(page.left == "search" || page.left == null && libraries.isEmpty())) { Text("Search") } }
+                    if (libraries.isNotEmpty() && !isTv) item(key = "libraries") { LibraryTiles(libraries, !busy, ::openLibrary) }
                     // Next to wide buttons: from the small library ones, the remote would pass it by.
                     asking?.let { news(it, ::openRequests) { change -> request { change() } } }
                     item(key = "asking") { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -465,24 +501,17 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
                             Modifier.weight(1f).remoteFocus(page.left == "discover")) { Text("Discover") }
                         OutlinedButton(::openRequests, Modifier.weight(1f).remoteFocus(page.left == "requests")) { Text("Requests") }
                     } }
-                    if (libraries.isNotEmpty()) item(key = "libraries") {
+                    if (libraries.isNotEmpty() && isTv) item(key = "libraries") {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(libraries) { lib ->
-                                OutlinedButton({ page.left = lib.id; pages.add(when (lib.kind) {
-                                    "audiobooks" -> Page(lib.name, books = BookLibrary(lib.id))
-                                    "podcasts" -> Page(lib.name, shows = ShowLibrary(lib.id, settings))
-                                    "music" -> Page(lib.name, music = MusicLibrary(active.phone, lib.id))
-                                    "livetv" -> Page(lib.name, live = LivePage(lib.id))
-                                    "radio" -> Page(lib.name, radio = RadioPage(lib.id))
-                                    else -> Page(lib.name, library = active.titles(lib.id))
-                                }) },
+                                OutlinedButton({ page.left = lib.id; openLibrary(lib) },
                                     Modifier.remoteFocus(page.left == lib.id || page.left == null && lib == libraries.first())) { Text(lib.name) }
                             }
                         }
                     }
                     val heard = shelves?.takeIf { libraries.any { it.kind == "audiobooks" } }
                     personal.rails.forEach { rail -> when (rail) {
-                        "continue_watching" -> shelf(active, page, RAIL_LABELS.getValue(rail), data.continueWatching, ::open, rail)
+                        "continue_watching" -> if (!isTv) wideShelf(active, RAIL_LABELS.getValue(rail), data.continueWatching, ::open) else shelf(active, page, RAIL_LABELS.getValue(rail), data.continueWatching, ::open, rail)
                         "next_up" -> shelf(active, page, RAIL_LABELS.getValue(rail), data.nextUp, ::open, rail)
                         "recently_added" -> shelf(active, page, RAIL_LABELS.getValue(rail), data.recentlyAdded, ::open, rail)
                         "latest" -> data.latest.orEmpty().forEach { shelf(active, page, "Latest in ${it.libraryName}", it.items, ::open, "latest-${it.libraryId}") }
@@ -537,21 +566,21 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
                     page.wish?.let { wish(active, it, asking, ::openRequests) { change -> request { change() } } }
                 }
                 if (page.downloads) listening.keep?.let { downloads(it, active.offline, !busy, ::openKept, listening::remove) }
-                if (page.browse != null && !listening.keep?.kept.isNullOrEmpty()) item {
-                    OutlinedButton({ pages.add(Page("Downloads", downloads = true)) }, Modifier.fillMaxWidth()) { Text("Downloads") }
-                }
-                if (page.preferences) personal?.let { preferences(page, it) { change -> request { change() } } }
-                if (page.browse?.libraries.orEmpty().any { it.kind == "audiobooks" || it.kind == "podcasts" }) item {
+                if (page.preferences || page.preference != null) personal?.let { preferences(page, it, page.preference) { change -> request { change() } } }
+                if (page.tab == Tab.SETTINGS) personal?.let { own -> settings(own.viewer, active.base, !busy, { pages.add(Page(it.label, preference = it)) },
+                    listOfNotNull(SettingsRow("Requests", Icons.inbox, ::openRequests),
+                        SettingsRow("Your listening", Icons.chart) { pages.add(Page("Your listening", listened = HeardPage())) }
+                            .takeIf { pages.first().browse?.libraries.orEmpty().any { it.kind == "audiobooks" || it.kind == "podcasts" } }),
+                    manage?.let { { page -> it("/$page") } },
+                    listOf(SettingsRow("Switch profile", Icons.people, ::switchProfile),
+                        SettingsRow("Change server", Icons.swap) { while (pages.size > 1) pages.removeAt(pages.lastIndex); back() })) }
+                if (isTv && page.browse?.libraries.orEmpty().any { it.kind == "audiobooks" || it.kind == "podcasts" }) item {
                     OutlinedButton({ page.left = "listened"; pages.add(Page("Your listening", listened = HeardPage())) },
                         Modifier.fillMaxWidth().remoteFocus(page.left == "listened")) { Text("Your listening") }
                 }
-                if (page.browse != null) item {
+                if (isTv && page.browse != null) item {
                     OutlinedButton({ page.left = "preferences"; pages.add(Page("Preferences", preferences = true)) },
                         Modifier.fillMaxWidth().remoteFocus(page.left == "preferences")) { Text("Preferences") }
-                }
-                // The web's admin pages need a touch screen.
-                if (pages.size == 1 && admin && !isTv) item {
-                    OutlinedButton({ managing = "/admin" }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Server admin") }
                 }
             } }
         } }
@@ -579,6 +608,9 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
             }
             MiniPlayer(listening.api!!, playing, ::open.takeIf { page != null && profiles == null }, listening::close)
         }
+        // Out of the keyboard's way.
+        if (!isTv && page != null && profiles == null && api?.offline != true && WindowInsets.ime.getBottom(LocalDensity.current) == 0)
+            TabBar(tabs(pages.first().browse?.libraries.orEmpty()), pages.getOrNull(1)?.tab ?: Tab.HOME, !busy, ::show)
     }
 }
 

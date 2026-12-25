@@ -11,6 +11,8 @@ android {
     testOptions.unitTests.isIncludeAndroidResources = true
     testOptions.unitTests.all {
         it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+        // The screens drawn in tests outgrow the default 512 MB.
+        it.maxHeapSize = "1g"
     }
     compileSdk = 35
     buildFeatures.buildConfig = true

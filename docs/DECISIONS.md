@@ -3657,3 +3657,15 @@ with a word.
   - Live episodes and alternate versions wait for a count of the owner's shows.
     Of eight public feeds checked, seven name people, two list a live episode
     and five have alternate versions of some episodes.
+- **D162. The phone apps have a tab bar and one Settings page.** Decided
+  2026-12-25, from the owner's recording of the Emby app he is moving from. Only
+  its layout is followed; icons, colours and words are Parlour's own.
+  - The tabs are Home, Search, Live TV (for a profile that has it), Downloads and
+    Settings. Tapping a tab starts it afresh, and Home lies under all of them.
+  - Settings lists the profile's preferences, a page each, then requests and
+    listening, then the web's admin pages for admins, by name. They stay the web's
+    own pages (D120).
+  - Continue watching shows wide pictures with the place along the bottom. The
+    server names the picture: the episode's still, else a backdrop.
+  - Fire TV keeps its buttons on Home, because a remote would have to cross the
+    whole page to reach a bar at the bottom.

@@ -90,7 +90,8 @@ class BrowsingTest {
         return when {
             path == "server/identity" -> """{"server_id":"test"}"""
             path == "profiles" -> """[{"id":"p","name":"Alex","has_pin":false}]"""
-            path == "home" -> """{"libraries":[{"name":"Movies","id":"m","kind":"movies"},{"name":"Books","id":"b","kind":"audiobooks"}],"next_up":[$episode],"recently_added":[${film(1)},${film(2)}]}"""
+            path == "home" -> """{"libraries":[{"name":"Movies","id":"m","kind":"movies"},{"name":"Books","id":"b","kind":"audiobooks"}],
+                "continue_watching":[{"id":"e3","kind":"episode","title":"Storm","series_title":"Harbour","season_number":1,"episode_number":3,"position_ms":600000,"duration_ms":2400000,"wide_artwork":"items/e3/artwork/still"}],"next_up":[$episode],"recently_added":[${film(1)},${film(2)}]}"""
             path == "libraries/m/filters" -> """{"kinds":["movie","series"],"genres":["Drama","Sci-Fi & Fantasy"],"ratings":["PG"],"years":[2024,1999]}"""
             path == "libraries/m/items" -> {
                 val from = url.queryParameter("after")?.drop(1)?.toInt()?.plus(1) ?: 1
@@ -325,37 +326,69 @@ class BrowsingTest {
     fun preferencesAreSavedAndHomeFollows() {
         assumeFalse(isTv)
         start()
-        click("Preferences")
+        click("Settings")
+        ui.onNodeWithText("Users").assertDoesNotExist()
+        click("Playback")
         shown("For Alex, on every device.")
-        picture("personal-preferences")
         click("Skip automatically")
         called("""PATCH profiles/p {"segment_skip":"auto"}""")
         click("Play the next episode after a countdown")
         called("""PATCH profiles/p {"autoplay_next":false}""")
+        back(); click("Subtitles")
         click("Never")
         called("""PATCH profiles/p {"subtitle_mode":"never"}""")
+        back(); click("Playback")
         ui.onNode(hasSetTextAction() and hasText("Audio language")).performTextInput("de")
         ui.onNodeWithContentDescription("Save audio language").performClick()
         called("""PATCH profiles/p {"audio_lang":"de"}""")
+        back(); click("Profile")
         ui.onNodeWithContentDescription("Green").performClick()
         called("""PATCH profiles/p {"avatar_color":"#3d9970"}""")
         ui.onNode(hasSetTextAction() and hasText("Profile name")).performTextReplacement("Sam")
         ui.onNodeWithContentDescription("Save profile name").performClick()
         shown("You already have a profile with that name.")
         shown("For Alex, on every device.")
+        back(); picture("shell-settings-listener"); click("Home Screen")
         ui.onNodeWithContentDescription("Continue listening").assertIsNotEnabled()
         ui.onNodeWithContentDescription("Next up").performClick()
         until("not hidden") { profile["home_rails"]!!.jsonArray[2].jsonObject["visible"]!!.jsonPrimitive.boolean.not() }
         ui.onNodeWithContentDescription("Move Recently added up").performClick()
         until("not moved") { rails().indexOf("recently_added") < rails().indexOf("recommendations") }
-        back()
+        click("Home")
         gone("Next up")
         assertTrue(top("Recently added") < top("Because you watched Film 1"))
-        click("Preferences")
+        click("Settings"); click("Home Screen")
         click("Reset Home to default")
         until("not reset") { rails() == RAIL_LABELS.keys.toList() }
-        back()
+        click("Home")
         shown("Next up")
+    }
+
+    @Test @Config(qualifiers = "w390dp-h844dp-xhdpi")
+    fun theTabsLeadEverywhereAndAnAdminManagesTheServer() {
+        assumeFalse(isTv)
+        admin = true
+        start()
+        ui.onNodeWithContentDescription("25% watched").assertExists()
+        assertTrue("no Live TV library, no tab", ui.onAllNodesWithText("Live TV").fetchSemanticsNodes().isEmpty())
+        picture("shell-home")
+        click("Movies"); shown("Newest")
+        click("Downloads")
+        shown("Nothing downloaded. Open a title and choose Download.")
+        ui.onNodeWithText("Back").assertDoesNotExist()
+        click("Settings")
+        picture("shell-settings")
+        ui.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToIndex(4)
+        picture("shell-settings-server")
+        ui.onNodeWithText("Users").performClick()
+        shown("Server admin")
+        fun find(view: android.view.View): android.webkit.WebView? = view as? android.webkit.WebView
+            ?: (view as? android.view.ViewGroup)?.let { group -> (0 until group.childCount).firstNotNullOfOrNull { find(group.getChildAt(it)) } }
+        assertEquals("https://home.example.com/admin/users", ui.runOnIdle { find(ui.activity.window.decorView)?.url })
+        click("Done")
+        // A tab's own page goes back to Home.
+        back()
+        shown("Discover")
     }
 
     @Test @Config(qualifiers = "w390dp-h2400dp-xhdpi")
@@ -404,7 +437,7 @@ class BrowsingTest {
         shown("No indexer found it.")
         shown("No releases")
         ui.onNode(hasSetTextAction()).performTextInput("bay & co")
-        click("Search")
+        ui.onNode(hasText("Search") and SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Button)).performClick()
         shown("Estuary · 2020")
         called("requests/search?kind=movie&q=bay%20%26%20co")
         picture("asking-search")
