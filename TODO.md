@@ -67,6 +67,25 @@ for one developer with AI assistance, not promises.
 - [ ] R25-26 P2 Web: a library shows the titles its filter asks for.
 - [ ] R25-27 P2 Web: media keys follow the film.
 - [ ] R25-28 P3 Web: search says when it fails, and asks once.
+- [ ] R25-65 P1 Web: deleting a library says what goes with it.
+- [ ] R25-66 P2 Web: a place counts as saved once it is.
+- [ ] R25-67 P2 Web: an invited person can be given a library.
+- [ ] R25-68 P2 Web: the Emby import shows its own report.
+- [ ] R25-69 P2 Web: an ended session leads to sign-in.
+- [ ] R25-70 P2 Web: every Live TV button fits a phone.
+- [ ] R25-71 P2 Web: Back keeps the filters and the place.
+- [ ] R25-72 P2 Exports are listed for as long as they exist.
+- [ ] R25-73 P2 Web: a letter opens a large library at once.
+- [ ] R25-74 P3 Web: the player's keys leave buttons and the browser alone.
+- [ ] R25-75 P3 Web: editing a library brings its form into view.
+- [ ] R25-76 P3 Web: signing out says when it failed.
+- [ ] R25-77 P3 Web: sessions say where and when.
+- [ ] R25-78 P3 Web: older listening stays on the page.
+- [ ] R25-79 P3 Web: an invitation says when it has run out.
+- [ ] R25-80 P3 Web: a mark that wasn't saved says so.
+- [ ] R25-81 P3 Web: an empty list of favourites says what it is.
+- [ ] R25-82 P3 Web: long names fit a phone.
+- [ ] R25-83 P3 Web: renaming a playlist works by keyboard.
 - [ ] R25-29 P2 An app's channel address ends with its access.
 - [ ] R25-30 P2 Guessing PINs and passwords is limited everywhere.
 - [ ] R25-31 P3 A made-up invitation costs nothing.
