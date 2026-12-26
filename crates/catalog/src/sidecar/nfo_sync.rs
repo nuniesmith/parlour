@@ -52,6 +52,11 @@ async fn readable_paths(
             let Some(folder) = n.path.parent() else {
                 continue;
             };
+            // Whose folder it is takes a look at every file of the library,
+            // so it is asked only where there is an NFO (R25-45).
+            if matches!(n.path.try_exists(), Ok(false)) {
+                continue;
+            }
             if !folder_belongs_to(pool, folder, target.item_id, roots).await? {
                 continue;
             }

@@ -38,7 +38,9 @@
 //! book is new, changed or gone, every track of that book is probed
 //! again and the book's metadata, track order and chapters are
 //! rebuilt from scratch — book-level facts come from all tracks
-//! together, so a partial update could never be right.
+//! together, so a partial update could never be right. For the same
+//! reason a track that read well before and can't be read now leaves the
+//! book as it was, until the next scan.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -50,9 +52,10 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::book_meta::{BookFields, BookSourceFiles, BookSources, MetadataSource};
+use crate::moves::{follow_moves, Found};
 use crate::parse::sort_title;
 use crate::probe::run_tool;
-use crate::scan::{mark_missing, ScanReport};
+use crate::scan::{mark_missing, mtime_utc, Roots, ScanReport};
 
 /// Audio file extensions an audiobooks or a music library picks up.
 pub const AUDIO_EXTENSIONS: &[&str] = &[
@@ -647,16 +650,16 @@ pub fn build_chapters(tracks: &[ChapterTrack<'_>]) -> Vec<BookChapter> {
 
 // ---------------------------------------------------------------- scan
 
-pub(crate) fn mtime_utc(t: SystemTime) -> DateTime<Utc> {
-    let dt: DateTime<Utc> = t.into();
-    DateTime::from_timestamp_micros(dt.timestamp_micros()).unwrap_or(dt)
-}
-
+#[derive(sqlx::FromRow)]
 struct StoredFile {
+    path: String,
     item_id: Uuid,
-    size: i64,
+    size_bytes: i64,
     mtime: DateTime<Utc>,
     available: bool,
+    probe_failed: bool,
+    /// It failed a day ago or more, so it is tried again (R25-21).
+    probe_again: bool,
 }
 
 /// One book's metadata files (AB6), and the fingerprint the merge
@@ -714,6 +717,7 @@ fn plan_sources(
 /// scanner: idempotent, progress + per-file errors on the job, and
 /// vanished files marked unavailable only under roots that walked
 /// cleanly (C8) — never deleted, so progress survives a missing disk.
+/// A book whose folder was renamed or moved keeps its item ([`rename_books`]).
 ///
 /// `artwork_dir` is the artwork cache embedded covers are extracted
 /// into (AB6); without one, embedded covers aren't extracted.
@@ -764,8 +768,14 @@ pub async fn scan_audiobooks(
                 let _ = parlour_jobs::add_error(pool, job, Some(root), e).await;
             }
         }
+        // A book that is in two folders, such as while it is copied to
+        // another disk, is the first one's (R25-44).
+        let elsewhere: HashSet<String> = books.keys().cloned().collect();
         for file in walk.files {
             let (key, disc) = book_key_for(&file.rel_path);
+            if elsewhere.contains(&key) {
+                continue;
+            }
             let root_file = key == file.rel_path;
             book_root_file.insert(key.clone(), root_file);
             if !root_file {
@@ -788,37 +798,35 @@ pub async fn scan_audiobooks(
         let _ = parlour_jobs::set_progress(pool, job, 0, total).await;
     }
 
-    let stored: Vec<(String, Uuid, i64, DateTime<Utc>, bool)> = sqlx::query_as(
-        "SELECT path, item_id, size_bytes, mtime, available FROM media_files WHERE library_id = $1",
+    let roots = Roots::check(
+        pool,
+        library_id,
+        paths.into_iter().map(|(root,)| root).collect(),
+        walked_roots,
+        job_id,
+        &mut report,
+    )
+    .await?;
+    let found = books.values().flatten().map(|(f, _)| Found::from(f));
+    let moved = follow_moves(pool, library_id, found, &roots).await?;
+    report.moved_files = moved.len() as i32;
+    let stored: Vec<StoredFile> = sqlx::query_as(
+        "SELECT path, item_id, size_bytes, mtime, available,
+                probe_error IS NOT NULL AS probe_failed,
+                probe_error IS NOT NULL
+                    AND updated_at < now() - interval '20 hours' AS probe_again
+         FROM media_files WHERE library_id = $1",
     )
     .bind(library_id)
     .fetch_all(pool)
     .await?;
     let mut available_per_item: HashMap<Uuid, usize> = HashMap::new();
-    let stored: HashMap<String, StoredFile> = stored
-        .into_iter()
-        .map(|(path, item_id, size, mtime, available)| {
-            if available {
-                *available_per_item.entry(item_id).or_default() += 1;
-            }
-            (
-                path,
-                StoredFile {
-                    item_id,
-                    size,
-                    mtime,
-                    available,
-                },
-            )
-        })
-        .collect();
-    let items: Vec<(String, Uuid)> = sqlx::query_as(
-        "SELECT stable_key, id FROM media_items WHERE library_id = $1 AND kind = 'audiobook'",
-    )
-    .bind(library_id)
-    .fetch_all(pool)
-    .await?;
-    let items: HashMap<String, Uuid> = items.into_iter().collect();
+    for file in stored.iter().filter(|f| f.available) {
+        *available_per_item.entry(file.item_id).or_default() += 1;
+    }
+    let stored: HashMap<String, StoredFile> =
+        stored.into_iter().map(|f| (f.path.clone(), f)).collect();
+    let items = rename_books(pool, library_id, &books, &stored).await?;
     let merged_fps: Vec<(Uuid, Option<String>)> = sqlx::query_as(
         "SELECT b.item_id, b.sources_fingerprint FROM book_metadata b
          JOIN media_items i ON i.id = b.item_id WHERE i.library_id = $1",
@@ -850,13 +858,14 @@ pub async fn scan_audiobooks(
                     stored.get(&f.abs_path).is_some_and(|s| {
                         s.item_id == item_id
                             && s.available
-                            && s.size == f.size_bytes as i64
+                            && !s.probe_again
+                            && s.size_bytes == f.size_bytes as i64
                             && s.mtime == mtime_utc(f.mtime)
                     })
                 })
         });
 
-        let (item_id, embedded) = if let (true, Some(item_id)) = (unchanged, existing_item) {
+        let read = if let (true, Some(item_id)) = (unchanged, existing_item) {
             report.unchanged_files += files.len() as i32;
             sqlx::query(
                 "UPDATE media_files SET last_seen_at = now() WHERE item_id = $1 AND available",
@@ -864,7 +873,7 @@ pub async fn scan_audiobooks(
             .bind(item_id)
             .execute(pool)
             .await?;
-            (item_id, None)
+            Some((item_id, None))
         } else {
             let root_file = book_root_file.get(key).copied().unwrap_or(false);
             let book = BookToBuild {
@@ -874,28 +883,32 @@ pub async fn scan_audiobooks(
                 root_file,
                 existing: existing_item,
                 files,
+                stored: &stored,
                 sources: plan,
                 precedence: &precedence,
                 parse_subtitles,
                 probe_limit,
             };
-            let (id, embedded) = rebuild_book(pool, job_id, &book, &mut report).await?;
-            (id, Some(embedded))
+            rebuild_book(pool, job_id, &book, &mut report)
+                .await?
+                .map(|(id, embedded)| (id, Some(embedded)))
         };
 
-        let cover_errors = sync_cover(
-            pool,
-            item_id,
-            book_cover.get(key).map(String::as_str),
-            embedded.as_ref().map(Option::as_ref),
-            artwork_dir,
-            probe_limit,
-        )
-        .await?;
-        for e in cover_errors {
-            report.errors.push(format!("{key}: {e}"));
-            if let Some(job) = job_id {
-                let _ = parlour_jobs::add_error(pool, job, Some(key), &e).await;
+        if let Some((item_id, embedded)) = read {
+            let cover_errors = sync_cover(
+                pool,
+                item_id,
+                book_cover.get(key).map(String::as_str),
+                embedded.as_ref().map(Option::as_ref),
+                artwork_dir,
+                probe_limit,
+            )
+            .await?;
+            for e in cover_errors {
+                report.errors.push(format!("{key}: {e}"));
+                if let Some(job) = job_id {
+                    let _ = parlour_jobs::add_error(pool, job, Some(key), &e).await;
+                }
             }
         }
 
@@ -904,29 +917,73 @@ pub async fn scan_audiobooks(
         }
     }
 
-    if !walked_roots.is_empty() {
-        mark_missing(
-            pool,
-            library_id,
-            &seen_paths,
-            &walked_roots,
-            job_id,
-            &mut report,
-        )
-        .await?;
-        sqlx::query(
-            "UPDATE media_items i SET available = EXISTS (
-                 SELECT 1 FROM media_files f WHERE f.item_id = i.id AND f.available
-             ) WHERE i.library_id = $1 AND i.kind = 'audiobook'",
-        )
-        .bind(library_id)
-        .execute(pool)
-        .await?;
-    }
+    mark_missing(pool, library_id, &seen_paths, &roots, &mut report).await?;
+    sqlx::query(
+        "UPDATE media_items i SET available = EXISTS (
+             SELECT 1 FROM media_files f WHERE f.item_id = i.id AND f.available
+         ) WHERE i.library_id = $1 AND i.kind = 'audiobook'",
+    )
+    .bind(library_id)
+    .execute(pool)
+    .await?;
     // A series whose last book left it goes (AB7). Books that went
     // missing keep their links, as they keep their progress.
     crate::book_sync::remove_empty_series(pool, library_id).await?;
     Ok(report)
+}
+
+/// The library's books by key, after giving those whose folder was renamed
+/// or moved their new one (D171): the item stays, and with it everyone's
+/// place, bookmarks and collections. The book is then read again, because a
+/// folder's name can be its title.
+///
+/// The files say which book it was, as [`follow_moves`] gave their rows the
+/// new paths. It isn't renamed while a book is still where it was.
+async fn rename_books(
+    pool: &parlour_db::PgPool,
+    library_id: Uuid,
+    books: &BTreeMap<String, Vec<(DiscoveredAudio, Option<u32>)>>,
+    stored: &HashMap<String, StoredFile>,
+) -> Result<HashMap<String, Uuid>, sqlx::Error> {
+    let items: Vec<(String, Uuid)> = sqlx::query_as(
+        "SELECT stable_key, id FROM media_items WHERE library_id = $1 AND kind = 'audiobook'",
+    )
+    .bind(library_id)
+    .fetch_all(pool)
+    .await?;
+    let mut keys: HashMap<Uuid, String> = items.iter().map(|(k, id)| (*id, k.clone())).collect();
+    let mut items: HashMap<String, Uuid> = items.into_iter().collect();
+    for (key, files) in books {
+        let new_key = format!("audiobook:{key}");
+        if items.contains_key(&new_key) {
+            continue;
+        }
+        let was: HashSet<Uuid> = files
+            .iter()
+            .filter_map(|(f, _)| Some(stored.get(&f.abs_path)?.item_id))
+            .collect();
+        let mut was = was.into_iter();
+        let (Some(item), None) = (was.next(), was.next()) else {
+            continue;
+        };
+        let still_there = |old: &String| books.contains_key(old.trim_start_matches("audiobook:"));
+        if keys.get(&item).is_none_or(still_there) {
+            continue;
+        }
+        sqlx::query(
+            "WITH reread AS (
+                 UPDATE book_metadata SET sources_fingerprint = NULL WHERE item_id = $1)
+             UPDATE media_items SET stable_key = $2, updated_at = now() WHERE id = $1",
+        )
+        .bind(item)
+        .bind(&new_key)
+        .execute(pool)
+        .await?;
+        items.retain(|_, id| *id != item);
+        items.insert(new_key.clone(), item);
+        keys.insert(item, new_key);
+    }
+    Ok(items)
 }
 
 /// Everything `rebuild_book` needs about one book.
@@ -937,6 +994,8 @@ struct BookToBuild<'a> {
     root_file: bool,
     existing: Option<Uuid>,
     files: &'a [(DiscoveredAudio, Option<u32>)],
+    /// The library's files as the last scan left them, by path.
+    stored: &'a HashMap<String, StoredFile>,
     sources: &'a BookSourcePlan,
     precedence: &'a [MetadataSource],
     parse_subtitles: bool,
@@ -980,14 +1039,19 @@ fn read_source(
 /// streams, chapters and people, its metadata merged from its local
 /// sources (AB6). Returns the book's item id and its embedded cover,
 /// if a track has one.
+///
+/// A track that read well before and doesn't now, such as while a network
+/// share is away, leaves the book as it was: `None`. Without the track's
+/// length and number, every chapter after it would be in another place. The
+/// next scan tries again (R25-21).
 async fn rebuild_book(
     pool: &parlour_db::PgPool,
     job_id: Option<Uuid>,
     book: &BookToBuild<'_>,
     report: &mut ScanReport,
-) -> Result<(Uuid, Option<EmbeddedCover>), sqlx::Error> {
+) -> Result<Option<(Uuid, Option<EmbeddedCover>)>, sqlx::Error> {
     let library_id = book.library_id;
-    // Probe all tracks (a failed probe still catalogues the file).
+    // Probe all tracks (one that never could be read is catalogued too).
     let mut probed: Vec<(&DiscoveredAudio, Option<u32>, AudioProbe, Option<String>)> = Vec::new();
     for (file, disc) in book.files {
         let (probe, err) = match probe_audio(Path::new(&file.abs_path), book.probe_limit).await {
@@ -1002,6 +1066,17 @@ async fn rebuild_book(
         }
         report.probed_files += 1;
         probed.push((file, *disc, probe, err));
+    }
+    let read_before = |f: &DiscoveredAudio| {
+        book.stored
+            .get(&f.abs_path)
+            .is_some_and(|s| !s.probe_failed)
+    };
+    if probed
+        .iter()
+        .any(|(f, .., err)| err.is_some() && read_before(f))
+    {
+        return Ok(None);
     }
     probed.sort_by(|a, b| {
         compare_tracks(
@@ -1207,7 +1282,7 @@ async fn rebuild_book(
             stream,
         })
     });
-    Ok((item_id, embedded))
+    Ok(Some((item_id, embedded)))
 }
 
 /// Replace a file's streams with what its probe found.

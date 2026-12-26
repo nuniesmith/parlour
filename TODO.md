@@ -41,14 +41,14 @@ for one developer with AI assistance, not promises.
 - [ ] R25-53 P2 Captions inside a large film reach the apps.
 - [ ] R25-54 P2 4K HDR films keep up without a graphics card.
 - [ ] R25-55 P3 A second viewing resumes.
-- [ ] R25-18 P1 Likes and playlists survive a corrected tag.
-- [ ] R25-19 P1 Marks survive a renamed folder.
-- [ ] R25-20 P2 A replaced file keeps its episode's title.
-- [ ] R25-21 P2 A file that couldn't be read is read again.
-- [ ] R25-22 P2 Titles leave with the folder a library drops.
-- [ ] R25-23 P2 Scans don't miss or undo each other's files.
-- [ ] R25-24 P2 Albums of one name by two artists stay apart.
-- [ ] R25-36 P1 A better copy of a film keeps its marks.
+- [x] R25-18 P1 Likes and playlists survive a corrected tag.
+- [x] R25-19 P1 Marks survive a renamed folder.
+- [x] R25-20 P2 A replaced file keeps its episode's title.
+- [x] R25-21 P2 A file that couldn't be read is read again.
+- [x] R25-22 P2 Titles leave with the folder a library drops.
+- [x] R25-23 P2 Scans don't miss or undo each other's files.
+- [x] R25-24 P2 Albums of one name by two artists stay apart.
+- [x] R25-36 P1 A better copy of a film keeps its marks.
 - [ ] R25-37 P1 A corrected match takes the right age rating.
 - [ ] R25-38 P2 A show set right by hand stays right.
 - [ ] R25-39 P2 A refused request doesn't cost a show its titles.
@@ -56,13 +56,13 @@ for one developer with AI assistance, not promises.
 - [ ] R25-41 P2 No provider can hold up the scans.
 - [ ] R25-42 P2 Posters come back by themselves.
 - [ ] R25-43 P2 Podcasts with one address for every episode.
-- [ ] R25-44 P2 A book in two folders plays once.
-- [ ] R25-45 P2 Film scans don't read every file for every film.
-- [ ] R25-46 P2 Common names are read right.
+- [x] R25-44 P2 A book in two folders plays once.
+- [x] R25-45 P2 Film scans don't read every file for every film.
+- [x] R25-46 P2 Common names are read right.
 - [ ] R25-47 P2 Channels that share a guide id keep their places.
 - [ ] R25-48 P3 One bad podcast episode doesn't stop the other shows.
 - [ ] R25-49 P3 A podcast's address can be changed.
-- [ ] R25-50 P3 Corrected capitals in a series' name show.
+- [x] R25-50 P3 Corrected capitals in a series' name show.
 - [ ] R25-25 P2 Web: a lost connection is an answer.
 - [ ] R25-26 P2 Web: a library shows the titles its filter asks for.
 - [ ] R25-27 P2 Web: media keys follow the film.

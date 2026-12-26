@@ -7,16 +7,21 @@
 //! - an album by its artist, title and year;
 //! - a track by its album, disc, number and title.
 //!
-//! A file retagged where it is keeps its item too, found by its path.
+//! A file retagged where it is keeps its item too, found by its path. Where
+//! the item has another copy, what people did with it moves along with the
+//! last one ([`move_history`]).
 //!
 //! The folder fills in what tags leave out. The files of one folder (its
 //! disc folders folded in, as for audiobooks) that name the same album
 //! are that album together, so songs with different artists stay on one
-//! album even without an album artist tag.
+//! album even without an album artist tag. Only two album artists make two
+//! albums of one title.
 //!
 //! A folder whose files are all unchanged (path, size, mtime) isn't
 //! probed again. When any changed, the whole folder is, because its
-//! album is worked out from all of its files together.
+//! album is worked out from all of its files together. A song that read
+//! well before and doesn't now, such as while a network share is away,
+//! stays what it was; one that never did is tried once a day (R25-21).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
@@ -26,11 +31,12 @@ use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use crate::audiobooks::{
-    book_key_for, file_stem, mtime_utc, natural_cmp, probe_audio, split_genres, sync_cover,
-    tag_number, walk_audio, AudioProbe, DiscoveredAudio, EmbeddedCover,
+    book_key_for, file_stem, natural_cmp, probe_audio, split_genres, sync_cover, tag_number,
+    walk_audio, AudioProbe, DiscoveredAudio, EmbeddedCover,
 };
+use crate::moves::{follow_moves, move_history, Found};
 use crate::parse::sort_title;
-use crate::scan::{mark_missing, ScanReport};
+use crate::scan::{mark_missing, mtime_utc, Roots, ScanReport};
 
 /// The album artist of an album by several artists.
 pub const VARIOUS_ARTISTS: &str = "Various Artists";
@@ -198,6 +204,26 @@ pub fn album_of(songs: &[&Song], folder: &str) -> Album {
     }
 }
 
+/// One folder's songs, album by album: those that name the same one. Two
+/// artists' "Greatest Hits" are two albums, told apart by the first album
+/// artist. A song without that tag belongs to the only one of its title.
+fn by_album<T>(songs: Vec<T>, song: impl Fn(&T) -> &Song) -> Vec<Vec<T>> {
+    let title = |s: &Song| s.album.as_deref().map(plain);
+    let by = |s: &Song| s.album_artists.first().map(|a| plain(a));
+    let mut artists: HashMap<Option<String>, HashSet<String>> = HashMap::new();
+    for s in songs.iter().map(&song) {
+        artists.entry(title(s)).or_default().extend(by(s));
+    }
+    let mut groups: BTreeMap<(Option<String>, Option<String>), Vec<T>> = BTreeMap::new();
+    for one in songs {
+        let s = song(&one);
+        let title = title(s);
+        let by = by(s).filter(|_| artists[&title].len() > 1);
+        groups.entry((title, by)).or_default().push(one);
+    }
+    groups.into_values().collect()
+}
+
 fn plain(text: &str) -> String {
     text.to_lowercase()
         .split_whitespace()
@@ -227,16 +253,19 @@ pub fn track_key(album_key: &str, song: &Song) -> String {
 
 // ---------------------------------------------------------------- scan
 
+#[derive(sqlx::FromRow)]
 struct StoredFile {
+    path: String,
     item_id: Uuid,
     album_id: Option<Uuid>,
-    size: i64,
+    size_bytes: i64,
     mtime: DateTime<Utc>,
     available: bool,
+    probe_failed: bool,
+    /// It failed a day ago or more, so it is tried again (R25-21).
+    probe_again: bool,
 }
 
-/// A file's path, item, album, size, mtime and whether it is there.
-type StoredRow = (String, Uuid, Option<Uuid>, i64, DateTime<Utc>, bool);
 /// One folder's audio files, each with its disc folder's number.
 type FolderFiles = Vec<(DiscoveredAudio, Option<u32>)>;
 type Probed<'a> = (&'a DiscoveredAudio, Song, AudioProbe, Option<String>);
@@ -303,67 +332,77 @@ pub async fn scan_music(
     if let Some(job) = job_id {
         let _ = parlour_jobs::set_progress(pool, job, 0, total).await;
     }
-    let stored: Vec<StoredRow> = sqlx::query_as(
-        "SELECT f.path, f.item_id, i.parent_id, f.size_bytes, f.mtime, f.available
+    let roots = Roots::check(
+        pool,
+        library_id,
+        paths.into_iter().map(|(root,)| root).collect(),
+        walked_roots,
+        job_id,
+        &mut report,
+    )
+    .await?;
+    let found = folders.values().flatten().map(|(f, _)| Found::from(f));
+    let moved = follow_moves(pool, library_id, found, &roots).await?;
+    report.moved_files = moved.len() as i32;
+    let stored: Vec<StoredFile> = sqlx::query_as(
+        "SELECT f.path, f.item_id, i.parent_id AS album_id, f.size_bytes, f.mtime,
+                f.available, f.probe_error IS NOT NULL AS probe_failed,
+                f.probe_error IS NOT NULL
+                    AND f.updated_at < now() - interval '20 hours' AS probe_again
          FROM media_files f JOIN media_items i ON i.id = f.item_id
          WHERE f.library_id = $1",
     )
     .bind(library_id)
     .fetch_all(pool)
     .await?;
-    let stored: HashMap<String, StoredFile> = stored
-        .into_iter()
-        .map(|(path, item_id, album_id, size, mtime, available)| {
-            let file = StoredFile {
-                item_id,
-                album_id,
-                size,
-                mtime,
-                available,
-            };
-            (path, file)
-        })
-        .collect();
+    let stored: HashMap<String, StoredFile> =
+        stored.into_iter().map(|f| (f.path.clone(), f)).collect();
 
     let mut seen_paths: HashSet<String> = HashSet::new();
     let mut albums: HashMap<Uuid, Covers> = HashMap::new();
-    let mut left: HashSet<Uuid> = HashSet::new();
+    let mut left: HashMap<Uuid, Uuid> = HashMap::new();
     let mut done = 0i32;
     for (place, files) in &folders {
         seen_paths.extend(files.iter().map(|(f, _)| f.abs_path.clone()));
         report.seen_files += files.len() as i32;
         done += files.len() as i32;
+        // A song without tags is named by its file and folder, so one that
+        // moved is read again.
         let same = |f: &DiscoveredAudio| {
             stored.get(&f.abs_path).filter(|s| {
-                s.available && s.size == f.size_bytes as i64 && s.mtime == mtime_utc(f.mtime)
+                s.available
+                    && !s.probe_again
+                    && s.size_bytes == f.size_bytes as i64
+                    && s.mtime == mtime_utc(f.mtime)
+                    && !moved.contains(&f.abs_path)
             })
         };
+        let unchanged = files.iter().all(|(f, _)| same(f).is_some());
         let cover = covers.get(place);
-        let ids: Vec<(Uuid, Option<Option<EmbeddedCover>>)> =
-            if files.iter().all(|(f, _)| same(f).is_some()) {
-                report.unchanged_files += files.len() as i32;
-                let ids: HashSet<Uuid> = files
-                    .iter()
-                    .filter_map(|(f, _)| same(f)?.album_id)
-                    .collect();
-                ids.into_iter().map(|id| (id, None)).collect()
-            } else {
-                rebuild_folder(
-                    pool,
-                    library_id,
-                    job_id,
-                    &place.1,
-                    files,
-                    &stored,
-                    probe_limit,
-                    &mut left,
-                    &mut report,
-                )
-                .await?
-                .into_iter()
-                .map(|(id, embedded)| (id, Some(embedded)))
-                .collect()
-            };
+        let ids: Vec<(Uuid, Option<Option<EmbeddedCover>>)> = if unchanged {
+            report.unchanged_files += files.len() as i32;
+            let ids: HashSet<Uuid> = files
+                .iter()
+                .filter_map(|(f, _)| same(f)?.album_id)
+                .collect();
+            ids.into_iter().map(|id| (id, None)).collect()
+        } else {
+            rebuild_folder(
+                pool,
+                library_id,
+                job_id,
+                &place.1,
+                files,
+                &stored,
+                probe_limit,
+                &mut left,
+                &mut report,
+            )
+            .await?
+            .into_iter()
+            .map(|(id, embedded)| (id, Some(embedded)))
+            .collect()
+        };
         for (id, embedded) in ids {
             let have = albums.entry(id).or_default();
             if have.folder.is_none() {
@@ -394,51 +433,47 @@ pub async fn scan_music(
         }
     }
 
-    // Items whose every file is another item's now. Only these: an item
-    // that never had a file here may be an import waiting for its disk.
-    let left: Vec<Uuid> = left.into_iter().collect();
-    sqlx::query(
-        "DELETE FROM media_items i WHERE i.id = ANY($1) AND i.kind = 'track'
-           AND NOT EXISTS (SELECT 1 FROM media_files f WHERE f.item_id = i.id)",
-    )
-    .bind(&left)
-    .execute(pool)
-    .await?;
-    sqlx::query(
-        "DELETE FROM media_items i WHERE i.id = ANY($1) AND i.kind = 'album'
-           AND NOT EXISTS (SELECT 1 FROM media_items t WHERE t.parent_id = i.id)",
-    )
-    .bind(&left)
-    .execute(pool)
-    .await?;
-
-    if !walked_roots.is_empty() {
-        mark_missing(
-            pool,
-            library_id,
-            &seen_paths,
-            &walked_roots,
-            job_id,
-            &mut report,
+    // Items whose every file is another item's now: songs first, then the
+    // albums that lost their last one. Only these: an item that never had a
+    // file here may be an import waiting for its disk.
+    let mut tx = pool.begin().await?;
+    for kind in ["track", "album"] {
+        let empty: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT i.id FROM media_items i WHERE i.id = ANY($1) AND i.kind = $2
+               AND NOT EXISTS (SELECT 1 FROM media_files f WHERE f.item_id = i.id)
+               AND NOT EXISTS (SELECT 1 FROM media_items t WHERE t.parent_id = i.id)",
         )
+        .bind(left.keys().copied().collect::<Vec<_>>())
+        .bind(kind)
+        .fetch_all(&mut *tx)
         .await?;
-        sqlx::query(
-            "UPDATE media_items i SET available = EXISTS (
-                 SELECT 1 FROM media_files f WHERE f.item_id = i.id AND f.available
-             ) WHERE i.library_id = $1 AND i.kind = 'track'",
-        )
-        .bind(library_id)
-        .execute(pool)
-        .await?;
-        sqlx::query(
-            "UPDATE media_items i SET available = EXISTS (
-                 SELECT 1 FROM media_items t WHERE t.parent_id = i.id AND t.available
-             ) WHERE i.library_id = $1 AND i.kind = 'album'",
-        )
-        .bind(library_id)
-        .execute(pool)
-        .await?;
+        for id in empty {
+            move_history(&mut tx, id, left[&id]).await?;
+            sqlx::query("DELETE FROM media_items WHERE id = $1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
     }
+    tx.commit().await?;
+
+    mark_missing(pool, library_id, &seen_paths, &roots, &mut report).await?;
+    sqlx::query(
+        "UPDATE media_items i SET available = EXISTS (
+             SELECT 1 FROM media_files f WHERE f.item_id = i.id AND f.available
+         ) WHERE i.library_id = $1 AND i.kind = 'track'",
+    )
+    .bind(library_id)
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "UPDATE media_items i SET available = EXISTS (
+             SELECT 1 FROM media_items t WHERE t.parent_id = i.id AND t.available
+         ) WHERE i.library_id = $1 AND i.kind = 'album'",
+    )
+    .bind(library_id)
+    .execute(pool)
+    .await?;
     Ok(report)
 }
 
@@ -466,7 +501,7 @@ async fn rebuild_folder(
     files: &[(DiscoveredAudio, Option<u32>)],
     stored: &HashMap<String, StoredFile>,
     probe_limit: Duration,
-    left: &mut HashSet<Uuid>,
+    left: &mut HashMap<Uuid, Uuid>,
     report: &mut ScanReport,
 ) -> Result<Vec<(Uuid, Option<EmbeddedCover>)>, sqlx::Error> {
     let mut probed: Vec<Probed<'_>> = Vec::with_capacity(files.len());
@@ -479,7 +514,7 @@ async fn rebuild_folder(
             })
             .collect();
         for ((file, disc), probe) in batch.iter().zip(running) {
-            // A file that can't be read is catalogued by its name.
+            // A file that never could be read is catalogued by its name.
             let (probe, error) = match probe.await.unwrap_or_else(|e| Err(e.to_string())) {
                 Ok(p) => (p, None),
                 Err(e) => (AudioProbe::default(), Some(e)),
@@ -494,27 +529,31 @@ async fn rebuild_folder(
             note(pool, job_id, report, &file.rel_path, e).await;
         }
     }
+    // Songs that read well before stay what they were, on their album.
+    let (away, mut probed): (Vec<_>, Vec<_>) =
+        probed.into_iter().partition(|(file, _, _, error)| {
+            error.is_some() && stored.get(&file.abs_path).is_some_and(|s| !s.probe_failed)
+        });
     probed.sort_by(|a, b| {
         (a.1.disc.unwrap_or(1), a.1.number)
             .cmp(&(b.1.disc.unwrap_or(1), b.1.number))
             .then_with(|| natural_cmp(&a.0.rel_path, &b.0.rel_path))
     });
 
-    let mut groups: BTreeMap<Option<String>, Vec<Probed<'_>>> = BTreeMap::new();
-    for one in probed {
-        let named = one.1.album.as_deref().map(plain);
-        groups.entry(named).or_default().push(one);
-    }
     let mut out = Vec::new();
-    for songs in groups.into_values() {
+    for songs in by_album(probed, |one| &one.1) {
         let album = album_of(&songs.iter().map(|s| &s.1).collect::<Vec<_>>(), folder);
         let key = album_key(&album);
-        let here: Vec<String> = songs.iter().map(|s| s.0.abs_path.clone()).collect();
         // A retagged album keeps its row when all its files are in this
         // group; one that only lost some songs to it stays as it is.
-        let was = here
+        let was = songs
             .iter()
-            .find_map(|p| stored.get(p).and_then(|s| s.album_id));
+            .find_map(|s| stored.get(&s.0.abs_path).and_then(|s| s.album_id));
+        let here: Vec<&str> = songs
+            .iter()
+            .chain(&away)
+            .map(|s| s.0.abs_path.as_str())
+            .collect();
         sqlx::query(
             "UPDATE media_items i SET stable_key = $3
              WHERE i.id = $2 AND i.library_id = $1 AND i.kind = 'album' AND i.stable_key <> $3
@@ -558,9 +597,11 @@ async fn rebuild_folder(
             report.created_items += inserted as i32;
             if let Some(s) = had {
                 if s.item_id != track_id {
-                    left.insert(s.item_id);
+                    left.entry(s.item_id).or_insert(track_id);
                 }
-                left.extend(s.album_id.filter(|id| *id != album_id));
+                if let Some(old) = s.album_id.filter(|id| *id != album_id) {
+                    left.entry(old).or_insert(album_id);
+                }
             }
             let artists = if song.artists.is_empty() {
                 &album.artists

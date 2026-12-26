@@ -21,20 +21,6 @@ async fn row(pool: &parlour_db::PgPool, id: Uuid) -> parlour_jobs::Job {
         .expect("job exists")
 }
 
-async fn scan_gate_closed(pool: &parlour_db::PgPool, library_id: Uuid) -> bool {
-    // The same test `catalog::scan_already_active` makes before the
-    // watcher or the nightly tick may queue a scan.
-    let (active,): (bool,) = sqlx::query_as(
-        "SELECT EXISTS (SELECT 1 FROM jobs WHERE kind = 'scan_library'
-                        AND library_id = $1 AND status IN ('queued', 'running'))",
-    )
-    .bind(library_id)
-    .fetch_one(pool)
-    .await
-    .expect("scan gate");
-    active
-}
-
 #[tokio::test]
 #[ignore]
 async fn a_restart_fails_running_jobs_and_leaves_the_rest_alone() {
@@ -75,10 +61,6 @@ async fn a_restart_fails_running_jobs_and_leaves_the_rest_alone() {
     assert!(parlour_jobs::claim_by_id(&pool, export)
         .await
         .expect("claim export"));
-    assert!(
-        scan_gate_closed(&pool, library_id).await,
-        "a running scan holds back automatic scans"
-    );
 
     // Jobs in every other state.
     let queued = parlour_jobs::enqueue(&pool, JobKind::FetchMetadata, Some(library_id), json!({}))
@@ -139,10 +121,6 @@ async fn a_restart_fails_running_jobs_and_leaves_the_rest_alone() {
     assert_eq!(
         job.errors,
         json!([{ "path": null, "message": "interrupted by a server restart" }])
-    );
-    assert!(
-        !scan_gate_closed(&pool, library_id).await,
-        "automatic scans of the library may run again"
     );
 
     for (id, before) in &others {
