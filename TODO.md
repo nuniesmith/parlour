@@ -41,14 +41,14 @@ for one developer with AI assistance, not promises.
 - [ ] R25-53 P2 Captions inside a large film reach the apps.
 - [ ] R25-54 P2 4K HDR films keep up without a graphics card.
 - [ ] R25-55 P3 A second viewing resumes.
-- [ ] R25-18 P1 Likes and playlists survive a corrected tag.
-- [ ] R25-19 P1 Marks survive a renamed folder.
-- [ ] R25-20 P2 A replaced file keeps its episode's title.
-- [ ] R25-21 P2 A file that couldn't be read is read again.
-- [ ] R25-22 P2 Titles leave with the folder a library drops.
-- [ ] R25-23 P2 Scans don't miss or undo each other's files.
-- [ ] R25-24 P2 Albums of one name by two artists stay apart.
-- [ ] R25-36 P1 A better copy of a film keeps its marks.
+- [x] R25-18 P1 Likes and playlists survive a corrected tag.
+- [x] R25-19 P1 Marks survive a renamed folder.
+- [x] R25-20 P2 A replaced file keeps its episode's title.
+- [x] R25-21 P2 A file that couldn't be read is read again.
+- [x] R25-22 P2 Titles leave with the folder a library drops.
+- [x] R25-23 P2 Scans don't miss or undo each other's files.
+- [x] R25-24 P2 Albums of one name by two artists stay apart.
+- [x] R25-36 P1 A better copy of a film keeps its marks.
 - [ ] R25-37 P1 A corrected match takes the right age rating.
 - [ ] R25-38 P2 A show set right by hand stays right.
 - [ ] R25-39 P2 A refused request doesn't cost a show its titles.
@@ -56,17 +56,36 @@ for one developer with AI assistance, not promises.
 - [ ] R25-41 P2 No provider can hold up the scans.
 - [ ] R25-42 P2 Posters come back by themselves.
 - [ ] R25-43 P2 Podcasts with one address for every episode.
-- [ ] R25-44 P2 A book in two folders plays once.
-- [ ] R25-45 P2 Film scans don't read every file for every film.
-- [ ] R25-46 P2 Common names are read right.
+- [x] R25-44 P2 A book in two folders plays once.
+- [x] R25-45 P2 Film scans don't read every file for every film.
+- [x] R25-46 P2 Common names are read right.
 - [ ] R25-47 P2 Channels that share a guide id keep their places.
 - [ ] R25-48 P3 One bad podcast episode doesn't stop the other shows.
 - [ ] R25-49 P3 A podcast's address can be changed.
-- [ ] R25-50 P3 Corrected capitals in a series' name show.
+- [x] R25-50 P3 Corrected capitals in a series' name show.
 - [ ] R25-25 P2 Web: a lost connection is an answer.
 - [ ] R25-26 P2 Web: a library shows the titles its filter asks for.
 - [ ] R25-27 P2 Web: media keys follow the film.
 - [ ] R25-28 P3 Web: search says when it fails, and asks once.
+- [ ] R25-65 P1 Web: deleting a library says what goes with it.
+- [ ] R25-66 P2 Web: a place counts as saved once it is.
+- [ ] R25-67 P2 Web: an invited person can be given a library.
+- [ ] R25-68 P2 Web: the Emby import shows its own report.
+- [ ] R25-69 P2 Web: an ended session leads to sign-in.
+- [ ] R25-70 P2 Web: every Live TV button fits a phone.
+- [ ] R25-71 P2 Web: Back keeps the filters and the place.
+- [ ] R25-72 P2 Exports are listed for as long as they exist.
+- [ ] R25-73 P2 Web: a letter opens a large library at once.
+- [ ] R25-74 P3 Web: the player's keys leave buttons and the browser alone.
+- [ ] R25-75 P3 Web: editing a library brings its form into view.
+- [ ] R25-76 P3 Web: signing out says when it failed.
+- [ ] R25-77 P3 Web: sessions say where and when.
+- [ ] R25-78 P3 Web: older listening stays on the page.
+- [ ] R25-79 P3 Web: an invitation says when it has run out.
+- [ ] R25-80 P3 Web: a mark that wasn't saved says so.
+- [ ] R25-81 P3 Web: an empty list of favourites says what it is.
+- [ ] R25-82 P3 Web: long names fit a phone.
+- [ ] R25-83 P3 Web: renaming a playlist works by keyboard.
 - [ ] R25-29 P2 An app's channel address ends with its access.
 - [ ] R25-30 P2 Guessing PINs and passwords is limited everywhere.
 - [ ] R25-31 P3 A made-up invitation costs nothing.

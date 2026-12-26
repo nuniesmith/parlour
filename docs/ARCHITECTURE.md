@@ -21,7 +21,7 @@ has no leases. Starting and stopping rely on that (T18, 2026-12-12):
 - **At boot**, before any worker starts, every job still `running`
   is failed with "interrupted by a server restart", because nothing
   else can own it. Without this, a job cut short stayed `running` for
-  good, and automatic scans of its library stopped.
+  good, and held back the next one of its kind.
 - **On SIGTERM** (what `docker stop` sends) **or Ctrl-C**, the server
   stops taking connections and gives open requests 5 s. A player
   mid-stream never finishes on its own. The server then exits, and
@@ -1039,16 +1039,19 @@ The owner uses subtitles on most playback.
     - A re-probe that fails leaves a file that read well as it was,
       to be tried at the next scan. A file whose probe had failed
       takes the new error and version, as a failed probe of a changed
-      file does.
+      file does. It is tried again once a day (D171).
     - The scan's report counts them apart: `reprobed_files`, with
       `probed_files` for new and changed files.
   - **The parser's version.** `media_files.parse_version` does the same
     for names, with `parlour_catalog::PARSE_VERSION`. An unchanged file
     whose version is older has its name read again, once, without a
     probe. When the name now gives another item, a film or show is
-    renamed in place if that is certain (D134), and otherwise the file
-    moves with its history (D117), counted as `moved_files`. Anything
-    else keeps its item and title.
+    renamed in place if all its files agree (D134), and otherwise the
+    file moves with its history (D117), counted as `moved_files`.
+    Anything else keeps its item and title.
+  - **A renamed file.** Before that, a file that is gone and a new one
+    of the same size and date are taken for one file: its row gets the
+    new path, and its name is read again (D171).
   - **A time limit.** Each ffprobe, and each audiobook cover
     extraction, runs for at most `PROBE_LIMIT` (60 s) and is then
     stopped (R8). That is a probe error, as a failed probe is.

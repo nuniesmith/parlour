@@ -278,8 +278,8 @@ pub const INTERRUPTED: &str = "interrupted by a server restart";
 ///
 /// Only the worker that claimed a job ever moves it out of `running`.
 /// A job that a stop or crash cut short would otherwise stay `running`
-/// for good, and automatic scans of its library, which wait for any
-/// queued or running scan, would never run again.
+/// for good, and hold back the next one of a kind that waits for it, such
+/// as fetching transcripts.
 ///
 /// Call this at boot, before any worker starts. Parlour runs one server
 /// per database, so at that point nothing can own those rows. Several
