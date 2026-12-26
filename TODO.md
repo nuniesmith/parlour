@@ -12,9 +12,10 @@ for one developer with AI assistance, not promises.
 
 - [x] R25-01 P2 Next up: one tile a show, last watched first (D169).
 - [x] R25-02 P3 Quicker lists and deletes in a large library.
-- [ ] R25-03 P1 Android: keep the screen when a remote connects or the theme changes.
-- [ ] R25-04 P1 Android: start without the saved sign-ins when their key is gone.
-- [ ] R25-05 P2 Android: tell the server what the decoder does at 10 bits.
+- [x] R25-03 P1 Android: keep the screen when a remote connects or the theme changes.
+- [x] R25-04 P1 Android: start without the saved sign-ins when their key is gone.
+- [x] R25-05 P2 Android: tell the server what the decoder does at 10 bits.
+- [ ] R25-56 P2 iPhone: HEVC films and surround sound play as they are.
 - [ ] R25-06 P1 Apps: closing a paused player doesn't send an old place.
 - [ ] R25-07 P1 iPhone: a profile switch that fails leaves no one's pages behind.
 - [ ] R25-08 P1 A report is saved for the profile that is playing.
@@ -23,10 +24,23 @@ for one developer with AI assistance, not promises.
 - [ ] R25-11 P2 Apps: a damaged list of downloads doesn't lock the profile.
 - [ ] R25-12 P2 Downloads resume.
 - [ ] R25-13 P3 Apps: updating a download while it plays.
+- [ ] R25-57 P1 Apps: a place is on the phone before it is sent.
+- [ ] R25-58 P1 Apps: a profile switch without an answer mixes nothing.
+- [ ] R25-59 P1 Apps: a payment stays with who paid it.
+- [ ] R25-60 P2 iPhone: a long pause doesn't end a converted film.
+- [ ] R25-61 P2 Apps: a finished book stays finished.
+- [ ] R25-62 P3 Apps: one viewing counts once on a slow connection.
+- [ ] R25-63 P3 A fast clock doesn't lose places.
+- [ ] R25-64 P3 Apps: the monthly podcast limit outlives a changed date.
 - [ ] R25-14 P1 A cleaned-up copy is made again.
 - [ ] R25-15 P2 Converted films play to their end.
 - [ ] R25-16 P2 4K HDR channels keep up.
 - [ ] R25-17 P3 A channel's dead conversion says so.
+- [ ] R25-51 P2 A channel that can't be converted doesn't stop films.
+- [ ] R25-52 P2 Leaving a channel frees its tuner.
+- [ ] R25-53 P2 Captions inside a large film reach the apps.
+- [ ] R25-54 P2 4K HDR films keep up without a graphics card.
+- [ ] R25-55 P3 A second viewing resumes.
 - [ ] R25-18 P1 Likes and playlists survive a corrected tag.
 - [ ] R25-19 P1 Marks survive a renamed folder.
 - [ ] R25-20 P2 A replaced file keeps its episode's title.
@@ -34,6 +48,21 @@ for one developer with AI assistance, not promises.
 - [ ] R25-22 P2 Titles leave with the folder a library drops.
 - [ ] R25-23 P2 Scans don't miss or undo each other's files.
 - [ ] R25-24 P2 Albums of one name by two artists stay apart.
+- [ ] R25-36 P1 A better copy of a film keeps its marks.
+- [ ] R25-37 P1 A corrected match takes the right age rating.
+- [ ] R25-38 P2 A show set right by hand stays right.
+- [ ] R25-39 P2 A refused request doesn't cost a show its titles.
+- [ ] R25-40 P2 An id in a show's folder is used.
+- [ ] R25-41 P2 No provider can hold up the scans.
+- [ ] R25-42 P2 Posters come back by themselves.
+- [ ] R25-43 P2 Podcasts with one address for every episode.
+- [ ] R25-44 P2 A book in two folders plays once.
+- [ ] R25-45 P2 Film scans don't read every file for every film.
+- [ ] R25-46 P2 Common names are read right.
+- [ ] R25-47 P2 Channels that share a guide id keep their places.
+- [ ] R25-48 P3 One bad podcast episode doesn't stop the other shows.
+- [ ] R25-49 P3 A podcast's address can be changed.
+- [ ] R25-50 P3 Corrected capitals in a series' name show.
 - [ ] R25-25 P2 Web: a lost connection is an answer.
 - [ ] R25-26 P2 Web: a library shows the titles its filter asks for.
 - [ ] R25-27 P2 Web: media keys follow the film.
@@ -42,6 +71,9 @@ for one developer with AI assistance, not promises.
 - [ ] R25-30 P2 Guessing PINs and passwords is limited everywhere.
 - [ ] R25-31 P3 A made-up invitation costs nothing.
 - [ ] R25-32 P3 Profiles see no hidden names or server paths.
+- [ ] R25-33 P2 An admin's Stop ends every stream.
+- [ ] R25-34 P2 A picture can't run a script.
+- [ ] R25-35 P3 Every address from outside is checked before it is asked.
 
 ## 2026-12-21 review queue (PRs #63–145)
 

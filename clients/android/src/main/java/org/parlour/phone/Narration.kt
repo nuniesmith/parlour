@@ -40,7 +40,7 @@ import parlour.api.Station
 /** What is being listened to. It belongs to the app, not to a screen: Android
  *  may take the screen away while a book plays. One book, station or queue of songs at a time. */
 @Stable
-internal class Listening(context: Context, private val files: KeptFiles? = if (isTv) null else Downloads.of(context), open: () -> Player = { narrator(context) }) {
+internal class Listening(private val context: Context, private val files: KeptFiles? = if (isTv) null else Downloads.of(context), open: () -> Player = { narrator(context) }) {
     private val narration = Narration(context, { (files as Downloads).file(it) }, open)
     private val speeds = context.getSharedPreferences("speeds", Context.MODE_PRIVATE)
     private val habits = context.getSharedPreferences("music", Context.MODE_PRIVATE)
@@ -141,7 +141,7 @@ internal class Listening(context: Context, private val files: KeptFiles? = if (i
         val same = keep?.takeIf { it.owner.folder == owner.folder }
         if (same == null) keep?.close() else same.reach(api.phone, owner, api.base)
         keep = same ?: Keep(api.phone, files, owner, api.base, CoroutineScope(Dispatchers.Main + SupervisorJob()), "android",
-            { withContext(Dispatchers.Default) { capabilities().first.toString() } })
+            { withContext(Dispatchers.Default) { capabilities(context).first.toString() } })
         api.keep = keep
     }
 

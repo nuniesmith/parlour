@@ -1,10 +1,13 @@
 package org.parlour.phone
 
 import android.app.PictureInPictureParams
+import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Rect
+import android.hardware.display.DisplayManager
+import android.media.MediaCodecInfo.CodecProfileLevel
 import android.media.MediaCodecList
 import android.net.ConnectivityManager
 import android.net.Network
@@ -13,6 +16,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Rational
+import android.view.Display
+import android.view.Display.HdrCapabilities
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -47,9 +52,11 @@ import androidx.media3.common.*
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import androidx.media3.session.MediaSession
 import androidx.media3.ui.DefaultTimeBar
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.TimeBar
@@ -61,17 +68,33 @@ import parlour.api.AudioTrack
 import parlour.api.Thumbnails
 import parlour.api.Video
 
-internal fun capabilities(): Pair<JsonObject, Pair<Int, Int>?> {
-    val decoders = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filterNot { it.isEncoder }
-    val types = decoders.flatMap { it.supportedTypes.toList() }
-    val video = mapOf("video/avc" to "h264", "video/hevc" to "hevc", "video/x-vnd.on2.vp9" to "vp9",
-        "video/av01" to "av1").filterKeys { it in types }.values.toList()
+/** Android's name for each video codec, the server's, and the profiles that hold 10 bits. */
+private val VIDEO = listOf(
+    Triple(MimeTypes.VIDEO_H264, "h264", listOf(CodecProfileLevel.AVCProfileHigh10)),
+    Triple(MimeTypes.VIDEO_H265, "hevc", listOf(CodecProfileLevel.HEVCProfileMain10, CodecProfileLevel.HEVCProfileMain10HDR10)),
+    Triple(MimeTypes.VIDEO_VP9, "vp9", listOf(CodecProfileLevel.VP9Profile2, CodecProfileLevel.VP9Profile2HDR)),
+    Triple(MimeTypes.VIDEO_AV1, "av1", listOf(CodecProfileLevel.AV1ProfileMain10, CodecProfileLevel.AV1ProfileMain10HDR10)))
+
+/** What this device decodes and shows, for the server to plan with, and the largest picture.
+ *  Only its video chips count: Android's own decoders list more, and are too slow for a film.
+ *  They stand in for H.264 where there is no chip at all, as in an emulator. */
+@Suppress("DEPRECATION")
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal fun capabilities(context: Context): Pair<JsonObject, Pair<Int, Int>?> {
+    fun decoders(type: String) = MediaCodecUtil.getDecoderInfos(type, false, false)
+    val chips = VIDEO.associateWith { (type, name) -> decoders(type).let { all ->
+        all.filter { it.hardwareAccelerated }.ifEmpty { if (name == "h264") all else emptyList() }
+    } }.filterValues { it.isNotEmpty() }
+    val video = chips.keys.map { it.second }
+    val tenBit = chips.filter { (codec, all) -> all.any { chip -> chip.profileLevels.any { it.profile in codec.third } } }.keys.map { it.second }
     val audio = mapOf("audio/mp4a-latm" to "aac", "audio/ac3" to "ac3", "audio/eac3" to "eac3",
-        "audio/opus" to "opus", "audio/mpeg" to "mp3", "audio/flac" to "flac").filterKeys { it in types }.values.toList()
-    val avc = decoders.filter { "video/avc" in it.supportedTypes }
-        .mapNotNull { it.getCapabilitiesForType("video/avc").videoCapabilities }
+        "audio/opus" to "opus", "audio/mpeg" to "mp3", "audio/flac" to "flac").filterKeys { decoders(it).isNotEmpty() }.values.toList()
     val size = listOf(7680 to 4320, 3840 to 2160, 1920 to 1080, 1280 to 720, 854 to 480)
-        .firstOrNull { (w, h) -> avc.any { it.isSizeSupported(w, h) } }
+        .firstOrNull { (w, h) -> chips.values.flatten().any { it.capabilities?.videoCapabilities?.isSizeSupported(w, h) == true } }
+    val screen = context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+        ?.hdrCapabilities?.supportedHdrTypes ?: intArrayOf()
+    val hdr = listOfNotNull("hdr10".takeIf { HdrCapabilities.HDR_TYPE_HDR10 in screen }, "hlg".takeIf { HdrCapabilities.HDR_TYPE_HLG in screen },
+        "dolby_vision".takeIf { HdrCapabilities.HDR_TYPE_DOLBY_VISION in screen && decoders(MimeTypes.VIDEO_DOLBY_VISION).isNotEmpty() })
     fun codecs(container: String? = null) = buildJsonObject {
         container?.let { put("container", it) }
         put("video", wire.encodeToJsonElement(video)); put("audio", wire.encodeToJsonElement(audio))
@@ -80,6 +103,7 @@ internal fun capabilities(): Pair<JsonObject, Pair<Int, Int>?> {
         putJsonObject("caps") {
             putJsonArray("direct") { add(codecs("mp4")); add(codecs("matroska")) }
             put("hls", codecs())
+            put("ten_bit", wire.encodeToJsonElement(tenBit)); put("hdr", wire.encodeToJsonElement(hdr))
             size?.let { put("max_width", it.first); put("max_height", it.second) }
         }
     } to size
@@ -151,7 +175,7 @@ internal fun Watch(accounts: Accounts, server: String, video: Video, edition: St
     val viewing = remember {
         var known: JsonObject? = null
         Viewing(accounts, server, video, player, edition = edition, here = here, file = { Downloads.of(context).file(it) }) {
-            known ?: withContext(Dispatchers.Default) { capabilities() }.let { (caps, size) ->
+            known ?: withContext(Dispatchers.Default) { capabilities(context) }.let { (caps, size) ->
                 player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                     .apply { size?.let { setMaxVideoSize(it.first, it.second) } }.build()
                 caps.also { known = it }
@@ -179,7 +203,9 @@ internal fun Screen(viewing: Viewing, player: Player, exit: () -> Unit) {
     // Picture-in-picture doesn't stop the activity; closing its window does.
     LifecycleStartEffect(viewing) {
         viewing.away = false
-        onStopOrDispose { viewing.away = true }
+        // For the buttons of a headset, a keyboard and the picture-in-picture window.
+        val session = MediaSession.Builder(context, player).setId("video").build()
+        onStopOrDispose { session.release(); viewing.away = true }
     }
     if (viewing.stoppedByAdmin) {
         AdminStopNotice(exit)

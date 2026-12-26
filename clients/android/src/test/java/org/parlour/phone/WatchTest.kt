@@ -1,5 +1,6 @@
 package org.parlour.phone
 
+import PLAIN_CAPS
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Looper
@@ -147,7 +148,7 @@ class WatchTest {
                 val at = body?.get("position_ms")?.jsonPrimitive?.content
                 val session = body?.get("session_id")?.jsonPrimitive?.content
                 calls += listOfNotNull(host.substringBefore('.'), path.removePrefix("playback/").removePrefix("items/"),
-                    request.url.queryParameter("audio")?.let { "audio=$it" }, request.url.queryParameter("file_id"), request.url.queryParameter("part"), at, session).joinToString(" ")
+                    request.url.queryParameter("audio")?.let { "audio=$it" }, request.url.queryParameter("file_id"), request.url.queryParameter("part"), at, session, "plain".takeIf { body?.toString() == PLAIN_CAPS }).joinToString(" ")
             }
             if (status == 0) throw IOException()
             if (path.startsWith("trickplay/")) {
@@ -316,6 +317,20 @@ class WatchTest {
         ui.onNodeWithText("Retry").performClick()
         until("not retried") { player.opened.size == 3 }
         assertEquals(42_000, position())
+    }
+
+    @Test fun aStreamTheDeviceCannotDecodeIsConvertedOnce() {
+        watch()
+        called("home start 6000")
+        move(42_000)
+        ui.mainClock.advanceTimeBy(400)
+        ui.runOnIdle { player.fail(PlaybackException.ERROR_CODE_DECODING_FAILED) }
+        until("not asked again") { player.opened.size == 2 }
+        assertEquals(42_000, position())
+        assertEquals(listOf("home e1/playback-info", "home e1/playback-info audio=2 plain"), calls.filter { "playback-info" in it })
+        ui.runOnIdle { player.fail(PlaybackException.ERROR_CODE_DECODING_FAILED) }
+        shown("Cannot play this stream (ERROR_CODE_DECODING_FAILED).")
+        assertEquals("one play", 1, calls.count { " start " in it })
     }
 
     @Test fun anAdminStopEndsItWithoutTryingAnotherAddress() {

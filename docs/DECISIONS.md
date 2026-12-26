@@ -3756,3 +3756,12 @@ with a word.
   show watched last comes first, twelve at most. Specials never lead: they have no
   place in the running order. Postgres's `jit` is off for Parlour's connections,
   because compiling a page's query took longer than running it.
+- **D170. An app says what the device's video chip decodes.** Decided 2026-12-25,
+  in the full review. This is about films on Android and Fire TV.
+  - Android lists decoders of its own beside the chip's. They run on the processor
+    and are too slow for a film, so they don't count. H.264 is the exception on a
+    device without any chip for it.
+  - The app also reports 10-bit decoding, the HDR formats the screen shows, and the
+    largest picture any of its chips takes. A 4K HDR film then goes out as it is.
+  - A chip can still refuse a film it claims. The app then asks once for H.264 and
+    AAC, goes on from the same place, and stays with that until the player closes.

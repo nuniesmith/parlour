@@ -1,5 +1,6 @@
 package org.parlour.phone
 
+import PLAIN_CAPS
 import PlaybackReports
 import PlayerGuide
 import Step
@@ -22,6 +23,7 @@ import java.io.IOException
 
 private const val TICK = 200L
 private const val REPORT_EVERY = 10_000L
+private val PLAIN = Json.parseToJsonElement(PLAIN_CAPS).jsonObject
 
 private fun Plan.media(base: String?, caption: String?, file: (String) -> File): MediaItem {
     fun source(path: String): Uri {
@@ -85,6 +87,8 @@ internal class Viewing(
     private var part: Int? = null
     private var api: Connection? = null
     private var failed = emptySet<String>()
+    /** The device failed at a stream it said it decodes, so the server converts from there on. */
+    private var plain = false
     private var session: String? = null
     /** Reports for a title that plays from the device. */
     private var kept: PlaybackReports? = null
@@ -137,7 +141,7 @@ internal class Viewing(
 
     private suspend fun ask(link: Connection, audio: Int?) = link.read<Plan>(
         "items/$item/playback-info?client=android" + audio?.let { "&audio=$it" }.orEmpty() +
-            edition?.let { "&file_id=$it" }.orEmpty() + part?.let { "&part=$it" }.orEmpty(), caps())
+            edition?.let { "&file_id=$it" }.orEmpty() + part?.let { "&part=$it" }.orEmpty(), if (plain) PLAIN else caps())
 
     /** Asks for [item]'s stream, trying each saved address once. */
     private suspend fun load(at: Long?, play: Boolean) {
@@ -306,6 +310,7 @@ internal class Viewing(
         val network = failure.errorCode in listOf(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)
         when {
+            !network && !plain && kept == null -> { plain = true; load(position, player.playWhenReady) }
             !network -> giveUp("Cannot play this stream (${failure.errorCodeName}).")
             elsewhere() -> load(position, player.playWhenReady)
             else -> giveUp("Playback stopped. Check your connection or choose another title.")

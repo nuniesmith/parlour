@@ -7,6 +7,9 @@ internal const val MUSIC_PAGE = 100
 
 private val phoneWire = Json { ignoreUnknownKeys = true }
 
+/** What every phone, tablet and Fire TV plays. The server converts the rest. */
+internal const val PLAIN_CAPS = """{"caps":{"direct":[],"hls":{"video":["h264"],"audio":["aac"]}}}"""
+
 internal fun phoneOrigin(input: String): String {
     val address = input.trim().trimEnd('/')
     return if ("://" in address) address else "https://$address"
@@ -174,9 +177,8 @@ class Phone(private val client: String = "ios", private var token: String? = nul
     /** [audio]: the `stream_index` of the track to play (D121). [file]: one of the edition's (D158).
      *  [part]: which of its parts (D159). */
     suspend fun plan(id: String, audio: Int? = null, file: String? = null, part: Int? = null): Plan {
-        val caps = """{"caps":{"direct":[],"hls":{"video":["h264"],"audio":["aac"]}}}"""
         val plan = phoneWire.decodeFromString<Plan>(send("items/$id/playback-info?client=$client" + audio?.let { "&audio=$it" }.orEmpty() +
-            file?.let { "&file_id=$it" }.orEmpty() + part?.let { "&part=$it" }.orEmpty(), caps, checkNotNull(token)))
+            file?.let { "&file_id=$it" }.orEmpty() + part?.let { "&part=$it" }.orEmpty(), PLAIN_CAPS, checkNotNull(token)))
         require(plan.itemId == id && plan.streamKind == "hls" && plan.streamUrl.startsWith("/api/v1/"))
         return plan
     }
