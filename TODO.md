@@ -49,12 +49,13 @@ for one developer with AI assistance, not promises.
 - [x] R25-23 P2 Scans don't miss or undo each other's files.
 - [x] R25-24 P2 Albums of one name by two artists stay apart.
 - [x] R25-36 P1 A better copy of a film keeps its marks.
-- [ ] R25-37 P1 A corrected match takes the right age rating.
-- [ ] R25-38 P2 A show set right by hand stays right.
-- [ ] R25-39 P2 A refused request doesn't cost a show its titles.
-- [ ] R25-40 P2 An id in a show's folder is used.
-- [ ] R25-41 P2 No provider can hold up the scans.
-- [ ] R25-42 P2 Posters come back by themselves.
+- [x] R25-37 P1 A corrected match takes the right age rating.
+- [x] R25-38 P2 A show set right by hand stays right.
+- [x] R25-39 P2 A refused request doesn't cost a show its titles.
+- [x] R25-40 P2 An id in a show's folder is used.
+- [x] R25-41 P2 No provider can hold up the scans.
+- [x] R25-42 P2 Posters come back by themselves.
+- [ ] R25-84 P2 Web: a wrong match is set right from the title's page.
 - [ ] R25-43 P2 Podcasts with one address for every episode.
 - [x] R25-44 P2 A book in two folders plays once.
 - [x] R25-45 P2 Film scans don't read every file for every film.
@@ -5883,7 +5884,8 @@ route for running the flow tests, and the LTV9/LTV10 discrepancies.
        again: the price of never mass-marking from an unmounted disk.
     7. *The scan's match takes only what is new*, so a nightly scan of
        an unchanged library asks the provider nothing and a manual fix
-       is never redone. "Match metadata" still matches everything.
+       is never redone. "Match metadata" still asks for everything, and
+       since D172 it asks for the record a title has.
     8. *`max_rating` covers video only*, on one ladder of US film and TV
        certifications (G/TV-Y/TV-G 0 … NC-17 5). A season or episode
        takes its series' rating. Under a cap, an unrated or off-ladder

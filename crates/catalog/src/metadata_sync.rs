@@ -1,22 +1,25 @@
 //! The matcher + apply step (MD2).
 //!
-//! Rules, in order:
-//! 0. The item's sidecar (XFER4) names the provider record — fetch
-//!    that one, confidence 1.0. Whatever a match applies, the
+//! The first of these to name a record the provider has is fetched,
+//! confidence 1.0:
+//! 0. The item's sidecar (XFER4). Whatever a match applies, the
 //!    sidecar's own fields are then put back over it: a sidecar is
 //!    authoritative over automatic provider lookups (D14). An admin's
 //!    manual fix (MD4) is not automatic, so it wins over the sidecar.
-//!    0b. Otherwise the item's `.nfo` (XFER6) names the record — fetch
-//!    that one, confidence 1.0. An NFO is an input, not an authority:
+//!    0b. The item's `.nfo` (XFER6). An NFO is an input, not an authority:
 //!    the provider's values then stand, and nothing of the NFO is put
 //!    back (its title was already applied by the scanner, and the
 //!    provider doesn't set a movie's or series' title).
-//! 1. A provider id written into a folder/file name by an *arr
-//!    tool (`{tmdb-603}`, `[tvdbid=78804]`) wins outright — fetch
-//!    that record, confidence 1.0.
-//! 2. Otherwise search by normalised title + year and score every
-//!    candidate. Auto-apply only at >= 0.85 confidence with a
-//!    clear margin over the runner-up.
+//! 1. The match it has (D172). A new episode doesn't change that, and
+//!    neither does **Match metadata**. An admin's fix does, and so does a
+//!    sidecar, an NFO or a name with another id in it ([`follow_ids`]).
+//!    1b. An id an *arr tool wrote into the names of its folders and files
+//!    (`{tmdb-603}`, `[tvdbid=78804]`).
+//!
+//! Otherwise it searches by normalised title + year and scores every
+//! candidate:
+//! 2. Auto-apply only at >= 0.85 confidence with a clear margin over the
+//!    runner-up.
 //! 3. A plausible-but-uncertain best (>= 0.45) parks the item in
 //!    `needs_review` with its candidates stored for the fix-match
 //!    API. Below that, the item stays `unmatched`.
@@ -26,7 +29,7 @@
 //! state downstream.
 
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 use parlour_metadata::{
@@ -35,6 +38,7 @@ use parlour_metadata::{
 };
 
 use crate::parse::sort_title;
+use crate::scan::read_known_name;
 
 #[derive(Debug, thiserror::Error)]
 pub enum MatchError {
@@ -56,20 +60,34 @@ pub struct MatchOutcome {
     pub confidence: Option<f64>,
 }
 
+#[derive(sqlx::FromRow)]
 struct ItemRow {
     kind: String,
     title: String,
     year: Option<i32>,
+    matched: bool,
+    tmdb_id: Option<i64>,
+    tvdb_id: Option<i64>,
+}
+
+/// The one of two ids that is this provider's.
+fn id_of(provider: &str, tmdb: Option<i64>, tvdb: Option<i64>) -> Option<i64> {
+    match provider {
+        "tmdb" => tmdb,
+        "tvdb" => tvdb,
+        _ => None,
+    }
 }
 
 async fn load_item(pool: &parlour_db::PgPool, item_id: Uuid) -> Result<ItemRow, MatchError> {
-    let row: Option<(String, String, Option<i32>)> =
-        sqlx::query_as("SELECT kind, title, year FROM media_items WHERE id = $1")
-            .bind(item_id)
-            .fetch_optional(pool)
-            .await?;
-    row.map(|(kind, title, year)| ItemRow { kind, title, year })
-        .ok_or(MatchError::NotFound)
+    sqlx::query_as(
+        "SELECT kind, title, year, metadata_status = 'matched' AS matched, tmdb_id, tvdb_id
+         FROM media_items WHERE id = $1",
+    )
+    .bind(item_id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or(MatchError::NotFound)
 }
 
 fn media_kind(kind: &str) -> Result<MediaKind, MatchError> {
@@ -98,9 +116,111 @@ async fn set_status(
     Ok(())
 }
 
+/// Take back what a title got from the record it was matched as: it is
+/// another film or show, and nothing of the wrong one may stay, least of all
+/// its age rating (R25-37). The year and the episodes' titles are the file
+/// names' again. Returns the title and those episodes.
+pub(crate) async fn forget_record(
+    conn: &mut sqlx::PgConnection,
+    item_id: Uuid,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    let files: Vec<(Uuid, String, bool, bool)> = sqlx::query_as(
+        "SELECT DISTINCT ON (f.item_id) f.item_id, f.relative_path, f.part_index IS NOT NULL,
+                l.kind = 'shows'
+         FROM media_files f JOIN libraries l ON l.id = f.library_id
+         WHERE f.item_id IN (SELECT $1::uuid UNION ALL
+                             SELECT e.id FROM media_items s JOIN media_items e ON e.parent_id = s.id
+                             WHERE s.parent_id = $1)
+         ORDER BY f.item_id, f.available DESC, f.relative_path, f.path",
+    )
+    .bind(item_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let (mut ids, mut titles, mut sort_titles) = (Vec::new(), Vec::new(), Vec::new());
+    let mut year = None;
+    for (id, relative_path, part, shows) in files {
+        let (name, _) = read_known_name(shows, &relative_path, part);
+        year = year.or(name.year);
+        ids.push(id);
+        sort_titles.push(sort_title(&name.title));
+        titles.push(name.title);
+    }
+    sqlx::query(
+        "UPDATE media_items e SET title = n.title, sort_title = n.sort_title, overview = NULL,
+                air_date = NULL, runtime_minutes = NULL, updated_at = now()
+         FROM unnest($1::uuid[], $2::text[], $3::text[]) AS n(id, title, sort_title)
+         WHERE e.id = n.id AND e.kind = 'episode'",
+    )
+    .bind(&ids)
+    .bind(&titles)
+    .bind(&sort_titles)
+    .execute(&mut *conn)
+    .await?;
+    ids.push(item_id);
+    sqlx::query("DELETE FROM images WHERE item_id = ANY($1) AND source_url IS NOT NULL")
+        .bind(&ids)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query("DELETE FROM item_people WHERE item_id = $1 AND role = 'actor'")
+        .bind(item_id)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query(
+        "UPDATE media_items SET tmdb_id = NULL, tvdb_id = NULL, imdb_id = NULL,
+                overview = NULL, content_rating = NULL, genres = '{}', vote_average = NULL,
+                runtime_minutes = NULL, year = $2, metadata_status = 'unmatched',
+                metadata_provider = NULL, last_metadata_at = NULL, updated_at = now()
+         WHERE id = $1",
+    )
+    .bind(item_id)
+    .bind(year)
+    .execute(&mut *conn)
+    .await?;
+    Ok(ids)
+}
+
+/// A sidecar, an NFO or a name that is new or was changed has these ids. A
+/// title that is matched as another record, or has no match, is looked up
+/// again after the scan. What another record gave goes, so the titles added
+/// to `touched` get what their own sidecars and NFOs say again.
+///
+/// Returns whether the title lost its match.
+pub(crate) async fn follow_ids(
+    conn: &mut sqlx::PgConnection,
+    item_id: Uuid,
+    tmdb: Option<i64>,
+    tvdb: Option<i64>,
+    touched: &mut HashSet<Uuid>,
+) -> Result<bool, sqlx::Error> {
+    if tmdb.or(tvdb).is_none() {
+        return Ok(false);
+    }
+    let another: Option<bool> = sqlx::query_scalar(
+        "UPDATE media_items SET last_metadata_at = NULL
+         WHERE id = $1 AND kind IN ('movie', 'series')
+           AND (metadata_status <> 'matched'
+                OR CASE metadata_provider WHEN 'tmdb' THEN tmdb_id <> $2
+                                          WHEN 'tvdb' THEN tvdb_id <> $3 END)
+         RETURNING metadata_status = 'matched'",
+    )
+    .bind(item_id)
+    .bind(tmdb)
+    .bind(tvdb)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if another == Some(true) {
+        touched.extend(forget_record(conn, item_id).await?);
+    }
+    Ok(another == Some(true))
+}
+
 /// Apply fetched details to an item (and, for a series, episode
 /// data to its episode children). Also records provider artwork
 /// as `images` rows for the artwork job to cache (MD3).
+///
+/// The item counts as looked up (`last_metadata_at`) only once everything
+/// was fetched. A show whose seasons were refused is taken again after the
+/// next scan (R25-39).
 pub async fn apply_details<P: MetadataProvider>(
     pool: &parlour_db::PgPool,
     provider: &P,
@@ -108,6 +228,12 @@ pub async fn apply_details<P: MetadataProvider>(
     details: &Details,
 ) -> Result<(), MatchError> {
     let item = load_item(pool, item_id).await?;
+    let mut tx = pool.begin().await?;
+    if id_of(&details.provider, item.tmdb_id, item.tvdb_id)
+        .map_or(item.matched, |id| id != details.provider_id)
+    {
+        forget_record(&mut tx, item_id).await?;
+    }
     sqlx::query(
         "UPDATE media_items SET
              tmdb_id = COALESCE($2, tmdb_id),
@@ -120,7 +246,7 @@ pub async fn apply_details<P: MetadataProvider>(
              runtime_minutes = COALESCE($9, runtime_minutes),
              year = COALESCE(year, $10),
              metadata_status = 'matched', metadata_provider = $11,
-             last_metadata_at = now(), updated_at = now()
+             last_metadata_at = NULL, updated_at = now()
          WHERE id = $1",
     )
     .bind(item_id)
@@ -134,8 +260,9 @@ pub async fn apply_details<P: MetadataProvider>(
     .bind(details.runtime_minutes)
     .bind(details.year)
     .bind(&details.provider)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
 
     crate::recommendations::cache_recommendations(pool, item_id, details).await?;
     sqlx::query("DELETE FROM metadata_candidates WHERE item_id = $1")
@@ -178,11 +305,6 @@ pub async fn apply_details<P: MetadataProvider>(
         .await?;
     }
 
-    // Artwork rows (the download job fills `path`).
-    sqlx::query("DELETE FROM images WHERE item_id = $1 AND source_url IS NOT NULL")
-        .bind(item_id)
-        .execute(pool)
-        .await?;
     for (kind, variant, url) in [
         ("poster", "original", &details.poster_url),
         ("poster", "w300", &details.poster_url),
@@ -190,17 +312,7 @@ pub async fn apply_details<P: MetadataProvider>(
         ("logo", "original", &details.logo_url),
     ] {
         if let Some(url) = url {
-            sqlx::query(
-                "INSERT INTO images (item_id, kind, variant, path, source_url)
-                 VALUES ($1, $2, $3, 'pending:' || $2 || ':' || $3, $4)
-                 ON CONFLICT (item_id, kind, path) DO NOTHING",
-            )
-            .bind(item_id)
-            .bind(kind)
-            .bind(variant)
-            .bind(url)
-            .execute(pool)
-            .await?;
+            want_picture(pool, item_id, kind, variant, url).await?;
         }
     }
 
@@ -237,6 +349,35 @@ pub async fn apply_details<P: MetadataProvider>(
         }
         match_dated_episodes(pool, provider, item_id, details.provider_id).await?;
     }
+    sqlx::query("UPDATE media_items SET last_metadata_at = now() WHERE id = $1")
+        .bind(item_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Have the artwork job fetch a picture, unless the item has it. The one it
+/// replaces stays until then.
+async fn want_picture(
+    pool: &parlour_db::PgPool,
+    item_id: Uuid,
+    kind: &str,
+    variant: &str,
+    url: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO images (item_id, kind, variant, path, source_url)
+         SELECT $1, $2, $3, 'pending:' || $2 || ':' || $3, $4
+         WHERE NOT EXISTS (SELECT 1 FROM images WHERE item_id = $1 AND kind = $2
+                                                  AND variant = $3 AND source_url = $4)
+         ON CONFLICT (item_id, kind, path) DO UPDATE SET source_url = EXCLUDED.source_url",
+    )
+    .bind(item_id)
+    .bind(kind)
+    .bind(variant)
+    .bind(url)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
@@ -323,15 +464,7 @@ async fn save_episode(
     .execute(pool)
     .await?;
     if let Some(still) = &ep.still_url {
-        sqlx::query(
-            "INSERT INTO images (item_id, kind, variant, path, source_url)
-             VALUES ($1, 'still', 'original', 'pending:still:original', $2)
-             ON CONFLICT (item_id, kind, path) DO NOTHING",
-        )
-        .bind(id)
-        .bind(still)
-        .execute(pool)
-        .await?;
+        want_picture(pool, id, "still", "original", still).await?;
     }
     Ok(())
 }
@@ -359,6 +492,49 @@ fn join_episodes(episodes: &mut [EpisodeInfo], first: i32, last: i32) {
     record.runtime_minutes = minutes.filter(|_| complete);
 }
 
+/// The provider's id in the names of a title's files: for a show in those
+/// of the folders its episodes are in (R25-40).
+async fn id_in_names(
+    pool: &parlour_db::PgPool,
+    provider: &str,
+    item_id: Uuid,
+) -> Result<Option<i64>, sqlx::Error> {
+    let names: Vec<String> = sqlx::query_scalar(
+        "SELECT relative_path FROM media_files WHERE item_id = $1
+         UNION
+         SELECT regexp_replace(f.relative_path, '[^/]*$', '')
+         FROM media_items s JOIN media_items e ON e.parent_id = s.id
+         JOIN media_files f ON f.item_id = e.id
+         WHERE s.parent_id = $1
+         ORDER BY 1",
+    )
+    .bind(item_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(names.iter().find_map(|name| {
+        let ids = extract_provider_ids(name);
+        id_of(provider, ids.tmdb, ids.tvdb)
+    }))
+}
+
+/// Match the item as this record, with the sidecar's fields over it.
+async fn accept<P: MetadataProvider>(
+    pool: &parlour_db::PgPool,
+    provider: &P,
+    item_id: Uuid,
+    details: &Details,
+    confidence: f64,
+) -> Result<MatchOutcome, MatchError> {
+    apply_details(pool, provider, item_id, details).await?;
+    crate::sidecar::reapply_stored(pool, item_id).await?;
+    Ok(MatchOutcome {
+        status: "matched".into(),
+        provider: Some(provider.name().into()),
+        provider_id: Some(details.provider_id),
+        confidence: Some(confidence),
+    })
+}
+
 /// Match one top-level item (movie/series) against a provider.
 pub async fn match_item<P: MetadataProvider>(
     pool: &parlour_db::PgPool,
@@ -367,65 +543,25 @@ pub async fn match_item<P: MetadataProvider>(
 ) -> Result<MatchOutcome, MatchError> {
     let item = load_item(pool, item_id).await?;
     let kind = media_kind(&item.kind)?;
+    let name = provider.name();
 
-    // Rule 0 (XFER4): the sidecar names the record.
-    if let Some(doc) = crate::sidecar::stored_document(pool, item_id).await? {
-        if let Some(id) = doc.provider_id(provider.name()) {
-            let details = provider.details(kind, id).await?;
-            apply_details(pool, provider, item_id, &details).await?;
-            crate::sidecar::reapply_stored(pool, item_id).await?;
-            return Ok(MatchOutcome {
-                status: "matched".into(),
-                provider: Some(provider.name().into()),
-                provider_id: Some(id),
-                confidence: Some(1.0),
-            });
+    // What names the record, first the one that counts most. An id the
+    // provider doesn't have (any more) says nothing.
+    let sidecar = crate::sidecar::stored_document(pool, item_id).await?;
+    let nfo = crate::sidecar::stored_nfo(pool, item_id).await?;
+    let own = id_of(name, item.tmdb_id, item.tvdb_id).filter(|_| item.matched);
+    let written = id_in_names(pool, name, item_id).await?;
+    let named = [
+        sidecar.and_then(|s| s.provider_id(name)),
+        nfo.and_then(|n| n.provider_id(name)),
+        own,
+        written,
+    ];
+    for id in named.into_iter().flatten() {
+        match provider.details(kind, id).await {
+            Err(ProviderError::Status(404)) => {}
+            details => return accept(pool, provider, item_id, &details?, 1.0).await,
         }
-    }
-
-    // Rule 0b (XFER6): the NFO names the record.
-    if let Some(nfo) = crate::sidecar::stored_nfo(pool, item_id).await? {
-        if let Some(id) = nfo.provider_id(provider.name()) {
-            let details = provider.details(kind, id).await?;
-            apply_details(pool, provider, item_id, &details).await?;
-            crate::sidecar::reapply_stored(pool, item_id).await?;
-            return Ok(MatchOutcome {
-                status: "matched".into(),
-                provider: Some(provider.name().into()),
-                provider_id: Some(id),
-                confidence: Some(1.0),
-            });
-        }
-    }
-
-    // Rule 1: explicit provider ids in the file/folder names.
-    let rel_paths: Vec<(String,)> =
-        sqlx::query_as("SELECT relative_path FROM media_files WHERE item_id = $1")
-            .bind(item_id)
-            .fetch_all(pool)
-            .await?;
-    let mut tmdb_id = None;
-    let mut tvdb_id = None;
-    for (rel,) in &rel_paths {
-        let ids = extract_provider_ids(rel);
-        tmdb_id = tmdb_id.or(ids.tmdb);
-        tvdb_id = tvdb_id.or(ids.tvdb);
-    }
-    let explicit = match provider.name() {
-        "tmdb" => tmdb_id,
-        "tvdb" => tvdb_id,
-        _ => None,
-    };
-    if let Some(id) = explicit {
-        let details = provider.details(kind, id).await?;
-        apply_details(pool, provider, item_id, &details).await?;
-        crate::sidecar::reapply_stored(pool, item_id).await?;
-        return Ok(MatchOutcome {
-            status: "matched".into(),
-            provider: Some(provider.name().into()),
-            provider_id: Some(id),
-            confidence: Some(1.0),
-        });
     }
 
     // Rule 2/3: scored search.
@@ -450,14 +586,7 @@ pub async fn match_item<P: MetadataProvider>(
 
     if best_score >= AUTO_MATCH_THRESHOLD && best_score - runner_up >= AUTO_MATCH_MARGIN {
         let details = provider.details(kind, best.provider_id).await?;
-        apply_details(pool, provider, item_id, &details).await?;
-        crate::sidecar::reapply_stored(pool, item_id).await?;
-        return Ok(MatchOutcome {
-            status: "matched".into(),
-            provider: Some(provider.name().into()),
-            provider_id: Some(best.provider_id),
-            confidence: Some(best_score),
-        });
+        return accept(pool, provider, item_id, &details, best_score).await;
     }
 
     if best_score >= REVIEW_THRESHOLD {
@@ -514,9 +643,9 @@ pub async fn apply_manual<P: MetadataProvider>(
     let item = load_item(pool, item_id).await?;
     let kind = media_kind(&item.kind)?;
     let details = provider.details(kind, provider_id).await?;
-    apply_details(pool, provider, item_id, &details).await?;
+    // First, so that the choice stands when a season is refused after this.
     crate::sidecar::mark_overridden(pool, item_id).await?;
-    Ok(())
+    apply_details(pool, provider, item_id, &details).await
 }
 
 /// Match every top-level item in a library; summary JSON counts
@@ -580,6 +709,9 @@ pub async fn match_new_in_library<P: MetadataProvider>(
     match_items(pool, provider, &items, job_id).await
 }
 
+/// This many requests in a row without an answer, and a job stops asking.
+pub(crate) const GIVE_UP_AFTER: i32 = 3;
+
 async fn match_items<P: MetadataProvider>(
     pool: &parlour_db::PgPool,
     provider: &P,
@@ -597,10 +729,16 @@ async fn match_items<P: MetadataProvider>(
     // NFOs left alone because another program wrote them (XFER6), so
     // an admin can see why (capped, as the artwork job's copies are).
     let mut nfos_left_alone: Vec<String> = Vec::new();
+    let mut unanswered = 0;
     let mut done = 0i32;
     for (item_id,) in items {
         done += 1;
-        match match_item(pool, provider, *item_id).await {
+        let outcome = match_item(pool, provider, *item_id).await;
+        match &outcome {
+            Err(MatchError::Provider(ProviderError::Http(_))) => unanswered += 1,
+            _ => unanswered = 0,
+        }
+        match outcome {
             Ok(outcome) => {
                 if let Some(n) = counts.get_mut(outcome.status.as_str()) {
                     *n = serde_json::json!(n.as_i64().unwrap_or(0) + 1);
@@ -628,12 +766,25 @@ async fn match_items<P: MetadataProvider>(
             Err(e) => {
                 counts["failed"] = serde_json::json!(counts["failed"].as_i64().unwrap_or(0) + 1);
                 if let Some(job) = job_id {
-                    let _ = parlour_jobs::add_error(pool, job, None, &e.to_string()).await;
+                    let title = load_item(pool, *item_id).await.ok().map(|i| i.title);
+                    let message = e.to_string();
+                    let _ = parlour_jobs::add_error(pool, job, title.as_deref(), &message).await;
                 }
             }
         }
         if let Some(job) = job_id {
             let _ = parlour_jobs::set_progress(pool, job, done, total).await;
+        }
+        // The scans wait for this (R25-41).
+        if unanswered == GIVE_UP_AFTER {
+            if let Some(job) = job_id {
+                let message = format!(
+                    "{} doesn't answer. New titles are looked up after the next scan.",
+                    provider.name().to_uppercase()
+                );
+                let _ = parlour_jobs::add_error(pool, job, None, &message).await;
+            }
+            break;
         }
     }
     counts["nfos_left_alone"] = serde_json::json!(nfos_left_alone);

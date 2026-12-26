@@ -111,7 +111,7 @@ impl EmbyClient {
         Ok(Self {
             base: base.trim_end_matches('/').to_string(),
             api_key: key.clone(),
-            http: reqwest::Client::new(),
+            http: parlour_metadata::books::http_client(),
         })
     }
 
@@ -120,7 +120,7 @@ impl EmbyClient {
         Self {
             base: base.trim_end_matches('/').to_string(),
             api_key: api_key.to_string(),
-            http: reqwest::Client::new(),
+            http: parlour_metadata::books::http_client(),
         }
     }
 

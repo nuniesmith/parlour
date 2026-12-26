@@ -23,6 +23,7 @@ use super::{
     SidecarPerson, SidecarSegment, SidecarSegments, WriteOutcome, MANUAL_CONFIDENCE,
     SERIES_FILE_NAME,
 };
+use crate::metadata_sync::follow_ids;
 use crate::parse::sort_title;
 use crate::scan::ScanReport;
 
@@ -539,7 +540,7 @@ async fn store(
 pub(crate) async fn read_library_sidecars(
     pool: &parlour_db::PgPool,
     library_id: Uuid,
-    touched: &HashSet<Uuid>,
+    touched: &mut HashSet<Uuid>,
     all_roots_walked: bool,
     job_id: Option<Uuid>,
     report: &mut ScanReport,
@@ -590,11 +591,13 @@ pub(crate) async fn read_library_sidecars(
             Err(errors) => problems.extend(errors),
             Ok(resolved) => {
                 let mut tx = pool.begin().await?;
-                apply_document(&mut tx, target.item_id, &resolved.doc).await?;
+                let doc = &resolved.doc;
+                follow_ids(&mut tx, target.item_id, doc.tmdb_id, doc.tvdb_id, touched).await?;
+                apply_document(&mut tx, target.item_id, doc).await?;
                 if let Some(entries) = &resolved.segments {
                     apply_segments(&mut tx, target.item_id, entries).await?;
                 }
-                store(&mut tx, target.item_id, &fp, &resolved.doc).await?;
+                store(&mut tx, target.item_id, &fp, doc).await?;
                 tx.commit().await?;
                 report.sidecars_applied += 1;
                 if resolved.segments_skipped {
