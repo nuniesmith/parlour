@@ -30,7 +30,7 @@ impl TvdbClient {
 
     pub fn with_base(api_key: String, base: &str) -> Self {
         Self {
-            http: reqwest::Client::new(),
+            http: crate::books::http_client(),
             api_key,
             base: base.trim_end_matches('/').to_string(),
             token: Arc::new(Mutex::new(None)),

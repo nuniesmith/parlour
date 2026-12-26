@@ -41,8 +41,14 @@ use uuid::Uuid;
 // ------------------------------------------------------------ stub TMDB
 
 /// Which "version" of the artwork the stub serves; bumping it is a
-/// provider changing its images.
+/// provider changing its images. As at TMDB, another picture has another
+/// name.
 static ART_GENERATION: AtomicU8 = AtomicU8::new(1);
+
+fn picture(kind: &str, id: i64) -> String {
+    let generation = ART_GENERATION.load(Ordering::SeqCst);
+    format!("/{generation}-{kind}{id}.jpg")
+}
 
 const MOVIES: &[(i64, &str, &str)] = &[
     (101, "Test Movie", "2021-05-01"),
@@ -83,8 +89,8 @@ async fn stub_movie(AxumPath(id): AxumPath<i64>) -> Json<Value> {
         "id": id, "title": title, "release_date": date,
         "overview": format!("About {title}."), "runtime": 90, "vote_average": 7.0,
         "genres": [{"name": "Drama"}],
-        "poster_path": format!("/poster{id}.jpg"),
-        "backdrop_path": format!("/backdrop{id}.jpg"),
+        "poster_path": picture("poster", id),
+        "backdrop_path": picture("backdrop", id),
         "external_ids": {}, "release_dates": {"results": []},
         "credits": {"cast": []}
     }))
@@ -95,8 +101,8 @@ async fn stub_tv(AxumPath(id): AxumPath<i64>) -> Json<Value> {
         "id": id, "name": "Test Show", "first_air_date": "2020-03-01",
         "overview": "A show.", "episode_run_time": [42], "vote_average": 8.1,
         "genres": [{"name": "Sci-Fi"}],
-        "poster_path": format!("/poster{id}.jpg"),
-        "backdrop_path": format!("/backdrop{id}.jpg"),
+        "poster_path": picture("poster", id),
+        "backdrop_path": picture("backdrop", id),
         "external_ids": {}, "content_ratings": {"results": []},
         "credits": {"cast": []}
     }))
@@ -121,7 +127,8 @@ fn jpeg(file: &str, generation: u8) -> Vec<u8> {
 
 async fn stub_image(AxumPath((size, file)): AxumPath<(String, String)>) -> Vec<u8> {
     let _ = size;
-    jpeg(&file, ART_GENERATION.load(Ordering::SeqCst))
+    let (generation, file) = file.split_once('-').unwrap();
+    jpeg(file, generation.parse().unwrap())
 }
 
 fn stub_app() -> Router {

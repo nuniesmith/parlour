@@ -93,7 +93,7 @@ impl TmdbClient {
             format!("{base}/images/")
         };
         Self {
-            http: reqwest::Client::new(),
+            http: crate::books::http_client(),
             api_key,
             base,
             image_base,

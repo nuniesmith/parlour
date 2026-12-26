@@ -1205,9 +1205,12 @@ metadata job, so the sidecar is read **before** any lookup.
   The item keeps its values, and the next metadata match may change
   them. This happens only when every library root walked cleanly, so
   an unmounted disk never looks like deleted sidecars.
-- The scanner doesn't change `metadata_status`. An item with a full
-  sidecar still reads "unmatched" until the metadata job matches it,
-  usually at once, by the sidecar's id.
+- The scanner doesn't match anything. An item with a full sidecar
+  still reads "unmatched" until the metadata job matches it, usually at
+  once, by the sidecar's id. When a new or changed sidecar names another
+  record than the one its item is matched as, the scanner takes that
+  match back, with all it gave, and the job looks the item up again
+  (D172).
 - The scan report adds `sidecars_applied` and
   `sidecar_segments_skipped`. Refusals go in its `errors`.
 - **A scan never writes.** Sidecars are written only by the metadata
@@ -1220,7 +1223,8 @@ metadata job, so the sidecar is read **before** any lookup.
 - **Sidecar over automatic lookups.** The matcher (MD2) gains a
   rule 0: when the item's recorded sidecar names a provider id for
   the active provider (`tmdb_id` for TMDB, `tvdb_id` for TVDB), that
-  record is fetched directly, at confidence 1.0, with no search.
+  record is fetched directly, at confidence 1.0, with no search. Only
+  when the provider doesn't have it do the next rules count (D172).
   After any automatic match applies a record (rule 0, 1 or 2), the
   sidecar's carried fields and credits are put back over it, on the
   item and, for a series, on its episodes (a series lookup enriches
@@ -1653,7 +1657,8 @@ pass (§13.5), so the sidecar's fields are already in place.
 - **An NFO that is gone stops counting.** Its record is dropped and
   the item keeps its values. As with sidecars, this happens only when
   every library root walked cleanly.
-- The scanner doesn't change `metadata_status`.
+- The scanner doesn't match anything, but takes back a match that a new
+  or changed NFO contradicts, as with a sidecar (§13.5).
 
 **Precedence.** For an item's title and provider ids, highest first:
 
@@ -1676,8 +1681,9 @@ In practice:
 - **At the match**, the matcher has a new rule 0b. After rule 0 (the
   sidecar's id), if the NFO names an id for the active provider
   (`tmdb_id` for TMDB, `tvdb_id` for TVDB), that record is fetched
-  directly at confidence 1.0, with no search. Rule 1 (an id in the
-  file name) and rule 2 (the search) come after. A search uses the
+  directly at confidence 1.0, with no search. The record the item is
+  matched as (D172), rule 1 (an id in a film's name or a show's folder)
+  and rule 2 (the search) come after. A search uses the
   item's title, which by then is the NFO's (unless the sidecar
   carries one).
 - **After a match**, the sidecar's fields are put back as before.
