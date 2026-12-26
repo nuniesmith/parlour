@@ -3785,3 +3785,22 @@ with a word.
     A book that is in two folders is the first one's.
   - Names that could be part of a title are still not read as numbers: `03 - Title`,
     `E03`, `Episode 3` after a show's name, `S01E16-S01E17` and a folder `Book 1`.
+- **D172. A title keeps the record it is matched as until someone names another
+  one.** Decided 2026-12-26, in the full review.
+  - A new episode or **Match metadata** fetches the same record again. Only a title
+    without a match is searched for.
+  - Someone names another by fixing the match, with an id in a sidecar, an NFO, the
+    name of a film or the folder of a show, or by renaming the files to another
+    title. A sidecar counts before an NFO, and an NFO before a name. An admin's fix
+    counts before all of them, until one of them changes.
+  - Nothing of the old record stays, least of all its age rating. What the new one
+    doesn't say is unknown, and a child's profile doesn't see a title of unknown
+    rating. The year and the episodes' titles are the file names' until it gives
+    them.
+  - An id the provider doesn't have says nothing: the next one counts, and then the
+    search.
+  - A show counts as looked up once all its seasons were fetched. One that was
+    refused is looked up again after the next scan, and so is a refused picture. The
+    pictures a title has stay until the new ones are here.
+  - A provider has 20 seconds to answer, and three requests in a row without an
+    answer end the job, because the scans wait for it.

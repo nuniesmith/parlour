@@ -177,6 +177,13 @@ fn read_name(shows: bool, rel_path: &str, whole: Option<&str>) -> (ParsedName, S
     (parsed, key)
 }
 
+/// [`read_name`] for a file the catalog has: `part` when it is one of a
+/// film's.
+pub(crate) fn read_known_name(shows: bool, rel_path: &str, part: bool) -> (ParsedName, String) {
+    let whole = split_part(rel_path).filter(|_| part).map(|(w, _)| w);
+    read_name(shows, rel_path, whole.as_deref())
+}
+
 struct ItemSpec<'a> {
     parent_id: Option<Uuid>,
     /// The show is matched, so a provider named its seasons and episodes.
@@ -971,8 +978,7 @@ pub async fn scan_library_with(
     // C8: mark vanished files unavailable. Never delete the row.
     mark_missing(pool, library_id, &seen_paths, &roots, &mut report).await?;
     join_gone(pool, library_id, |rel_path, part| {
-        let whole = split_part(rel_path).filter(|_| part).map(|(w, _)| w);
-        read_name(shows, rel_path, whole.as_deref()).1
+        read_known_name(shows, rel_path, part).1
     })
     .await?;
     // Item availability follows its files (leaves), then rolls up.
@@ -1006,7 +1012,7 @@ pub async fn scan_library_with(
     crate::sidecar::sync::read_library_sidecars(
         pool,
         library_id,
-        &touched,
+        &mut touched,
         all_walked,
         job_id,
         &mut report,
@@ -1017,7 +1023,7 @@ pub async fn scan_library_with(
     crate::sidecar::nfo_sync::read_library_nfos(
         pool,
         library_id,
-        &touched,
+        &mut touched,
         all_walked,
         job_id,
         &mut report,

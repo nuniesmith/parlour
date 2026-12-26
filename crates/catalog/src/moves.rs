@@ -18,6 +18,7 @@ use parlour_metadata::extract_provider_ids;
 use uuid::Uuid;
 
 use crate::audiobooks::DiscoveredAudio;
+use crate::metadata_sync::{follow_ids, forget_record};
 use crate::parse::{normalize_key, sort_title, ParsedName, PARSE_VERSION};
 use crate::scan::{mtime_utc, Roots};
 use crate::walk::DiscoveredVideo;
@@ -159,8 +160,6 @@ struct TitleFile {
     title: String,
     year: Option<i32>,
     matched: bool,
-    tmdb_id: Option<i64>,
-    tvdb_id: Option<i64>,
 }
 
 /// Give films and shows the name their files have now, in place, so that
@@ -169,11 +168,11 @@ struct TitleFile {
 /// misread.
 ///
 /// Only when all files of the title that are here agree, and no other title
-/// has that name. Otherwise they move one by one ([`move_file`]). They do too
-/// when a renamed file no longer says what the title is matched as: that is
-/// how a wrong match is put right, so the title is looked up as a new one.
+/// has that name. Otherwise they move one by one ([`move_file`]).
 ///
-/// An unmatched title is looked up again. `names` holds what each file's name
+/// A renamed title that no longer says what it is matched as loses its match,
+/// because that is how a wrong one is put right (R25-40). An unmatched title
+/// is looked up again. `names` holds what each file's name
 /// says and its item's key, by path; `moved` is [`follow_moves`]'s answer.
 pub(crate) async fn rename_titles(
     pool: &parlour_db::PgPool,
@@ -184,7 +183,7 @@ pub(crate) async fn rename_titles(
 ) -> Result<(), sqlx::Error> {
     let files: Vec<TitleFile> = sqlx::query_as(
         "SELECT f.path, f.relative_path, t.id, t.kind, t.stable_key, t.title, t.year,
-                t.metadata_status = 'matched' AS matched, t.tmdb_id, t.tvdb_id
+                t.metadata_status = 'matched' AS matched
          FROM media_files f JOIN media_items i ON i.id = f.item_id
          LEFT JOIN media_items s ON s.id = i.parent_id
          JOIN media_items t ON t.id = COALESCE(s.parent_id, i.id)
@@ -199,6 +198,7 @@ pub(crate) async fn rename_titles(
         titles.entry(file.id).or_default().push(file);
     }
     let mut titles: Vec<Vec<&TitleFile>> = titles.into_values().collect();
+    let mut conn = pool.acquire().await?;
     // Where two titles get one name, the first keeps its item and the other's
     // files join it: rather the one a provider knows.
     titles.sort_by_key(|files| (!files[0].matched, &files[0].relative_path));
@@ -214,7 +214,7 @@ pub(crate) async fn rename_titles(
             }
         };
         let first = files[0];
-        let Some(new_key) = key(first).filter(|k| *k != first.stable_key) else {
+        let Some(new_key) = key(first) else {
             continue;
         };
         if files.iter().any(|f| key(f).as_ref() != Some(&new_key)) {
@@ -222,26 +222,40 @@ pub(crate) async fn rename_titles(
         }
         let (parsed, _) = &names[first.path.as_str()];
         let title = parsed.series_title.as_ref().unwrap_or(&parsed.title);
-        if first.matched && files.iter().any(|f| moved.contains(&f.path)) {
-            let ids = extract_provider_ids(&first.relative_path);
-            let other = |named: Option<i64>, has: Option<i64>| named.is_some() && named != has;
-            let agrees = normalize_key(title) == normalize_key(&first.title)
-                && (parsed.year.is_none() || first.year.is_none() || parsed.year == first.year)
-                && !other(ids.tmdb, first.tmdb_id)
-                && !other(ids.tvdb, first.tvdb_id);
-            if !agrees {
-                continue;
+        // What the file names said until now.
+        let mut old = first.stable_key.rsplit(':');
+        let old_year = old.next().and_then(|y| y.parse().ok()).filter(|y| *y != 0);
+        let old_title = old.next().unwrap_or_default();
+        let own_title = normalize_key(&first.title);
+        let mut matched = first.matched;
+        if files.iter().any(|f| moved.contains(&f.path)) {
+            let same_name = [old_title, &own_title].contains(&normalize_key(title).as_str())
+                && (parsed.year.is_none()
+                    || first.year.is_none()
+                    || [old_year, first.year].contains(&parsed.year));
+            if matched && !same_name {
+                touched.extend(forget_record(&mut conn, first.id).await?);
+                matched = false;
+            } else {
+                // An id in an episode's own name may be the episode's.
+                let named = match first.kind.as_str() {
+                    "series" => first.relative_path.rsplit_once('/').map_or("", |(d, _)| d),
+                    _ => &first.relative_path,
+                };
+                let ids = extract_provider_ids(named);
+                matched &= !follow_ids(&mut conn, first.id, ids.tmdb, ids.tvdb, touched).await?;
             }
+        }
+        if new_key == first.stable_key {
+            continue;
         }
         // A matched title keeps a name or year that didn't come from the old
         // file name: from an NFO, a sidecar or the provider.
-        let mut old = first.stable_key.rsplit(':');
-        let old_year = old.next().and_then(|y| y.parse().ok()).filter(|y| *y != 0);
-        let title = match first.matched && old.next() != Some(&normalize_key(&first.title)) {
+        let title = match matched && old_title != own_title {
             true => &first.title,
             false => title,
         };
-        let year = match first.matched {
+        let year = match matched {
             true if first.year != old_year => first.year.or(parsed.year),
             true => parsed.year.or(first.year),
             false => parsed.year,
@@ -267,8 +281,8 @@ pub(crate) async fn rename_titles(
         .bind(title)
         .bind(sort_title(title))
         .bind(year)
-        .bind(first.matched)
-        .fetch_all(pool)
+        .bind(matched)
+        .fetch_all(&mut *conn)
         .await?;
         touched.extend(renamed);
     }
