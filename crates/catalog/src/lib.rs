@@ -10,6 +10,8 @@
 //! - `scan` — the scanner itself: turns a walk into catalog rows,
 //!   idempotently, as a background job (C6), and marks vanished
 //!   files unavailable instead of deleting anything (C8).
+//! - `moves` — what stays with a title when its files are renamed,
+//!   moved or read again: marks, playlists, matches (D171).
 //! - `segments` — the cheap intro/credits pass over new or changed
 //!   episodes: chapter names, then black-frame + silence at the
 //!   head and tail (SEG2, D17–D19).
@@ -79,6 +81,7 @@ pub mod livetv_xmltv;
 pub mod loudness;
 pub mod lyrics;
 pub mod metadata_sync;
+mod moves;
 pub mod music;
 pub mod opml;
 pub mod parse;

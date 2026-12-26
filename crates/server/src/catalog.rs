@@ -691,10 +691,12 @@ async fn library_paths(pool: &parlour_db::PgPool) -> Vec<(Uuid, String)> {
     .unwrap_or_default()
 }
 
-async fn scan_already_active(pool: &parlour_db::PgPool, library_id: Uuid) -> bool {
+/// Whether a scan of the library waits to start. One that runs has read the
+/// folders already, and doesn't find a file that came since (R25-23).
+async fn scan_waiting(pool: &parlour_db::PgPool, library_id: Uuid) -> bool {
     let row: Result<(bool,), _> = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM jobs WHERE kind = 'scan_library'
-                        AND library_id = $1 AND status IN ('queued', 'running'))",
+                        AND library_id = $1 AND status = 'queued')",
     )
     .bind(library_id)
     .fetch_one(pool)
@@ -707,7 +709,7 @@ async fn enqueue_scan(
     library_id: Uuid,
     trigger: &str,
 ) -> Result<Option<Uuid>, sqlx::Error> {
-    if scan_already_active(pool, library_id).await {
+    if scan_waiting(pool, library_id).await {
         return Ok(None);
     }
     parlour_jobs::enqueue(

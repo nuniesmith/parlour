@@ -96,8 +96,9 @@ scan without renaming:
   before `Chapter 10`). The order is stored as
   `media_files.track_index`.
 - A book's identity (`stable_key`) is its folder path relative to
-  the library root. Re-scans are idempotent, and moving a book's
-  folder makes it a new book, the same as a movie today.
+  the library root. Re-scans are idempotent. A book whose folder was
+  renamed or moved is known by its files, and keeps everyone's place
+  and bookmarks (D171).
 
 ### Metadata from tags (AB2, built)
 
@@ -564,9 +565,10 @@ Each is a reading inside D28 (and D30's merge), not a new decision.
    sidecar format (§13.15 of `IMPORT-EXPORT.md`) has no series, so a
    sidecar says nothing about them. Neither match provider gives
    series either, so a match leaves them as they are.
-4. **One series per library and name, without regard to case.** The
-   first spelling seen is kept. ABS's unique index is on the exact
-   name. Case-only variants as two series seemed the worse reading.
+4. **One series per library and name, without regard to case.** It is
+   spelt as its first book by folder has it. ABS's unique index is on
+   the exact name. Case-only variants as two series seemed the worse
+   reading.
 5. **A book's links are rebuilt whole from its sources.** ABS edits
    them in place and keeps a book's series when its sources go silent,
    because ABS lets a user edit series by hand. Parlour has no series

@@ -55,8 +55,8 @@ async fn main() {
 
     // T18: a job still `running` now was cut short when the server last
     // stopped, since only the worker that claimed it ever moves it on.
-    // Fail those before any worker starts, so they stop holding back
-    // automatic scans and the jobs page tells the truth. This relies on
+    // Fail those before any worker starts, so they don't hold back the next
+    // of their kind and the jobs page tells the truth. This relies on
     // one server per database (docs/ARCHITECTURE.md). If it fails, the
     // server still runs, just as it did before this step existed.
     match parlour_jobs::fail_interrupted(&pool).await {

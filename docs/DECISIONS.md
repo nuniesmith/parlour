@@ -3765,3 +3765,23 @@ with a word.
     largest picture any of its chips takes. A 4K HDR film then goes out as it is.
   - A chip can still refuse a film it claims. The app then asks once for H.264 and
     AAC, goes on from the same place, and stays with that until the player closes.
+- **D171. A title stays the same one when its files are renamed, moved, replaced
+  or read again.** Decided 2026-12-26, in the full review. What stays is
+  everyone's marks, places, favourites and playlists, and the provider's match.
+  - A file that is gone and a new one of the same size and date are one file, for
+    films, shows, music and books. A better copy of a film or episode belongs to
+    the title it replaces: what a file name says about quality isn't part of the
+    title.
+  - When all files of a film or show give another name, the title takes that name.
+    A matched one whose files were renamed to something else is looked up as a new
+    title, because that is how a wrong match is put right.
+  - A matched title keeps its name and year when a file of it is replaced.
+  - A file that read well before and can't be read now keeps what was read, and so
+    does the whole of a book. One that never could be read is tried again once a
+    day: a file that hangs the reader costs a minute each time.
+  - A library is scanned once at a time. Titles under a folder that the library no
+    longer has become unavailable, as deleted ones do.
+  - Two album artists in one folder make two albums, also when they have one title.
+    A book that is in two folders is the first one's.
+  - Names that could be part of a title are still not read as numbers: `03 - Title`,
+    `E03`, `Episode 3` after a show's name, `S01E16-S01E17` and a folder `Book 1`.

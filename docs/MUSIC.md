@@ -15,15 +15,16 @@ leave out.
   and as MP3 is one song with two files.
 - **Without an album artist tag**, the files of one folder that name the same
   album belong together. The album is by the artist all of them start with, or
-  by "Various Artists".
+  by "Various Artists". Two album artists in one folder make two albums, also
+  when both are called "Greatest Hits".
 - **Disc folders** such as `CD 1` and `CD 2` belong to the album above them.
 - **Several artists** are split only at `;` and at "feat.", "ft." or
   "featuring". "AC/DC" and "Earth, Wind & Fire" stay one artist each.
 - **Covers** come from a picture in the folder, or else from inside a song.
 
-Because songs are known by their tags, renaming or moving files keeps likes and
-play counts. So does changing the tags of a file where it is. Changing the tags
-and moving the file between two scans makes it a new song.
+Because songs are known by their tags, renaming or moving files keeps likes,
+play counts and playlists. So does changing the tags of a file where it is.
+Changing the tags and moving the file between two scans makes it a new song.
 
 When one file in a folder is new or changed, the scan reads that whole folder
 again, because an album is worked out from all its files together. Folders
