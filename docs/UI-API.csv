@@ -116,6 +116,7 @@ Web,get item,GET,/api/v1/items/{id},profile,visible library + content policy,yes
 Web,get item,GET,/api/v1/items/{id},profile,visible library + content policy,yes,Read,playback_flow: detail returns saved position,routes/watch/[id]:1000 → get_item catalog.rs:433
 Web,get item,GET,/api/v1/items/{id},profile,visible library + content policy,yes,Read,playback_flow: detail returns saved position,routes/watch/[id]:429 → get_item catalog.rs:433
 Web,get job,GET,/api/v1/admin/jobs/{id},admin,none,no,Read,metadata_flow_end_to_end: wait_job checks succeeded,routes/admin/import-export:217 → get_job catalog.rs:436
+Web,get job,GET,/api/v1/admin/jobs/{id},admin,none,no,Read,metadata_flow_end_to_end: wait_job checks succeeded,routes/admin/library/emby-import:71 → get_job catalog.rs:436
 Web,get library,GET,/api/v1/libraries/{id},profile,visible library + content policy,yes,Read,every_route_is_guarded: guard only; success gap,routes/library/[id]:65 → get_library libraries.rs:635
 Web,get library admin,GET,/api/v1/admin/libraries/{id},admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/library:45 → get_library_admin libraries.rs:640
 Web,get playlist,GET,/api/v1/playlists/{id},profile,own playlist; visible entries,yes,Read,every_route_is_guarded: guard only; success gap,routes/playlist/[id]:36 → get_playlist playlists.rs:850
@@ -168,8 +169,7 @@ Web,list jobs,GET,/api/v1/admin/jobs,admin,none,no,Read,every_route_is_guarded: 
 Web,list jobs,GET,/api/v1/admin/jobs,admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/import-export:125 → list_jobs catalog.rs:435
 Web,list jobs,GET,/api/v1/admin/jobs,admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/import-export:57 → list_jobs catalog.rs:435
 Web,list jobs,GET,/api/v1/admin/jobs,admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/jobs:33 → list_jobs catalog.rs:435
-Web,list jobs,GET,/api/v1/admin/jobs,admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/library/emby-import:43 → list_jobs catalog.rs:435
-Web,list jobs,GET,/api/v1/admin/jobs,admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/library/emby-import:65 → list_jobs catalog.rs:435
+Web,list jobs,GET,/api/v1/admin/jobs,admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/library/emby-import:53 → list_jobs catalog.rs:435
 Web,list libraries,GET,/api/v1/libraries,profile,visible library + content policy,yes,Read,every_route_is_guarded: guard only; success gap,lib/session.svelte.ts:41 → list_libraries libraries.rs:634
 Web,list notices,GET,/api/v1/admin/notices,admin,none,no,Read,every_route_is_guarded: guard only; success gap,lib/ServerDashboard.svelte:51 → list_notices notices.rs:702
 Web,list playlists,GET,/api/v1/playlists,profile,own playlist; visible entries,yes,Read,every_route_is_guarded: guard only; success gap,lib/AddToPlaylist.svelte:31 → list_playlists playlists.rs:846

@@ -24,7 +24,9 @@
   let notice = $state<string | null>(null);
   let loaded = $state(false);
   let libraries = $state<LibraryDetail[]>([]);
-  let libForm = $state({ id: '', name: '', kind: 'movies', paths: '' });
+  const NEW_LIBRARY = { id: '', name: '', kind: 'movies', paths: '' };
+  let libForm = $state({ ...NEW_LIBRARY });
+  let nameInput = $state<HTMLInputElement | null>(null);
   /** AB6: each audiobooks library's precedence as edited here: every
    *  source in order, and whether it is read. */
   let precedence = $state<Record<string, { id: string; on: boolean }[]>>({});
@@ -127,6 +129,8 @@
 
   function editLibrary(lib: LibraryDetail) {
     libForm = { id: lib.id, name: lib.name, kind: lib.kind, paths: lib.paths.join('\n') };
+    // The form is at the foot of the page (R25-75).
+    nameInput?.focus();
   }
 
   async function saveLibrary(event: SubmitEvent) {
@@ -147,7 +151,7 @@
       { method: isNew ? 'POST' : 'PATCH', body: JSON.stringify(body) },
     );
     if (status === 200 || status === 201) {
-      libForm = { id: '', name: '', kind: 'movies', paths: '' };
+      libForm = { ...NEW_LIBRARY };
       notice = 'Library saved.';
       await loadLibraries();
       // The sidebar's Libraries section reads the session store.
@@ -156,9 +160,24 @@
   }
 
   async function deleteLibrary(lib: LibraryDetail) {
-    if (!confirm(`Delete library "${lib.name}"? Its catalog goes with it (files stay on disk).`))
-      return;
-    await api(`/api/v1/admin/libraries/${lib.id}`, { method: 'DELETE' });
+    // R25-65: all of this hangs on the library's titles in the database.
+    const sure = confirm(
+      `Delete “${lib.name}” for everyone? This can't be undone.\n\n` +
+        'Everything Parlour keeps about it goes too: watched marks, places, favourites, ' +
+        'playlists, listening history, and any podcasts or channels added to it. Adding the ' +
+        "library again doesn't bring them back. Media files stay on disk.\n\n" +
+        'To change its name or folders, use Edit: that keeps it all.',
+    );
+    if (!sure) return;
+    error = null;
+    notice = null;
+    const { status, error: err } = await api(`/api/v1/admin/libraries/${lib.id}`, {
+      method: 'DELETE',
+    });
+    if (status === 204) {
+      notice = `${lib.name} is deleted.`;
+      if (libForm.id === lib.id) libForm = { ...NEW_LIBRARY };
+    } else error = err ?? 'Could not delete the library.';
     await loadLibraries();
     void loadSession();
   }
@@ -212,9 +231,9 @@
   }
 </script>
 
-{#if error}<p class="error" role="alert">{error}</p>{/if}
+{#if error}<p class="answer error" role="alert">{error}</p>{/if}
 {#if notice}
-  <p class="notice" role="status">{notice} <a class="link" href="/admin/jobs">Open Jobs</a></p>
+  <p class="answer notice" role="status">{notice} <a class="link" href="/admin/jobs">Open Jobs</a></p>
 {/if}
 
 <h2>Libraries</h2>
@@ -429,7 +448,7 @@
   <h3>{libForm.id ? 'Edit library' : 'New library'}</h3>
   <div class="field">
     <label for="lname">Name</label>
-    <input id="lname" bind:value={libForm.name} required />
+    <input id="lname" bind:this={nameInput} bind:value={libForm.name} required />
   </div>
   <div class="field">
     <label for="lkind">Kind</label>
@@ -450,7 +469,7 @@
     <button
       class="btn"
       type="button"
-      onclick={() => (libForm = { id: '', name: '', kind: 'movies', paths: '' })}>Cancel edit</button
+      onclick={() => (libForm = { ...NEW_LIBRARY })}>Cancel edit</button
     >
   {/if}
 </form>
@@ -465,6 +484,16 @@
 <style>
   .link {
     color: var(--accent);
+  }
+  /* The page is longer than a screen: what a button answered stays in
+     sight, under the top bar (R25-75). */
+  .answer {
+    position: sticky;
+    top: 3.5rem;
+    z-index: 1;
+    margin: 0 0 0.8rem;
+    padding: 0.6rem 0;
+    background: var(--bg);
   }
   .sidecar-list {
     display: grid;
