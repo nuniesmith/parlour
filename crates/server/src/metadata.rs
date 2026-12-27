@@ -254,9 +254,6 @@ pub async fn run_metadata_job_claimed(
     } else {
         Err("metadata job without a library or item".to_string())
     };
-    let matched_some = result
-        .as_ref()
-        .is_ok_and(|summary| summary["matched"].as_i64().unwrap_or(0) > 0);
     match result {
         Ok(summary) => {
             let _ = parlour_jobs::set_result(&pool, job.id, summary).await;
@@ -266,21 +263,30 @@ pub async fn run_metadata_job_claimed(
             let _ = parlour_jobs::fail(&pool, job.id, &e).await;
         }
     }
-    // A scan's own match goes on to cache the artwork it found, as an
-    // admin's "Match" then "Artwork" would (the cached images are
-    // skipped).
-    if let (true, Some(library_id), Some("scan")) = (
-        matched_some,
-        job.library_id,
-        job.payload["trigger"].as_str(),
-    ) {
-        queue_once(
-            &pool,
-            parlour_jobs::JobKind::DownloadArtwork,
-            library_id,
-            serde_json::json!({ "trigger": "match", "match_job_id": job.id }),
-        )
-        .await;
+    if let Some(library_id) = job.library_id {
+        let why = serde_json::json!({ "trigger": "match", "match_job_id": job.id });
+        queue_wanted_artwork(&pool, library_id, why).await;
+    }
+}
+
+/// Queue the library's artwork while a match has named pictures that aren't
+/// here yet. One that was refused is asked for again after every scan
+/// (R25-42).
+async fn queue_wanted_artwork(
+    pool: &parlour_db::PgPool,
+    library_id: Uuid,
+    payload: serde_json::Value,
+) {
+    let wanted: Result<bool, _> = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM images p JOIN media_items i ON i.id = p.item_id
+                        WHERE i.library_id = $1 AND p.path LIKE 'pending:%')",
+    )
+    .bind(library_id)
+    .fetch_one(pool)
+    .await;
+    if matches!(wanted, Ok(true)) {
+        let kind = parlour_jobs::JobKind::DownloadArtwork;
+        queue_once(pool, kind, library_id, payload).await;
     }
 }
 
@@ -314,7 +320,8 @@ async fn queue_once(
 /// new episode). Before, matching only ever ran when an admin pressed
 /// "Match metadata", so a fresh library stayed `unmatched` with letter
 /// tiles. With no provider configured nothing is queued: the library
-/// page says so (the metadata endpoints answer 503).
+/// page says so (the metadata endpoints answer 503). With nothing to match,
+/// the pictures still wanted are fetched.
 pub async fn queue_match_after_scan(
     pool: &parlour_db::PgPool,
     settings: &MetadataSettings,
@@ -334,7 +341,10 @@ pub async fn queue_match_after_scan(
     }
     match parlour_catalog::new_items_to_match(pool, library_id).await {
         Ok(items) if !items.is_empty() => {}
-        Ok(_) => return,
+        Ok(_) => {
+            let why = serde_json::json!({ "trigger": "scan", "scan_job_id": scan_job });
+            return queue_wanted_artwork(pool, library_id, why).await;
+        }
         Err(e) => {
             tracing::warn!(%library_id, error = %e, "could not look for items to match");
             return;
@@ -354,7 +364,7 @@ pub async fn run_artwork_job_claimed(
     job: parlour_jobs::Job,
     settings: &MetadataSettings,
 ) {
-    let http = reqwest::Client::new();
+    let http = parlour_metadata::books::http_client();
     let item_id = job
         .payload
         .get("item_id")
@@ -687,7 +697,7 @@ async fn apply_endpoint(
     // Cache the new artwork right away so the fix is visible; where
     // the library writes sidecars this also refreshes Parlour's own
     // poster.jpg / backdrop.jpg beside the media (XFER5).
-    let http = reqwest::Client::new();
+    let http = parlour_metadata::books::http_client();
     let artwork = parlour_catalog::download_item_artwork(
         &state.pool,
         &http,

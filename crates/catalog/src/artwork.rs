@@ -24,6 +24,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
+use crate::metadata_sync::GIVE_UP_AFTER;
 use crate::probe::run_tool;
 
 #[derive(Debug, Default, Serialize)]
@@ -36,6 +37,10 @@ pub struct ArtworkReport {
     /// Copies deliberately not written, `path: reason` (XFER5).
     pub copies_left_alone: Vec<String>,
     pub errors: Vec<String>,
+    /// A picture's server didn't answer, so the item's others weren't asked
+    /// for.
+    #[serde(skip)]
+    pub unanswered: bool,
 }
 
 fn sized_url(source: &str, variant: &str) -> String {
@@ -219,7 +224,8 @@ pub async fn download_item_artwork(
             }
             Err(e) => {
                 report.errors.push(format!("{url}: {e}"));
-                continue;
+                report.unanswered = true;
+                break;
             }
         };
         let dir: PathBuf = cache_dir.join(item_id.to_string());
@@ -324,6 +330,7 @@ pub async fn download_library_artwork(
     let mut copied = 0;
     // Which copies were left alone, so an admin can see why (capped).
     let mut left_alone: Vec<String> = Vec::new();
+    let mut unanswered = 0;
     let mut done = 0i32;
     for (item_id,) in &items {
         done += 1;
@@ -332,6 +339,11 @@ pub async fn download_library_artwork(
                 downloaded += r.downloaded;
                 skipped += r.skipped;
                 generated += r.generated;
+                if r.unanswered {
+                    unanswered += 1;
+                } else if r.downloaded > 0 {
+                    unanswered = 0;
+                }
                 copied += r.copied;
                 for note in r.copies_left_alone {
                     if left_alone.len() < 100 {
@@ -356,6 +368,15 @@ pub async fn download_library_artwork(
         }
         if let Some(job) = job_id {
             let _ = parlour_jobs::set_progress(pool, job, done, total).await;
+        }
+        // The scans wait for this (R25-41).
+        if unanswered == GIVE_UP_AFTER {
+            if let Some(job) = job_id {
+                let message = "The pictures' server doesn't answer. \
+                               The rest are fetched after the next scan.";
+                let _ = parlour_jobs::add_error(pool, job, None, message).await;
+            }
+            break;
         }
     }
     let summary = serde_json::json!({

@@ -13,9 +13,9 @@
 //! Not grouped yet: a multi-part movie's `... - cd1.mkv` and
 //! `... - cd2.mkv` are two items (REVIEW-2026-12-11 M7, Doc-4).
 //!
-//! This is deliberately a tokeniser, not a regex: release-tag
-//! stripping is a denylist of known tokens, so an unknown word is
-//! always treated as part of the title rather than swallowed.
+//! This is deliberately a tokeniser, not a regex: release words are a
+//! denylist, so an unknown word is part of the title rather than
+//! swallowed, unless its place says otherwise ([`title_words`], D171).
 
 use chrono::{Datelike, NaiveDate};
 
@@ -30,7 +30,9 @@ use chrono::{Datelike, NaiveDate};
 ///   one file, `Specials` folders and four-digit episodes (D134).
 /// - 3: dates and running numbers in Shows libraries (D157).
 /// - 4: a film's edition (D158).
-pub const PARSE_VERSION: i32 = 4;
+/// - 5: a film's title without its quality, `12x05`, and titles that hold a
+///   release word (D171).
+pub const PARSE_VERSION: i32 = 5;
 
 /// What a file name says about the item it belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,85 +53,179 @@ pub struct ParsedName {
     pub edition: Option<String>,
 }
 
-const RELEASE_TAGS: &[&str] = &[
-    "1080p", "720p", "2160p", "480p", "576p", "4k", "uhd", "bluray", "blu-ray", "web-dl", "webdl",
-    "webrip", "web", "hdrip", "dvdrip", "dvdscr", "brrip", "bdrip", "hdtv", "x264", "x265", "h264",
-    "h265", "hevc", "avc", "aac", "ac3", "eac3", "dts", "truehd", "atmos", "remux", "proper",
-    "repack", "extended", "unrated", "10bit", "hdr", "hdr10", "dovi", "dv", "hmax", "amzn", "nf",
-    "dvd", "bd", "flac", "mp3", "dd5.1", "dd+", "ddp5.1", "5.1", "7.1", "2.0", "imax", "internal",
-    "limited", "complete", "pack",
+/// Words that say how something was released, and are never in a title.
+const RELEASE_WORDS: &[&str] = &[
+    "4k", "uhd", "bluray", "blu-ray", "web-dl", "webdl", "webrip", "hdrip", "dvdrip", "dvdscr",
+    "brrip", "bdrip", "hdtv", "sdtv", "dvd", "bd", "remux", "repack", "x264", "x265", "h264",
+    "h265", "hevc", "avc", "xvid", "divx", "10bit", "hdr", "hdr10", "dovi", "aac", "ac3", "eac3",
+    "dts", "truehd", "flac", "mp3", "dd+", "ddp5", "hmax", "amzn",
 ];
 
-fn is_year_token(tok: &str) -> Option<i32> {
-    let t = tok.trim_matches(|c| c == '(' || c == ')' || c == '[' || c == ']');
-    if t.len() == 4 && t.chars().all(|c| c.is_ascii_digit()) {
-        let y: i32 = t.parse().ok()?;
-        if (1920..=2039).contains(&y) {
-            return Some(y);
-        }
+/// Release words that are in titles too: *Charlotte's Web*, *A Complete
+/// Unknown*.
+const TITLE_WORDS_TOO: &[&str] = &[
+    "web",
+    "proper",
+    "extended",
+    "unrated",
+    "remastered",
+    "internal",
+    "limited",
+    "complete",
+    "pack",
+    "imax",
+    "atmos",
+    "nf",
+    "dv",
+    "german",
+    "dl",
+    "multi",
+    "dubbed",
+    "subbed",
+];
+
+/// How many of a word's parts are release words: 1 for `1080p`, 2 for
+/// `Bluray-1080p`, 1 for `x264-GROUP`.
+fn release_words(word: &str) -> usize {
+    let known = |w: &str| {
+        let number = |n: &str| (3..=4).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit());
+        RELEASE_WORDS.contains(&w)
+            || w.strip_suffix(['p', 'i']).is_some_and(number)
+            || w.split_once('x')
+                .is_some_and(|(a, b)| number(a) && number(b))
+    };
+    let word = word.to_lowercase();
+    if known(&word) {
+        return 1;
     }
-    None
+    word.split('-').filter(|part| known(part)).count()
 }
 
-/// Extract a `(YYYY)` year first (the TRaSH convention), else the
-/// first standalone year-looking token.
-fn extract_year(tokens: &[String]) -> Option<i32> {
-    for t in tokens {
-        if t.starts_with('(') {
-            if let Some(y) = is_year_token(t) {
-                return Some(y);
-            }
-        }
-    }
-    tokens.iter().find_map(|t| is_year_token(t))
-}
-
-/// Clean a raw title fragment: separators become spaces, bracketed
-/// groups and release tags are dropped, a year is pulled out.
-fn clean_title(raw: &str) -> (String, Option<i32>) {
-    // Drop bracketed/braced groups entirely ([Bluray-1080p], {tmdb-123}).
-    let mut no_brackets = String::new();
-    let mut depth = 0i32;
-    for c in raw.chars() {
+/// `name` with everything in square or curly brackets blanked out. A place
+/// in it is the same place in `name`.
+fn without_groups(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut depth = 0u32;
+    for c in name.chars() {
+        let inside = depth > 0;
         match c {
             '[' | '{' => depth += 1,
-            ']' | '}' => depth = (depth - 1).max(0),
-            _ if depth == 0 => no_brackets.push(c),
+            ']' | '}' => depth = depth.saturating_sub(1),
+            _ if !inside => {
+                out.push(c);
+                continue;
+            }
             _ => {}
         }
+        out.extend(std::iter::repeat_n(' ', c.len_utf8()));
     }
-    let spaced = no_brackets.replace(['.', '_'], " ");
-    let tokens: Vec<String> = spaced.split_whitespace().map(str::to_string).collect();
-    let year = extract_year(&tokens);
-    // Remove the first year token, then the release tags.
-    let mut out: Vec<String> = Vec::new();
-    let mut year_dropped = false;
-    for tok in tokens {
-        let bare = tok.trim_matches(|c| c == '(' || c == ')').to_string();
-        if !year_dropped && year.is_some() && is_year_token(&tok) == year {
-            year_dropped = true;
-            continue;
-        }
-        if RELEASE_TAGS.contains(&bare.to_lowercase().as_str()) {
-            continue;
-        }
-        out.push(bare);
-    }
-    while matches!(out.last().map(String::as_str), Some("-") | Some("–")) {
-        out.pop();
-    }
-    while matches!(out.first().map(String::as_str), Some("-") | Some("–")) {
-        out.remove(0);
-    }
-    (out.join(" ").trim().to_string(), year)
+    out
 }
 
-/// [`clean_title`] for a name that must give a title: one that is only a
-/// year (`1923`) is the title, not a year.
-fn name_title(raw: &str) -> (String, Option<i32>) {
-    match clean_title(raw) {
-        (title, Some(year)) if title.is_empty() && !raw.contains('(') => (year.to_string(), None),
-        read => read,
+/// The words of `name` that are its title: separators become spaces, and
+/// groups in brackets and release words are left out.
+///
+/// Two release words or more make it a release's name, which gives no title
+/// after the first of them: `Heat.1080p.BluRay.DTS.5.1.x264-GROUP`. After
+/// one, the words stay: `Party 4K part 2` isn't `Party 4K part 1`.
+///
+/// A release word that may be in a title is left out in capitals, as
+/// releases write it, and where nothing else would be the title. After the
+/// year (`late`) it always is.
+fn title_words(name: &str, late: bool) -> String {
+    let spaced = without_groups(name).replace(['.', '_'], " ");
+    let mut words: Vec<&str> = spaced
+        .split_whitespace()
+        .map(|w| w.trim_matches(['(', ')']))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let released: usize = words.iter().map(|w| release_words(w)).sum();
+    if released > 1 {
+        words.truncate(words.iter().position(|w| release_words(w) > 0).unwrap_or(0));
+    }
+    words.retain(|w| release_words(w) == 0);
+
+    let either = |w: &str| TITLE_WORDS_TOO.contains(&w.to_lowercase().as_str());
+    let capitals = |w: &str| !w.contains(char::is_lowercase);
+    let alone = released > 0 && words.iter().all(|w| either(w));
+    let all_capitals = words.iter().all(|w| capitals(w));
+    words.retain(|w| !(either(w) && (late || alone || (capitals(w) && !all_capitals))));
+    words.join(" ").trim_matches([' ', '-', '–']).to_string()
+}
+
+/// `name` without the group that released it: `Heat (1995) [x264]-GROUP`.
+fn without_release_group(name: &str) -> &str {
+    name.rsplit_once("]-").map_or(name, |(rest, _)| rest)
+}
+
+/// The year in a name, and where it stands: the one in round brackets, or
+/// else the last one before a release word or an edition: `2012.2009.1080p`
+/// is *2012* of 2009.
+fn find_year(name: &str) -> Option<(i32, usize, usize)> {
+    let name = &without_groups(name);
+    let words = words(name);
+    let year = |&(a, b): &(usize, usize), oldest: i32| {
+        let year: i32 = name[a..b].parse().ok().filter(|_| b - a == 4)?;
+        // Not in a date (`2024-03-05`) or a range (`2001-2011`).
+        let alone = !name[..a].ends_with('-') && !name[b..].starts_with('-');
+        (alone && (oldest..=2039).contains(&year)).then_some((year, a, b))
+    };
+    words
+        .iter()
+        .filter(|w| name[..w.0].ends_with('('))
+        .find_map(|w| year(w, 1888))
+        .or_else(|| {
+            let first = words.iter().position(|w| year(w, 1920).is_some())?;
+            let plain = plain_words(name, &words);
+            let end = (first + 1..words.len())
+                .find(|&i| release_words(&plain[i]) > 0 || edition_at(&plain, i).is_some())
+                .unwrap_or(words.len());
+            words[first..end].iter().rev().find_map(|w| year(w, 1920))
+        })
+}
+
+/// What a film's, a show's or a folder's name gives.
+struct Named {
+    title: String,
+    /// The part of the title that stands before the year.
+    before: String,
+    year: Option<i32>,
+    /// The year is in round brackets, as film and show folders have it.
+    bracketed: bool,
+}
+
+/// Read a title and a year. A name that is only a year (`1923`) is a title.
+fn read_name(name: &str) -> Named {
+    let Some((year, start, end)) = find_year(name) else {
+        let title = title_words(name, false);
+        return Named {
+            before: title.clone(),
+            title,
+            year: None,
+            bracketed: false,
+        };
+    };
+    let bracketed = name[..start].ends_with('(');
+    let mut before = title_words(&name[..start], false);
+    if before.is_empty() && bracketed {
+        // `[REC] (2007)`
+        before = title_words(&name[..start].replace(['[', ']'], " "), false);
+    }
+    let after = title_words(without_release_group(&name[end..]), true);
+    let title = format!("{before} {after}").trim().to_string();
+    if title.is_empty() && !bracketed {
+        return Named {
+            title: year.to_string(),
+            before: year.to_string(),
+            year: None,
+            bracketed,
+        };
+    }
+    Named {
+        title,
+        before,
+        year: Some(year),
+        bracketed,
     }
 }
 
@@ -138,7 +234,7 @@ fn tagged_edition(stem: &str) -> Option<String> {
     let at = stem.to_ascii_lowercase().find("{edition-")? + "{edition-".len();
     let name = &stem[at..at + stem[at..].find('}')?];
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-    let known = phrase_edition(&name, 0).and_then(|(known, rest)| rest.is_empty().then_some(known));
+    let known = phrase_edition(&name).and_then(|(known, rest)| rest.is_empty().then_some(known));
     known.or(Some(name)).filter(|n| !n.is_empty())
 }
 
@@ -154,38 +250,45 @@ const EDITIONS: &[(&[&str], &str)] = &[
     (&["imax"], "IMAX"),
 ];
 
-/// The known editions in `stem` from its word number `from` on, and `stem`
-/// without them.
-fn phrase_edition(stem: &str, from: usize) -> Option<(String, String)> {
-    let words = words(stem);
-    let plain: Vec<String> = words
+/// The words of a name in lower case and without apostrophes, as
+/// [`EDITIONS`] has them.
+fn plain_words(name: &str, words: &[(usize, usize)]) -> Vec<String> {
+    words
         .iter()
-        .map(|&(a, b)| stem[a..b].to_lowercase().replace(['\'', '’'], ""))
-        .collect();
-    let (mut names, mut rest, mut kept, mut i) = (Vec::new(), String::new(), 0, from);
+        .map(|&(a, b)| name[a..b].to_lowercase().replace(['\'', '’'], ""))
+        .collect()
+}
+
+/// The edition named from word `i` on, and the word after it.
+fn edition_at(plain: &[String], i: usize) -> Option<(&'static str, usize)> {
+    let start = i + usize::from(plain[i] == "the");
+    let (phrase, name) = EDITIONS.iter().find(|(phrase, _)| {
+        plain[start..].len() >= phrase.len()
+            && phrase.iter().zip(&plain[start..]).all(|(a, b)| a == b)
+    })?;
+    let end = start + phrase.len();
+    let more = plain
+        .get(end)
+        .is_some_and(|w| matches!(w.as_str(), "cut" | "edition" | "version"));
+    Some((name, end + usize::from(more)))
+}
+
+/// The known editions in `name`, and `name` without them.
+fn phrase_edition(name: &str) -> Option<(String, String)> {
+    let words = words(name);
+    let plain = plain_words(name, &words);
+    let (mut names, mut rest, mut kept, mut i) = (Vec::new(), String::new(), 0, 0);
     while i < plain.len() {
-        let start = if plain[i] == "the" { i + 1 } else { i };
-        let found = EDITIONS.iter().find(|(phrase, _)| {
-            plain[start..].len() >= phrase.len()
-                && phrase.iter().zip(&plain[start..]).all(|(a, b)| a == b)
-        });
-        let Some((phrase, name)) = found else {
+        let Some((edition, end)) = edition_at(&plain, i) else {
             i += 1;
             continue;
         };
-        let mut end = start + phrase.len();
-        if plain
-            .get(end)
-            .is_some_and(|w| matches!(w.as_str(), "cut" | "edition" | "version"))
-        {
-            end += 1;
-        }
-        names.push(*name);
-        rest.push_str(&stem[kept..words[i].0]);
+        names.push(edition);
+        rest.push_str(&name[kept..words[i].0]);
         kept = words[end - 1].1;
         i = end;
     }
-    rest.push_str(&stem[kept..]);
+    rest.push_str(&name[kept..]);
     (!names.is_empty()).then(|| (names.join(" "), rest.trim().to_string()))
 }
 
@@ -208,10 +311,10 @@ fn words(stem: &str) -> Vec<(usize, usize)> {
 /// A film's edition, and its name without it (D158). A phrase counts only
 /// after the year, so the film *Final Cut (2022)* keeps its title.
 fn film_edition(stem: &str) -> (Option<String>, String) {
-    let phrase = film_year(stem, &words(stem)).and_then(|at| phrase_edition(stem, at + 1));
     let tagged = tagged_edition(stem);
-    match phrase {
-        Some((name, rest)) => (tagged.or(Some(name)), rest),
+    let year_end = find_year(stem).map_or(stem.len(), |(.., end)| end);
+    match phrase_edition(&stem[year_end..]) {
+        Some((name, rest)) => (tagged.or(Some(name)), stem[..year_end].to_string() + &rest),
         None => (tagged, stem.to_string()),
     }
 }
@@ -226,10 +329,11 @@ pub fn split_part(rel_path: &str) -> Option<(String, i32)> {
         .map_or(rel_path.len(), |i| name_at + i);
     let stem = &rel_path[name_at..stem_end];
     let words = words(stem);
-    let from = match find_episode_pattern(stem).or_else(|| find_x_pattern(stem)) {
-        Some((.., end)) => words.iter().position(|w| w.0 >= end)?,
-        None => film_year(stem, &words)? + 1,
+    let after = match find_episode_pattern(stem).or_else(|| find_x_pattern(stem)) {
+        Some((.., end)) => end,
+        None => find_year(stem)?.2,
     };
+    let from = words.iter().position(|w| w.0 >= after)?;
     for i in from..words.len() {
         let word = stem[words[i].0..words[i].1].to_ascii_lowercase();
         let Some(rest) = ["cd", "dvd", "disc", "disk", "part", "pt"]
@@ -260,15 +364,6 @@ pub fn split_part(rel_path: &str) -> Option<(String, i32)> {
         return Some((whole, number));
     }
     None
-}
-
-/// Which word of a film's name is its year: the one in brackets first.
-fn film_year(stem: &str, words: &[(usize, usize)]) -> Option<usize> {
-    let is_year = |&(a, b): &(usize, usize)| is_year_token(&stem[a..b]).is_some();
-    words
-        .iter()
-        .position(|w| stem[..w.0].ends_with('(') && is_year(w))
-        .or_else(|| words.iter().position(is_year))
 }
 
 /// The number at `from` in `b`, of at most `max` digits, and where it ends.
@@ -370,26 +465,28 @@ fn find_numbered_episode(stem: &str, folder: &str) -> Option<(i32, i32, usize, u
     })
 }
 
-/// Find an `NxNN` pattern (`1x02`). Returns (season, episode, range).
+/// Find an `NxNN` pattern: `1x02`, `12x05`, `2024x05`. A picture's size
+/// (`1280x720`) isn't one. Returns (season, episode, range).
 fn find_x_pattern(stem: &str) -> Option<(i32, i32, usize, usize)> {
     let b = stem.as_bytes();
-    let mut i = 0;
-    while i + 1 < b.len() {
-        if b[i].is_ascii_digit() && (b[i + 1] == b'x' || b[i + 1] == b'X') {
-            let mut k = i + 2;
-            let mut episode = String::new();
-            while k < b.len() && b[k].is_ascii_digit() && episode.len() < 3 {
-                episode.push(b[k] as char);
-                k += 1;
-            }
-            if episode.len() >= 2 {
-                let season: i32 = (b[i] as char).to_string().parse().ok()?;
-                return Some((season, episode.parse().ok()?, i, k));
-            }
+    (0..b.len()).find_map(|i| {
+        if i > 0 && b[i - 1].is_ascii_digit() {
+            return None;
         }
-        i += 1;
-    }
-    None
+        let (season, x) = digits(b, i, 4)?;
+        if !b.get(x)?.eq_ignore_ascii_case(&b'x') {
+            return None;
+        }
+        let (episode, end) = digits(b, x + 1, 4)?;
+        let numbers = match x - i {
+            1 | 2 => 2..=3,
+            4 => 2..=2,
+            _ => return None,
+        };
+        numbers
+            .contains(&(end - x - 1))
+            .then_some((season, episode, i, end))
+    })
 }
 
 /// Find a date, year first (`2024-03-05`, `2024.03.05`), in a Shows
@@ -439,9 +536,27 @@ fn find_running_number(stem: &str) -> Option<(i32, usize, usize)> {
     })
 }
 
-/// Parse a "Season 01" / "Season 1" / "S01" folder name.
+/// "Season" in other languages, and British "Series".
+const SEASON_WORDS: &[&str] = &[
+    "series",
+    "staffel",
+    "saison",
+    "temporada",
+    "stagione",
+    "seizoen",
+    "sezon",
+    "säsong",
+    "сезон",
+];
+
+/// Parse a "Season 01" / "Season 1" / "S01" folder name, or "Series 1".
 fn season_from_folder(name: &str) -> Option<i32> {
     let lower = name.to_lowercase();
+    if let Some((word, number)) = lower.split_once(' ') {
+        if SEASON_WORDS.contains(&word) {
+            return number.parse().ok().filter(|n| (0..10_000).contains(n));
+        }
+    }
     let number = lower
         .strip_prefix("season")
         .or_else(|| lower.strip_prefix('s'))?
@@ -484,21 +599,20 @@ pub(crate) fn split_season_suffix(name: &str) -> Option<(&str, i32)> {
         .then_some((show, number.parse().ok()?))
 }
 
-/// Is this path a sample (by *arr rules: a `Sample` folder, or a
-/// `sample` token in the file name)?
+/// Is this path a sample: in a `Sample` folder, or named as one, as
+/// `sample.mkv`, `film-sample.mkv` and `sample-film.mkv` are? *The Free
+/// Sample* isn't.
 pub fn is_sample(rel_path: &str) -> bool {
-    rel_path.split('/').any(|part| {
-        let lower = part.to_lowercase();
-        lower == "sample" || lower == "samples"
-    }) || rel_path
-        .rsplit('/')
-        .next()
-        .map(|f| {
-            f.to_lowercase()
-                .split(['.', ' ', '-', '_'])
-                .any(|t| t == "sample")
-        })
-        .unwrap_or(false)
+    let lower = rel_path.to_lowercase();
+    let (dirs, file) = lower.rsplit_once('/').unwrap_or(("", &lower));
+    let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+    dirs.split('/').any(|d| matches!(d, "sample" | "samples"))
+        || stem
+            .strip_suffix("sample")
+            .is_some_and(|rest| !rest.trim_end().ends_with(char::is_alphanumeric))
+        || stem
+            .strip_prefix("sample")
+            .is_some_and(|rest| !rest.trim_start().starts_with(char::is_alphanumeric))
 }
 
 const EXTRA_DIRS: &[&str] = &[
@@ -515,11 +629,14 @@ const EXTRA_DIRS: &[&str] = &[
 ];
 
 /// Is this path an extra (extras/featurettes/trailers folders, or a
-/// `-trailer` file)? Extras are skipped by rule (C3).
+/// `-trailer` file)? Extras are skipped by rule (C3). A folder `Shorts` or
+/// `Other` at the top of a library is a shelf of films.
 pub fn is_extra(rel_path: &str) -> bool {
     let parts: Vec<&str> = rel_path.split('/').collect();
-    for dir in &parts[..parts.len().saturating_sub(1)] {
-        if EXTRA_DIRS.contains(&dir.to_lowercase().as_str()) {
+    for (depth, dir) in parts[..parts.len().saturating_sub(1)].iter().enumerate() {
+        let dir = dir.to_lowercase();
+        let shelf = depth == 0 && matches!(dir.as_str(), "shorts" | "other");
+        if EXTRA_DIRS.contains(&dir.as_str()) && !shelf {
             return true;
         }
     }
@@ -561,11 +678,17 @@ fn parse(rel_path: &str, show: bool) -> ParsedName {
             dirs.iter()
                 .rev()
                 .find_map(|d| split_season_suffix(d).map(|(show, _)| show))
-        });
+        })
+        // `S1/S01E01.mkv`: better the season's folder than no name.
+        .or(dirs.first().copied());
     let season_dir = (0..dirs.len()).rev().find_map(season_of);
 
+    // The film *10x10 (2018)* isn't an episode.
+    let film_year_after = |end: usize| {
+        !show && find_year(stem).is_some_and(|(_, at, _)| at > end && stem[..at].ends_with('('))
+    };
     let numbered = find_episode_pattern(stem)
-        .or_else(|| find_x_pattern(stem))
+        .or_else(|| find_x_pattern(stem).filter(|&(.., end)| !film_year_after(end)))
         .or_else(|| find_bare_episode(stem, season_dir))
         .or_else(|| find_numbered_episode(stem, dirs.last()?));
     let dated = find_date(stem).filter(|_| show && numbered.is_none());
@@ -576,7 +699,9 @@ fn parse(rel_path: &str, show: bool) -> ParsedName {
             Some((date.year(), day, start, end))
         })
         .or_else(|| {
-            let (number, start, end) = find_running_number(stem).filter(|_| show)?;
+            // `[Group]_Show_-_101_[720p]`
+            let spaced = stem.replace('_', " ");
+            let (number, start, end) = find_running_number(&spaced).filter(|_| show)?;
             Some((season_dir.unwrap_or(1), number, start, end))
         })
     {
@@ -586,20 +711,14 @@ fn parse(rel_path: &str, show: bool) -> ParsedName {
             None => find_last_episode(stem, episode, end),
         };
         let after = &stem[last.map_or(end, |(_, to)| to)..];
-        let (mut series_title, mut year) = name_title(before);
-        if series_title.is_empty() {
-            if let Some(dir) = title_dir {
-                let (t, y) = name_title(dir);
-                series_title = t;
-                year = year.or(y);
-            }
-        } else if year.is_none() {
-            if let Some(dir) = title_dir {
-                let (_, y) = name_title(dir);
-                year = year.or(y);
-            }
-        }
-        let (ep_title, _) = clean_title(after.trim_start_matches([' ', '-', '.', '_']));
+        let named = read_name(before);
+        let folder = title_dir.map(read_name);
+        let year = named.year.or(folder.as_ref().and_then(|f| f.year));
+        let series_title = Some(named.title)
+            .filter(|t| !t.is_empty())
+            .or(folder.map(|f| f.title))
+            .unwrap_or_default();
+        let ep_title = title_words(without_release_group(after), false);
         return ParsedName {
             title: match last {
                 _ if !ep_title.is_empty() => ep_title.clone(),
@@ -627,20 +746,29 @@ fn parse(rel_path: &str, show: bool) -> ParsedName {
     // Movie (or an episode file with no pattern — treat as a
     // standalone item under its folder title).
     let (edition, name) = film_edition(stem);
-    let (mut title, mut year) = name_title(&name);
-    if let Some(dir) = title_dir {
-        let (dir_title, dir_year) = name_title(dir);
-        // TRaSH folders carry the canonical title; prefer the folder
-        // when the file stem is a scene-style name or the folder has
-        // a year the stem lacks.
-        if !dir_title.is_empty() && (year.is_none() && dir_year.is_some()) {
-            title = dir_title;
-            year = dir_year;
-        } else if title.is_empty() {
-            title = dir_title;
-            year = year.or(dir_year);
+    let named = read_name(&name);
+    let same = |folder: &Named| normalize_key(&folder.before) == normalize_key(&named.before);
+    let (title, year) = match title_dir.map(read_name) {
+        // The folder names the film when the file gives no title, or no year.
+        // A show's folder names the show, so there another title stands.
+        Some(folder)
+            if named.title.is_empty()
+                || (named.year.is_none() && folder.year.is_some() && (!show || same(&folder))) =>
+        {
+            let title = if folder.bracketed {
+                folder.before
+            } else {
+                folder.title
+            };
+            (title, named.year.or(folder.year))
         }
-    }
+        // In the film's own folder, `Heat (1995)`, nothing after the year is
+        // title (D171). Elsewhere it may tell two films apart.
+        Some(folder) if folder.bracketed && folder.year == named.year && same(&folder) => {
+            (named.before, named.year)
+        }
+        _ => (named.title, named.year),
+    };
     ParsedName {
         title,
         year,
@@ -794,11 +922,209 @@ mod tests {
         }
     }
 
+    /// D171: whatever the file is called, it is the same film, so a better
+    /// copy keeps everyone's marks.
+    #[test]
+    fn a_films_quality_is_never_its_title() {
+        let read = |path: &str| {
+            let p = parse_file_name(path);
+            (p.title, p.year)
+        };
+        let heat = ("Heat".to_string(), Some(1995));
+        for name in [
+            "Heat (1995).mkv",
+            "Heat (1995) Bluray-1080p.mkv",
+            "Heat (1995) WEBDL-1080p Proper.mkv",
+            "Heat (1995) Remux-2160p.mkv",
+            "Heat (1995) SDTV.avi",
+            "Heat (1995) - [Bluray-1080p][DTS-HD MA 5.1][x264]-GROUP.mkv",
+            "Heat (1995) {tmdb-949} [Bluray-1080p]-GROUP.mkv",
+            "Heat.1995.1080p.BluRay.DTS-HD.MA.5.1.x264-GROUP.mkv",
+            "Heat.1995.UHD.BluRay.2160p.HEVC.TrueHD.7.1.Atmos-GROUP.mkv",
+            "Heat.1995.German.DL.1080p.BluRay.x264.mkv",
+            "Heat.1995.REMASTERED.1080p.BluRay.x264-GROUP.mkv",
+            "Heat 1995 720p BRRip YIFY.mp4",
+            "Heat.1995.1280x720.mkv",
+            "Heat (1995) 1920x800.mkv",
+        ] {
+            assert_eq!(read(name), heat, "loose: {name}");
+            assert_eq!(read(&format!("Heat (1995)/{name}")), heat, "{name}");
+        }
+        // Its own folder settles words no list knows. Elsewhere they may
+        // tell two files apart.
+        for (name, loose) in [
+            ("Heat (1995) Redux.mkv", "Heat Redux"),
+            ("Heat.1995.YIFY.mkv", "Heat YIFY"),
+        ] {
+            assert_eq!(read(name).0, loose, "{name}");
+            assert_eq!(read(&format!("Home/{name}")).0, loose, "{name}");
+            assert_eq!(read(&format!("Heat (1995) {{tmdb-949}}/{name}")), heat);
+        }
+        for (a, b) in [
+            (
+                "Christmas 2019/Christmas 2019 morning.mp4",
+                "Christmas 2019/Christmas 2019 evening.mp4",
+            ),
+            (
+                "Home/Party 2019 4K part one.mp4",
+                "Home/Party 2019 4K part two.mp4",
+            ),
+            ("Home/Party 4K 1.mp4", "Home/Party 4K 2.mp4"),
+            ("Home/Trip 2019-07-01.mp4", "Home/Trip 2019-07-02.mp4"),
+        ] {
+            assert_ne!(read(a), read(b));
+        }
+    }
+
+    #[test]
+    fn a_title_keeps_words_that_releases_use_too() {
+        for (path, title, year) in [
+            (
+                "Charlotte's Web (2006)/Charlotte's Web (2006).mkv",
+                "Charlotte's Web",
+                Some(2006),
+            ),
+            (
+                "Charlottes.Web.2006.1080p.WEB-DL.x264.mkv",
+                "Charlottes Web",
+                Some(2006),
+            ),
+            ("Charlotte's Web.mkv", "Charlotte's Web", None),
+            (
+                "A Complete Unknown (2024) WEBDL-2160p.mkv",
+                "A Complete Unknown",
+                Some(2024),
+            ),
+            ("Unrated (2009).mkv", "Unrated", Some(2009)),
+            ("THE PACK (2015).mkv", "THE PACK", Some(2015)),
+            ("[REC] (2007)/[REC] (2007).mkv", "REC", Some(2007)),
+            // In capitals beside a title, or with no title beside them.
+            ("Heat.UNRATED.DVDRip.XviD-GRP.avi", "Heat", None),
+            ("Heat.EXTENDED.1995.1080p.mkv", "Heat", Some(1995)),
+            ("Heat (1995)/unrated.dvdrip.avi", "Heat", Some(1995)),
+            // The last year before the quality.
+            ("2012.2009.1080p.BluRay.x264.mkv", "2012", Some(2009)),
+            (
+                "Wonder.Woman.1984.2020.1080p.WEB-DL.mkv",
+                "Wonder Woman 1984",
+                Some(2020),
+            ),
+            (
+                "2001.A.Space.Odyssey.1968.1080p.mkv",
+                "2001 A Space Odyssey",
+                Some(1968),
+            ),
+            ("1995 - Heat.mkv", "Heat", Some(1995)),
+            ("Heat {tmdb-1995}.mkv", "Heat", None),
+            // Older than 1920 only in brackets.
+            (
+                "A Trip to the Moon (1902).mkv",
+                "A Trip to the Moon",
+                Some(1902),
+            ),
+            ("The Legend of 1900.mkv", "The Legend of 1900", None),
+            // A number that looks like an episode, before a film's year.
+            ("10x10 (2018)/10x10 (2018).mkv", "10x10", Some(2018)),
+        ] {
+            let p = parse_file_name(path);
+            assert_eq!((p.title.as_str(), p.year), (title, year), "{path}");
+            assert_eq!(p.episode, None, "{path}");
+        }
+        for (path, show, season, episode, title) in [
+            (
+                "The Simpsons - 12x05 - Homer.mkv",
+                "The Simpsons",
+                12,
+                5,
+                "Homer",
+            ),
+            (
+                "The.X-Files.10x01.720p.HDTV.x264-GRP.mkv",
+                "The X-Files",
+                10,
+                1,
+                "Episode 1",
+            ),
+            ("Formula.1.2024x05.Miami.mkv", "Formula 1", 2024, 5, "Miami"),
+            ("Show.S01E02.640x480.avi", "Show", 1, 2, "Episode 2"),
+            (
+                "Web Therapy/Season 1/Web Therapy - S01E01.mkv",
+                "Web Therapy",
+                1,
+                1,
+                "Episode 1",
+            ),
+            ("The.Pack.S01E01.mkv", "The Pack", 1, 1, "Episode 1"),
+            (
+                "Show - S01E05 - The Web WEBDL-1080p.mkv",
+                "Show",
+                1,
+                5,
+                "The Web",
+            ),
+            (
+                "Show - S01E05 - Ends [WEBDL-1080p][h264]-GROUP.mkv",
+                "Show",
+                1,
+                5,
+                "Ends",
+            ),
+            (
+                "show.s01e05.proper.hdtv.xvid-lol.avi",
+                "show",
+                1,
+                5,
+                "Episode 5",
+            ),
+            (
+                "Show - S01E04 - Summer of 1969.mkv",
+                "Show",
+                1,
+                4,
+                "Summer of 1969",
+            ),
+            // Folders that aren't the show's.
+            ("Show/Series 1/S01E05.mkv", "Show", 1, 5, "Episode 5"),
+            ("Show/Staffel 2/Episode 3.mkv", "Show", 2, 3, "Episode 3"),
+            ("S4C News/S01E01.mkv", "S4C News", 1, 1, "Episode 1"),
+        ] {
+            let p = parse_show_file_name(path);
+            assert_eq!(
+                (
+                    p.series_title.as_deref(),
+                    p.season,
+                    p.episode,
+                    p.title.as_str()
+                ),
+                (Some(show), Some(season), Some(episode), title),
+                "{path}"
+            );
+        }
+        // A show's folder isn't the title of a file without a number.
+        let p = parse_show_file_name("Who (2005)/Specials/The Christmas Invasion.mkv");
+        assert_eq!((p.title.as_str(), p.year), ("The Christmas Invasion", None));
+    }
+
     #[test]
     fn samples_and_extras_detected() {
-        assert!(is_sample("Movie (2020)/Sample/movie-sample.mkv"));
-        assert!(is_sample("Movie (2020)/movie.sample.mkv"));
-        assert!(!is_sample("Movie (2020)/Movie (2020).mkv"));
+        for sample in [
+            "Movie (2020)/Sample/movie-sample.mkv",
+            "Movie (2020)/movie.sample.mkv",
+            "Movie (2020)/Movie (2020) sample.mkv",
+            "Movie (2020)/sample-movie.mkv",
+            "Movie (2020)/Sample.mkv",
+        ] {
+            assert!(is_sample(sample), "{sample}");
+        }
+        for title in [
+            "The Free Sample (2012)/The Free Sample (2012).mkv",
+            "Sample People (2000).mkv",
+            "Show/Season 5/Show - S05E19 - The Sample.mkv",
+        ] {
+            assert!(!is_sample(title), "{title}");
+        }
+        assert!(!is_extra("Shorts/Paperman (2012).mkv"));
+        assert!(is_extra("Paperman (2012)/Shorts/another.mkv"));
         assert!(is_extra("Movie (2020)/Extras/deleted.mkv"));
         assert!(is_extra("Show/Season 01/Featurettes/making.mkv"));
         assert!(is_extra("Movie (2020)/Movie (2020)-trailer.mkv"));

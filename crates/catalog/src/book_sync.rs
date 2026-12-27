@@ -200,6 +200,8 @@ pub(crate) async fn write_people(
 /// series is found by name within the library, without regard to
 /// case, or created; the link carries the sequence and the series'
 /// position in the book's list. A book with no series keeps none.
+/// The series is spelt as its first book by folder has it, so a
+/// correction in the tags shows (R25-50).
 pub(crate) async fn write_series(
     pool: &parlour_db::PgPool,
     library_id: Uuid,
@@ -213,12 +215,19 @@ pub(crate) async fn write_series(
     for (order, entry) in f.series.iter().flatten().enumerate() {
         let (series_id,): (Uuid,) = sqlx::query_as(
             "INSERT INTO series (library_id, name, sort_name) VALUES ($1, $2, $3)
-             ON CONFLICT (library_id, lower(name)) DO UPDATE SET name = series.name
+             ON CONFLICT (library_id, lower(name)) DO UPDATE SET (name, sort_name) =
+                 (SELECT CASE WHEN o.first THEN EXCLUDED.name ELSE series.name END,
+                         CASE WHEN o.first THEN EXCLUDED.sort_name ELSE series.sort_name END
+                  FROM (SELECT NOT EXISTS (
+                            SELECT 1 FROM book_series b JOIN media_items i ON i.id = b.item_id
+                            WHERE b.series_id = series.id AND i.stable_key <
+                                  (SELECT stable_key FROM media_items WHERE id = $4)) AS first) o)
              RETURNING id",
         )
         .bind(library_id)
         .bind(&entry.name)
         .bind(crate::parse::sort_title(&entry.name))
+        .bind(item_id)
         .fetch_one(pool)
         .await?;
         sqlx::query(

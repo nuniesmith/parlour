@@ -27,6 +27,7 @@ use super::nfo::{is_plain_text, parse_nfo, to_nfo_bytes, NfoContent, NfoFields, 
 use super::sync::{fingerprint, load_targets, report_problems, SidecarWriteReport, Target};
 use super::{write_atomic, Sidecar, SidecarKind, WriteOutcome};
 use crate::artwork::sha256_hex;
+use crate::metadata_sync::follow_ids;
 use crate::parse::sort_title;
 use crate::scan::ScanReport;
 
@@ -52,6 +53,11 @@ async fn readable_paths(
             let Some(folder) = n.path.parent() else {
                 continue;
             };
+            // Whose folder it is takes a look at every file of the library,
+            // so it is asked only where there is an NFO (R25-45).
+            if matches!(n.path.try_exists(), Ok(false)) {
+                continue;
+            }
             if !folder_belongs_to(pool, folder, target.item_id, roots).await? {
                 continue;
             }
@@ -181,6 +187,7 @@ async fn apply_nfo(
     conn: &mut PgConnection,
     item_id: Uuid,
     nfo: &NfoFields,
+    touched: &mut HashSet<Uuid>,
 ) -> Result<(), sqlx::Error> {
     let sidecar = live_sidecar(conn, item_id).await?;
     let sc = sidecar.as_ref();
@@ -195,6 +202,7 @@ async fn apply_nfo(
         .clone()
         .filter(|_| sc.and_then(|s| s.imdb_id.as_ref()).is_none());
     let sort = title.as_deref().map(sort_title);
+    follow_ids(conn, item_id, tmdb, tvdb, touched).await?;
     sqlx::query(
         "UPDATE media_items SET
              title = COALESCE($2, title), sort_title = COALESCE($3, sort_title),
@@ -255,7 +263,7 @@ async fn store(
 pub(crate) async fn read_library_nfos(
     pool: &parlour_db::PgPool,
     library_id: Uuid,
-    touched: &HashSet<Uuid>,
+    touched: &mut HashSet<Uuid>,
     all_roots_walked: bool,
     job_id: Option<Uuid>,
     report: &mut ScanReport,
@@ -294,7 +302,7 @@ pub(crate) async fn read_library_nfos(
             if *old_fp == fp {
                 if touched.contains(&target.item_id) && overridden_at.is_none() {
                     if let Ok(fields) = serde_json::from_value::<NfoFields>(document.clone()) {
-                        apply_nfo(&mut conn, target.item_id, &fields).await?;
+                        apply_nfo(&mut conn, target.item_id, &fields, touched).await?;
                     }
                 }
                 report_problems(pool, job_id, report, &problems).await;
@@ -305,7 +313,7 @@ pub(crate) async fn read_library_nfos(
             Err(errors) => problems.extend(errors),
             Ok(fields) => {
                 let mut tx = pool.begin().await?;
-                apply_nfo(&mut tx, target.item_id, &fields).await?;
+                apply_nfo(&mut tx, target.item_id, &fields, touched).await?;
                 store(&mut tx, target.item_id, &fp, &fields).await?;
                 tx.commit().await?;
                 report.nfos_applied += 1;
