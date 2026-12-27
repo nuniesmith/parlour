@@ -2279,10 +2279,12 @@ fn ensure_job(app: &AppState, job: CacheJob) {
                 // copy of a since-changed source finishes first, and the
                 // next request (still answered 503) starts the new one.
                 RemuxStatus::Queued | RemuxStatus::Starting | RemuxStatus::Running => return,
-                RemuxStatus::Ready | RemuxStatus::Failed(_) if same => return,
+                RemuxStatus::Failed(_) if same => return,
                 // T21: kept until a viewer starts the video again
                 // (`forget_no_room`), so the player hears why.
                 RemuxStatus::NoRoom if same => return,
+                // Ready without its `.ready`: the cache's clean-up, or
+                // somebody by hand, took the copy away since (R25-14).
                 _ => {}
             }
         }
@@ -2432,18 +2434,14 @@ fn ensure_job(app: &AppState, job: CacheJob) {
                 status = RemuxStatus::Failed(e.to_string());
             }
         }
-        match &status {
-            RemuxStatus::Ready => {
-                let _ = tokio::fs::write(dir.join(".ready"), stamp.as_bytes()).await;
+        if status == RemuxStatus::Ready {
+            if let Err(e) = tokio::fs::write(dir.join(".ready"), stamp.as_bytes()).await {
+                status = RemuxStatus::Failed(e.to_string());
             }
-            RemuxStatus::Failed(msg) => {
-                tracing::warn!(dir = %dir.display(), %msg, "cached ffmpeg job failed");
-                let _ = tokio::fs::write(dir.join(".failed"), msg).await;
-            }
-            RemuxStatus::Queued
-            | RemuxStatus::Starting
-            | RemuxStatus::Running
-            | RemuxStatus::NoRoom => {}
+        }
+        if let RemuxStatus::Failed(msg) = &status {
+            tracing::warn!(dir = %dir.display(), %msg, "cached ffmpeg job failed");
+            let _ = tokio::fs::write(dir.join(".failed"), msg).await;
         }
         app.playback.remux_asked.lock().unwrap().remove(&dir);
         map.lock().unwrap().insert(dir, (stamp, status));

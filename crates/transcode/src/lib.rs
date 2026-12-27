@@ -197,7 +197,7 @@ pub enum Pipeline<'a> {
 /// The version of [`Software::build_args`]'s recipe. T13's ladder key
 /// includes it: bump it whenever the arguments change what is encoded,
 /// so cached segments of the old recipe are never mixed with the new.
-pub const RECIPE_VERSION: u32 = 1;
+pub const RECIPE_VERSION: u32 = 2;
 
 /// x264's settings for every rung, the test encode's included (R9:
 /// the test runs what streams run): High, 8-bit 4:2:0, `veryfast`, and
@@ -665,7 +665,12 @@ fn encode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
     let start_secs = job.start_segment * hls::SEGMENT_SECS;
     let mut args: Vec<String> = ["-hide_banner", "-v", "error"].map(String::from).to_vec();
     if start_secs > 0 {
-        args.extend(["-ss".into(), start_secs.to_string()]);
+        // To the keyframe before it; `whole` cuts at the time itself.
+        args.extend([
+            "-noaccurate_seek".into(),
+            "-ss".into(),
+            start_secs.to_string(),
+        ]);
     }
     match pipe {
         Pipeline::Nvenc { card_decodes: true } => {
@@ -708,10 +713,27 @@ fn encode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
     }
     args.extend(["-i".into(), job.src.to_string()]);
     let n = out.rungs.len();
+    // R25-15: the picture and the sound of a file rarely end together, and
+    // both are listed to the film's end. The shorter one holds its last
+    // picture, or is silent, until then. The start is cut after that: a run
+    // starting past the end of the picture has nothing else to hold.
+    let left_ms = out.duration_ms.saturating_sub(u64::from(start_secs) * 1000);
+    let whole = |pad: &str, trim: &str| {
+        let start = if start_secs > 0 { "start=0:" } else { "" };
+        let end = format!("{}.{:03}", left_ms / 1000, left_ms % 1000);
+        format!("{pad}{trim}={start}end={end}")
+    };
+    // Without a frame rate there is no telling how many pictures to hold.
+    let hold = match out.rungs.iter().any(|r| r.fps.is_some()) {
+        true => "tpad=stop=-1:stop_mode=clone,",
+        false => "",
+    };
+    let mut picture = whole(hold, "trim");
     // T5 (D87): a picture subtitle is drawn in on the CPU, its canvas
     // scaled to the video's size, before any upload to a card (whose
     // decoder isn't used then: the frames must be on the CPU).
-    // T4 (D88): an HDR picture is mapped to SDR first, on the CPU too.
+    // T4 (D88): an HDR picture is mapped to SDR first, on the CPU too, at
+    // the largest rung's size: at 4K it doesn't keep up (R25-54).
     // libplacebo isn't used beside a VA-API or QSV filter device.
     let tonemap = out.tonemap.map(|t| match pipe {
         Pipeline::Vaapi { .. } | Pipeline::Qsv { .. } => hls::ToneMap {
@@ -720,22 +742,21 @@ fn encode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
         },
         _ => t,
     });
-    let video = match tonemap {
-        Some(t) => format!("[0:v:0]{}", tonemap_filter(&t)),
-        None => "[0:v:0]".to_string(),
-    };
-    let video_in = match out.burn {
+    let top = out.rungs.iter().max_by_key(|r| r.height);
+    let mapped = tonemap.zip(top).map(|(t, r)| (t, r.width, r.height));
+    if let Some((t, width, height)) = &mapped {
+        picture.push_str(&format!(",scale={width}:{height},{}", tonemap_filter(t)));
+    }
+    let mut graph = match out.burn {
         Some(b) => {
-            let video = match tonemap {
-                Some(_) => format!("{video}[tm];[tm]"),
-                None => video,
-            };
+            let (width, height) = mapped.map_or((b.width, b.height), |(_, w, h)| (w, h));
             format!(
-                "[0:{}]scale={}:{}[sub];{video}[sub]overlay=eof_action=pass",
-                b.stream, b.width, b.height
+                "[0:{}]scale={width}:{height}[sub];[0:v:0]{picture}[pic];\
+                 [pic][sub]overlay=eof_action=pass,",
+                b.stream
             )
         }
-        None => video,
+        None => format!("[0:v:0]{picture},"),
     };
     // Decoded on the CPU for a card: to the card once, before the split.
     let upload = match pipe {
@@ -753,22 +774,13 @@ fn encode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
         Pipeline::Qsv { .. } => Some(QSV_UPLOAD),
         _ => None,
     };
-    let head = match upload {
-        Some(u) if video_in.ends_with(']') => format!("{video_in}{u}"),
-        Some(u) => format!("{video_in},{u}"),
-        None => video_in,
-    };
-    let mut graph = if n == 1 {
-        if head.ends_with(']') {
-            head.to_string()
-        } else {
-            format!("{head},")
-        }
-    } else {
+    if let Some(upload) = upload {
+        graph.push_str(&format!("{upload},"));
+    }
+    if n > 1 {
         let outs: String = (0..n).map(|i| format!("[s{i}]")).collect();
-        let sep = if head.ends_with(']') { "" } else { "," };
-        format!("{head}{sep}split={n}{outs};")
-    };
+        graph.push_str(&format!("split={n}{outs};"));
+    }
     for (i, r) in out.rungs.iter().enumerate() {
         if n > 1 {
             graph.push_str(&format!("[s{i}]"));
@@ -867,6 +879,7 @@ fn encode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
         _ => Some("-forced-idr"),
     }));
     if let Some((audio, _)) = &out.audio {
+        args.extend(["-af".into(), whole("apad,", "atrim")]);
         args.extend(sound_args(audio));
     }
     args
@@ -989,13 +1002,13 @@ mod tests {
             source: &SourceFacts::default(),
         };
         let golden = "-hide_banner -v error -i /media/a b.mkv \
-            -filter_complex [0:v:0]split=2[s0][s1];[s0]scale=960:540[o0];[s1]scale=1920:1080[o1] \
+            -filter_complex [0:v:0]tpad=stop=-1:stop_mode=clone,trim=end=60.000,split=2[s0][s1];[s0]scale=960:540[o0];[s1]scale=1920:1080[o1] \
             -map [o0] -map [o1] -map 0:a:1 \
             -c:v libx264 -preset veryfast -profile:v high -pix_fmt yuv420p -crf 23 \
             -g:v:0 48 -keyint_min:v:0 48 -maxrate:v:0 2000k -bufsize:v:0 4000k -level:v:0 3.1 \
             -g:v:1 48 -keyint_min:v:1 48 -maxrate:v:1 8000k -bufsize:v:1 16000k -level:v:1 4.0 \
             -force_key_frames expr:gte(t,n_forced*2) -forced-idr 1 -sc_threshold 0 \
-            -c:a aac -ac 2 -ar 48000 -b:a 128k \
+            -af apad,atrim=end=60.000 -c:a aac -ac 2 -ar 48000 -b:a 128k \
             -avoid_negative_ts disabled -f hls -hls_time 6 -hls_segment_type fmp4 -hls_playlist_type vod \
             -hls_flags temp_file+independent_segments -start_number 0 \
             -hls_fmp4_init_filename init-r3_%v.mp4 -hls_segment_filename %v/seg-%05d.m4s \
@@ -1052,7 +1065,7 @@ mod tests {
         assert_eq!(after("-start_number"), "7");
         assert_eq!(
             after("-filter_complex"),
-            "[0:v:0]framestep=2,scale=960:540[o0]"
+            "[0:v:0]tpad=stop=-1:stop_mode=clone,trim=start=0:end=18.000,framestep=2,scale=960:540[o0]"
         );
         assert_eq!(after("-level:v:0"), "3.1");
         assert_eq!(after("-var_stream_map"), "v:0,name:540p");
@@ -1141,15 +1154,15 @@ mod tests {
             source: &facts("hevc", Some(10), None),
         });
         let golden =
-            "-hide_banner -v error -ss 42 -hwaccel cuda -hwaccel_output_format cuda -i /m.mkv \
-            -filter_complex [0:v:0]split=2[s0][s1];[s0]scale_cuda=960:540:format=nv12[o0];\
+            "-hide_banner -v error -noaccurate_seek -ss 42 -hwaccel cuda -hwaccel_output_format cuda -i /m.mkv \
+            -filter_complex [0:v:0]tpad=stop=-1:stop_mode=clone,trim=start=0:end=18.000,split=2[s0][s1];[s0]scale_cuda=960:540:format=nv12[o0];\
             [s1]scale_cuda=1920:1080:format=nv12[o1] \
             -map [o0] -map [o1] -map 0:a:1 \
             -c:v h264_nvenc -preset p4 -tune hq -profile:v high -rc vbr -cq 23 -b:v 0 \
             -g:v:0 48 -keyint_min:v:0 48 -maxrate:v:0 2000k -bufsize:v:0 4000k -level:v:0 3.1 \
             -g:v:1 48 -keyint_min:v:1 48 -maxrate:v:1 8000k -bufsize:v:1 16000k -level:v:1 4.0 \
             -force_key_frames expr:gte(t,n_forced*2) -forced-idr 1 -sc_threshold 0 \
-            -c:a aac -ac 2 -ar 48000 -b:a 128k \
+            -af apad,atrim=start=0:end=18.000 -c:a aac -ac 2 -ar 48000 -b:a 128k \
             -avoid_negative_ts disabled -f hls";
         let want: Vec<&str> = golden.split_whitespace().collect();
         assert_eq!(args[..want.len()], want[..]);
@@ -1175,7 +1188,7 @@ mod tests {
         assert!(!args.iter().any(|a| a == "-hwaccel"));
         assert_eq!(
             after("-filter_complex"),
-            "[0:v:0]format=nv12,hwupload_cuda,split=2[s0][s1];\
+            "[0:v:0]tpad=stop=-1:stop_mode=clone,trim=end=60.000,format=nv12,hwupload_cuda,split=2[s0][s1];\
              [s0]scale_cuda=960:540:format=nv12[o0];[s1]scale_cuda=1920:1080:format=nv12[o1]"
         );
         let mut one = two_rungs(60.0);
@@ -1190,7 +1203,7 @@ mod tests {
         let after = |flag: &str| args[args.iter().position(|a| a == flag).unwrap() + 1].as_str();
         assert_eq!(
             after("-filter_complex"),
-            "[0:v:0]format=nv12,hwupload_cuda,framestep=2,scale_cuda=960:540:format=nv12[o0]"
+            "[0:v:0]tpad=stop=-1:stop_mode=clone,trim=end=60.000,format=nv12,hwupload_cuda,framestep=2,scale_cuda=960:540:format=nv12[o0]"
         );
     }
 
@@ -1235,17 +1248,17 @@ mod tests {
             run: 2,
             source: &facts("hevc", Some(10), None),
         });
-        let golden = "-hide_banner -v error -ss 42 \
+        let golden = "-hide_banner -v error -noaccurate_seek -ss 42 \
             -init_hw_device vaapi=va:/dev/dri/renderD129 -filter_hw_device va \
             -hwaccel vaapi -hwaccel_device va -hwaccel_output_format vaapi -i /m.mkv \
-            -filter_complex [0:v:0]split=2[s0][s1];[s0]scale_vaapi=960:540:format=nv12[o0];\
+            -filter_complex [0:v:0]tpad=stop=-1:stop_mode=clone,trim=start=0:end=18.000,split=2[s0][s1];[s0]scale_vaapi=960:540:format=nv12[o0];\
             [s1]scale_vaapi=1920:1080:format=nv12[o1] \
             -map [o0] -map [o1] -map 0:a:1 \
             -c:v h264_vaapi -profile:v high -rc_mode VBR \
             -g:v:0 48 -keyint_min:v:0 48 -b:v:0 1500k -maxrate:v:0 2000k -bufsize:v:0 4000k -level:v:0 3.1 \
             -g:v:1 48 -keyint_min:v:1 48 -b:v:1 6000k -maxrate:v:1 8000k -bufsize:v:1 16000k -level:v:1 4 \
             -force_key_frames expr:gte(t,n_forced*2) -sc_threshold 0 \
-            -c:a aac -ac 2 -ar 48000 -b:a 128k \
+            -af apad,atrim=start=0:end=18.000 -c:a aac -ac 2 -ar 48000 -b:a 128k \
             -avoid_negative_ts disabled -f hls";
         let want: Vec<&str> = golden.split_whitespace().collect();
         assert_eq!(args[..want.len()], want[..]);
@@ -1273,7 +1286,7 @@ mod tests {
         assert!(at("-filter_hw_device").unwrap() < at("-i").unwrap());
         assert_eq!(
             after("-filter_complex"),
-            "[0:v:0]format=nv12,hwupload,split=2[s0][s1];\
+            "[0:v:0]tpad=stop=-1:stop_mode=clone,trim=end=60.000,format=nv12,hwupload,split=2[s0][s1];\
              [s0]scale_vaapi=960:540:format=nv12[o0];[s1]scale_vaapi=1920:1080:format=nv12[o1]"
         );
     }
@@ -1316,17 +1329,17 @@ mod tests {
             run: 2,
             source: &facts("h264", Some(8), None),
         });
-        let golden = "-hide_banner -v error -ss 42 \
+        let golden = "-hide_banner -v error -noaccurate_seek -ss 42 \
             -init_hw_device vaapi=va:/dev/dri/renderD129 -init_hw_device qsv=qs@va -filter_hw_device qs \
             -hwaccel vaapi -hwaccel_device va -hwaccel_output_format vaapi -i /m.mkv \
-            -filter_complex [0:v:0]hwmap=derive_device=qsv,format=qsv,split=2[s0][s1];\
+            -filter_complex [0:v:0]tpad=stop=-1:stop_mode=clone,trim=start=0:end=18.000,hwmap=derive_device=qsv,format=qsv,split=2[s0][s1];\
             [s0]scale_qsv=960:540:format=nv12[o0];[s1]scale_qsv=1920:1080:format=nv12[o1] \
             -map [o0] -map [o1] -map 0:a:1 \
             -c:v h264_qsv -preset medium -profile:v high -look_ahead 0 \
             -g:v:0 48 -keyint_min:v:0 48 -b:v:0 1500k -maxrate:v:0 2000k -bufsize:v:0 4000k -level:v:0 31 \
             -g:v:1 48 -keyint_min:v:1 48 -b:v:1 6000k -maxrate:v:1 8000k -bufsize:v:1 16000k -level:v:1 40 \
             -force_key_frames expr:gte(t,n_forced*2) -forced_idr 1 -sc_threshold 0 \
-            -c:a aac -ac 2 -ar 48000 -b:a 128k \
+            -af apad,atrim=start=0:end=18.000 -c:a aac -ac 2 -ar 48000 -b:a 128k \
             -avoid_negative_ts disabled -f hls";
         let want: Vec<&str> = golden.split_whitespace().collect();
         assert_eq!(args[..want.len()], want[..]);
@@ -1348,7 +1361,7 @@ mod tests {
         assert!(!args.iter().any(|a| a == "-hwaccel"));
         assert_eq!(
             after("-filter_complex"),
-            "[0:v:0]format=nv12,hwupload=extra_hw_frames=64,format=qsv,\
+            "[0:v:0]tpad=stop=-1:stop_mode=clone,trim=end=60.000,format=nv12,hwupload=extra_hw_frames=64,format=qsv,\
              framestep=2,scale_qsv=960:540:format=nv12[o0]"
         );
     }
@@ -1402,14 +1415,14 @@ mod tests {
         let sw = Software.build_args(&job(&out, &source));
         assert_eq!(
             graph(&sw),
-            "[0:3]scale=1920:800[sub];[0:v:0][sub]overlay=eof_action=pass,split=2[s0][s1];\
+            "[0:3]scale=1920:800[sub];[0:v:0]tpad=stop=-1:stop_mode=clone,trim=end=60.000[pic];[pic][sub]overlay=eof_action=pass,split=2[s0][s1];\
              [s0]scale=960:540[o0];[s1]scale=1920:1080[o1]"
         );
         let nv = Nvenc.build_args(&job(&out, &source));
         assert!(!nv.iter().any(|a| a == "-hwaccel"), "{nv:?}");
         assert_eq!(
             graph(&nv),
-            "[0:3]scale=1920:800[sub];[0:v:0][sub]overlay=eof_action=pass,\
+            "[0:3]scale=1920:800[sub];[0:v:0]tpad=stop=-1:stop_mode=clone,trim=end=60.000[pic];[pic][sub]overlay=eof_action=pass,\
              format=nv12,hwupload_cuda,split=2[s0][s1];\
              [s0]scale_cuda=960:540:format=nv12[o0];[s1]scale_cuda=1920:1080:format=nv12[o1]"
         );
@@ -1417,7 +1430,7 @@ mod tests {
         out.rungs.truncate(1);
         assert_eq!(
             graph(&Software.build_args(&job(&out, &source))),
-            "[0:3]scale=1920:800[sub];[0:v:0][sub]overlay=eof_action=pass,scale=960:540[o0]"
+            "[0:3]scale=1920:800[sub];[0:v:0]tpad=stop=-1:stop_mode=clone,trim=end=60.000[pic];[pic][sub]overlay=eof_action=pass,scale=960:540[o0]"
         );
         // Without a burn the card still decodes what it can.
         out.burn = None;
@@ -1456,13 +1469,13 @@ mod tests {
                   range=tv,zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,\
                   tonemap=tonemap=mobius:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p";
         let sw = Software.build_args(&job(&out, &source));
-        assert_eq!(graph(&sw), format!("[0:v:0]{zs},scale=960:540[o0]"));
+        assert_eq!(graph(&sw), format!("[0:v:0]tpad=stop=-1:stop_mode=clone,trim=end=60.000,scale=960:540,{zs},scale=960:540[o0]"));
         assert!(!sw.iter().any(|a| a == "-init_hw_device"));
         let nv = Nvenc.build_args(&job(&out, &source));
         assert!(!nv.iter().any(|a| a == "-hwaccel"), "{nv:?}");
         assert_eq!(
             graph(&nv),
-            format!("[0:v:0]{zs},format=nv12,hwupload_cuda,scale_cuda=960:540:format=nv12[o0]")
+            format!("[0:v:0]tpad=stop=-1:stop_mode=clone,trim=end=60.000,scale=960:540,{zs},format=nv12,hwupload_cuda,scale_cuda=960:540:format=nv12[o0]")
         );
 
         out.tonemap = Some(hls::ToneMap {
@@ -1480,10 +1493,11 @@ mod tests {
         assert!(at < pl.iter().position(|a| a == "-i").unwrap());
         assert_eq!(
             graph(&pl),
-            "[0:2]scale=1920:1080[sub];[0:v:0]setparams=color_primaries=bt2020:\
+            "[0:2]scale=960:540[sub];[0:v:0]tpad=stop=-1:stop_mode=clone,trim=end=60.000,\
+             scale=960:540,setparams=color_primaries=bt2020:\
              color_trc=smpte2084:colorspace=bt2020nc:range=tv,libplacebo=colorspace=bt709:\
-             color_primaries=bt709:color_trc=bt709:range=tv:format=yuv420p[tm];\
-             [tm][sub]overlay=eof_action=pass,scale=960:540[o0]"
+             color_primaries=bt709:color_trc=bt709:range=tv:format=yuv420p[pic];\
+             [pic][sub]overlay=eof_action=pass,scale=960:540[o0]"
         );
         // VA-API keeps its own filter device: zscale there.
         let va = vaapi().build_args(&job(&out, &source));

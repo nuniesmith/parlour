@@ -14,6 +14,7 @@
 //! - a remux that can't fit on the disk isn't started: the playlist
 //!   answers 507 `cache_full`, its polls don't start it again, and
 //!   starting the video again does;
+//! - a copy that is gone from the disk is made again (R25-14);
 //! - before a remux, room is made for its file's size.
 //!
 //! Copies are made by hand as sparse files, so hundreds of MB cost no
@@ -655,6 +656,13 @@ async fn cache_flow() {
         sleep(Duration::from_millis(250)).await;
         text = app.until(&delta_url, 200, None, 10).await;
     }
+
+    // --- R25-14: a copy this server made is gone, by a sweep or by hand.
+    // It is made again.
+    std::fs::remove_dir_all(remux_dir(&delta)).unwrap();
+    let delta_url = app.stream_url(delta.item_id).await;
+    let text = app.until(&delta_url, 200, None, 30).await;
+    assert!(text.contains("#EXTINF"), "{text}");
 
     // --- Before a remux, room for its file's size.
     seed_remux(&cache, &alpha, 500 * MB, hours_ago(5));

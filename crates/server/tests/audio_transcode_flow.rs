@@ -18,6 +18,9 @@
 //! - T12: a run stops once past the window ahead of what its viewer
 //!   asked for, and starts again at the first missing segment once the
 //!   viewer comes within the window's few (both shortened here);
+//! - R25-15: a film whose picture and sound end on different sides of a
+//!   segment's edge has its last segment for both, also from a run that
+//!   starts there;
 //! - T27: with NVENC counted as passing (this host has no card, so its
 //!   FFmpeg fails at once), the session moves to the CPU's ladder at the
 //!   same segment, under the same address, and Now Playing says why;
@@ -313,6 +316,24 @@ async fn audio_transcode_flow() {
             surround,
         );
     }
+    // R25-15: the picture and the sound end around the edge at 12 s.
+    for (title, picture, sound) in [
+        ("Short Sound", "12.4", "11.8"),
+        ("Short Picture", "11.8", "12.4"),
+    ] {
+        let dir = media.join(format!("{title} (2020)"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let made = Command::new("ffmpeg")
+            .args(["-v", "error", "-f", "lavfi", "-i"])
+            .arg(format!("testsrc2=s=640x360:r=25:d={picture}"))
+            .args(["-f", "lavfi", "-i"])
+            .arg(format!("sine=duration={sound}:sample_rate=48000"))
+            .args(["-c:v", "mpeg2video", "-c:a", "pcm_s16le"])
+            .arg(dir.join(format!("{title} (2020).mkv")))
+            .status()
+            .expect("ffmpeg available");
+        assert!(made.success(), "ffmpeg failed for {title}");
+    }
     // T2: a German dub first (mono, the file's default), then the
     // English original (stereo), so the served sound tells them apart.
     let dub = media.join("Dub Film (2020)");
@@ -408,7 +429,7 @@ async fn audio_transcode_flow() {
         cookie,
     };
 
-    // A library of the four films, granted to the admin's profile.
+    // A library of the films, granted to the admin's profile.
     let (_, profiles) = app
         .json(reqwest::Method::GET, "/api/v1/profiles", None)
         .await;
@@ -614,6 +635,9 @@ async fn audio_transcode_flow() {
     probe_state
         .transcoding
         .fake_rate(parlour_transcode::BackendKind::Software, None);
+    for title in ["Short Sound", "Short Picture"] {
+        to_the_end(&app, &item(title), &cache).await;
+    }
     let (status, body) = app.info(&mpeg_item, "web").await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(
@@ -1268,6 +1292,43 @@ async fn video_sessions(app: &App, info: &Value, cache: &Path, log: &Path, pool:
         .unwrap();
 }
 
+/// R25-15: every segment of a 12.4 s film plays, from a run from the start
+/// and then from one that starts at the last segment.
+async fn to_the_end(app: &App, item: &str, cache: &Path) {
+    for lose_the_end in [true, false] {
+        let (status, play) = app.info(item, "web").await;
+        assert_eq!(status, 200, "{play}");
+        let master = play["stream_url"].as_str().unwrap();
+        let root = master.rsplit_once('/').unwrap().0;
+        let mut folders = listed(app, master).await;
+        folders.push("audio".into());
+        for folder in &folders {
+            let text = app
+                .get(&format!("{root}/{folder}/playlist.m3u8"))
+                .await
+                .text()
+                .await
+                .unwrap();
+            assert!(text.contains("#EXTINF:0.4"), "{text}");
+            for n in 0..3 {
+                let r = app.get(&format!("{root}/{folder}/seg-{n:05}.m4s")).await;
+                let status = r.status();
+                assert_eq!(status, 200, "{folder} {n}: {}", r.text().await.unwrap());
+            }
+        }
+        stop(app, &play).await;
+        if lose_the_end {
+            let ladders = cache.join("hls").join(play["file_id"].as_str().unwrap());
+            for ladder in std::fs::read_dir(ladders).unwrap() {
+                let ladder = ladder.unwrap().path();
+                for folder in &folders {
+                    std::fs::remove_file(ladder.join(folder).join("seg-00002.m4s")).unwrap();
+                }
+            }
+        }
+    }
+}
+
 /// T27: actual progress blocks and file publication, on separate clocks.
 async fn slow_run(app: &App, item: &str, log: &Path) {
     let count = || runs(log, "Mpeg Two Movie");
@@ -1398,7 +1459,12 @@ async fn listed(app: &App, master: &str) -> Vec<String> {
                 })
                 .collect();
         }
-        assert!(r.status() == 503 && Instant::now() < deadline);
+        assert!(
+            r.status() == 503 && Instant::now() < deadline,
+            "{} {}",
+            r.status(),
+            r.text().await.unwrap()
+        );
         sleep(Duration::from_millis(100)).await;
     }
 }
