@@ -71,8 +71,11 @@ class BoostsTest {
 
     private val told = mutableListOf<JsonObject>()
     private var reachable = true
-    private val api = Phone(token = "t") { _, path, body, _ ->
+    /** The profile the server has this phone on. */
+    private var active = "jo"
+    private val api = Phone(token = "t", profile = "jo") { _, path, body, by ->
         if (!reachable) throw Unreachable()
+        if (by?.profile != active) throw OtherProfile()
         assertEquals("value/payments", path)
         told.add(Json.parseToJsonElement(body!!).jsonObject)
         "{}"
@@ -166,6 +169,18 @@ class BoostsTest {
         assertEquals(100, told.single().number("sats"))
         Boosts(api, world, "me").settle()
         assertEquals(1, told.size)
+    }
+
+    @Test fun aPaymentStaysWithWhoMadeIt() = runTest {
+        val world = World()
+        val boosts = ready(world)
+        // Another profile is chosen while the wallet has it.
+        world.answer = { method, _ -> active = "mia"; done(method) }
+        boosts.send(payee(to("a", 1)), 100, "", "")
+        assertEquals(listOf(Share.PAID), boosts.current!!.parts.map { it.state })
+        assertEquals(emptyList(), told)
+        active = "jo"; boosts.settle()
+        assertEquals(100, told.single().number("sats"))
     }
 
     @Test fun doesNotReportWhatIsStillBeingSent() = runTest {

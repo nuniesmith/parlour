@@ -20,6 +20,7 @@ import payee
 import payments
 import Kept
 import Likes
+import OtherProfile
 import MusicFilter
 import MusicLibrary
 import Owner
@@ -190,7 +191,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
         request {
             val seen = pages.lastOrNull()
             val held = seen?.detail?.id?.takeIf { listening.keep?.find(it)?.copy != null }
-            val active = if (api?.offline == true) api!! else try { accounts.connect(address) }
+            val active = if (api?.offline == true) api!! else try { accounts.connect(address).of(viewer) }
                 catch (e: IOException) { if (held == null) throw e else api!! }
             if (active === api) { held?.let { seen!!.detail = active.phone.detail(it) }; return@request }
             // Another address may answer now.
@@ -218,6 +219,14 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
             catch (_: Exception) { /* Kept, and tried again. */ }
             delay(30_000)
         }
+    }
+    // The answer to a choice never came, though the server took it, or the profile was removed.
+    LaunchedEffect(api?.strayed, job == null) {
+        val own = api?.takeIf { it.strayed && job == null } ?: return@LaunchedEffect
+        try { profiles = own.read<List<Viewer>>("profiles"); selected = null; error = OtherProfile().message }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* The next request finds out again. */ }
+        finally { own.strayed = false }
     }
     // Requests that arrived, each time Home comes back into view.
     LaunchedEffect(asking, pages.size == 1, playing == null) {
@@ -296,26 +305,26 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
     fun choose(chosen: Viewer) = request {
         listening.leave(address, chosen.id)
         val existing = api
-        val active = if (existing == null) {
+        val active = (if (existing == null) {
             val signed = accounts.at(address, requireNotNull(login(chosen).token))
             accounts.save(signed, admin)
             address = signed.base
             password = ""
-            api = signed
             signed
         } else {
-            val select: suspend () -> Unit = { existing.bytes("profiles/${chosen.id}/select", buildJsonObject { if (chosen.hasPin) put("pin", pin) }) }
-            listening.keep?.takeIf { it.owner.viewer != chosen.id }?.leave(select) ?: select()
+            existing.bytes("profiles/${chosen.id}/select", buildJsonObject { if (chosen.hasPin) put("pin", pin) })
             existing
-        }
+        }).of(chosen.id)
+        // Before anything else can fail: the server is on this one now, and nothing of
+        // the profile before may stay on screen, or to send from.
+        pages.clear(); shelves = null; personal = null; likes = null; recent = null; asking = null; boosts = null
+        api = active
+        viewer = chosen.id
         accounts.server(address)?.let { listening.hold(active, Owner(it, chosen.id, chosen.name, chosen.hasPin, address)) }
         if (chosen.hasPin && !isTv) accounts.keepPin(address, chosen.id, pin)
         val own = Personal(active.phone, active.phone.viewer())
         val first = active.read<Browse>("home")
-        pages.clear()
         pin = ""
-        viewer = chosen.id
-        shelves = null
         personal = own
         likes = Likes(active.phone)
         recent = RecentSearches(active.phone)

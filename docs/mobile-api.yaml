@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: Parlour mobile projections
   version: 0.2.0
-  description: Household video clients and the shared shelves fixture. Responses project only fields clients consume. Media URLs come from the plan.
+  description: Household video clients and the shared shelves fixture. Responses project only fields clients consume. Media URLs come from the plan. Every request names the profile it is for in X-Parlour-Profile once one is chosen; it is answered as that profile, or with a 412 when the sign-in is on another one (D173).
 security: [{device: []}]
 paths:
   /api/v1/server/identity:
@@ -876,6 +876,7 @@ components:
               channel_id: {type: string, format: uuid, description: A live channel or radio station. Its position is ignored.}
               file_id: {type: string, format: uuid}
               position_ms: {type: integer, format: int64}
+              moved: {type: boolean, description: False when a video still stands where it was last reported. The saved place then stays as it is.}
               duration_ms: {type: integer, format: int64}
               transcode_id: {type: string, format: uuid}
               session_id: {type: string, format: uuid, description: Echo the start response on progress and stopped.}

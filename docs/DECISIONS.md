@@ -3298,8 +3298,8 @@ with a word.
   current chapter: its notification, lock screen and headset buttons ask
   `BookPlayer`, which knows the other files and saves the place. The same
   profile can sign in again and its book goes on. Choosing another profile
-  stops it and waits for its last place to be saved first, because the
-  server files progress under whichever profile the token has. A video
+  stops it. Since D173 it no longer waits for the last place to be saved,
+  because a report names its profile. A video
   pauses the book, as on iOS; a phone call or another app's sound pauses it
   too. The shared calls name the client, so the server picks Android's formats.
 - **D130. An Android device says itself which channels it can't decode.**
@@ -3804,3 +3804,23 @@ with a word.
     pictures a title has stay until the new ones are here.
   - A provider has 20 seconds to answer, and three requests in a row without an
     answer end the job, because the scans wait for it.
+- **D173. A request says whose page it is for.** Decided 2026-12-27, in the full
+  review. The profile in use belongs to a browser's session or a device's sign-in,
+  and it can change behind a page's back: in another tab, or when the answer to a
+  choice gets lost. Places, marks and payments then went to whoever was chosen last.
+  - The web and the apps name the profile in `X-Parlour-Profile`. The server answers
+    as that profile or refuses with a 412, and never answers as another one. A
+    request without a name works as before.
+  - What plays keeps its profile until it stops, or until an hour after its last
+    report. A film goes on in one tab while someone else is chosen in another, and
+    its place is saved for the one who watches it. This is also so for a profile with
+    a PIN: whoever entered it here may finish what plays.
+  - On a refusal the web goes to the Home of the profile in use, and an app asks who
+    is watching. What an app still had to send waits until that profile is chosen
+    again.
+  - A player saves a place only when it moved. A film that stands still says so in its
+    reports (`moved: false`). Closing one that was paused hours ago then doesn't undo
+    what another device did.
+  - An app writes a place on the phone first, with the time it was reached. A place
+    that couldn't be sent for 15 seconds goes out with that time, and the newest of
+    all devices counts.

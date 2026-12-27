@@ -20,18 +20,18 @@ class PhoneTest {
     }
 
     @Test fun profileSelectionPrecedesAuthenticatedHome() = runTest {
-        val phone = Phone { _, path, body, token ->
+        val phone = Phone { _, path, body, by ->
             if (path == "items/v/artwork/poster?v=w300") {
                 assertNull(body)
-                assertEquals("fixture", token)
+                assertEquals("fixture", by?.token)
                 "YXJ0"
             } else if (path == "home") {
                 assertNull(body)
-                assertEquals("fixture", token)
+                assertEquals("fixture", by?.token)
                 """{"recently_added":[{"id":"v","kind":"movie","title":"Harbour"}],"extra":true}"""
             } else {
                 assertEquals("auth/devices/sign-in", path)
-                assertNull(token)
+                assertNull(by)
                 val request = Json.parseToJsonElement(requireNotNull(body)).jsonObject
                 if ("profile_id" !in request) {
                     assertFalse("pin" in request)
@@ -59,8 +59,9 @@ class PhoneTest {
         })
         assertEquals(listOf("https://lan", "https://origin"), probes)
         val events = mutableListOf<Pair<String, Long>>()
-        val phone = Phone { _, path, body, token ->
-            assertEquals("fixture", token)
+        val phone = Phone { _, path, body, by ->
+            assertEquals("fixture", by?.token)
+            assertEquals("p".takeUnless { path.startsWith("profiles") }, by?.profile, "each page's requests name its profile")
             when (path) {
                 "profiles" -> """[{"id":"p","name":"Alex","has_pin":false}]"""
                 "profiles/p/select" -> ""
@@ -80,10 +81,12 @@ class PhoneTest {
             }
         }
         phone.select(phone.restore(record).single(), "")
-        val plan = phone.plan(phone.detail(phone.library("l", TitleFilter(), null).single().id).id)
-        val session = phone.report(plan, plan.resumePositionMs)
-        phone.report(plan, 15100, session)
-        phone.report(plan, 16900, session, true)
+        val own = phone.of("p")
+        assertEquals("abc", own.server)
+        val plan = own.plan(own.detail(own.library("l", TitleFilter(), null).single().id).id)
+        val session = own.report(plan, plan.resumePositionMs)
+        own.report(plan, 15100, session)
+        own.report(plan, 16900, session, true)
         assertEquals(listOf("playback/start" to 5100L, "playback/progress" to 15100L, "playback/stopped" to 16900L), events)
     }
 
@@ -140,6 +143,30 @@ class PhoneTest {
         reports.event(15100, stopped = false)
         reports.event(16900, stopped = true)
         assertEquals(listOf("playback/start" to 5100L, "playback/progress" to 15100L, "playback/stopped" to 16900L), events)
+    }
+
+    @Test fun aFilmThatStandsStillSaysSo() = runTest {
+        val events = mutableListOf<String>()
+        var refuse = false
+        val phone = Phone { _, path, body, _ ->
+            when (path) {
+                "profiles" -> "[]"
+                "items/v/playback-info?client=ios" -> """{"item_id":"v","file_id":"f","stream_kind":"hls","stream_url":"/api/v1/movie","resume_position_ms":0,"subtitles":[]}"""
+                else -> {
+                    if (refuse) throw Unreachable()
+                    val report = Json.parseToJsonElement(body!!).jsonObject
+                    events.add("$path ${report["position_ms"]}" + if (report["moved"] == JsonPrimitive(false)) " still" else "")
+                    """{"session_id":"s"}"""
+                }
+            }
+        }
+        phone.restore("""{"token":"fixture"}""")
+        val reports = PlaybackReports(phone, phone.plan("v"))
+        reports.event(0, false)
+        refuse = true; assertFails { reports.event(9000, false) }; refuse = false
+        // Paused, and closed hours later: another device may have moved on.
+        reports.event(9000, false); reports.event(9000, false); reports.event(9000, true)
+        assertEquals(listOf("playback/start 0", "playback/progress 9000", "playback/progress 9000 still", "playback/stopped 9000 still"), events)
     }
 
     @Test fun changingAudioKeepsTheSessionAndTheNextEpisodeStartsItsOwn() = runTest {

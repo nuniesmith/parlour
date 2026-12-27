@@ -16,19 +16,19 @@ for one developer with AI assistance, not promises.
 - [x] R25-04 P1 Android: start without the saved sign-ins when their key is gone.
 - [x] R25-05 P2 Android: tell the server what the decoder does at 10 bits.
 - [ ] R25-56 P2 iPhone: HEVC films and surround sound play as they are.
-- [ ] R25-06 P1 Apps: closing a paused player doesn't send an old place.
-- [ ] R25-07 P1 iPhone: a profile switch that fails leaves no one's pages behind.
-- [ ] R25-08 P1 A report is saved for the profile that is playing.
-- [ ] R25-09 P2 Apps: an unsent newer place counts.
+- [x] R25-06 P1 Apps: closing a paused player doesn't send an old place (D173).
+- [x] R25-07 P1 iPhone: a profile switch that fails leaves no one's pages behind.
+- [x] R25-08 P1 A report is saved for the profile that is playing.
+- [x] R25-09 P2 Apps: an unsent newer place counts.
 - [ ] R25-10 P2 Apps: downloads open while the server answers with errors.
 - [ ] R25-11 P2 Apps: a damaged list of downloads doesn't lock the profile.
 - [ ] R25-12 P2 Downloads resume.
 - [ ] R25-13 P3 Apps: updating a download while it plays.
-- [ ] R25-57 P1 Apps: a place is on the phone before it is sent.
-- [ ] R25-58 P1 Apps: a profile switch without an answer mixes nothing.
-- [ ] R25-59 P1 Apps: a payment stays with who paid it.
+- [x] R25-57 P1 Apps: a place is on the phone before it is sent.
+- [x] R25-58 P1 Apps: a profile switch without an answer mixes nothing.
+- [x] R25-59 P1 Apps: a payment stays with who paid it.
 - [ ] R25-60 P2 iPhone: a long pause doesn't end a converted film.
-- [ ] R25-61 P2 Apps: a finished book stays finished.
+- [x] R25-61 P2 Apps: a finished book stays finished.
 - [ ] R25-62 P3 Apps: one viewing counts once on a slow connection.
 - [ ] R25-63 P3 A fast clock doesn't lose places.
 - [ ] R25-64 P3 Apps: the monthly podcast limit outlives a changed date.

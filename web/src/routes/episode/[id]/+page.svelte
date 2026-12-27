@@ -297,17 +297,7 @@
     if (!ep || !sid || !tell) return;
     const body = JSON.stringify(reportBody({ session_id: sid, listened_ms: takeListened() }));
     playingSince = null;
-    if (keepalive) {
-      void fetch('/api/v1/playback/stopped', {
-        method: 'POST',
-        credentials: 'same-origin',
-        keepalive: true,
-        headers: { 'content-type': 'application/json' },
-        body,
-      }).catch(() => {});
-    } else {
-      void api('/api/v1/playback/stopped', { method: 'POST', body });
-    }
+    void api('/api/v1/playback/stopped', { method: 'POST', keepalive, body }).catch(() => {});
   }
 
   function progressPath(): string {
@@ -338,11 +328,9 @@
     const pos = Math.round(position);
     if (pos === lastSavedPos) return;
     lastSavedPos = pos;
-    void fetch(progressPath(), {
+    void api(progressPath(), {
       method: 'PUT',
-      credentials: 'same-origin',
       keepalive: true,
-      headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ position_ms: pos, client_updated_at: new Date().toISOString() }),
     }).catch(() => {});
   }

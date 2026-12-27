@@ -148,7 +148,7 @@ class WatchTest {
                 val at = body?.get("position_ms")?.jsonPrimitive?.content
                 val session = body?.get("session_id")?.jsonPrimitive?.content
                 calls += listOfNotNull(host.substringBefore('.'), path.removePrefix("playback/").removePrefix("items/"),
-                    request.url.queryParameter("audio")?.let { "audio=$it" }, request.url.queryParameter("file_id"), request.url.queryParameter("part"), at, session, "plain".takeIf { body?.toString() == PLAIN_CAPS }).joinToString(" ")
+                    request.url.queryParameter("audio")?.let { "audio=$it" }, request.url.queryParameter("file_id"), request.url.queryParameter("part"), at, session, "still".takeIf { body?.get("moved")?.jsonPrimitive?.boolean == false }, "plain".takeIf { body?.toString() == PLAIN_CAPS }).joinToString(" ")
             }
             if (status == 0) throw IOException()
             if (path.startsWith("trickplay/")) {
@@ -341,6 +341,21 @@ class WatchTest {
         shown("Playback was stopped by an administrator.")
         assertEquals(1, player.opened.size)
         assertTrue("$calls", calls.none { "stopped" in it })
+    }
+
+    @Test fun aPausedFilmLeavesItsPlaceAlone() {
+        watch()
+        called("home start 6000")
+        move(42_000)
+        ui.runOnIdle { player.pause() }
+        called("home progress 42000 s1")
+        // Another device goes on from there, and this one is closed much later.
+        calls.clear()
+        ui.mainClock.advanceTimeBy(60_000)
+        called("home progress 42000 s1 still")
+        ui.runOnIdle { open = false }
+        called("home stopped 42000 s1 still")
+        assertTrue("$calls", calls.all { it.endsWith(" still") })
     }
 
     @Test fun theCountdownWaitsForTheStream() {

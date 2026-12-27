@@ -1,4 +1,3 @@
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
@@ -38,6 +37,9 @@ class KeepTest {
         var refused = false
         var manifest = manifest("v1", "aa", "bb")
         var place = 10_000L
+        var length = 120_000L
+        /** The profile the server has this sign-in on. */
+        var active = "me"
         var film = film("m1")
         var watched = 0L to false
         /** The file of the edition last played, once the film has several. */
@@ -48,16 +50,17 @@ class KeepTest {
         val owner = Owner("srv", "me", "Jo", false, "https://h")
         lateinit var keep: Keep
         var api = phone(null)
-        private fun phone(token: String?) = Phone(token = token) { method, path, body, _ -> keep.answer(method, path, if (offline) null else ({ server(method, path, body) })) }
+        private fun phone(token: String?) = Phone(token = token) { method, path, body, by -> keep.answer(method, path, if (offline) null else ({ server(by?.profile, method, path, body) })) }.of("me")
         init { open() }
         fun open() { keep = Keep(api, folder, owner, "https://h", test.backgroundScope, plays = { """{"caps":"PLAYS"}""" }, now = { NOW + test.currentTime }) }
         /** The app starts again without a server, so nobody signs in. */
         fun restartOffline() { offline = true; api = phone("offline"); open() }
         suspend fun signIn() = api.restore("""{"token":"fixture","identity":{"server_id":"srv"}}""")
 
-        private suspend fun server(method: String, path: String, body: String?): String {
+        private suspend fun server(profile: String?, method: String, path: String, body: String?): String {
             if (slow > 0) kotlinx.coroutines.delay(slow)
             if (!reachable) throw Unreachable()
+            if (profile != active) throw OtherProfile()
             if (body != null) sent.add("$method $path" to Json.parseToJsonElement(body).jsonObject)
             return when {
                 path == "profiles" -> "[]"
@@ -75,12 +78,16 @@ class KeepTest {
                     "tracks":[${song("w")},${song("k")}]}"""
                 path.startsWith("music/tracks/") -> """{"passages":[{"text":"Words of ${path.split('/')[2]}"}]}"""
                 path.endsWith("/chapters") -> """{"chapters":[]}"""
-                path == "audiobooks/b?client=ios" -> """{"id":"b","title":"Tides","authors":["Ann"],"duration_ms":120000,"has_cover":true,
+                path == "audiobooks/b?client=ios" -> """{"id":"b","title":"Tides","authors":["Ann"],"duration_ms":$length,"has_cover":true,
                     "progress":{"position_ms":$place,"finished":false},"tracks":[{"start_ms":0,"stream_url":"/api/v1/one"}],
                     "chapters":[{"title":"A","start_ms":0,"end_ms":120000}]}"""
                 path.endsWith("/bookmarks") -> "[]"
                 "artwork" in path -> "picture"
-                path == "sync/progress" -> """{"results":[${replies.removeFirstOrNull() ?: """{"status":"applied"}"""}]}"""
+                path == "sync/progress" && replies.isEmpty() -> {
+                    place = Json.parseToJsonElement(body!!).jsonObject["progress"]!!.jsonArray.last().jsonObject["position_ms"]!!.jsonPrimitive.long
+                    """{"results":[{"status":"applied"}]}"""
+                }
+                path == "sync/progress" -> """{"results":[${replies.removeFirst()}]}"""
                 method == "PUT" -> """{"position_ms":${Json.parseToJsonElement(body!!).jsonObject["position_ms"]},"finished":false}"""
                 path == "listening/sessions" -> """{"results":[]}"""
                 else -> """{"session_id":"s"}"""
@@ -230,15 +237,54 @@ class KeepTest {
     @Test fun anotherProfileNeitherLosesNorTakesWhatIsKept() = runTest {
         val rig = Rig(this); rig.signIn(); rig.downloaded()
         rig.keep.at("b", false, 20_000, false)
-        rig.sent.clear(); rig.slow = 100
-        // The next profile can't reach the book, and is chosen while it is being looked up.
-        val checking = launch { rig.keep.check() }; rig.after(1)
-        rig.keep.leave { rig.manifest = "gone" }
-        checking.join(); rig.keep.check(); rig.keep.push()
+        rig.sent.clear()
+        // The server took the choice of another one, who can't reach the book. Its answer was lost.
+        rig.active = "mia"; rig.manifest = "gone"
+        assertFailsWith<OtherProfile> { rig.keep.check() }
+        assertFailsWith<OtherProfile> { rig.keep.push() }
         assertNotNull(rig.item().copy, "it was dropped for them")
         assertTrue(rig.sent.isEmpty(), "its place was saved as theirs")
-        rig.open(); rig.keep.push()
+        rig.active = "me"; rig.keep.push()
         assertEquals(1, rig.bodies("POST sync/progress").size, "sent once its own profile is back")
+    }
+
+    @Test fun aServerThatNeverAnswersHoldsUpNoPlace() = runTest {
+        val rig = Rig(this); rig.length = 5 * 3_600_000L; rig.signIn(); rig.downloaded()
+        // A network, but no way to the server: every request takes 20 s to fail.
+        rig.slow = 20_000; rig.reachable = false
+        val player = rig.play(BookPlayerTest.Output { currentTime })
+        player.play(); rig.after(3_600_000)
+        rig.offline = true
+        assertTrue(player.position - rig.api.book("b").progress!!.positionMs <= 15_000, "written down as it is reached")
+        rig.offline = false
+        player.pause(); val paused = NOW + currentTime
+        // In the morning the server is back, and somebody else was further on in the night.
+        rig.after(8 * 3_600_000L); rig.slow = 0; rig.reachable = true; rig.sent.clear()
+        player.close(); rig.after(1); rig.keep.push()
+        val place = rig.bodies("POST sync/progress").single()["progress"]!!.jsonArray.single().jsonObject
+        assertEquals(listOf("${player.position}", isoTime(paused)), listOf("position_ms", "client_updated_at").map { place[it]!!.jsonPrimitive.content })
+        assertTrue(rig.bodies("PUT audiobooks/b/progress").isEmpty(), "not as if it was reached just now")
+    }
+
+    @Test fun aSlowAnswerDoesNotStandInForANewerPlace() = runTest {
+        val rig = Rig(this); rig.signIn(); rig.downloaded()
+        val player = rig.play(BookPlayerTest.Output { currentTime })
+        player.play(); rig.after(14_000)
+        rig.slow = 20_000; rig.after(20_000)
+        // The first answer comes after the second place was reached. Then the server is gone.
+        rig.reachable = false; rig.after(3_000)
+        rig.offline = true
+        assertEquals(40_000, rig.api.book("b").progress!!.positionMs)
+    }
+
+    @Test fun whatWasHeardAwayIsSentBeforeItsPageOpens() = runTest {
+        val rig = Rig(this); rig.signIn(); rig.downloaded()
+        rig.keep.at("b", false, 90_000, false)
+        assertEquals(90_000, rig.api.book("b").progress!!.positionMs)
+        // One that isn't kept, too.
+        rig.keep.at("c", false, 70_000, false); rig.sent.clear()
+        assertFails { rig.api.book("c") }
+        assertEquals(1, rig.bodies("POST sync/progress").size)
     }
 
     @Test fun aSlowServerIsNotWaitedForWhenThePageIsHere() = runTest {
@@ -425,6 +471,19 @@ class KeepTest {
         rig.offline = true
         assertTrue(rig.api.detail("f").userState!!.played, "95 of 100 seconds counts as watched")
         assertEquals(0, rig.keep.plan("f")!!.resumePositionMs)
+    }
+
+    @Test fun aKeptFilmClosedHoursLaterMovesNothing() = runTest {
+        val rig = Rig(this); rig.signIn(); rig.keepFilm()
+        val reports = PlaybackReports(rig.api, rig.keep.plan("f")!!, rig.keep)
+        reports.event(1000, false)
+        rig.reachable = false; reports.event(30_000, false); val paused = NOW + currentTime
+        rig.after(8 * 3_600_000L); rig.reachable = true; rig.sent.clear()
+        reports.event(30_000, false); reports.event(30_000, true)
+        assertEquals(listOf(JsonPrimitive(false)), rig.sent.map { it.second["moved"] }.distinct(), "another device may have moved on: ${rig.sent}")
+        rig.keep.push()
+        val place = rig.bodies("POST sync/progress").single()["progress"]!!.jsonArray.single().jsonObject
+        assertEquals(listOf("30000", isoTime(paused)), listOf("position_ms", "client_updated_at").map { place[it]!!.jsonPrimitive.content })
     }
 
     @Test fun theNextEpisodeFollowsOnlyWhenItIsHere() = runTest {

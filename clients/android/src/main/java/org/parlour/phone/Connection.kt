@@ -3,6 +3,7 @@ package org.parlour.phone
 import Gone
 import Keep
 import NotReady
+import OtherProfile
 import Phone
 import Server
 import StoppedByAdmin
@@ -15,6 +16,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.Dispatchers
@@ -62,7 +66,8 @@ class HttpFailure(val status: Int, val path: String = "", val reason: String? = 
 
 /** [signedIn]: the server is known, so a 404 is about what was asked for. */
 fun message(error: Throwable, signedIn: Boolean = false) = when (error) {
-    is HttpFailure -> error.reason ?: if (signedIn && error.status == 404) "That is no longer on the server."
+    is HttpFailure -> error.reason ?: if (error.status == 412) OtherProfile().message!!
+    else if (signedIn && error.status == 404) "That is no longer on the server."
     else if (signedIn && error.status == 409 && error.path.startsWith("profiles/")) "You already have a profile with that name."
     else if (signedIn && error.status == 409) "That changed somewhere else. Check it and try again."
     else when (error.status) {
@@ -70,18 +75,25 @@ fun message(error: Throwable, signedIn: Boolean = false) = when (error) {
         429 -> "Too many attempts. Wait before trying again."
         else -> "Server returned ${error.status}. Check your server version and access."
     }
-    is Gone -> error.message!!
+    is Gone, is OtherProfile -> error.message!!
     is IOException, is Unreachable -> "Server unavailable. Check your network and try again."
     else -> "Check the HTTPS address and server version."
 }
 
-/** [offline]: opened without the server, so nothing is sent and only downloads answer. */
-class Connection(val base: String, val token: String? = null, private val client: OkHttpClient = http, val offline: Boolean = false) {
+/** [offline]: opened without the server, so nothing is sent and only downloads answer.
+ *  [profile]: whose pages it serves. The server is told, and never answers as another's (D173). */
+class Connection(val base: String, val token: String? = null, private val client: OkHttpClient = http, val offline: Boolean = false, val profile: String? = null) {
+    /** The same sign-in, for the pages of [profile]. */
+    fun of(profile: String?) = Connection(base, token, client, offline, profile)
+
+    /** The server says the sign-in is on another profile. */
+    internal var strayed by mutableStateOf(false)
+
     /** The profile's downloads. A TV has none. */
     internal var keep: Keep? = null
 
     /** The shared calls, for the screens that use them. */
-    internal val phone by lazy { Phone("android", if (offline) "offline" else token, { if (playsFlac) "flac" else "" }) { method, path, body, _ ->
+    internal val phone by lazy { Phone("android", if (offline) "offline" else token, { if (playsFlac) "flac" else "" }, profile) { method, path, body, _ ->
         val ask = suspend { ask(method, path, body) }
         keep?.answer(method, path, ask.takeUnless { offline }) ?: ask()
     } }
@@ -89,6 +101,7 @@ class Connection(val base: String, val token: String? = null, private val client
     private suspend fun ask(method: String, path: String, body: String?): String {
         val answer = try { send(method, path, body) }
             catch (e: HttpFailure) { throw if (method == "HEAD" && e.status == 503) NotReady()
+                else if (e.status == 412) OtherProfile()
                 else if (path.startsWith("livetv/") && e.reason != null) TransportError(e.reason)
                 else if (keep != null && e.status == 404) Gone()
                 // A proxy answers, the server doesn't.
@@ -116,6 +129,7 @@ class Connection(val base: String, val token: String? = null, private val client
         if (offline) throw IOException()
         val request = Request.Builder().url(origin(base) + "/api/v1/" + path)
         token?.let { request.header("Authorization", "Bearer $it") }
+        profile?.let { request.header("X-Parlour-Profile", it) }
         if (!isPicture(path)) request.cacheControl(CacheControl.Builder().noStore().build())
         // OkHttp refuses a PUT or POST with no body at all.
         request.method(method, body?.toRequestBody("application/json".toMediaType()) ?: ByteArray(0).toRequestBody().takeIf { method in listOf("POST", "PUT", "PATCH") })
@@ -127,6 +141,7 @@ class Connection(val base: String, val token: String? = null, private val client
             waiting.invokeOnCancellation { call.cancel() }
             try { waiting.resume(call.execute().use {
                 if (path == "playback/progress" && it.code == 409) throw StoppedByAdmin()
+                if (it.code == 412) strayed = true
                 if (!it.isSuccessful) throw HttpFailure(it.code, path, reason(it, path))
                 it.body?.bytes() ?: byteArrayOf()
             }) } catch (e: Exception) { waiting.resumeWithException(e) }

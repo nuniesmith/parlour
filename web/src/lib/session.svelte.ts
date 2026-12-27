@@ -2,7 +2,7 @@
 // profile, and the libraries that profile can see. Loaded once
 // by the app shell; pages read from here instead of refetching.
 
-import { api } from './api';
+import { api, askAs } from './api';
 import type { Library, Me, Profile } from './types';
 
 export type Signal = 'up' | 'down' | 'not_interested';
@@ -28,6 +28,7 @@ export async function loadSession(): Promise<SessionState> {
   const mine = await api<Me>('/api/v1/auth/me');
   session.feedback = {};
   session.saving = {};
+  askAs(mine.data?.active_profile?.id ?? null);
   if (mine.status === 401 || !mine.data) {
     session.me = null;
     session.profiles = [];
@@ -65,6 +66,7 @@ export async function selectProfile(
 
 export async function signOut(): Promise<void> {
   await api('/api/v1/auth/logout', { method: 'POST' });
+  askAs(null);
   session.feedback = {};
   session.me = null;
   session.profiles = [];

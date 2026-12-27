@@ -58,6 +58,9 @@ their own. So accounts are core, not polish:
   "Device tokens (CL1)".
 - `profiles` — household members under a user (e.g. kids), with
   optional PINs, their own watch state, library access, rating limits.
+  A session or device is on one of them at a time. The web and the apps
+  name the one they show with every request (`X-Parlour-Profile`), and
+  the server refuses (412) instead of answering as another (D173).
 - `watch_state` is per profile + item: position, played, favourites.
 - Per-user defaults: audio language, subtitle language/mode. There
   are no quality controls (D46). T6 replaces the profile cap with

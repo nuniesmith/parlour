@@ -116,13 +116,6 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
     /** Stops following the downloads, before another [Keep] does. What is being fetched goes on. */
     fun close() = jobs.cancel()
 
-    /** The sign-in is another profile's now: what wasn't sent yet waits for this one's next. */
-    private var left = false
-
-    /** Moves the sign-in to another profile with [select], while nothing of this one is on its way:
-     *  its places would be saved as theirs, and what they can't reach would be dropped here. */
-    suspend fun leave(select: suspend () -> Unit) = sending.withLock { select(); left = true; close() }
-
     internal fun find(id: String) = kept.find { it.id == id }
 
     /** A file of the edition that is kept, or is coming. */
@@ -248,12 +241,19 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
      *  With a kept answer at hand, a slow server isn't waited for. */
     suspend fun answer(method: String, path: String, send: (suspend () -> String)?): String {
         val item = if (method == "GET") kept.find { it.id != collecting && it.copy?.let { copy -> at(copy, path) >= 0 } == true } else null
+        val asked = now()
+        val ask: (suspend () -> String)? = send?.let { suspend {
+            // What was heard here goes first, so that the title's page says the newer place.
+            if (method == "GET" && heard.places.any { !it.sent && path.substringBefore('?').endsWith("/" + it.id) }) try { push() }
+                catch (e: CancellationException) { throw e } catch (_: TransportError) { /* Its own request says what is wrong. */ }
+            it()
+        } }
         if (item == null) {
-            val fresh = (send ?: throw Unreachable())()
-            placed(method, path, fresh)
+            val fresh = (ask ?: throw Unreachable())()
+            placed(method, path, fresh, asked)
             return fresh
         }
-        val fresh = if (send == null) null else try { withTimeoutOrNull(5000) { send() } } catch (_: Unreachable) { null }
+        val fresh = if (ask == null) null else try { withTimeoutOrNull(5000) { ask() } } catch (_: Unreachable) { null }
         val copy = find(item.id)?.copy
         if (fresh == null) {
             val text = copy?.let { files.read(answer(item, it, path)) } ?: throw Unreachable()
@@ -277,10 +277,12 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
     /** What is kept of an answer, without asking the server. */
     internal fun saved(path: String) = kept.firstNotNullOfOrNull { item -> item.copy?.takeIf { at(it, path) >= 0 }?.let { files.read(answer(item, it, path)) } }
 
-    /** Notes where the server says a book is now, after a write. */
-    private fun placed(method: String, path: String, answer: String) {
+    /** Notes where the server says a book is now, after a write that began at [asked]. */
+    private fun placed(method: String, path: String, answer: String, asked: Long) {
         val parts = path.split('/')
         if (method != "PUT" && method != "DELETE" || parts.size != 3 || parts[2] != "progress") return
+        // The listener may have moved on while it was sent.
+        if (heard.places.any { it.id == parts[1] && it.at > asked }) return
         val episode = parts[0] == "podcast-episodes"
         if (method == "PUT") reached(parts[1], episode, Json.parseToJsonElement(answer))
         else put(Place(parts[1], episode, 0, false, now(), true))
@@ -314,6 +316,10 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
     internal fun at(plan: Plan, position: Long) = at(plan.itemId, false, position,
         plan.durationMs?.let { it > 0 && position * 100 >= it * 90 } == true || heard.places.find { it.id == plan.itemId }?.finished == true, plan.fileId.ifEmpty { null })
 
+    /** Whether the place in [id] has waited to be sent. Another device may have moved on by now, so it goes
+     *  with [push], which says when it was reached. */
+    internal fun waited(id: String) = heard.places.any { it.id == id && !it.sent && now() - it.at > 15_000 }
+
     /** The server took [position] as it was reached. */
     internal fun told(id: String, position: Long) { heard.places.find { it.id == id && it.position == position }?.let { put(it.copy(sent = true)) } }
 
@@ -327,7 +333,6 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
 
     /** Sends what was heard while away. Throws when the server can't be reached; nothing is lost then. */
     suspend fun push() = sending.withLock {
-        if (left) return@withLock
         while (true) {
             val places = heard.places.filter { !it.sent }.take(100)
             if (places.isEmpty()) break
@@ -349,15 +354,15 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
     }
 
     /** Looks for newer versions, and drops what this profile can no longer reach (API-AUDIO §7.2). */
-    suspend fun check() = kept.filter { it.copy != null && !it.wanted }.forEach { item -> sending.withLock {
-        if (!left) try {
+    suspend fun check() = kept.filter { it.copy != null && !it.wanted }.forEach { item ->
+        try {
             // Asking for a film's manifest can start a copy, so only its page is asked for.
-            if (item.video) { api.text(detail(item)); return@withLock }
+            if (item.video) { api.text(detail(item)); return@forEach }
             val manifest = api.manifest(item.id, item.episode, item.album)
             if (manifest.downloadable && manifest.version != item.copy?.version) { if (item.id !in changed) changed.add(item.id) }
             else if (manifest.downloadable) changed.remove(item.id)
         } catch (_: Gone) { remove(item.id) }
-    } }
+    }
 
     private fun work(id: String) { working[id] = scope.launch(jobs) { try { fetch(id) } catch (e: CancellationException) { throw e } catch (e: Exception) {
         stop(id, (e as? TransportError)?.message ?: "Could not download this. Try again.")

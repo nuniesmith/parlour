@@ -51,7 +51,7 @@ import platform.UIKit.UIUserInterfaceIdiomPad
 import platform.VideoToolbox.VTIsHardwareDecodeSupported
 
 interface Transport {
-    fun send(origin: String, path: String, method: String, body: String?, token: String?, done: (String?, String?) -> Unit)
+    fun send(origin: String, path: String, method: String, body: String?, by: Signed?, done: (String?, String?) -> Unit)
     fun entries(): List<String>
     fun load(address: String): String?
     fun store(address: String, record: String?): Boolean
@@ -124,15 +124,16 @@ interface Viewing {
     fun next(position: Long, done: (Plan?) -> Unit)
 }
 
-private suspend fun Transport.call(origin: String, path: String, method: String = "GET", body: String? = null, token: String? = null) =
+private suspend fun Transport.call(origin: String, path: String, method: String = "GET", body: String? = null, by: Signed? = null) =
     suspendCancellableCoroutine<String> { continuation ->
-        send(origin, path, method, body, token) { data, message ->
+        send(origin, path, method, body, by) { data, message ->
             if (continuation.isActive) {
                 if (data != null) continuation.resume(data)
                 else if (message == STOPPED_BY_ADMIN) continuation.resumeWith(Result.failure(StoppedByAdmin()))
                 else if (message == NOT_READY) continuation.resumeWith(Result.failure(NotReady()))
                 else if (message == UNREACHABLE) continuation.resumeWith(Result.failure(Unreachable()))
                 else if (message == GONE) continuation.resumeWith(Result.failure(Gone()))
+                else if (message == OTHER_PROFILE) continuation.resumeWith(Result.failure(OtherProfile()))
                 else continuation.resumeWith(Result.failure(TransportError(message.orEmpty())))
             }
         }
@@ -209,8 +210,8 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     val purse = remember { PhonePurse(transport) }
     var boosts by remember { mutableStateOf<Boosts?>(null) }
     var keep by remember { mutableStateOf<Keep?>(null) }
-    /** What the open player asks and sends. It goes on after the player is closed, until its last place is saved. */
-    var sending by remember { mutableStateOf<CompletableJob?>(null) }
+    /** The server says the sign-in is on another profile than the one on screen. */
+    var strayed by remember { mutableStateOf(false) }
     /** Opened from the sign-in screen without the server: nothing is sent. */
     var offline by remember { mutableStateOf(false) }
     /** The saved sign-in in use, by the address it is kept under. */
@@ -267,14 +268,20 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         }
         player = null; radio?.close(); radio = null
         music?.close(); music = null
-        sending?.complete()
         pages.removeAll { it.nowPlaying || it.lyrics != null }
     }
-    fun connect(address: String) = Phone { method, path, body, token ->
-        val send: suspend () -> String = { transport.call(address, path, method, body, token) }
-        keep?.answer(method, path, send) ?: send()
+    fun connect(address: String) = Phone { method, path, body, by ->
+        val send: suspend () -> String = { transport.call(address, path, method, body, by) }
+        try { keep?.takeIf { it.owner.viewer == by?.profile }?.answer(method, path, send) ?: send() }
+        catch (e: OtherProfile) { if (by?.profile == personal?.viewer?.id) strayed = true; throw e }
     }
-    fun forPlayer() = SupervisorJob(scope.coroutineContext[Job]).let { sending = it; scope + it }
+    // The answer to a choice never came, though the server took it, or the profile was removed.
+    LaunchedEffect(strayed, busy) {
+        if (strayed && !busy) try { profiles = phone?.profiles(); selected = null; error = OtherProfile().message!! }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* The next request finds out again. */ }
+        finally { strayed = false }
+    }
     fun removeDownload(id: String) {
         if (player?.book?.id == id && player?.local == true || music?.playsFrom(id) == true) closePlayer()
         keep?.remove(id)
@@ -306,16 +313,19 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
             finally { busy = false }
         }
     }
+    /** Leaves nothing of the profile on screen, or to send from. */
+    fun leave() {
+        pages.clear(); shelves = null; home = null; personal = null; likes = null; recent = null; asking = null; boosts = null
+        signed = false; strayed = false; keep?.close(); keep = null
+    }
     /** Opens [viewer]'s Home: after signing in, or from another profile. */
     suspend fun enter(viewer: Viewer) {
         val api = phone!!
         val entered = pin
         val other = viewer.id != personal?.viewer?.id
-        // Another profile's book stops, and its last place is saved while the server still counts it as theirs.
-        if (other) { closePlayer(); sending?.join() }
+        if (other) closePlayer()
         if (restored) {
-            val select = suspend { api.select(viewer, entered) }
-            keep?.takeIf { other }?.leave(select) ?: select()
+            api.select(viewer, entered)
             if (viewer.hasPin) transport.load(saved)?.let { transport.store(saved, it.withPin(viewer.id, entered)) }
         } else {
             api.signIn(name, password, viewer, entered)
@@ -328,16 +338,20 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
             catch (_: Exception) { error = "Signed in for this session only." }
         }
         if (other) {
-            val viewer = api.viewer()
-            val first = api.home()
-            pages.clear(); shelves = null; homeScroll.requestScrollToItem(0)
-            openKeep(api, viewer)
+            // Before anything else can fail: the server is on this one now.
+            leave()
+            val own = api.of(viewer.id)
+            phone = own
+            val entering = own.viewer()
+            val first = own.home()
+            homeScroll.requestScrollToItem(0)
+            openKeep(own, entering)
             home = first
-            personal = Personal(api, viewer)
-            likes = Likes(api)
-            recent = RecentSearches(api)
-            asking = Asking(api)
-            boosts = api.server?.let { Boosts.of(api, purse, it, viewer.id) }?.also { it.startSettling() }
+            personal = Personal(own, entering)
+            likes = Likes(own)
+            recent = RecentSearches(own)
+            asking = Asking(own)
+            boosts = own.server?.let { Boosts.of(own, purse, it, viewer.id) }?.also { it.startSettling() }
             signed = true
         }
         profiles = null; selected = null; pin = ""
@@ -376,7 +390,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         if (player?.book?.id != book.id) {
             closePlayer()
             // Speed is kept per book, and per show.
-            player = BookPlayer(phone!!, keep?.local(book, episode) ?: book, origin, transport.speaker(), forPlayer(), savedSpeed(episode?.podcastId ?: book.id), episode, keep = keep,
+            player = BookPlayer(phone!!, keep?.local(book, episode) ?: book, origin, transport.speaker(), scope, savedSpeed(episode?.podcastId ?: book.id), episode, keep = keep,
                 heard = boosts?.let { { heard, ms -> heard.payee?.let { to -> it.heard(to, ms) } } })
         }
         from?.let { player?.seek(it) }
@@ -476,13 +490,13 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     fun watch(channel: Channel) { chosen(); transport.watch(LiveTv(phone!!, origin, channel, scope)) }
     fun listen(station: Station) {
         chosen()
-        if (radio?.station?.id != station.id) { closePlayer(); radio = RadioPlayer(phone!!, station, origin, transport.speaker(), forPlayer()) }
+        if (radio?.station?.id != station.id) { closePlayer(); radio = RadioPlayer(phone!!, station, origin, transport.speaker(), scope) }
         if (radio?.playing == false && radio?.tuning == false) radio?.play()
     }
     /** The player that is open, or a new one in place of whatever else plays. */
     fun songs(): MusicPlayer {
         chosen()
-        if (music == null) { closePlayer(); music = MusicPlayer(phone!!, origin, transport.speaker(), forPlayer(), local = { keep?.song(it) }, even = savedEven()) }
+        if (music == null) { closePlayer(); music = MusicPlayer(phone!!, origin, transport.speaker(), scope, local = { keep?.song(it) }, even = savedEven()) }
         return music!!
     }
     fun openAlbum(id: String) {
@@ -534,9 +548,9 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         }
     }
     fun disconnect() {
-        closePlayer(); pages.clear(); shelves = null; personal = null; likes = null; recent = null; asking = null; boosts = null
-        origin = ""; signed = false; home = null; profiles = null; selected = null; error = ""; phone = null; restored = false
-        keep?.close(); keep = null; owners = transport.files().owners()
+        closePlayer(); leave()
+        origin = ""; profiles = null; selected = null; error = ""; phone = null; restored = false
+        owners = transport.files().owners()
     }
     fun switchProfile() = run { profiles = phone!!.profiles() }
     fun openRequests() {
@@ -797,3 +811,6 @@ private const val NOT_READY = "not-ready"
 /** What it answers when the server gave no answer, and for a 404. */
 private const val UNREACHABLE = "unreachable"
 private const val GONE = "gone"
+
+/** What it answers for a 412. */
+private const val OTHER_PROFILE = "other-profile"

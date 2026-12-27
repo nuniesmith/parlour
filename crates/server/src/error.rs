@@ -28,6 +28,10 @@ pub enum AppError {
     Unauthorized(String),
     #[error("conflict: {0}")]
     Conflict(String),
+    /// D173: the request is for a profile's page, and the session or device
+    /// is on another profile now. 412.
+    #[error("another profile is in use")]
+    OtherProfile,
     #[error("rate limited, retry in {0}s")]
     RateLimited(u64),
     /// An outside service Parlour asked on the caller's behalf failed
@@ -73,6 +77,11 @@ impl AppError {
             AppError::BadRequest(why) => (StatusCode::BAD_REQUEST, "bad_request", why.clone()),
             AppError::Unauthorized(why) => (StatusCode::UNAUTHORIZED, "unauthorized", why.clone()),
             AppError::Conflict(why) => (StatusCode::CONFLICT, "conflict", why.clone()),
+            AppError::OtherProfile => (
+                StatusCode::PRECONDITION_FAILED,
+                "other_profile",
+                "another profile is in use here now".to_string(),
+            ),
             AppError::RateLimited(secs) => (
                 StatusCode::TOO_MANY_REQUESTS,
                 "rate_limited",

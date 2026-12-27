@@ -72,7 +72,7 @@ use parlour_playback::{
     CapsSource, DeviceCaps, FileFacts, FileFormat, SubtitleChoice,
 };
 
-use crate::auth::{AdminUser, AuthUser, ClientIp, UnreadableHop};
+use crate::auth::{AdminUser, AuthUser, ClientIp, Credential, UnreadableHop};
 
 /// Optional-auth extractor: media URLs are authorised by stream
 /// token *or* session cookie, so a missing/invalid session must
@@ -123,6 +123,8 @@ pub struct SessionInfo {
     /// Video copies start counting at the start report. Video encodes
     /// already count in the transcode registry from playback-info.
     copy_route: Option<crate::uplink::Route>,
+    /// The browser session or device it plays on.
+    credential: Credential,
     pub profile_id: Uuid,
     pub item_id: Uuid,
     pub file_id: Option<Uuid>,
@@ -3566,6 +3568,10 @@ struct ReportBody {
     channel_id: Option<Uuid>,
     file_id: Option<Uuid>,
     position_ms: Option<i64>,
+    /// D173, videos only: false when the player still stands where it last
+    /// reported. The saved place then stays as it is: another device may
+    /// have moved on since.
+    moved: Option<bool>,
     duration_ms: Option<i64>,
     /// The id `start` returned. Optional: without it the session
     /// is matched by profile + item.
@@ -3581,6 +3587,18 @@ struct ReportBody {
     /// measured (`crate::qoe::Qoe`). Read field by field and never a
     /// reason to refuse the report, so any JSON is taken here.
     qoe: Option<serde_json::Value>,
+}
+
+/// Whether something plays as `profile` on this browser session or device
+/// (D173).
+pub(crate) fn plays_as(state: &PlaybackState, credential: Credential, profile: Uuid) -> bool {
+    let now = Utc::now();
+    state.sessions.lock().unwrap().values().any(|s| {
+        s.credential == credential
+            && s.profile_id == profile
+            && !s.stopped
+            && (now - s.last_seen).num_seconds() <= SESSION_FORGET_SECS
+    })
 }
 
 /// Find the session a report belongs to: by id when the client
@@ -3742,9 +3760,15 @@ async fn upsert_position(
     body: &ReportBody,
     bump_count: bool,
 ) -> Result<(), AppError> {
-    let mut position = body.position_ms.unwrap_or(0).max(0);
+    let mut position = body
+        .position_ms
+        .filter(|_| body.moved != Some(false))
+        .map(|p| p.max(0));
+    if position.is_none() && !bump_count {
+        return Ok(());
+    }
     let mut duration = body.duration_ms;
-    let mut played = watched(position, duration);
+    let mut played = position.is_some_and(|p| watched(p, duration));
     let mut bump_count = bump_count;
     // D159: a part reports its own place. The film's is saved.
     let parts = match body.file_id {
@@ -3754,26 +3778,27 @@ async fn upsert_position(
     if let Some(at) = parts.iter().position(|p| Some(p.id) == body.file_id) {
         bump_count &= at == 0;
         if let (Some(start), Some(total)) = (parts[at].start_ms, parts[at].total_ms) {
-            position += start;
+            position = position.map(|p| p + start);
             duration = Some(total);
-            played = watched(position, duration);
+            played = position.is_some_and(|p| watched(p, duration));
         } else {
             played &= at + 1 == parts.len();
         }
     }
     sqlx::query(
         "INSERT INTO user_data (profile_id, item_id, position_ms, duration_ms, played, last_played_at, play_count, updated_at, position_at, file_id)
-         VALUES ($1, $2, $3, $4, $5, now(), $6, now(), now(),
+         VALUES ($1, $2, COALESCE($3, 0), $4, $5, now(), $6, now(), now(),
                  (SELECT id FROM media_files WHERE id = $7 AND item_id = $2))
          ON CONFLICT (profile_id, item_id) DO UPDATE SET
-            position_ms = EXCLUDED.position_ms,
+            position_ms = COALESCE($3, user_data.position_ms),
             duration_ms = COALESCE(EXCLUDED.duration_ms, user_data.duration_ms),
             played = user_data.played OR EXCLUDED.played,
             last_played_at = now(),
             play_count = user_data.play_count + $6,
             updated_at = now(),
-            position_at = now(),
-            file_id = COALESCE(EXCLUDED.file_id, user_data.file_id)",
+            position_at = CASE WHEN $3 IS NULL THEN user_data.position_at ELSE now() END,
+            file_id = CASE WHEN $3 IS NULL THEN user_data.file_id
+                           ELSE COALESCE(EXCLUDED.file_id, user_data.file_id) END",
     )
     .bind(profile_id)
     .bind(body.item_id)
@@ -3852,7 +3877,7 @@ async fn report_start(
     let (client, remote) = client_and_remote(&app, &body, ip, version, &headers);
     match report_target(&kind, body.item_id) {
         ReportTarget::Listen(target) => {
-            return listen_start(&app, profile_id, target, body, client, remote).await
+            return listen_start(&app, &user, profile_id, target, body, client, remote).await
         }
         ReportTarget::Live => {
             return live_start(&app, &user, profile_id, body, client, remote).await
@@ -3885,6 +3910,7 @@ async fn report_start(
                     crate::client_addr::network_of(ip),
                     unreadable,
                 )),
+                credential: user.credential,
                 profile_id,
                 item_id: body.item_id,
                 file_id: body.file_id,
@@ -3935,7 +3961,7 @@ async fn report_progress(
     match report_target(&kind, body.item_id) {
         ReportTarget::Listen(target) => {
             let (client, remote) = client_and_remote(&app, &body, ip, version, &headers);
-            return listen_progress(&app, profile_id, target, body, client, remote).await;
+            return listen_progress(&app, &user, profile_id, target, body, client, remote).await;
         }
         // LTV6: a live session keeps its place in Now Playing; nothing
         // is written.
@@ -4105,6 +4131,7 @@ fn listen_labels(client: &ClientInfo) -> crate::listening::ClientLabels {
 /// closes.
 async fn listen_start(
     app: &AppState,
+    user: &AuthUser,
     profile_id: Uuid,
     target: crate::listening::Target,
     body: ReportBody,
@@ -4131,6 +4158,7 @@ async fn listen_start(
     sessions.insert(
         session_id,
         SessionInfo {
+            credential: user.credential,
             profile_id,
             item_id: body.item_id,
             file_id: None,
@@ -4159,6 +4187,7 @@ async fn listen_start(
 /// player to use from then on.
 async fn listen_progress(
     app: &AppState,
+    user: &AuthUser,
     profile_id: Uuid,
     target: crate::listening::Target,
     body: ReportBody,
@@ -4212,6 +4241,7 @@ async fn listen_progress(
         // database's, so it comes back into Now Playing here.
         let entry = sessions.entry(session.id).or_insert_with(|| SessionInfo {
             copy_route: None,
+            credential: user.credential,
             profile_id,
             item_id: body.item_id,
             file_id: None,
@@ -4280,6 +4310,7 @@ async fn live_start(
         sessions.insert(
             session_id,
             SessionInfo {
+                credential: user.credential,
                 profile_id,
                 item_id: channel_id,
                 file_id: None,

@@ -315,7 +315,8 @@ internal class Boosts(private var api: Phone, private val purse: Purse, private 
     companion object {
         private val open = mutableMapOf<String, Boosts>()
 
-        /** The profile's one and only: two would each write their own journal. */
+        /** The profile's one and only: two would each write their own journal. [api] names the profile, so a payment
+         *  that ends after another one was chosen is still recorded for who made it (D173). */
         fun of(api: Phone, purse: Purse, server: String, viewer: String) = open.getOrPut("$server/$viewer") { Boosts(api, purse, "$server/$viewer") }
             .also { it.api = api }
 

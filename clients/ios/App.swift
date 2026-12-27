@@ -166,7 +166,7 @@ final class Connection: NSObject, Transport {
     /// R21-04: an admin stopped the session; close the player as if Done.
     func close() { watching?.close() }
 
-    func send(origin: String, path: String, method: String, body: String?, token: String?,
+    func send(origin: String, path: String, method: String, body: String?, by: Signed?,
               done: @escaping (String?, String?) -> Void) {
         guard let url = URL(string: origin), url.scheme?.lowercased() == "https",
               let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
@@ -185,7 +185,8 @@ final class Connection: NSObject, Transport {
             request.httpBody = Data(body.utf8)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+        if let by { request.setValue("Bearer " + by.token, forHTTPHeaderField: "Authorization") }
+        if let profile = by?.profile { request.setValue(profile, forHTTPHeaderField: "X-Parlour-Profile") }
         // Posters, channel logos and programme icons.
         let picture = ["/artwork", "/logo", "/icon"].contains(where: path.contains)
         (picture ? pictures : session).dataTask(with: request) { data, response, _ in
@@ -201,6 +202,7 @@ final class Connection: NSObject, Transport {
             case 429: done(nil, "Too many attempts. Wait before retrying.")
             // R21-04: keep in sync with STOPPED_BY_ADMIN in PhoneController.kt.
             case 409 where path == "playback/progress": done(nil, "stopped-by-admin")
+            case 412: done(nil, "other-profile") // OTHER_PROFILE there.
             case 503 where method == "HEAD": done(nil, "not-ready") // NOT_READY there.
             // The server says which limit was reached, or what is not set up (D125).
             case 400...599 where status != 500 && (path.hasPrefix("requests") || path.hasPrefix("discover/")):
@@ -209,12 +211,12 @@ final class Connection: NSObject, Transport {
             case 400...599 where status != 404 && status != 500 && path.hasPrefix("livetv/"):
                 done(nil, reason(data) ?? "Could not reach Parlour. Check the address and connection.")
             // Before signing in, these more likely mean the wrong address.
-            case 400 where token != nil: done(nil, "The server did not accept that.")
+            case 400 where by != nil: done(nil, "The server did not accept that.")
             case 409 where path.hasPrefix("profiles/"): done(nil, "You already have a profile with that name.")
             // Both in words by PhoneController.kt. 502 to 504: a proxy answers, the server doesn't.
-            case 404 where token != nil: done(nil, "gone")
+            case 404 where by != nil: done(nil, "gone")
             case 0, 502, 503, 504: done(nil, "unreachable")
-            case 409 where token != nil: done(nil, "That changed somewhere else. Check it and try again.")
+            case 409 where by != nil: done(nil, "That changed somewhere else. Check it and try again.")
             default: done(nil, "Could not reach Parlour. Check the address and connection.")
             }
         }.resume()

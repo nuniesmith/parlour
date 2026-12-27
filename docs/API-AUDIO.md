@@ -86,6 +86,8 @@ additive; the statuses are unchanged):
 - **2026-12-02, review/fix loop.** The framework's 400 / 415 / 422
   answers are JSON (above), and a failed AAC copy is 500
   `conversion_failed` instead of 500 `internal_error` (§5.6).
+- **2026-12-27, D173.** A request can name its profile, and is refused with a
+  412 when another one is in use (§3.3). Without the header nothing changes.
 
 ---
 
@@ -309,6 +311,16 @@ A token also reads, adds to and clears its own profile's recent searches:
 
   `POST /profiles/{id}/select` changes that selection on this device
   only. Protected profiles require a PIN, with the web's rate limit.
+
+  **Name the profile with every request (D173),** in the header
+  `X-Parlour-Profile: <profile id>`. The answer to a `select` can get lost,
+  and then the server acts as another profile than the app shows. With the
+  name it never does: it answers as that profile, or with a 412
+  `other_profile` when the token is on another one. The app then asks who is
+  using it, and keeps its outboxes for the profile they belong to. What still
+  plays for the profile that was left is the exception: its reports and
+  places are taken until it stops. `/auth/*` and `/profiles*` don't look at
+  the header.
 - **Never an admin.** `is_admin` is false for a token everywhere, even
   an admin's own.
 - **No expiry.** It lasts until it is revoked.
@@ -1351,6 +1363,7 @@ These never sync through the server, and there is no route for them:
 | 400 `bad_request` / 415 `unsupported_media_type` / 422 `unprocessable` | A body that isn't JSON (400), has no JSON content type (415), or has a missing or mistyped field (422). The whole call is refused. The `message` is the framework's sentence | JSON (plain text before 2026-12-02) |
 | 401 `unauthorized` | `not signed in` (no credential); `device token not recognised` (revoked, malformed, a disabled user, a non-Bearer header); `device tokens aren't accepted here` (a route off the allowlist); `media access denied` (a stream URL with an expired or missing token); `this device was signed out` (a stream URL minted under a revoked token); `this stream was stopped` (an admin stop) | JSON |
 | 404 `not_found` | Gone, **or out of the profile's reach**: no grant, or an explicit show or episode with D41 off. The two are never told apart. On the sign-in, `no such profile` | JSON |
+| 412 `other_profile` | The request named a profile, and the token is on another one (§3.3) | JSON |
 | 409 `conflict` | A live progress report after an admin stop; a playlist duplicate or a reorder that doesn't name every entry | JSON |
 | 429 `rate_limited` | Sign-in backoff; the message gives the seconds left | JSON |
 | 500 `conversion_failed` | An AAC copy that can't be made (§5.6) | JSON |

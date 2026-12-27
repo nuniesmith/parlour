@@ -108,6 +108,10 @@
   // The id the server gave this playback session, sent back on
   // every later report so two tabs on one item stay distinct.
   let sessionId: string | null = null;
+  // The file and the place in it that were last saved. A player that
+  // stands still, or closes hours later, says so: another device may
+  // have moved on since (D173).
+  let saved = '';
   // An admin ended this session from the Dashboard (UI3).
   let stoppedByAdmin = $state(false);
 
@@ -198,11 +202,14 @@
     if (kind === 'progress' && !reported) return Promise.resolve();
     const sentFor = info.file_id;
     const lengthMs = mediaDurationMs();
+    const at = positionMs ?? playheadMs();
+    const place = `${info.file_id} ${at}`;
     const body: Record<string, unknown> = {
       item_id: info.item_id,
       file_id: info.file_id,
       transcode_id: info.transcode_id,
-      position_ms: positionMs ?? playheadMs(),
+      position_ms: at,
+      moved: place === saved ? false : undefined,
       duration_ms: lengthMs ? Math.round(lengthMs) : undefined,
     };
     if (kind === 'start') {
@@ -220,6 +227,8 @@
       keepalive: kind === 'stopped',
     })
       .then(({ status, data }) => {
+        // A 409 comes after the place was saved.
+        if (status < 300 || status === 409) saved = place;
         // Answers about an episode or a part the player has since rolled
         // on from are stale.
         if (info?.file_id !== sentFor) return;
