@@ -353,8 +353,9 @@
   }
   .jobs li {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.7rem;
+    gap: 0.2rem 0.7rem;
     padding: 0.5rem 0.1rem;
     border-bottom: 1px solid var(--line);
   }

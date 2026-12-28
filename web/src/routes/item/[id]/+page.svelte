@@ -264,7 +264,7 @@
     {#each detail.children as season (season.id)}
       <div class="season">
         <button class="season-head" onclick={() => toggleSeason(season)}>
-          {season.title}
+          <span class="name">{season.title}</span>
           <span class="dim">{watchedLabel(season) ?? ''} {openSeason === season.id ? '▾' : '▸'}</span>
         </button>
         {#if openSeason === season.id}
@@ -431,6 +431,10 @@
     font-size: 1rem;
     display: flex;
     justify-content: space-between;
+    gap: 1rem;
+  }
+  .season-head .dim {
+    flex: none;
   }
   .episodes {
     list-style: none;

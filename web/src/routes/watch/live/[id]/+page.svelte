@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tv } from '$lib/tv';
   import { canPip, togglePip } from '$lib/pip';
+  import { isPlayerKey, keepFocus } from '$lib/playerKeys';
   import { TV_BUFFER } from '$lib/recovery';
   // The live player (LTV7): a channel, played from LTV6's live HLS.
   //
@@ -424,15 +425,7 @@
   }
 
   function onKey(event: KeyboardEvent) {
-    if (tv && event.key.startsWith('Arrow')) return;
-    const target = event.target;
-    if (
-      target instanceof HTMLElement &&
-      (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) &&
-      !(target instanceof HTMLInputElement && target.type === 'range')
-    ) {
-      return;
-    }
+    if ((tv && event.key.startsWith('Arrow')) || !isPlayerKey(event)) return;
     const step = channelKey(event.key);
     if (step) {
       event.preventDefault();
@@ -506,6 +499,7 @@
 <svelte:window
   onpagehide={stopReports}
   onkeydown={onKey}
+  onmousedown={keepFocus}
   onpointermove={onActivity}
   onpointerdown={onActivity}
   onfocusin={onActivity}

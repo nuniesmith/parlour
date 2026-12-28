@@ -54,6 +54,7 @@ body {
     sans-serif;
   font-size: 16px;
   line-height: 1.45;
+  overflow-wrap: break-word;
 }
 
 h2 {
@@ -69,6 +70,27 @@ h2 {
 a {
   color: inherit;
   text-decoration: none;
+}
+
+/* A name can be one long word, as a file's is. It gives way to what stands
+   beside it rather than make a phone's page wider than its screen (R25-82). */
+h1,
+h2,
+h3,
+strong,
+.name,
+.title,
+a:not(.btn, .chip) {
+  overflow-wrap: anywhere;
+}
+/* A table scrolls sideways, so its columns are as wide as their longest word. */
+table :is(a, strong, .name, .title) {
+  overflow-wrap: break-word;
+}
+select,
+input[type='file'] {
+  min-width: 0;
+  max-width: 100%;
 }
 
 :focus-visible {
@@ -292,7 +314,6 @@ textarea {
 }
 .title-head h1 {
   margin: 0 0 0.4rem;
-  overflow-wrap: anywhere;
 }
 @media (max-width: 640px) {
   .title-head {

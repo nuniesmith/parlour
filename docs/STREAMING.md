@@ -415,6 +415,12 @@ device and the server's own load. Nothing here adds a menu.
     a one-rung stream it loads a failed segment again for 31 s by
     itself, so the ladder starts only after that. A refused request
     (a 4xx) goes straight to the reload.
+
+    *Since 2026-12-28 (R25-87):* a film the server still prepares has
+    a playlist that grows, which hls.js takes for live TV. There it
+    leaves out a segment it can't load, and never gives up. The player
+    has it ask for the same segment again, as often as on any other
+    film, and then climbs the same ladder.
 11. **Seed the start rung** from the last session's measured
     bandwidth (stored per device), and from `navigator.connection`
     where it exists. *Done 2026-12-12 (T24, D65):* per device and

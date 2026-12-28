@@ -79,18 +79,18 @@ for one developer with AI assistance, not promises.
 - [x] R25-71 P2 Web: Back keeps the filters and the place (D180).
 - [x] R25-72 P2 Exports are listed for as long as they exist.
 - [x] R25-73 P2 Web: a letter opens a large library at once (D180).
-- [ ] R25-74 P3 Web: the player's keys leave buttons and the browser alone.
+- [x] R25-74 P3 Web: the player's keys leave buttons and the browser alone.
 - [x] R25-75 P3 Web: editing a library brings its form into view.
 - [x] R25-76 P3 Web: signing out says when it failed.
-- [ ] R25-77 P3 Web: sessions say where and when.
-- [ ] R25-78 P3 Web: older listening stays on the page.
+- [x] R25-77 P3 Web: sessions say where and when.
+- [x] R25-78 P3 Web: older listening stays on the page.
 - [x] R25-79 P3 Web: an invitation says when it has run out.
 - [x] R25-80 P3 Web: a mark that wasn't saved says so.
-- [ ] R25-85 P3 Web: chosen captions stay on after a lost connection.
-- [ ] R25-87 P3 Web: a film whose reload got stuck tries again.
-- [ ] R25-81 P3 Web: an empty list of favourites says what it is.
-- [ ] R25-82 P3 Web: long names fit a phone.
-- [ ] R25-83 P3 Web: renaming a playlist works by keyboard.
+- [x] R25-85 P3 Web: chosen captions stay on after a lost connection.
+- [x] R25-87 P3 Web: a film whose reload got stuck tries again.
+- [x] R25-81 P3 Web: an empty list of favourites says what it is.
+- [x] R25-82 P3 Web: long names fit a phone.
+- [x] R25-83 P3 Web: renaming a playlist works by keyboard.
 - [x] R25-29 P2 An app's channel address ends with its access.
 - [x] R25-30 P2 Guessing PINs and passwords is limited everywhere (D181).
 - [x] R25-31 P3 A made-up invitation costs nothing.

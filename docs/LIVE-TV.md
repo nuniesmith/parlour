@@ -561,9 +561,10 @@ For a profile with a grant (the web, LTV7):
 
   The keys are: space; ←/→ for 5 s (10 with Shift) inside the window; L
   to go live; Page Up / Page Down and a remote's channel keys; I for
-  Info; M to mute; F for full screen. Channel up/down wraps round at
-  either end, as a TV's does. It replaces the history entry, so Back
-  leaves the player.
+  Info; M to mute; F for full screen. The browser keeps its own, such as
+  Ctrl+F, and Space on a focused button presses that button. Channel
+  up/down wraps round at either end, as a TV's does. It replaces the
+  history entry, so Back leaves the player.
 
   There is **no resume, no skip, no autoplay-next, no still-watching
   prompt and no progress**: a live session writes no watch state (§9).

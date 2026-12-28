@@ -2,13 +2,16 @@
 // (`src/lib/recovery.ts`), run with `npm test` under plain Node.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import Hls from 'hls.js';
 import {
   HEALTHY_MS,
   Ladder,
   RELOAD_GAP_MS,
   hlsFault,
+  outOfTries,
   videoFault,
   vodHlsConfig,
+  wholeFilm,
 } from '../src/lib/recovery.ts';
 
 test('TV keeps the bandwidth estimate but limits retained media', () => {
@@ -160,6 +163,35 @@ test('one reload a spell, however long the trouble takes', () => {
   assert.equal(ladder.next('network', 40_000, true), 'reload');
   ladder.played(HEALTHY_MS - 1);
   assert.equal(ladder.next('network', 40_000 + RELOAD_GAP_MS * 2, true), 'give-up');
+});
+
+test('a film still being prepared asks for the same segment as often as any other film (R25-87)', () => {
+  const policy = Hls.DefaultConfig.fragLoadPolicy;
+  const before = structuredClone(policy);
+  const whole = wholeFilm(policy).default;
+  assert.deepEqual(policy, before, 'Live TV plays with this policy, and does leave a segment out');
+  for (const kind of ['errorRetry', 'timeoutRetry']) {
+    const { shouldRetry, ...tries } = whole[kind];
+    assert.deepEqual(tries, before.default[kind]);
+    const failed = (retryCount) => {
+      // The status hls.js would not ask again for, and its own answer: no.
+      const again = shouldRetry(whole[kind], retryCount, false, { code: 404 }, false);
+      assert.equal(again, true, 'or hls.js takes the segment for a gap');
+      return outOfTries({ fatal: false, errorAction: { retryConfig: whole[kind], retryCount } });
+    };
+    assert.equal(failed(0), false);
+    assert.equal(failed(tries.maxNumRetry - 1), false);
+    assert.equal(failed(tries.maxNumRetry), true);
+  }
+});
+
+test('on any other film, hls.js says itself when it is out of tries', () => {
+  const { errorRetry } = Hls.DefaultConfig.fragLoadPolicy.default;
+  const last = { retryConfig: errorRetry, retryCount: errorRetry.maxNumRetry };
+  assert.equal(outOfTries({ fatal: true, errorAction: last }), true);
+  assert.equal(outOfTries({ fatal: false, errorAction: last }), false, 'it goes on with another rung');
+  assert.equal(outOfTries({ fatal: true }), true);
+  assert.equal(outOfTries({ fatal: false }), false, 'a stall it gets over');
 });
 
 test("the config caps the rung at the player and holds T15's buffer", () => {

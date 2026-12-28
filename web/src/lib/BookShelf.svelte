@@ -181,7 +181,7 @@
     q
       ? `No ${view === 'books' ? 'book' : view === 'series' ? 'series' : 'author'} matches that search.`
       : view === 'books'
-        ? 'No books yet — scan the library from Server → Library.'
+        ? `No books yet.${session.me?.user.is_admin ? ' Scan the library from Server → Library.' : ''}`
         : view === 'series'
           ? 'No series yet. Series come from a book’s Author/Series/Title folder or its tags.'
           : 'No authors yet.',

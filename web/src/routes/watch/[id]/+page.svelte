@@ -8,8 +8,17 @@
   import { Autoplay } from '$lib/autoplay';
   import { deviceCaps } from '$lib/caps';
   import NextEpisodeCard from '$lib/NextEpisodeCard.svelte';
+  import { isPlayerKey, keepFocus } from '$lib/playerKeys';
   import { QoeMeter, startEstimateBps, type QoeReport } from '$lib/qoe';
-  import { Ladder, hlsFault, videoFault, vodHlsConfig, type Fault } from '$lib/recovery';
+  import {
+    Ladder,
+    hlsFault,
+    outOfTries,
+    videoFault,
+    vodHlsConfig,
+    wholeFilm,
+    type Fault,
+  } from '$lib/recovery';
   import { tv } from '$lib/tv';
   import {
     STUCK_MS,
@@ -124,6 +133,11 @@
   let positioned = false;
   // The captions to start with aren't on yet (`startCaptions`).
   let captionsDue = false;
+  // The captions as they were when the stream was loaded again, by id, or
+  // null for none. Undefined for the ones the profile starts with (R25-85).
+  let captions: string | null | undefined;
+  /** The text subtitles, in the order of the page's `<track>`s. */
+  const textSubtitles = $derived((info?.subtitles ?? []).filter((s) => s.text && s.url));
   let offer = $state.raw<MediaSegment | null>(null);
   let skippedNotice = $state<string | null>(null);
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -457,8 +471,9 @@
     // its own next episode, and the profile's choices as they are now.
     // If that fails — the server refuses, or can't be reached — this
     // episode stays, paused, and the overlay says why.
-    // A picture subtitle chosen here was this episode's track.
+    // Subtitles chosen here were this episode's tracks.
     burnChoice = null;
+    captions = undefined;
     const [about, plays] = await Promise.all([
       api<ItemDetail>(`/api/v1/items/${nextId}`),
       playbackInfo(nextId, part),
@@ -730,6 +745,9 @@
     const measuredBps = hls && meter.measured() ? hls.bandwidthEstimate : null;
     hls?.destroy();
     hls = null;
+    const on = textSubtitles.find((_, i) => video?.textTracks[i]?.mode === 'showing');
+    if (on) captions = on.id;
+    else if (positioned && !captionsDue) captions = null;
     positioned = false;
     offer = null;
     setCard(null);
@@ -798,7 +816,11 @@
         const config = vodHlsConfig(startEstimate, tv);
         // Asking for segment zero first would restart a resumed encode.
         if (info.transcode_id) config.startPosition = (startMs ?? 0) / 1000;
-        const instance = new Hls(config);
+        const instance = new Hls(
+          growing
+            ? { ...config, fragLoadPolicy: wholeFilm(Hls.DefaultConfig.fragLoadPolicy) }
+            : config,
+        );
         hls = instance;
         instance.on(Hls.Events.ERROR, (_event, data) => {
           if (hls !== instance) return;
@@ -812,7 +834,8 @@
             void reload(!video.paused, true);
             return;
           }
-          if (!data.fatal) return;
+          if (!outOfTries(data)) return;
+          instance.stopLoad();
           recover(
             hlsFault(data.type, data.details, status),
             `${data.type}: ${data.details}${status ? ` (HTTP ${status})` : ''}`,
@@ -820,6 +843,8 @@
           );
         });
         instance.on(Hls.Events.FRAG_LOADED, (_event, data) => {
+          // Back, maybe before what was loaded ran out and playback stopped.
+          recovering = null;
           if (data.frag.type === 'main' && data.frag.sn !== 'initSegment') {
             meter.segment(data.frag.stats.loaded, data.frag.duration);
           }
@@ -860,6 +885,11 @@
   function chooseBurn(id: string | null) {
     if (!video || !info || id === info.burned_subtitle_id) return;
     burnChoice = id;
+    // It takes the place of the captions.
+    if (id) {
+      captions = null;
+      for (const track of video.textTracks) track.mode = 'disabled';
+    }
     void reload(!video.paused);
   }
 
@@ -877,10 +907,8 @@
     captionsDue = false;
     // The viewer has chosen already.
     if ([...video.textTracks].some((track) => track.mode === 'showing')) return;
-    // textTracks line up 1:1 with the rendered <track> elements,
-    // which are the playable (text, URL-bearing) subtitles in order.
-    const playable = info.subtitles.filter((s) => s.text && s.url);
-    const chosen = playable.findIndex((s) => s.id === info?.default_subtitle_id);
+    const id = captions === undefined ? info.default_subtitle_id : captions;
+    const chosen = textSubtitles.findIndex((s) => s.id === id);
     if (video.textTracks[chosen]) video.textTracks[chosen].mode = 'showing';
   }
 
@@ -983,16 +1011,9 @@
   }
 
   function onKey(event: KeyboardEvent) {
-    if (tv && event.key.startsWith('Arrow')) return;
-    if (!video) return;
-    // Typing in the sidebar search (or any field) is not a player command.
-    const target = event.target;
-    if (
-      target instanceof HTMLElement &&
-      (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
-    ) {
-      return;
-    }
+    if ((tv && event.key.startsWith('Arrow')) || !video || !isPlayerKey(event)) return;
+    // Nothing plays while the page asks where to start.
+    if (!started && /^(Space|KeyK|Arrow)/.test(event.code)) return;
     switch (event.code) {
       case 'Space':
       case 'KeyK':
@@ -1096,6 +1117,7 @@
 <svelte:window
   onpagehide={onPageHide}
   onkeydown={onKey}
+  onmousedown={keepFocus}
   onpointermove={onActivity}
   onpointerdown={onActivity}
   onfocusin={onActivity}
@@ -1169,7 +1191,7 @@
       onseeked={onSeeked}
       oncanplay={onCanPlay}
     >
-      {#each info.subtitles.filter((s) => s.text && s.url) as sub (sub.id)}
+      {#each textSubtitles as sub (sub.id)}
         <track kind="subtitles" src={sub.url} srclang={sub.language ?? 'und'} label={`${sub.language ?? 'sub'}${sub.is_forced ? ' (forced)' : ''}${sub.is_sdh ? ' SDH' : ''}`} />
       {/each}
     </video>

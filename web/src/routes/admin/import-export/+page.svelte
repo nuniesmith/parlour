@@ -717,6 +717,7 @@
   section {
     margin: 1.6rem 0 2rem;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.5rem;
     max-width: 62rem;
   }

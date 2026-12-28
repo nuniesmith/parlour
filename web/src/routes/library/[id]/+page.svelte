@@ -10,6 +10,7 @@
   import Pick from '$lib/Pick.svelte';
   import PodcastShelf from '$lib/PodcastShelf.svelte';
   import Poster from '$lib/Poster.svelte';
+  import { session } from '$lib/session.svelte';
   import type { Item } from '$lib/types';
 
   const SORTS = [
@@ -40,6 +41,14 @@
     },
   };
   const narrowed = $derived(FILTERS.some((name) => chosen[name]));
+  /** What an empty list says, in the apps' words. */
+  const nothing = $derived.by(() => {
+    const on = FILTERS.filter((name) => chosen[name]).join();
+    if (on === 'unwatched') return 'Everything here is watched.';
+    if (on === 'favorite') return 'No favourites here yet.';
+    if (on) return 'Nothing matches. Try clearing a filter.';
+    return `No titles here yet.${session.me?.user.is_admin ? ' Scan the library from Server → Library.' : ''}`;
+  });
 
   function toggle(name: 'unwatched' | 'favorite') {
     chosen[name] = chosen[name] ? '' : 'true';
@@ -202,7 +211,7 @@
   {:else if loading}
     <p class="dim">Loading…</p>
   {:else if items.length === 0}
-    <p class="dim">Nothing matches. Try clearing a filter — or scan the library from Server → Library.</p>
+    <p class="dim">{nothing}</p>
   {:else}
     {#if chosen.sort === 'title'}
       <nav class="letters" aria-label="Jump to a letter">
