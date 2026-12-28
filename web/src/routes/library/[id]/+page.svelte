@@ -104,7 +104,11 @@
   const LETTERS = ['#', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
 
   async function jump(letter: string) {
-    const found = letter === '#' ? 0 : items.findIndex((i) => i.sort_title.localeCompare(letter, 'en', { sensitivity: 'base' }) >= 0);
+    // As the server sorts them: "“Quoted” Film" stands at Q (R25-90).
+    const found =
+      letter === '#'
+        ? 0
+        : items.findIndex((i) => i.sort_title.localeCompare(letter, 'en', { sensitivity: 'base', ignorePunctuation: true }) >= 0);
     // Nothing from this letter on: the end of the library.
     const index = found < 0 ? items.length - 1 : found;
     first = Math.floor(index / columns);

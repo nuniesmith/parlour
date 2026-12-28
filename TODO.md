@@ -91,6 +91,7 @@ for one developer with AI assistance, not promises.
 - [x] R25-81 P3 Web: an empty list of favourites says what it is.
 - [x] R25-82 P3 Web: long names fit a phone.
 - [x] R25-83 P3 Web: renaming a playlist works by keyboard.
+- [x] R25-90 P3 Web: a letter leads to the same title as in the apps.
 - [x] R25-29 P2 An app's channel address ends with its access.
 - [x] R25-30 P2 Guessing PINs and passwords is limited everywhere (D181).
 - [x] R25-31 P3 A made-up invitation costs nothing.

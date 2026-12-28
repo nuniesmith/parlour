@@ -7,6 +7,13 @@ if [[ ! -x /usr/lib/postgresql/17/bin/postgres ]]; then
     time sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends postgresql-17
 fi
 .agents/resume
+# New databases sort text as the postgres:17 image does, on which the server and the nightly flows run.
+if ! sudo -u postgres psql -Atc "SELECT datcollate FROM pg_database WHERE datname = 'template1'" | grep -q '^en_US'; then
+    sudo localedef -i en_US -f UTF-8 en_US.UTF-8
+    sudo pg_ctlcluster 17 main restart
+    sudo -u postgres psql -qc "ALTER DATABASE template1 IS_TEMPLATE false" -c "DROP DATABASE template1" \
+        -c "CREATE DATABASE template1 TEMPLATE template0 LOCALE 'en_US.UTF-8' IS_TEMPLATE true"
+fi
 if ! sudo -u postgres psql -Atc "SELECT 1 FROM pg_roles WHERE rolname = 'user'" | grep -qx 1; then
     sudo -u postgres createuser --createdb user
 fi

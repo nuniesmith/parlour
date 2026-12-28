@@ -34,6 +34,10 @@ because the image restarts the server once after init:
 docker logs parlour-flows-pg 2>&1 | grep -c 'ready to accept connections'
 ```
 
+A Postgres 17 of your own does too, if it sorts text as the image does:
+`psql -l` must show `en_US.utf8` or `en_US.UTF-8` under Collate. One made
+with `C.UTF-8` sorts by character code, so titles come in another order.
+
 ## 2. Run the flows
 
 ```sh

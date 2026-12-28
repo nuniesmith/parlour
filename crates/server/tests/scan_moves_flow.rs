@@ -146,7 +146,7 @@ impl Lab {
                                                         WHERE s.parent_id = i.id))))
              FROM media_items i LEFT JOIN user_data u ON u.item_id = i.id AND u.profile_id = $2
              WHERE i.library_id = $1 AND i.kind <> 'season'
-             ORDER BY i.stable_key",
+             ORDER BY i.stable_key COLLATE \"C\"",
         )
         .bind(library)
         .bind(self.profile)
