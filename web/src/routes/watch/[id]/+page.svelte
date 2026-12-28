@@ -227,18 +227,16 @@
       method: 'POST',
       body: JSON.stringify(body),
       keepalive: kind === 'stopped',
-    })
-      .then(({ status, data }) => {
-        // A 409 comes after the place was saved.
-        if (status < 300 || status === 409) saved = place;
-        // Answers about an episode or a part the player has since rolled
-        // on from are stale.
-        if (info?.file_id !== sentFor) return;
-        if (kind === 'start' && data) sessionId = data.session_id;
-        // 409: the server stopped this session and revoked its stream.
-        if (kind === 'progress' && status === 409) onStoppedByAdmin();
-      })
-      .catch(() => {});
+    }).then(({ status, data }) => {
+      // A 409 comes after the place was saved.
+      if ((status && status < 300) || status === 409) saved = place;
+      // Answers about an episode or a part the player has since rolled
+      // on from are stale.
+      if (info?.file_id !== sentFor) return;
+      if (kind === 'start' && data) sessionId = data.session_id;
+      // 409: the server stopped this session and revoked its stream.
+      if (kind === 'progress' && status === 409) onStoppedByAdmin();
+    });
   }
 
   /** The start report goes out once the episode is at its opening
@@ -461,26 +459,20 @@
     // episode stays, paused, and the overlay says why.
     // A picture subtitle chosen here was this episode's track.
     burnChoice = null;
-    const loaded = await Promise.all([
+    const [about, plays] = await Promise.all([
       api<ItemDetail>(`/api/v1/items/${nextId}`),
       playbackInfo(nextId, part),
-    ]).then(
-      ([d, p]) =>
-        d.data && p.data
-          ? { detail: d.data, info: p.data }
-          : (p.error ?? d.error ?? 'It could not be loaded.'),
-      (e: unknown) => (e instanceof Error ? e.message : String(e)),
-    );
+    ]);
     if (destroyed) return;
-    if (typeof loaded === 'string') {
+    if (!about.data || !plays.data) {
       rolling = false;
-      rollError = loaded;
+      rollError = plays.error ?? about.error ?? 'It could not be loaded.';
       return;
     }
-    const p = loaded.info;
+    const p = plays.data;
     hls?.destroy();
     hls = null;
-    detail = loaded.detail;
+    detail = about.data;
     info = p;
     skipper = new Skipper(p.segments, playerSkipMode(p.segment_skip, false));
     autoplay = new Autoplay(p.segments, p.autoplay_next && p.next_episode !== null);
@@ -747,10 +739,7 @@
     const part = info.part ? { file_id: info.file_id, index: info.part.index } : undefined;
     const p = sameSession
       ? { data: info, error: null }
-      : await playbackInfo(sentFor, part).catch((e: unknown) => ({
-          data: null,
-          error: errorText(e),
-        }));
+      : await playbackInfo(sentFor, part);
     // An administrator may have stopped the session meanwhile: its
     // stream stays stopped.
     if (destroyed || rolling || stoppedByAdmin || info?.item_id !== sentFor) return;

@@ -211,7 +211,7 @@ class MusicPlayer {
     const { status } = await api(`/api/v1/items/${item.id}/mark`, {
       method: 'POST',
       body: JSON.stringify({ favorite: !was }),
-    }).catch(() => ({ status: 0 }));
+    });
     if (status < 200 || status >= 300) this.#likes[item.id] = was;
   }
 
@@ -340,7 +340,7 @@ class MusicPlayer {
     if (entry.track.plan && Date.now() - entry.at < FRESH_FOR_MS) return entry;
     const { data } = await api<Track[]>(
       `/api/v1/music/tracks?ids=${entry.track.id}&${playerQuery()}`,
-    ).catch(() => ({ data: null }));
+    );
     if (!data?.[0]) return null;
     const now: Entry = { key: entry.key, track: data[0], at: Date.now() };
     const swap = (list: Entry[]) => list.map((e) => (e.key === now.key ? now : e));
@@ -412,11 +412,9 @@ class MusicPlayer {
     session.opened = api<{ session_id: string }>('/api/v1/playback/start', {
       method: 'POST',
       body: this.#body(session),
-    })
-      .then(({ data }) => {
-        session.id = data?.session_id ?? null;
-      })
-      .catch(() => {});
+    }).then(({ data }) => {
+      session.id = data?.session_id ?? null;
+    });
     this.#session = session;
     this.#timer = setInterval(() => void this.#report(session), REPORT_EVERY_MS);
   }
@@ -426,7 +424,7 @@ class MusicPlayer {
     const { status } = await api('/api/v1/playback/progress', {
       method: 'POST',
       body: this.#body(session),
-    }).catch(() => ({ status: 0 }));
+    });
     if (status !== 409 || this.#session !== session) return;
     this.#session = null;
     if (this.#timer) clearInterval(this.#timer);
@@ -450,7 +448,7 @@ class MusicPlayer {
         method: 'POST',
         body: JSON.stringify({ ...JSON.parse(body), session_id: session.id }),
         keepalive: leaving,
-      }).catch(() => {});
+      });
     if (session.id) send();
     else void session.opened.then(send);
   }

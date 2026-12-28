@@ -1,6 +1,7 @@
 <script lang="ts">
   // A music library's page (D147): its albums, artists, songs and playlists, picked
   // with `?view=`; `&genre=` narrows the albums.
+  import { untrack } from 'svelte';
   import { page } from '$app/state';
   import { api } from './api';
   import AlbumGrid from './AlbumGrid.svelte';
@@ -107,7 +108,7 @@
   $effect(() => {
     void view;
     void libraryId;
-    void load();
+    untrack(() => void load());
     return () => clearTimeout(timer);
   });
 

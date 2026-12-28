@@ -570,7 +570,9 @@ For a profile with a grant (the web, LTV7):
   channel: …".
 - **When the stream drops**, the player asks for the channel once more
   (at most once a minute). After that it says "The channel stopped
-  playing." with "Try again".
+  playing." with "Try again". A server that doesn't answer, as while it is
+  being updated, is asked for a minute, so the channel comes back by itself
+  (D178).
 - **An admin's stop** shows "Playback was stopped by an administrator."
   with "Play again".
 - **Hidden channels.** A viewer never sees one. An admin sees them in

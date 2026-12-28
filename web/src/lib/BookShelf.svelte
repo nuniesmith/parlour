@@ -10,6 +10,7 @@
   // POD8 (D35) adds Collections (UI-AUDIO-REFERENCE §4.2): the library's
   // shared collections, which admins make, beside this profile's own
   // playlists.
+  import { untrack } from 'svelte';
   import { page } from '$app/state';
   import { api } from './api';
   import AudioShelf from './AudioShelf.svelte';
@@ -90,7 +91,10 @@
     return r.data ? null : (r.error ?? 'Could not load the shelves.');
   }
 
+  let asked = 0;
+
   async function load() {
+    const mine = ++asked;
     loading = true;
     const params = new URLSearchParams({ library_id: libraryId });
     if (q.trim()) params.set('q', q.trim());
@@ -101,18 +105,22 @@
       failed = await loadCollections();
     } else if (view === 'series') {
       const r = await api<Series[]>(`/api/v1/series?${params}`);
+      if (mine !== asked) return;
       if (r.data) series = r.data;
       else failed = r.error ?? 'Could not load the series.';
     } else if (view === 'authors') {
       const r = await api<Author[]>(`/api/v1/authors?${params}`);
+      if (mine !== asked) return;
       if (r.data) authors = r.data;
       else failed = r.error ?? 'Could not load the authors.';
     } else {
       if (sort !== 'title') params.set('sort', sort);
       const r = await api<Book[]>(`/api/v1/audiobooks?${params}`);
+      if (mine !== asked) return;
       if (r.data) books = r.data;
       else failed = r.error ?? 'Could not load the books.';
     }
+    if (mine !== asked) return;
     loading = false;
     error = failed;
   }
@@ -148,7 +156,7 @@
   $effect(() => {
     void libraryId;
     void view;
-    load();
+    untrack(() => void load());
     return () => clearTimeout(timer);
   });
 

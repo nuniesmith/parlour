@@ -3895,3 +3895,14 @@ with a word.
     are still sent. The Downloads page says what happened.
   - A book goes on playing while its download is updated: the next file it opens is a
     new one, at the same place in the book. If the download is removed, it streams.
+- **D178. The web says when the server is away, and waits for it.** Decided
+  2026-12-28, in the full review. Every merge starts the server again (D118), which
+  takes about 15 seconds.
+  - A request that nothing answers says "Parlour can't be reached." where a refusal
+    would show. A page that asks again and again keeps the list it has.
+  - Live TV and radio ask for a minute and then go on by themselves. Films have their
+    own way back (D65).
+  - A book's or an episode's place counts as saved once the server says so. Until then
+    pausing, or leaving the page, sends it again with the time it was reached.
+  - When a sign-in has ended, every page shows a line with **Sign in again**. It doesn't
+    go there by itself, because a film may be playing or a form half filled in.

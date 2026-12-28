@@ -24,8 +24,8 @@
     if (busy) return;
     busy = true;
     notice = error = '';
-    try { await task(); } catch { error = 'Could not reach Parlour. Refresh before trying again.'; }
-    finally { busy = false; }
+    await task();
+    busy = false;
   }
   async function refresh() {
     const r = await api<RequestRow[]>(base);

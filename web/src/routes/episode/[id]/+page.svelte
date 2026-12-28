@@ -80,6 +80,8 @@
   let pendingMs: number | null = null;
   let lastSavedAt = 0;
   let lastSavedPos = -1;
+  /** What the server has yet to confirm, with the time it was reached. */
+  let unsaved: { position_ms: number; finished?: boolean; client_updated_at: string } | null = null;
 
   // AB8: the listening session this page has open.
   let sessionId: string | null = null;
@@ -199,7 +201,11 @@
     const end = chapterEnd(chapterIndex);
     position = Math.round(audio.currentTime * 1000);
     if (controls?.heard(position, end)) audio.pause();
-    if (playing && Date.now() - lastSavedAt >= SAVE_EVERY_MS) void save();
+    if (playing && Date.now() - lastSavedAt >= SAVE_EVERY_MS) {
+      void save();
+      // It isn't open yet when the server was away at Play.
+      void openSession();
+    }
   }
 
   function onEnded() {
@@ -297,7 +303,7 @@
     if (!ep || !sid || !tell) return;
     const body = JSON.stringify(reportBody({ session_id: sid, listened_ms: takeListened() }));
     playingSince = null;
-    void api('/api/v1/playback/stopped', { method: 'POST', keepalive, body }).catch(() => {});
+    void api('/api/v1/playback/stopped', { method: 'POST', keepalive, body });
   }
 
   function progressPath(): string {
@@ -309,16 +315,19 @@
     const pos = Math.round(position);
     if (pos === lastSavedPos && extra.finished === undefined) return;
     lastSavedAt = Date.now();
-    lastSavedPos = pos;
+    const place = { position_ms: pos, ...extra, client_updated_at: new Date().toISOString() };
+    unsaved = place;
     const { data, error: err } = await api<BookProgress>(progressPath(), {
       method: 'PUT',
-      body: JSON.stringify({ position_ms: pos, ...extra, client_updated_at: new Date().toISOString() }),
+      body: JSON.stringify(place),
     });
     if (data && ep) {
       ep = { ...ep, progress: data };
       saveError = null;
+      lastSavedPos = pos;
+      if (unsaved === place) unsaved = null;
     } else {
-      saveError = err ?? 'Could not save your place.';
+      saveError = `Your place isn't saved yet. ${err ?? ''}`;
     }
   }
 
@@ -327,12 +336,11 @@
     if (!ep || !started) return;
     const pos = Math.round(position);
     if (pos === lastSavedPos) return;
-    lastSavedPos = pos;
-    void api(progressPath(), {
-      method: 'PUT',
-      keepalive: true,
-      body: JSON.stringify({ position_ms: pos, client_updated_at: new Date().toISOString() }),
-    }).catch(() => {});
+    const place =
+      unsaved?.position_ms === pos
+        ? unsaved
+        : { position_ms: pos, client_updated_at: new Date().toISOString() };
+    void api(progressPath(), { method: 'PUT', keepalive: true, body: JSON.stringify(place) });
   }
 
   /** Move the playhead; while the source isn't loaded yet, remember it. */

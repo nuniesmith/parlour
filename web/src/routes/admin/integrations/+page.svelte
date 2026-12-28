@@ -48,7 +48,7 @@
         select(service);
         message = action === 'save' ? 'Connection saved.' : 'Connection removed.';
       }
-    } catch { error = 'Could not reach Parlour.'; } finally { busy = false; }
+    } finally { busy = false; }
   }
 </script>
 

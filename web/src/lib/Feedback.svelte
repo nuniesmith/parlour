@@ -16,15 +16,13 @@
     const clear = feedback[id] === signal;
     saving[id] = true;
     failed = false;
-    try {
-      const result = await api(`/api/v1/items/${id}/feedback`, clear
-        ? { method: 'DELETE' }
-        : { method: 'PUT', body: JSON.stringify({ signal }) });
-      if (result.status !== 204) failed = true;
-      else if (clear) delete feedback[id];
-      else feedback[id] = signal;
-    } catch { failed = true; }
-    finally { delete saving[id]; }
+    const result = await api(`/api/v1/items/${id}/feedback`, clear
+      ? { method: 'DELETE' }
+      : { method: 'PUT', body: JSON.stringify({ signal }) });
+    if (result.status !== 204) failed = true;
+    else if (clear) delete feedback[id];
+    else feedback[id] = signal;
+    delete saving[id];
   }
 </script>
 

@@ -26,7 +26,7 @@
       if (stale) return;
       rows = result.data;
       error = result.error ?? '';
-    }).catch(() => { if (!stale) error = 'Could not load Discover.'; });
+    });
     return () => { stale = true; dialog?.close(); };
   });
   async function choose(item: Candidate) {
@@ -36,19 +36,20 @@
     problem = '';
     dialog.showModal();
     if (kind === 'movie') return;
-    const result = await api<number[]>(`/api/v1/requests/seasons/${item.provider_id}`).catch(() => null);
+    const result = await api<number[]>(`/api/v1/requests/seasons/${item.provider_id}`);
     if (active?.provider_id !== item.provider_id) return;
-    seasons = result?.data ?? [];
-    if (!seasons.length) problem = result?.error ?? 'No seasons available.';
+    seasons = result.data ?? [];
+    if (!seasons.length) problem = result.error ?? 'No seasons available.';
   }
   async function request() {
     if (!active || saving) return;
     const id = active.provider_id;
     saving = true;
-    const result = await api('/api/v1/requests', {method:'POST',body:JSON.stringify({kind,tmdb_id:id,seasons:selected})}).catch(() => null);
+    const result = await api('/api/v1/requests', {method:'POST',body:JSON.stringify({kind,tmdb_id:id,seasons:selected})});
     saving = false;
-    if (result?.status === 201) { submitted.push(id); dialog.close(); }
-    else problem = result?.error ?? 'Could not confirm your request. Check Requests before retrying.';
+    if (result.status === 201) { submitted.push(id); dialog.close(); }
+    // It can have arrived all the same.
+    else problem = result.status ? (result.error ?? 'Could not request that.') : 'Could not confirm your request. Check Requests before retrying.';
   }
 </script>
 

@@ -16,6 +16,7 @@
   onMount(async () => {
     const state = await loadSession();
     if (state === 'anon') await goto('/login');
+    else if (state === 'away') error = "Parlour can't be reached.";
   });
 
   async function pick(profile: Profile) {
@@ -81,8 +82,7 @@
   }
 
   async function logout() {
-    await signOut();
-    await goto('/login');
+    error = await signOut();
   }
 </script>
 

@@ -28,6 +28,8 @@
   /** The episode a show's Play button opens. */
   let next = $state<Item | null>(null);
   let error = $state<string | null>(null);
+  /** Why a mark isn't set, or a season isn't there. */
+  let problem = $state<string | null>(null);
   /** The edition chosen here (D158), by its file. */
   let edition = $state<string | null>(null);
   let seasons = $state<Record<string, Item[]>>({});
@@ -44,10 +46,11 @@
       )
     )
       return;
-    const { data } = await api<UserState>(`/api/v1/items/${item.id}/mark`, {
+    const { data, error: err } = await api<UserState>(`/api/v1/items/${item.id}/mark`, {
       method: 'POST',
       body: JSON.stringify(body),
     });
+    problem = data ? null : `Not saved. ${err ?? 'Try again.'}`;
     if (!data || !detail) return;
     if (item.id === detail.id) detail = { ...detail, user_state: data };
     if (all) await recount(detail.id);
@@ -120,8 +123,10 @@
     }
     openSeason = season.id;
     if (!seasons[season.id]) {
-      const { data } = await api<ItemDetail>(`/api/v1/items/${season.id}`);
+      const { data, error: err } = await api<ItemDetail>(`/api/v1/items/${season.id}`);
+      problem = data ? null : (err ?? 'Could not load the episodes.');
       if (data) seasons = { ...seasons, [season.id]: data.children };
+      else if (openSeason === season.id) openSeason = null;
     }
   }
 </script>
@@ -234,6 +239,7 @@
           {/if}
           <Feedback {item} />
         </div>
+        {#if problem}<p class="error" role="alert">{problem}</p>{/if}
         {#if detail.overview}<p class="overview">{detail.overview}</p>{/if}
       </div>
     </div>

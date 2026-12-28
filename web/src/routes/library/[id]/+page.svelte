@@ -58,7 +58,10 @@
 
   let sentinel: HTMLDivElement | null = $state(null);
 
+  let asked = 0;
+
   async function load() {
+    const mine = ++asked;
     loading = true;
     const params = new URLSearchParams();
     if (kind) params.set('kind', kind);
@@ -72,7 +75,10 @@
     const { data, error: err } = await api<Item[]>(
       `/api/v1/libraries/${page.params.id}/items${qs ? `?${qs}` : ''}`,
     );
+    // A slow answer to what was chosen before.
+    if (mine !== asked) return;
     loading = false;
+    error = data ? null : (err ?? 'Could not load this library.');
     if (data) {
       items = data;
       visible = PAGE;
@@ -84,8 +90,6 @@
           (a, b) => b - a,
         );
       }
-    } else {
-      error = err ?? 'Could not load this library.';
     }
   }
 

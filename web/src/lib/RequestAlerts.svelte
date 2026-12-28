@@ -12,8 +12,8 @@
     if (!session.me?.active_profile?.id) return;
     async function load() {
       const current = ++generation;
-      const result = await api<Alert[]>(path).catch(() => null);
-      if (current === generation && result?.data) alerts = result.data;
+      const result = await api<Alert[]>(path);
+      if (current === generation && result.data) alerts = result.data;
     }
     void load();
     const timer = setInterval(load, 60000);
@@ -21,9 +21,9 @@
   });
   async function dismiss() {
     const current = ++generation;
-    const response = await api(path, {method:'DELETE', body:JSON.stringify(alerts.map(a => a.id))}).catch(() => null);
+    const response = await api(path, {method:'DELETE', body:JSON.stringify(alerts.map(a => a.id))});
     if (current !== generation) return;
-    failed = response?.status !== 204;
+    failed = response.status !== 204;
     if (!failed) alerts = [];
   }
 </script>

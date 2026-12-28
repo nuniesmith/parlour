@@ -151,9 +151,11 @@
     listener = now;
   });
 
+  let away = $state(false);
+  let problem = $state<string | null>(null);
+
   async function logout() {
-    await signOut();
-    await goto('/login');
+    problem = await signOut();
   }
 
   onMount(async () => {
@@ -162,6 +164,7 @@
     const state = await loadSession();
     if (state === 'anon') await goto('/login');
     else if (state === 'pick-profile') await goto('/profiles');
+    away = state === 'away';
   });
 </script>
 
@@ -225,11 +228,21 @@
         </div>
       </header>
       <main>
+        {#if session.ended}
+          <p class="note" role="alert">
+            Your sign-in has ended. <a class="btn small" href="/login">Sign in again</a>
+          </p>
+        {:else if problem}
+          <p class="note" role="alert">{problem}</p>
+        {/if}
         <!-- A fresh page per path, except where the player carried its
              page along to the next episode (SEG6, `$lib/viewKey`). -->
         {#key viewKey(page.url.pathname)}
           <RequestAlerts />
-          {#if page.url.pathname === '/' && !session.me?.active_profile}
+          {#if away}
+            <p class="error" role="alert">Parlour can't be reached.</p>
+            <button type="button" class="btn" onclick={() => location.reload()}>Try again</button>
+          {:else if page.url.pathname === '/' && !session.me?.active_profile}
             <p class="dim">Loading…</p>
           {:else}
             {@render children()}
@@ -387,6 +400,17 @@
     max-width: 1400px;
     margin: 0 auto;
     padding: 1.2rem var(--side) 3rem;
+  }
+  .note {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem 1rem;
+    padding: 0.8rem 1rem;
+    background: var(--bg-raise);
+    border-left: 3px solid var(--accent);
+    border-radius: 0.5rem;
   }
   /* UI11: every page starts the same distance below the top bar —
      the first block (and the first block inside a section layout

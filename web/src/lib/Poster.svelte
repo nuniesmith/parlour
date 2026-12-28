@@ -45,7 +45,7 @@
 <div class="card">
 <a class="poster" href={itemHref(item)} aria-label={label} onclick={() => {
   if (item.impression) void api(`/api/v1/recommendations/${item.impression}/open`,
-    { method: 'POST', keepalive: true }).catch(() => {});
+    { method: 'POST', keepalive: true });
 }}>
   <span class="frame" class:wide>
     {#if art}

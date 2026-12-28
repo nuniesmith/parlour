@@ -30,6 +30,7 @@
   } from '$lib/types';
 
   let error = $state<string | null>(null);
+  let loadError = $state<string | null>(null);
   let notice = $state<string | null>(null);
 
   function clear() {
@@ -57,7 +58,7 @@
       '/api/v1/admin/jobs?kind=export_bundle&limit=40',
     );
     if (data) exportJobs = data;
-    else error = err ?? 'Could not load exports.';
+    loadError = data ? null : (err ?? 'Could not load exports.');
   }
 
   async function loadEstimate() {
@@ -124,8 +125,8 @@
       api<PendingUpload[]>('/api/v1/admin/import'),
       api<Job[]>('/api/v1/admin/jobs?kind=import_bundle&limit=10'),
     ]);
-    pending = p.data ?? [];
-    importJobs = j.data ?? [];
+    if (p.data) pending = p.data;
+    if (j.data) importJobs = j.data;
   }
 
   function chooseFile(event: Event) {
@@ -137,22 +138,17 @@
     if (!file) return;
     clear();
     uploading = true;
-    try {
-      const { status, data, error: err } = await api<{ id: string; bytes: number; report: Report }>(
-        '/api/v1/admin/import',
-        { method: 'POST', headers: { 'content-type': 'application/zip' }, body: file },
-      );
-      if (status === 201 && data) {
-        current = { ...data, options: importOptions({}) };
-        folders = {};
-        applying = null;
-        await loadImports();
-      } else error = err ?? 'Could not read that file as a Parlour bundle.';
-    } catch {
-      error = 'Could not reach Parlour. Check the connection and upload again.';
-    } finally {
-      uploading = false;
-    }
+    const { status, data, error: err } = await api<{ id: string; bytes: number; report: Report }>(
+      '/api/v1/admin/import',
+      { method: 'POST', headers: { 'content-type': 'application/zip' }, body: file },
+    );
+    if (status === 201 && data) {
+      current = { ...data, options: importOptions({}) };
+      folders = {};
+      applying = null;
+      await loadImports();
+    } else error = err ?? 'Could not read that file as a Parlour bundle.';
+    uploading = false;
   }
 
   /** The dry run for an upload, as the server is now. */
@@ -161,21 +157,16 @@
     checking = true;
     // The folders as sent: edits made while this check runs stay unchecked.
     const sent = importOptions(keepFolders ? folders : {});
-    try {
-      const { data, error: err } = await api<Report>(`/api/v1/admin/import/${id}/dry-run`, {
-        method: 'POST',
-        body: JSON.stringify(sent),
-      });
-      if (data) {
-        current = { id, bytes, report: data, options: sent };
-        if (!keepFolders) folders = {};
-        applying = null;
-      } else error = err ?? 'Could not check that upload.';
-    } catch {
-      error = 'Could not reach Parlour. Check the connection and check again.';
-    } finally {
-      checking = false;
-    }
+    const { data, error: err } = await api<Report>(`/api/v1/admin/import/${id}/dry-run`, {
+      method: 'POST',
+      body: JSON.stringify(sent),
+    });
+    if (data) {
+      current = { id, bytes, report: data, options: sent };
+      if (!keepFolders) folders = {};
+      applying = null;
+    } else error = err ?? 'Could not check that upload.';
+    checking = false;
   }
 
   async function apply() {
@@ -193,23 +184,21 @@
     if (!confirm(lines.join('\n'))) return;
     clear();
     submitting = true;
-    try {
-      const { status, data, error: err } = await api<Job>(`/api/v1/admin/import/${id}/apply`, {
-        method: 'POST',
-        body: JSON.stringify(options),
-      });
-      if (status === 202 && data) {
-        applying = data;
-        notice = 'Import started.';
-      } else error = err ?? 'Could not start the import.';
-    } catch {
+    const { status, data, error: err } = await api<Job>(`/api/v1/admin/import/${id}/apply`, {
+      method: 'POST',
+      body: JSON.stringify(options),
+    });
+    if (status === 202 && data) {
+      applying = data;
+      notice = 'Import started.';
+    } else if (status) error = err ?? 'Could not start the import.';
+    else {
       // The request may have reached the server: never resubmit blind.
       error =
         'Lost contact while starting the import. Check Server → Jobs before applying again; it may already be running.';
-      await loadImports().catch(() => {});
-    } finally {
-      submitting = false;
+      await loadImports();
     }
+    submitting = false;
   }
 
   async function followApply() {
@@ -343,7 +332,7 @@
   in the <a class="link" href="/admin/activity">Activity</a> feed.
 </p>
 
-{#if error}<p class="error" role="alert">{error}</p>{/if}
+{#if error ?? loadError}<p class="error" role="alert">{error ?? loadError}</p>{/if}
 {#if notice}<p class="notice" role="status">{notice}</p>{/if}
 
 <!-- ============================================================ export -->

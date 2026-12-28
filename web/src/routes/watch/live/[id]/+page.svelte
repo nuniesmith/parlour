@@ -32,7 +32,7 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import Hls from 'hls.js';
-  import { api } from '$lib/api';
+  import { api, apiOnceBack } from '$lib/api';
   import {
     OVERLAY_MS,
     atLive,
@@ -150,13 +150,11 @@
       method: 'POST',
       body: JSON.stringify(body),
       keepalive: kind === 'stopped',
-    })
-      .then(({ status, data }) => {
-        if (info?.channel_id !== sentFor) return;
-        if (kind === 'start' && data) sessionId = data.session_id;
-        if (kind === 'progress' && status === 409) onStoppedByAdmin();
-      })
-      .catch(() => {});
+    }).then(({ status, data }) => {
+      if (info?.channel_id !== sentFor) return;
+      if (kind === 'start' && data) sessionId = data.session_id;
+      if (kind === 'progress' && status === 409) onStoppedByAdmin();
+    });
   }
 
   function stopReports() {
@@ -226,8 +224,10 @@
 
   /** The playback-info answer, as a stream or a reason. */
   async function ask(id: string): Promise<LivePlaybackInfo | string> {
-    const { status, data, error } = await api<LivePlaybackInfo>(
+    const gen = generation;
+    const { status, data, error } = await apiOnceBack<LivePlaybackInfo>(
       `/api/v1/livetv/channels/${id}/playback-info?client=web`,
+      () => gen === generation && !destroyed,
     );
     if (data) return data;
     if (status === 422) return `This channel can't play in your browser. ${error ?? ''}`.trim();
@@ -270,7 +270,10 @@
 
   /** Load the channel's detail (now/next, up/down). */
   async function loadDetail(id: string, gen: number) {
-    const { status, data } = await api<LiveChannelDetail>(`/api/v1/livetv/channels/${id}`);
+    const { status, data } = await apiOnceBack<LiveChannelDetail>(
+      `/api/v1/livetv/channels/${id}`,
+      () => gen === generation && !destroyed,
+    );
     if (gen !== generation) return;
     if (status === 404) missing = true;
     if (data && data.id === channelId) {

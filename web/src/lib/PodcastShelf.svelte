@@ -9,6 +9,7 @@
   // those with an episode this profile hasn't finished.
   // POD8 (D35): the Playlists row above the shows — this profile's own
   // playlists of episodes, as round buttons (§2.2 / §4.4).
+  import { untrack } from 'svelte';
   import { api } from '$lib/api';
   import { session } from '$lib/session.svelte';
   import PlaylistsRow from '$lib/PlaylistsRow.svelte';
@@ -47,7 +48,7 @@
   $effect(() => {
     void libraryId;
     shows = null;
-    void load();
+    untrack(() => void load());
   });
 
   let debounce: ReturnType<typeof setTimeout> | null = null;

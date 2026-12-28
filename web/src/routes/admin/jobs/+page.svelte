@@ -18,6 +18,7 @@
   } from '$lib/types';
 
   let error = $state<string | null>(null);
+  let loadError = $state<string | null>(null);
   let notice = $state<string | null>(null);
   let jobs = $state<Job[] | null>(null);
   let libraries = $state<Library[]>([]);
@@ -32,7 +33,7 @@
   async function loadJobs() {
     const { data, error: err } = await api<Job[]>('/api/v1/admin/jobs?limit=50');
     if (data) jobs = data;
-    else error = err ?? 'Could not load jobs.';
+    loadError = data ? null : (err ?? 'Could not load jobs.');
   }
 
   async function runNow(path: string, done: string) {
@@ -77,7 +78,7 @@
   });
 </script>
 
-{#if error}<p class="error" role="alert">{error}</p>{/if}
+{#if error ?? loadError}<p class="error" role="alert">{error ?? loadError}</p>{/if}
 {#if notice}<p class="notice" role="status">{notice}</p>{/if}
 
 <h2>Run now</h2>

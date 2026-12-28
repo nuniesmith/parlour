@@ -65,26 +65,26 @@ for one developer with AI assistance, not promises.
 - [ ] R25-48 P3 One bad podcast episode doesn't stop the other shows.
 - [ ] R25-49 P3 A podcast's address can be changed.
 - [x] R25-50 P3 Corrected capitals in a series' name show.
-- [ ] R25-25 P2 Web: a lost connection is an answer.
-- [ ] R25-26 P2 Web: a library shows the titles its filter asks for.
+- [x] R25-25 P2 Web: a lost connection is an answer (D178).
+- [x] R25-26 P2 Web: a library shows the titles its filter asks for.
 - [ ] R25-27 P2 Web: media keys follow the film.
-- [ ] R25-28 P3 Web: search says when it fails, and asks once.
+- [x] R25-28 P3 Web: search says when it fails, and asks once.
 - [x] R25-65 P1 Web: deleting a library says what goes with it.
-- [ ] R25-66 P2 Web: a place counts as saved once it is.
+- [x] R25-66 P2 Web: a place counts as saved once it is.
 - [x] R25-67 P2 Web: an invited person can be given a library.
 - [x] R25-68 P2 Web: the Emby import shows its own report.
-- [ ] R25-69 P2 Web: an ended session leads to sign-in.
+- [x] R25-69 P2 Web: an ended session leads to sign-in (D178).
 - [ ] R25-70 P2 Web: every Live TV button fits a phone.
 - [ ] R25-71 P2 Web: Back keeps the filters and the place.
 - [ ] R25-72 P2 Exports are listed for as long as they exist.
 - [ ] R25-73 P2 Web: a letter opens a large library at once.
 - [ ] R25-74 P3 Web: the player's keys leave buttons and the browser alone.
 - [x] R25-75 P3 Web: editing a library brings its form into view.
-- [ ] R25-76 P3 Web: signing out says when it failed.
+- [x] R25-76 P3 Web: signing out says when it failed.
 - [ ] R25-77 P3 Web: sessions say where and when.
 - [ ] R25-78 P3 Web: older listening stays on the page.
 - [x] R25-79 P3 Web: an invitation says when it has run out.
-- [ ] R25-80 P3 Web: a mark that wasn't saved says so.
+- [x] R25-80 P3 Web: a mark that wasn't saved says so.
 - [ ] R25-85 P3 Web: chosen captions stay on after a lost connection.
 - [ ] R25-87 P3 Web: a film whose reload got stuck tries again.
 - [ ] R25-81 P3 Web: an empty list of favourites says what it is.

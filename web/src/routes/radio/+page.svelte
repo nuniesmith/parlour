@@ -15,7 +15,7 @@
   import { onDestroy, tick } from 'svelte';
   import { page } from '$app/state';
   import Hls from 'hls.js';
-  import { api } from '$lib/api';
+  import { api, apiOnceBack } from '$lib/api';
   import {
     NOW_PLAYING_POLL_MS,
     PROGRESS_MS,
@@ -125,13 +125,11 @@
       method: 'POST',
       body: JSON.stringify(body),
       keepalive: kind === 'stopped',
-    })
-      .then(({ status, data }) => {
-        if (info?.channel_id !== sentFor) return;
-        if (kind === 'start' && data) sessionId = data.session_id;
-        if (kind === 'progress' && status === 409) onStoppedByAdmin();
-      })
-      .catch(() => {});
+    }).then(({ status, data }) => {
+      if (info?.channel_id !== sentFor) return;
+      if (kind === 'start' && data) sessionId = data.session_id;
+      if (kind === 'progress' && status === 409) onStoppedByAdmin();
+    });
   }
 
   function stopReports() {
@@ -184,8 +182,10 @@
   }
 
   async function ask(id: string): Promise<LivePlaybackInfo | string> {
-    const { status, data, error: err } = await api<LivePlaybackInfo>(
+    const gen = generation;
+    const { status, data, error: err } = await apiOnceBack<LivePlaybackInfo>(
       `/api/v1/livetv/channels/${id}/playback-info?client=web`,
+      () => gen === generation && !destroyed,
     );
     return data ?? refusalText(status, err);
   }
