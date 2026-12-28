@@ -3968,3 +3968,15 @@ with a word.
     title off Continue Watching. Such a place was kept until now, and never used. A
     migration clears the old ones, or they would all come back. An export made before
     this still holds them.
+- **D184. An import from Emby adds, and takes nothing away.** Decided 2026-12-28, while
+  getting ready for the week without Emby (E4). People may use both servers while they
+  move over, so an import can come after viewings here, and more than once.
+  - A film or an episode goes on where its last viewing stopped, there or here. For Emby
+    that is its last-played date, and here the time the place was set (D142). Without a
+    date from Emby, the place here stays.
+  - A watched mark or a favourite on either side stays, and the higher number of plays
+    counts. So a title marked unwatched here is watched again after the next import, for
+    as long as Emby has it so.
+  - A show's favourite comes along. What was watched of a show is on its episodes.
+  - A title removed from Emby's Continue Watching is in Parlour's again. Emby leaves it
+    out of that one list, and says nothing about it on the title.

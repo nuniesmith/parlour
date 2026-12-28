@@ -30,7 +30,8 @@ digest) and what you did.
 |---|---|---|---|
 | Private route over Tailscale through Princess | Sullivan | Passed | 2026-12-21: name resolved to tailnet 100.118.181.48, `/healthz` 200, HSTS, CSP, nosniff and same-origin present. Run on Sullivan itself, not a separate client. |
 | No answer off the tailnet | Sullivan | Deferred (D109) | Not run. Check from a phone: Tailscale off, the site must not load. |
-| Sessions show the client's own address | Sullivan | Deferred (D109) | Not run: no session was playing during the run. HSTS on the Sullivan run suggests the proxy list is right, but does not show the address. |
+| Sessions show the client's own address | Sullivan | Deferred (D109) | Not run: no session was playing during the run. |
+| Sessions show the client's own address | Oryx | Owed | `PARLOUR_TRUSTED_PROXIES` was missing there until 2026-12-28. Check once Oryx runs with it ([CUTOVER](CUTOVER.md) step 1). |
 | TMDB answers from the server | Sullivan | Passed | 2026-12-21: a movie search returned Big Buck Bunny (2008). |
 | Saved request connections answer | Sullivan | Not applicable | 2026-12-21: none are saved. Check when one is added. |
 | NVENC (GeForce) | Sullivan | Deferred (D109) | 2026-12-21: the card is a GeForce GT 710 (GK208B, Kepler) on `nouveau`. NVIDIA's last Kepler driver is 470; the offered 580–595 drivers don't support it, and the image's FFmpeg 7.1 needs a newer NVENC API than 470 provides. Needs a newer card. |
@@ -128,7 +129,7 @@ Run by the owner over SSH on Sullivan with `scripts/private-checks.sh` at
 
 - **Route:** reached 100.118.181.48 (tailnet), `/healthz` 200. HSTS
   (`max-age=31536000; includeSubDomains`), CSP, `nosniff` and
-  `same-origin` were present, so Parlour did not treat the request as LAN.
+  `same-origin` were present. That HSTS header is Princess's own.
 - **Encoders:** software works (892 ms test, 137 Mpx/s) and is selected;
   tone mapping uses zscale. NVENC fails on `libcuda.so.1`; QSV and VA-API
   fail with "No VA display found for device /dev/dri/renderD128". The host

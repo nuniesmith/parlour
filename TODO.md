@@ -92,6 +92,9 @@ for one developer with AI assistance, not promises.
 - [x] R25-82 P3 Web: long names fit a phone.
 - [x] R25-83 P3 Web: renaming a playlist works by keyboard.
 - [x] R25-90 P3 Web: a letter leads to the same title as in the apps.
+- [x] R25-91 P2 Emby import: when and how often things were watched comes along.
+- [x] R25-92 P1 Emby import: what was watched here since stays (D184).
+- [x] R25-93 P3 Emby import: a film and a show with one number, favourite shows, and clear names.
 - [x] R25-29 P2 An app's channel address ends with its access.
 - [x] R25-30 P2 Guessing PINs and passwords is limited everywhere (D181).
 - [x] R25-31 P3 A made-up invitation costs nothing.
@@ -2161,7 +2164,7 @@ streaming stages. D57 sets profile switching (N10).
   cleartext-LAN needs explicit config). Starts only if a Vega
   device is actually owned (D12). Do not estimate it as a port.
 - [ ] N5 Verify Android and Fire TV on household devices over Tailscale
-  through Princess to Sullivan. Store distribution is out of scope.
+  through Princess to Oryx. Store distribution is out of scope.
 - [ ] N6 (S) Optional later: offline downloads in the **phone**
   build only (truck use); TV build stays streaming-only.
   Audiobooks and podcasts are done (S6). Films and shows: S4.

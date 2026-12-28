@@ -87,6 +87,11 @@
 <h2>Emby import</h2>
 <p class="dim">
   Carry watched state, resume positions and favourites over from Emby.
+  The import adds to what the profile has here: the last viewing, there or
+  here, decides where to resume, and no mark or favourite is taken away. You
+  can run it again at any time.
+</p>
+<p class="dim">
   Matching is by TMDB/TVDB/IMDb id, never by title. Run a dry run first —
   it writes nothing and shows exactly what would land.
 </p>

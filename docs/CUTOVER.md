@@ -14,8 +14,7 @@ for X" moments. This checklist is the run.
    (database password, admin bootstrap, `TMDB_API_KEY`,
    `PARLOUR_TMDB_API_KEY` if set separately,
    `PARLOUR_EMBY_URL` + `PARLOUR_EMBY_API_KEY` for the import,
-   `PARLOUR_STREAM_SECRET` so stream tokens survive restarts,
-   `PARLOUR_COOKIE_SECURE=true` behind Princess, and
+   `PARLOUR_STREAM_SECRET` so stream tokens survive restarts, and
    `PARLOUR_TRUSTED_PROXIES` set to Princess's address as Parlour sees
    it, T19). Without that list every remote client looks like
    Princess: one client's bad sign-ins lock everyone out, sign-in logs
@@ -23,6 +22,13 @@ for X" moments. This checklist is the run.
    play something from outside, then find its card under Server →
    Sessions ("Now playing"). It should show your own address, not
    Princess's, with no "as reported by proxy" note.
+   Tailscale can hide an address behind Docker's own, such as
+   172.18.0.1 ([why](https://github.com/tailscale/tailscale/issues/10205)).
+   If the note names one, run `sudo tailscale set
+   --snat-subnet-routes=false` on Oryx. If the card shows one without a
+   note, it happened on Princess: restart Docker there. Never use that
+   setting on Princess. It is an exit node, and devices going out through
+   it would lose the internet.
    Stopping or recreating the container is clean (T18): Parlour
    stops within about 5 s of `docker stop`. A job that a restart cut
    short shows as failed, "interrupted by a server restart". The
@@ -33,14 +39,19 @@ for X" moments. This checklist is the run.
    scan, then run metadata matching; clear the review queue.
 3. **Accounts**: invite Kayla (Admin → Users & invites), create
    her profile, set PINs if wanted.
-4. **Import watch state** (Admin → Emby import):
+4. **Import watch state** (Server → Library → Emby import). It needs an
+   API key made in Emby (Advanced → Api Keys):
    - Dry run for Jordan's Emby user → Jordan's profile. Read the
      report: unmatched and ambiguous lists are the fix-list
      (usually missing TMDB ids in Parlour — match those items by
      hand in the review queue, then re-run the dry run).
    - Import for real. Repeat for Kayla's Emby user → her profile.
    - Spot-check: Parlour's Continue Watching should look like
-     Emby's did.
+     Emby's did. Emby has a show's next episode in that row too; here
+     it is in Next up. A title someone had removed from the row in Emby
+     is back: marking it watched or unwatched takes it off.
+   - Import again whenever someone has gone back to Emby. It adds to
+     what the profile has here and takes nothing away (D184).
 5. **Clients**: put the apps on the phones and the TV
    ([how](../clients/README.md)), and open https://parlour.7gram.xyz
    in the browsers; keep Emby installed but unused.
@@ -73,7 +84,9 @@ else):
   `content-security-policy` (ending in `frame-ancestors 'none'`),
   `x-content-type-options: nosniff` and `referrer-policy:
   same-origin`. If HSTS is missing, Parlour thinks the client is on
-  the LAN, so the trusted-proxy list is wrong.
+  the LAN, so the trusted-proxy list is wrong. Princess adds an HSTS
+  header of its own, ending in `includeSubDomains`, which says nothing
+  about the list. Behind it, check the address as in step 1.
 - **Sign-ins and PINs lock** after four wrong tries, per account,
   per profile and per address, from a minute up to an hour. A restart
   clears the locks.
