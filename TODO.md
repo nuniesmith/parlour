@@ -42,7 +42,7 @@ for one developer with AI assistance, not promises.
 - [x] R25-52 P2 Leaving a channel frees its tuner (D174).
 - [x] R25-53 P2 Captions inside a large film reach the apps, and don't hold it up on the web.
 - [x] R25-54 P2 4K HDR films keep up without a graphics card (D88).
-- [ ] R25-55 P3 A second viewing resumes.
+- [x] R25-55 P3 A second viewing resumes (D183).
 - [x] R25-18 P1 Likes and playlists survive a corrected tag.
 - [x] R25-19 P1 Marks survive a renamed folder.
 - [x] R25-20 P2 A replaced file keeps its episode's title.

@@ -1485,7 +1485,8 @@ pub(crate) async fn load_video(
     };
     type Saved = (i64, bool, Option<Uuid>, Option<String>);
     let saved: Option<Saved> = sqlx::query_as(
-        "SELECT u.position_ms, u.played, f.id, f.edition FROM user_data u
+        "SELECT parlour_resume(u.played, u.position_ms, u.duration_ms), u.played, f.id, f.edition
+         FROM user_data u
          LEFT JOIN media_files f ON f.id = u.file_id AND f.item_id = u.item_id
          WHERE u.profile_id = $1 AND u.item_id = $2",
     )
@@ -1543,11 +1544,7 @@ pub(crate) async fn load_video(
         Some((position, played, file, _)) => (position, played, file),
         None => (0, false, None),
     };
-    let resume = if played || edition != last {
-        0
-    } else {
-        position
-    };
+    let resume = if edition == last { position } else { 0 };
     let parts = load_parts(&app.pool, best.file.id).await?;
     if parts.is_empty() {
         best.resume_ms = resume;
@@ -4790,6 +4787,7 @@ struct MarkBody {
 pub struct UserStateDto {
     pub played: bool,
     pub is_favorite: bool,
+    /// Where Play goes on (D183).
     pub position_ms: i64,
     pub play_count: i32,
 }
@@ -4803,7 +4801,8 @@ pub async fn load_user_state(
         // A series or season is played once no episode is left (D163).
         "SELECT COALESCE(w.unwatched = 0, u.played, false) AS played,
                 COALESCE(u.is_favorite, false) AS is_favorite,
-                COALESCE(u.position_ms, 0) AS position_ms, COALESCE(u.play_count, 0) AS play_count
+                COALESCE(parlour_resume(u.played, u.position_ms, u.duration_ms), 0) AS position_ms,
+                COALESCE(u.play_count, 0) AS play_count
          FROM (SELECT parlour_unwatched($2, $1) AS unwatched) w
          LEFT JOIN user_data u ON u.profile_id = $1 AND u.item_id = $2
          WHERE u.item_id IS NOT NULL OR w.unwatched = 0",
@@ -4834,7 +4833,7 @@ async fn mark(
                       SELECT s.id FROM media_items s WHERE s.id = $2 OR s.parent_id = $2))
              ON CONFLICT (profile_id, item_id) DO UPDATE SET
                 played = EXCLUDED.played,
-                position_ms = CASE WHEN EXCLUDED.played THEN user_data.position_ms ELSE 0 END,
+                position_ms = 0,
                 updated_at = now(),
                 position_at = now()",
         )

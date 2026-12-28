@@ -913,7 +913,7 @@ The owner uses subtitles on most playback.
   and otherwise at the playhead; then the next episode's
   playback-info is fetched and its stream loads into the
   same `<video>` — so full screen stays — from its resume
-  point with no prompt (played episodes resume at 0), and
+  point with no prompt (a watched episode's is 0, D183), and
   its start report goes out once it plays from there. The
   URL moves with `goto(…, { replaceState: true })`; the
   root layout keys pages on their path, so the player tells

@@ -536,8 +536,19 @@ class KeepTest {
         rig.keep.push()
         assertTrue(rig.bodies("POST sync/progress").isEmpty(), "the server has the last place")
         rig.offline = true
-        assertTrue(rig.api.detail("f").userState!!.played, "95 of 100 seconds counts as watched")
-        assertEquals(0, rig.keep.plan("f")!!.resumePositionMs)
+        val seen = rig.api.detail("f").userState!!
+        assertTrue(seen.played, "95 of 100 seconds counts as watched")
+        assertEquals(0L to 0L, seen.positionMs to rig.keep.plan("f")!!.resumePositionMs)
+    }
+
+    @Test fun aSecondViewingOfAKeptFilmGoesOnWhereItStopped() = runTest {
+        val rig = Rig(this); rig.signIn()
+        rig.watched = 0L to true
+        rig.keepFilm()
+        rig.restartOffline()
+        PlaybackReports(rig.api, rig.keep.plan("f")!!, rig.keep).event(40_000, false)
+        val state = rig.api.detail("f").userState!!
+        assertEquals(Triple(true, 40_000L, 40_000L), Triple(state.played, state.positionMs, rig.keep.plan("f")!!.resumePositionMs))
     }
 
     @Test fun aSlowAnswerDoesNotMakeAnotherViewing() = runTest {

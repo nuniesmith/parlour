@@ -933,7 +933,7 @@ components:
       properties:
         played: {type: boolean}
         is_favorite: {type: boolean}
-        position_ms: {type: integer, format: int64}
+        position_ms: {type: integer, format: int64, description: 'Where Play goes on, also on a second viewing. 0 after it was watched to its end (D183).'}
     LatestRail:
       type: object
       required: [library_id, library_name, items]

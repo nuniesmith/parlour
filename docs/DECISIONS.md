@@ -411,7 +411,8 @@ reviews everything afterwards and can amend it.
   report for the next episode is sent. A partly watched next
   episode resumes from where the viewer left off, with no
   resume prompt — a prompt would stall the roll; played
-  episodes restart from the beginning. Cancel turns autoplay
+  episodes restart from the beginning (*or where a second
+  viewing stopped, D183*). Cancel turns autoplay
   off for the rest of that viewing: the card does not come
   back at the end of the file or when going back into the
   credits. The countdown waits while the video is paused, but
@@ -3958,3 +3959,12 @@ with a word.
   - A channel whose name and address are both new is known by its guide id only when
     no other channel of that playlist has the id. Some lists give one id to every
     channel they have no guide for (D43 (b)).
+- **D183. A second viewing goes on where it stopped.** Decided 2026-12-28, in the full
+  review.
+  - A film or an episode seen before resumes where its last viewing stopped, and stays
+    in Continue Watching until that viewing ends. It keeps its tick. After a viewing
+    that got to the last tenth, it starts from the beginning, as before.
+  - Marking a title watched puts its place back at the beginning, so it still takes the
+    title off Continue Watching. Such a place was kept until now, and never used. A
+    migration clears the old ones, or they would all come back. An export made before
+    this still holds them.

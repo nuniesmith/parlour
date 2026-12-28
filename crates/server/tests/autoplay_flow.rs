@@ -137,6 +137,17 @@ impl TestApp {
         assert_eq!(body["autoplay_next"], on, "{body}");
     }
 
+    /// One viewing of a 4 s episode, stopped at `position`.
+    async fn watch(&self, item: Uuid, position: i64) {
+        let at = |position| json!({"item_id": item, "position_ms": position, "duration_ms": 4000});
+        let (status, started) = self.post("/api/v1/playback/start", at(0)).await;
+        assert_eq!(status, 200, "{started}");
+        let mut stop = at(position);
+        stop["session_id"] = started["session_id"].clone();
+        let (status, _) = self.post("/api/v1/playback/stopped", stop).await;
+        assert_eq!(status, 204);
+    }
+
     async fn user_state(&self, item: Uuid) -> Value {
         let (status, detail) = self.get(&format!("/api/v1/items/{item}")).await;
         assert_eq!(status, 200, "{detail}");
@@ -543,21 +554,7 @@ async fn autoplay_flow() {
     // --- Played or not (D23): a played next episode is still the next
     // one — a rewatch rolls — and starts from the beginning, even with
     // a position saved from before it was marked played.
-    let (status, s4) = app
-        .post(
-            "/api/v1/playback/start",
-            json!({"item_id": s1e4, "position_ms": 0, "duration_ms": 4000}),
-        )
-        .await;
-    assert_eq!(status, 200, "{s4}");
-    let (status, _) = app
-        .post(
-            "/api/v1/playback/stopped",
-            json!({"item_id": s1e4, "session_id": s4["session_id"],
-                   "position_ms": 2000, "duration_ms": 4000}),
-        )
-        .await;
-    assert_eq!(status, 204);
+    app.watch(s1e4, 2000).await;
     assert_eq!(app.info(s1e4).await["resume_position_ms"], 2000);
     let (status, marked) = app
         .post(
@@ -566,11 +563,31 @@ async fn autoplay_flow() {
         )
         .await;
     assert_eq!(status, 200, "{marked}");
-    assert_eq!(marked["position_ms"], 2000, "marking keeps the position");
+    assert_eq!(marked["position_ms"], 0, "{marked}");
     assert_eq!(app.next_of(s1e3).await, Some(s1e4), "played, still next");
     let info = app.info(s1e4).await;
     assert_eq!(info["played"], true, "{info}");
     assert_eq!(info["resume_position_ms"], 0, "from the beginning: {info}");
+    // A second viewing goes on where it stopped, on Home as well, until it
+    // ends (D183). It stays played all along.
+    for (stopped_at, place) in [(1000, 1000), (3500, 3500), (3600, 0), (4000, 0)] {
+        app.watch(s1e4, stopped_at).await;
+        let info = app.info(s1e4).await;
+        assert_eq!(info["resume_position_ms"], place, "{info}");
+        // The same on its own page and in its season's list.
+        let (_, page) = app.get(&format!("/api/v1/items/{s1e4}")).await;
+        let season = page["parent_id"].as_str().unwrap();
+        let (_, season) = app.get(&format!("/api/v1/items/{season}")).await;
+        let mut rows = season["children"].as_array().unwrap().iter();
+        let row = rows.find(|row| row["id"] == page["id"]).unwrap();
+        for state in [&page["user_state"], &row["user_state"]] {
+            assert_eq!(state["position_ms"], place, "{state}");
+            assert_eq!(state["played"], true, "{state}");
+        }
+        let (_, home) = app.get("/api/v1/home").await;
+        let watching = ids(&home["continue_watching"]);
+        assert_eq!(watching.contains(&s1e4.to_string()), place > 0, "{home}");
+    }
     // S1:E1 was played by the roll above, and it still leads to S1:E2.
     assert_eq!(app.next_of(sp1).await, Some(s1e1));
     assert_eq!(app.next_of(s1e1).await, Some(s1e2));

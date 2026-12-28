@@ -159,9 +159,8 @@ internal val Video.facts get() = listOfNotNull(episodeLabel, year?.toString(), c
 internal val Video.tileLine get() = if (seriesTitle != null) named
     else listOfNotNull(year?.toString(), stars, contentRating).joinToString(" · ").ifEmpty { kind.replaceFirstChar { it.uppercase() } }
 
-/** Play goes on from where a film or an episode was left. */
-internal val Video.playLabel get() =
-    if (available == false) "Unavailable" else if (userState?.played != true && (userState?.positionMs ?: 0) > 0) "Resume" else "Play"
+/** Play goes on from where a film or an episode was left, also on a second viewing (D183). */
+internal val Video.playLabel get() = if (available == false) "Unavailable" else if ((userState?.positionMs ?: 0) > 0) "Resume" else "Play"
 
 internal fun runtime(ms: Long?) = ms?.takeIf { it > 0 }?.let(::spokenLength)
 

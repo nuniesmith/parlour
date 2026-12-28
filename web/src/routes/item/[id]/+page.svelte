@@ -143,7 +143,7 @@
             <span class="still">
               {#if ep.wide_artwork}<img src={artworkUrl(ep.wide_artwork)} alt="" loading="lazy" />{/if}
               <WatchedMark item={ep} />
-              {#if !ep.user_state?.played && ep.user_state?.position_ms && ep.duration_ms}
+              {#if ep.user_state?.position_ms && ep.duration_ms}
                 <span class="part" style={`width: ${Math.min(100, (ep.user_state.position_ms / ep.duration_ms) * 100)}%`}></span>
               {/if}
             </span>
@@ -199,7 +199,7 @@
             <a
               class="btn primary big"
               href={`/watch/${detail.id}${edition ? `?file=${edition}` : ''}`}
-              >{!detail.user_state?.played && detail.user_state?.position_ms ? 'Resume' : 'Play'}</a
+              >{detail.user_state?.position_ms ? 'Resume' : 'Play'}</a
             >
             {#if detail.editions.length}
               <select class="pick" aria-label="Edition" bind:value={edition}>

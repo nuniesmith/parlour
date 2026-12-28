@@ -389,17 +389,19 @@ async fn cache_flow() {
         file("Delta").await,
     );
     let remux_dir = |f: &FileRow| cache.join("remux").join(f.id.to_string());
-    let watching = |item: Uuid, played: bool| {
+    let watching = |item: Uuid, played: bool, position: i64| {
         let pool = pool.clone();
         async move {
             sqlx::query(
                 "INSERT INTO user_data (profile_id, item_id, position_ms, duration_ms, played)
-                 VALUES ($1, $2, 30000, 120000, $3)
-                 ON CONFLICT (profile_id, item_id) DO UPDATE SET played = EXCLUDED.played",
+                 VALUES ($1, $2, $4, 120000, $3)
+                 ON CONFLICT (profile_id, item_id) DO UPDATE
+                 SET played = EXCLUDED.played, position_ms = EXCLUDED.position_ms",
             )
             .bind(profile_id)
             .bind(item)
             .bind(played)
+            .bind(position)
             .execute(&pool)
             .await
             .unwrap();
@@ -439,7 +441,7 @@ async fn cache_flow() {
     seed_remux(&cache, &alpha, 400 * MB, hours_ago(3));
     seed_remux(&cache, &bravo, 400 * MB, hours_ago(2));
     seed_remux(&cache, &charlie, 400 * MB, hours_ago(4));
-    watching(charlie.item_id, false).await;
+    watching(charlie.item_id, false, 30_000).await;
     let orphan_remux = cache.join("remux").join(Uuid::new_v4().to_string());
     seed_file(&orphan_remux.join("seg-00000.m4s"), MB, hours_ago(5));
     set_mtime(&orphan_remux, hours_ago(5));
@@ -561,11 +563,14 @@ async fn cache_flow() {
     assert_eq!(s["in_use_entries"], 1, "{s}");
     assert_eq!(s["pinned_entries"], 1, "{s}");
 
-    // --- Watched to the end, the title's copy is no longer pinned.
-    watching(charlie.item_id, true).await;
-    let s = app.sweep().await;
-    assert_eq!(s["evicted_entries"], 1, "{s}");
-    assert_eq!(s["size_met"], true, "{s}");
+    // --- Watched to the end, the title's copy is no longer pinned. Partly
+    // watched a second time, it still is (D183).
+    for (position, evicted) in [(30_000, 0), (120_000, 1)] {
+        watching(charlie.item_id, true, position).await;
+        let s = app.sweep().await;
+        assert_eq!(s["evicted_entries"], evicted, "{s}");
+        assert_eq!(s["size_met"], evicted == 1, "{s}");
+    }
     assert!(!remux_dir(&charlie).exists());
     assert!(remux_dir(&bravo).exists(), "in use");
 
@@ -605,7 +610,7 @@ async fn cache_flow() {
     // --- Under the floor, pinned copies go too (D62), Activity says so,
     // and a notice stays up while the floor can't be met.
     seed_remux(&cache, &delta, 400 * MB, hours_ago(1));
-    watching(delta.item_id, false).await;
+    watching(delta.item_id, false, 30_000).await;
     playback.cache.fake_disk(Some((50 * GB, 1000 * GB)));
     let s = app.sweep().await;
     assert_eq!(s["evicted_pinned"], 1, "{s}");

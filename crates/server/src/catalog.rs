@@ -175,7 +175,8 @@ async fn list_items(
                 i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider, EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id AND im.kind = 'poster' AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_poster, i.created_at, i.updated_at,
                 COALESCE(w.unwatched = 0, u.played, false) AS played,
                 COALESCE(u.is_favorite, false) AS is_favorite,
-                COALESCE(u.position_ms, 0) AS position_ms, COALESCE(u.play_count, 0) AS play_count,
+                COALESCE(parlour_resume(u.played, u.position_ms, u.duration_ms), 0) AS position_ms,
+                COALESCE(u.play_count, 0) AS play_count,
                 w.unwatched AS unwatched_episodes, NULL::bigint AS duration_ms, NULL::text AS wide_artwork
          FROM keyed i
          JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $2
@@ -427,7 +428,8 @@ async fn get_item(
                 i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider, EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id AND im.kind = 'poster' AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_poster, i.created_at, i.updated_at,
                 COALESCE(w.unwatched = 0, u.played, false) AS played,
                 COALESCE(u.is_favorite, false) AS is_favorite,
-                COALESCE(u.position_ms, 0) AS position_ms, COALESCE(u.play_count, 0) AS play_count,
+                COALESCE(parlour_resume(u.played, u.position_ms, u.duration_ms), 0) AS position_ms,
+                COALESCE(u.play_count, 0) AS play_count,
                 w.unwatched AS unwatched_episodes,
                 (SELECT f.duration_ms FROM media_files f
                   WHERE f.id = parlour_main_file(i.id)) AS duration_ms,

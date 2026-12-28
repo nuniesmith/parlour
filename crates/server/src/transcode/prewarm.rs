@@ -109,7 +109,7 @@ async fn batch(app: &AppState, end: DateTime<Utc>) -> Result<(usize, usize), sql
         WHERE u.played AND e.kind='episode'
         ORDER BY u.profile_id,s.parent_id,e.season_number DESC,e.episode_number DESC
     ) SELECT i.id,0,u.updated_at FROM user_data u JOIN media_items i ON i.id=u.item_id
-      WHERE i.available AND u.position_ms>0 AND NOT u.played
+      WHERE i.available AND parlour_resume(u.played,u.position_ms,u.duration_ms)>0
     UNION ALL SELECT n.id,1,l.updated_at FROM latest l CROSS JOIN LATERAL (
         SELECT e.id FROM media_items e JOIN media_items s ON s.id=e.parent_id
         WHERE s.parent_id=l.series AND e.available AND e.kind='episode'

@@ -245,9 +245,8 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
         val copy = item.copy ?: return null
         val held = copy.files.single()
         val about = try { wire.decodeFromString<OfflineVideo>(files.read(answer(item, copy, PLAYER)) ?: return null) } catch (_: Exception) { return null }
-        val place = heard.places.find { it.id == id }
         return Plan(itemId = id, fileId = held.id, streamUrl = path(item, held), streamKind = "file",
-            resumePositionMs = place?.takeUnless { it.finished }?.position ?: 0, durationMs = held.length,
+            resumePositionMs = heard.places.find { it.id == id }?.let { resume(it, held.length) } ?: 0, durationMs = held.length,
             subtitles = about.subtitles.orEmpty().mapNotNull { track -> answer(item, copy, caption(track)).takeIf(files::has)?.let { track.copy(url = it) } },
             defaultSubtitleId = about.defaultSubtitleId, audioStreamIndex = about.audioStreamIndex, audioStreams = about.audioStreams, segments = about.segments,
             segmentSkip = about.segmentSkip, nextEpisode = about.nextEpisode?.takeIf { find(it.id)?.copy != null }, autoplayNext = about.autoplayNext)
@@ -279,7 +278,7 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
             if (item.video) {
                 val about = Json.parseToJsonElement(text).jsonObject
                 val state = about["user_state"] as? JsonObject ?: buildJsonObject { put("is_favorite", false) }
-                return JsonObject(about + ("user_state" to JsonObject(state + mapOf("position_ms" to JsonPrimitive(place.position), "played" to JsonPrimitive(place.finished))))).toString()
+                return JsonObject(about + ("user_state" to JsonObject(state + mapOf("position_ms" to JsonPrimitive(resume(place, copy.files.single().length)), "played" to JsonPrimitive(place.finished))))).toString()
             }
             return JsonObject(Json.parseToJsonElement(text).jsonObject + ("progress" to buildJsonObject {
                 put("position_ms", place.position); put("finished", place.finished)
@@ -331,7 +330,12 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
 
     /** The same for a film or an episode of a show. As on the server, 90% counts as watched, and watched stays watched. */
     internal fun at(plan: Plan, position: Long) = at(plan.itemId, false, position,
-        plan.durationMs?.let { it > 0 && position * 100 >= it * 90 } == true || heard.places.find { it.id == plan.itemId }?.finished == true, plan.fileId.ifEmpty { null })
+        over(position, plan.durationMs) || heard.places.find { it.id == plan.itemId }?.finished == true, plan.fileId.ifEmpty { null })
+
+    private fun over(position: Long, length: Long?) = length != null && length > 0 && position * 100 >= length * 90
+
+    /** Where a film goes on: after it was watched to its end, at the start (D183). */
+    private fun resume(place: Place, length: Long?) = if (place.finished && over(place.position, length)) 0 else place.position
 
     /** Whether the place in [id] has waited to be sent. Another device may have moved on by now, so it goes
      *  with [push], which says when it was reached. */
