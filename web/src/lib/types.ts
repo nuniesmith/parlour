@@ -538,7 +538,20 @@ export interface Invite {
 
 /** `large`: for a cover at the head of a page or the system's player (D166). */
 export function posterUrl(itemId: string, large = false): string {
-  return `/api/v1/items/${itemId}/artwork/poster?v=${large ? 'w780' : 'w300'}`;
+  return artworkUrl(`items/${itemId}/artwork/poster?v=${large ? 'w780' : 'w300'}`);
+}
+
+let changed = 0;
+
+/** A title got other pictures. A browser doesn't ask again for a picture
+ *  this tab has shown, so from now on they all have another address. */
+export function picturesChanged() {
+  changed = Date.now();
+}
+
+/** Where a picture is that the server names by its path. */
+export function artworkUrl(path: string): string {
+  return `/api/v1/${path}${changed ? `${path.includes('?') ? '&' : '?'}at=${changed}` : ''}`;
 }
 
 /** "Watched" or "3 episodes left" (D163); null when there is nothing to say. */
@@ -549,10 +562,10 @@ export function watchedLabel(item: Item): string | null {
 }
 
 /** A film's or show's backdrop, or an episode's still. */
-export function wideUrl(item: ItemDetail): string | null {
+export function wideUrl(item: ItemDetail, size = 'original'): string | null {
   const stored = item.images.filter((i) => i.path !== '' && !i.path.startsWith('pending:'));
   const kind = ['backdrop', 'still'].find((k) => stored.some((i) => i.kind === k));
-  return kind ? `/api/v1/items/${item.id}/artwork/${kind}` : null;
+  return kind ? artworkUrl(`items/${item.id}/artwork/${kind}?v=${size}`) : null;
 }
 
 /** XFER2: what opting into artwork would add to an export now
@@ -563,6 +576,16 @@ export interface ExportEstimate {
   /** Cached images whose file is gone or can't be named; they
    *  travel as provider references only. */
   artwork_unavailable: number;
+}
+
+/** A manual export on the server's disk (`GET /api/v1/admin/export`). */
+export interface StoredBundle {
+  id: string;
+  file_name: string;
+  bytes: number;
+  exported_at: string;
+  hashes_included: boolean;
+  artwork_included: boolean;
 }
 
 /** XFER8 / D39: the nightly backup setting (`GET /api/v1/admin/backup`). */

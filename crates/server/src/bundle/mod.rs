@@ -59,7 +59,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub use archive::{
-    artwork_file_name, parse_artwork_name, BundleReader, BundleWriter, MAX_DOCUMENT_BYTES,
+    artwork_file_name, bundles_in, clear_unfinished, parse_artwork_name, read_manifest,
+    BundleReader, BundleWriter, MAX_DOCUMENT_BYTES,
 };
 pub use check::Problem;
 

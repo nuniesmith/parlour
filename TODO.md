@@ -57,7 +57,7 @@ for one developer with AI assistance, not promises.
 - [x] R25-40 P2 An id in a show's folder is used.
 - [x] R25-41 P2 No provider can hold up the scans.
 - [x] R25-42 P2 Posters come back by themselves.
-- [ ] R25-84 P2 Web: a wrong match is set right from the title's page.
+- [x] R25-84 P2 Web: a wrong match is set right from the title's page.
 - [ ] R25-43 P2 Podcasts with one address for every episode.
 - [x] R25-44 P2 A book in two folders plays once.
 - [x] R25-45 P2 Film scans don't read every file for every film.
@@ -77,7 +77,7 @@ for one developer with AI assistance, not promises.
 - [x] R25-69 P2 Web: an ended session leads to sign-in (D178).
 - [x] R25-70 P2 Web: every Live TV button fits a phone.
 - [x] R25-71 P2 Web: Back keeps the filters and the place (D180).
-- [ ] R25-72 P2 Exports are listed for as long as they exist.
+- [x] R25-72 P2 Exports are listed for as long as they exist.
 - [x] R25-73 P2 Web: a letter opens a large library at once (D180).
 - [ ] R25-74 P3 Web: the player's keys leave buttons and the browser alone.
 - [x] R25-75 P3 Web: editing a library brings its form into view.

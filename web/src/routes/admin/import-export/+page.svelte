@@ -27,6 +27,7 @@
     type Job,
     type LibrarySidecars,
     type PendingUpload,
+    type StoredBundle,
   } from '$lib/types';
 
   let error = $state<string | null>(null);
@@ -50,15 +51,28 @@
   let estimate = $state<ExportEstimate | null>(null);
   let exporting = $state(false);
   let exportJobs = $state<Job[] | null>(null);
-  const manualExports = $derived((exportJobs ?? []).filter((j) => !isNightlyBackup(j)));
+  let bundles = $state<StoredBundle[]>([]);
+  // The bundles on the disk, which outlive their jobs (R25-72), and the
+  // exports that have none: still running, or failed.
+  const exports = $derived(
+    [
+      ...bundles.map((bundle) => ({ id: bundle.id, at: bundle.exported_at, bundle })),
+      ...(exportJobs ?? [])
+        .filter((j) => !isNightlyBackup(j) && j.status !== 'succeeded')
+        .filter((j) => !bundles.some((b) => b.id === j.id))
+        .map((job) => ({ id: job.id, at: job.created_at, job })),
+    ].sort((a, b) => b.at.localeCompare(a.at)),
+  );
   const nightlyJobs = $derived((exportJobs ?? []).filter((j) => isNightlyBackup(j)).slice(0, 7));
 
   async function loadExports() {
-    const { data, error: err } = await api<Job[]>(
-      '/api/v1/admin/jobs?kind=export_bundle&limit=40',
-    );
-    if (data) exportJobs = data;
-    loadError = data ? null : (err ?? 'Could not load exports.');
+    // The jobs first: the bundle of a finished one is then on the disk.
+    const jobs = await api<Job[]>('/api/v1/admin/jobs?kind=export_bundle&limit=40');
+    const stored = await api<StoredBundle[]>('/api/v1/admin/export');
+    if (stored.data) bundles = stored.data;
+    if (jobs.data) exportJobs = jobs.data;
+    loadError =
+      stored.data && jobs.data ? null : (stored.error ?? jobs.error ?? 'Could not load exports.');
   }
 
   async function loadEstimate() {
@@ -91,11 +105,11 @@
     } else error = err ?? 'Could not start the export.';
   }
 
-  async function deleteBundle(job: Job) {
+  async function deleteBundle(id: string) {
     if (!confirm('Delete this bundle from the server? Download it first if you still need it.'))
       return;
     clear();
-    const { status, error: err } = await api(`/api/v1/admin/export/${job.id}`, {
+    const { status, error: err } = await api(`/api/v1/admin/export/${id}`, {
       method: 'DELETE',
     });
     if (status === 204) {
@@ -386,36 +400,34 @@
   <h4>Bundles on this server</h4>
   {#if exportJobs === null}
     <p class="dim">Loading…</p>
-  {:else if manualExports.length === 0}
-    <p class="dim">No exports yet.</p>
+  {:else if exports.length === 0}
+    <p class="dim">None. An export stays here until you delete it.</p>
   {:else}
     <ul class="list">
-      {#each manualExports as job (job.id)}
+      {#each exports as entry (entry.id)}
         <li>
-          <time class="dim" datetime={job.created_at}>{formatDateTime(job.created_at)}</time>
-          {#if job.status === 'succeeded' && job.result}
-            {#if job.result.deleted}
-              <span class="dim">Deleted from the server</span>
-            {:else}
-              <a
-                class="btn small"
-                href={`/api/v1/admin/export/${job.id}/download`}
-                download={String(job.result.file_name ?? 'parlour-export.zip')}
-                >Download ({formatBytes(Number(job.result.bytes ?? 0))})</a
-              >
-              <button class="btn small" onclick={() => deleteBundle(job)}>Delete from server</button>
-            {/if}
-            {#if job.result.hashes_included}
+          <time class="dim" datetime={entry.at}>{formatDateTime(entry.at)}</time>
+          {#if 'bundle' in entry}
+            {@const bundle = entry.bundle}
+            <a
+              class="btn small"
+              href={`/api/v1/admin/export/${bundle.id}/download`}
+              download={bundle.file_name}>Download ({formatBytes(bundle.bytes)})</a
+            >
+            <button class="btn small" onclick={() => deleteBundle(bundle.id)}
+              >Delete from server</button
+            >
+            {#if bundle.hashes_included}
               <span class="chip bad">holds password and PIN hashes</span>
             {/if}
-            {#if job.result.artwork_included}<span class="chip">artwork</span>{/if}
-          {:else if job.status === 'failed'}
+            {#if bundle.artwork_included}<span class="chip">artwork</span>{/if}
+          {:else if entry.job.status === 'failed'}
             <span class="chip bad">failed</span>
-            <span class="dim">{job.errors.at(-1)?.message ?? ''}</span>
+            <span class="dim">{entry.job.errors.at(-1)?.message ?? ''}</span>
           {:else}
-            <span class="chip">{job.status}</span>
-            {#if job.progress_total > 0}
-              <span class="dim">{job.progress_done}/{job.progress_total}</span>
+            <span class="chip">{entry.job.status}</span>
+            {#if entry.job.progress_total > 0}
+              <span class="dim">{entry.job.progress_done}/{entry.job.progress_total}</span>
             {/if}
           {/if}
         </li>

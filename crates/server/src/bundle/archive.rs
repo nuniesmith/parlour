@@ -4,17 +4,20 @@
 //! one XFER3 can apply as it stands.
 
 use std::collections::BTreeSet;
+use std::fs::Metadata;
 use std::io::{self, BufReader, BufWriter, Read, Seek, Write};
+use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Datelike, Timelike, Utc};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use uuid::Uuid;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use super::{
-    Bundle, BundleError, Problem, ARTWORK_DIR, CATALOG_JSON, DOCUMENTS, FORMAT_NAME,
+    Bundle, BundleError, Manifest, Problem, ARTWORK_DIR, CATALOG_JSON, DOCUMENTS, FORMAT_NAME,
     LIBRARIES_JSON, MANIFEST_JSON, PROFILES_JSON, USERS_JSON, USER_DATA_JSON,
 };
 
@@ -256,6 +259,69 @@ fn read_json<R: Read + Seek, T: DeserializeOwned>(
     // The size in the zip's header could lie; never read past it.
     serde_json::from_reader(BufReader::new(file.take(max_bytes)))
         .map_err(|source| BundleError::Json { file: name, source })
+}
+
+/// What a bundle says it is, without reading the rest of it.
+pub fn read_manifest<R: Read + Seek>(reader: R) -> Result<Manifest, BundleError> {
+    read_json(
+        &mut ZipArchive::new(reader)?,
+        MANIFEST_JSON,
+        MAX_DOCUMENT_BYTES,
+    )
+}
+
+/// The id in a finished bundle's file name, which is exactly
+/// `<uuid>.zip`: not one still being written, nor a staging folder.
+fn bundle_id(name: &str) -> Option<Uuid> {
+    let id = Uuid::parse_str(name.strip_suffix(".zip")?).ok()?;
+    (name == format!("{id}.zip")).then_some(id)
+}
+
+/// The finished bundles in one of the cache's folders. A folder that
+/// isn't there yet has none.
+pub fn bundles_in(dir: &Path) -> io::Result<Vec<(Uuid, PathBuf, Metadata)>> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let Some(id) = entry.file_name().to_str().and_then(bundle_id) else {
+            continue;
+        };
+        match entry.metadata() {
+            Ok(meta) if meta.is_file() => out.push((id, entry.path(), meta)),
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
+/// Remove what a stop left half done in one of those folders: a zip still
+/// being written, which may hold hashes, and an import's staged artwork.
+/// Only for the start of the server, when nothing is being written.
+pub fn clear_unfinished(dir: &Path) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let (name, path) = (entry.file_name(), entry.path());
+        let left = |suffix: &str| {
+            name.to_str()
+                .and_then(|n| n.strip_suffix(suffix))
+                .is_some_and(|id| Uuid::parse_str(id).is_ok())
+        };
+        let removed = if left(".zip.part") {
+            std::fs::remove_file(&path)
+        } else if left(".artwork") {
+            std::fs::remove_dir_all(&path)
+        } else {
+            continue;
+        };
+        match removed {
+            Ok(()) => tracing::info!(path = %path.display(), "removed what a stop left half done"),
+            Err(e) => tracing::warn!(path = %path.display(), error = %e,
+                "could not remove what a stop left half done"),
+        }
+    }
 }
 
 /// An opened bundle: its documents are parsed and checked, and its

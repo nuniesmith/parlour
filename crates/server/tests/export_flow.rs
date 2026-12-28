@@ -431,6 +431,7 @@ async fn export_flow() {
     let ada = client.login("ada", ADA_PASSWORD).await;
     for (method, path) in [
         (Method::POST, "/api/v1/admin/export"),
+        (Method::GET, "/api/v1/admin/export"),
         (Method::GET, "/api/v1/admin/export/estimate"),
     ] {
         let (status, _) = client.req(method, path, Some(&ada), None).await;
@@ -773,8 +774,12 @@ async fn export_flow() {
         .await;
     assert_eq!(status, 404, "a non-admin can't download");
 
-    // The worker picks up an export left queued.
+    // The worker picks up an export left queued. Before that it removes
+    // the half a zip a stop left behind, which may hold hashes.
+    let half = export_dir.join(format!("{}.zip.part", Uuid::new_v4()));
+    std::fs::write(&half, b"half a zip").unwrap();
     parlour_server::export::spawn_worker(pool.clone(), export_dir.clone(), None);
+    assert!(!half.exists());
     let mut finished = None;
     for _ in 0..100 {
         let job = parlour_jobs::get(&pool, queued).await.unwrap().unwrap();
@@ -788,29 +793,94 @@ async fn export_flow() {
     assert_eq!(finished.status, "succeeded");
     assert!(export_dir.join(format!("{queued}.zip")).exists());
 
-    // Delete: the file goes, the job says so, the download is a 404.
-    let path = format!("/api/v1/admin/export/{full_id}");
-    let (status, _) = client.req(Method::DELETE, &path, Some(&ada), None).await;
-    assert_eq!(status, 404, "a non-admin can't delete");
-    let (status, _) = client.req(Method::DELETE, &path, Some(&admin), None).await;
-    assert_eq!(status, 204);
-    assert!(!export_dir.join(format!("{full_id}.zip")).exists());
+    // ---- R25-72: every bundle on the disk is listed, newest first, with
+    // what is in it, also once its job has been cleaned up.
+    let (status, bundles) = client
+        .req(Method::GET, "/api/v1/admin/export", Some(&admin), None)
+        .await;
+    assert_eq!(status, 200);
+    let listed: Vec<_> = bundles
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["id"].as_str().unwrap().to_string())
+        .collect();
+    let queued_id = queued.to_string();
+    let ids = [&dup, &again, &full, &plain].map(|job| job["id"].as_str().unwrap());
+    assert_eq!(listed[0], queued_id);
+    assert_eq!(listed[1..], ids);
+    for (bundle, job) in bundles.as_array().unwrap()[1..]
+        .iter()
+        .zip([&dup, &again, &full, &plain])
+    {
+        for field in ["file_name", "bytes", "hashes_included", "artwork_included"] {
+            assert_eq!(bundle[field], job["result"][field], "{field} of {bundle}");
+        }
+    }
+    sqlx::query("UPDATE jobs SET finished_at = now() - interval '31 days' WHERE id::text = $1")
+        .bind(full_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    parlour_jobs::purge_finished_older_than(&pool, parlour_jobs::RETENTION_DAYS)
+        .await
+        .unwrap();
+    let full_uuid = Uuid::parse_str(full_id).unwrap();
+    assert!(parlour_jobs::get(&pool, full_uuid).await.unwrap().is_none());
+    let (_, after) = client
+        .req(Method::GET, "/api/v1/admin/export", Some(&admin), None)
+        .await;
+    assert_eq!(after, bundles);
+    let (_, bundle) = open(client.download(&admin, &full).await);
+    assert!(bundle.manifest.hashes_included);
+
+    // Delete: the file goes, the job says so if it is still there, and
+    // the download is a 404.
+    let dup_id = dup["id"].as_str().unwrap();
+    for id in [dup_id, full_id] {
+        let path = format!("/api/v1/admin/export/{id}");
+        let (status, _) = client.req(Method::DELETE, &path, Some(&ada), None).await;
+        assert_eq!(status, 404, "a non-admin can't delete");
+        let (status, _) = client.req(Method::DELETE, &path, Some(&admin), None).await;
+        assert_eq!(status, 204);
+        assert!(!export_dir.join(format!("{id}.zip")).exists());
+        let (status, _) = client
+            .req(Method::GET, &format!("{path}/download"), Some(&admin), None)
+            .await;
+        assert_eq!(status, 404);
+        let (status, _) = client.req(Method::DELETE, &path, Some(&admin), None).await;
+        assert_eq!(status, 404);
+    }
     let (_, job) = client
         .req(
             Method::GET,
-            &format!("/api/v1/admin/jobs/{full_id}"),
+            &format!("/api/v1/admin/jobs/{dup_id}"),
             Some(&admin),
             None,
         )
         .await;
     assert_eq!(job["result"]["deleted"], true);
-    assert_eq!(job["result"]["file_name"], full["result"]["file_name"]);
-    let (status, _) = client
-        .req(Method::GET, &format!("{path}/download"), Some(&admin), None)
+    assert_eq!(job["result"]["file_name"], dup["result"]["file_name"]);
+
+    // A file that can't be read is listed too, as one that may hold
+    // hashes, and can be deleted.
+    let damaged = Uuid::new_v4();
+    std::fs::write(export_dir.join(format!("{damaged}.zip")), b"not a zip").unwrap();
+    let (_, bundles) = client
+        .req(Method::GET, "/api/v1/admin/export", Some(&admin), None)
         .await;
-    assert_eq!(status, 404);
-    let (status, _) = client.req(Method::DELETE, &path, Some(&admin), None).await;
-    assert_eq!(status, 404);
+    assert_eq!(bundles.as_array().unwrap().len(), 4);
+    assert_eq!(bundles[0]["id"], json!(damaged));
+    assert_eq!(bundles[0]["hashes_included"], true);
+    let (status, _) = client
+        .req(
+            Method::DELETE,
+            &format!("/api/v1/admin/export/{damaged}"),
+            Some(&admin),
+            None,
+        )
+        .await;
+    assert_eq!(status, 204);
 
     // Nothing half-written was left in the export folder.
     for entry in std::fs::read_dir(&export_dir).unwrap() {

@@ -412,6 +412,42 @@ fn the_writer_refuses_a_document_the_reader_would() {
 
 // ------------------------------------------------------------ the reader's refusals
 
+/// The cache's folders of exports and uploads (R25-72).
+#[test]
+fn a_folder_lists_its_finished_bundles_and_loses_the_unfinished_at_the_start() {
+    let dir = std::env::temp_dir().join(format!("parlour-bundles-{}", Uuid::new_v4()));
+    assert!(bundles_in(&dir).unwrap().is_empty(), "no folder yet");
+    clear_unfinished(&dir);
+
+    let id = Uuid::new_v4();
+    let staging = dir.join(format!("{id}.artwork"));
+    std::fs::create_dir_all(&staging).unwrap();
+    std::fs::write(staging.join("poster.jpg"), b"poster").unwrap();
+    let kept = [
+        format!("{id}.zip"),
+        // Not named as the server names one.
+        format!("{}.zip", id.simple()),
+        "parlour-export-20261125-073000.zip".to_string(),
+        "notes.zip.part".to_string(),
+    ];
+    for name in kept.iter().chain([&format!("{id}.zip.part")]) {
+        std::fs::write(dir.join(name), b"bundle").unwrap();
+    }
+
+    let found = bundles_in(&dir).unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!((found[0].0, found[0].2.len()), (id, 6));
+    assert_eq!(found[0].1, dir.join(&kept[0]));
+
+    clear_unfinished(&dir);
+    let left: BTreeSet<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(left, BTreeSet::from(kept));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn the_reader_refuses_what_is_not_a_bundle() {
     assert!(matches!(

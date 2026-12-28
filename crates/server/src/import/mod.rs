@@ -46,7 +46,7 @@ pub use apply::{
 };
 
 use crate::auth::AdminUser;
-use crate::bundle::{Bundle, BundleReader};
+use crate::bundle::{bundles_in, clear_unfinished, Bundle, BundleReader};
 use crate::error::AppError;
 use crate::http::AppState;
 
@@ -278,8 +278,10 @@ pub async fn run_import_job_claimed(
 }
 
 /// The worker for import jobs left queued (the request that queued
-/// one normally runs it at once). Called once from `main`.
+/// one normally runs it at once). Called once from `main`, before the
+/// server takes requests.
 pub fn spawn_worker(pool: parlour_db::PgPool, dirs: ImportDirs) {
+    clear_unfinished(&dirs.import_dir);
     tokio::spawn(async move {
         loop {
             match parlour_jobs::claim_next(&pool, parlour_jobs::JobKind::ImportBundle).await {
@@ -384,13 +386,6 @@ struct Pending {
     uploaded_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
-/// The upload id in a file name, if it is exactly `<uuid>.zip` (not a
-/// `.part` still arriving, nor a job's staging folder).
-fn pending_id(name: &str) -> Option<Uuid> {
-    let id = Uuid::parse_str(name.strip_suffix(".zip")?).ok()?;
-    (name == format!("{id}.zip")).then_some(id)
-}
-
 /// `GET /api/v1/admin/import` (XFER8): the uploads waiting here,
 /// newest first, so Server → Import/Export can pick one up again or
 /// delete it (an upload may hold hashes).
@@ -399,35 +394,19 @@ async fn list_uploads(
     _admin: AdminUser,
 ) -> Result<Json<Vec<Pending>>, AppError> {
     let dir = app.import_dir.clone();
-    let mut pending = tokio::task::spawn_blocking(move || {
-        let entries = match std::fs::read_dir(&dir) {
-            Ok(entries) => entries,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(format!("{}: {e}", dir.display())),
-        };
-        let mut out = Vec::new();
-        for entry in entries.flatten() {
-            let Some(id) = entry.file_name().to_str().and_then(pending_id) else {
-                continue;
-            };
-            let Ok(meta) = entry.metadata() else { continue };
-            if !meta.is_file() {
-                continue;
-            }
-            out.push(Pending {
-                id,
-                bytes: meta.len(),
-                uploaded_at: meta
-                    .modified()
-                    .ok()
-                    .map(chrono::DateTime::<chrono::Utc>::from),
-            });
-        }
-        Ok(out)
+    let mut pending: Vec<Pending> = tokio::task::spawn_blocking(move || {
+        bundles_in(&dir).map_err(|e| format!("{}: {e}", dir.display()))
     })
     .await
     .map_err(|e| AppError::Internal(e.to_string()))?
-    .map_err(AppError::Internal)?;
+    .map_err(AppError::Internal)?
+    .into_iter()
+    .map(|(id, _, meta)| Pending {
+        id,
+        bytes: meta.len(),
+        uploaded_at: meta.modified().ok().map(chrono::DateTime::from),
+    })
+    .collect();
     pending.sort_by(|a, b| b.uploaded_at.cmp(&a.uploaded_at).then(a.id.cmp(&b.id)));
     Ok(Json(pending))
 }

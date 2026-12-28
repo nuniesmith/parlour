@@ -730,8 +730,13 @@ route):
 |---|---|
 | `GET /api/v1/admin/export/estimate` | what the artwork opt-in would add right now: `artwork_files`, `artwork_bytes`, and `artwork_unavailable` (cached images whose file is gone or can't be named). The size warning's numbers |
 | `POST /api/v1/admin/export` | queues an export job and starts it; 202 with the job. Body `{"include_hashes": bool, "include_artwork": bool}`, both **off by default**; an empty body means both off, and an unknown field is refused |
+| `GET /api/v1/admin/export` | the bundles on the server's disk, newest first: `{id, file_name, bytes, exported_at, hashes_included, artwork_included}`, read from each file's manifest. A file that can't be read is listed as one that may hold hashes |
 | `GET /api/v1/admin/export/{job}/download` | the finished bundle, `application/zip`, as `parlour-export-<UTC time>.zip`. 409 while the job runs, 404 for a failed job, a deleted bundle or a job that isn't an export |
 | `DELETE /api/v1/admin/export/{job}` | removes the bundle from the server's disk; the job's result gains `"deleted": true` |
+
+A bundle stays on the disk until an admin deletes it. Its job is cleaned
+up after 30 days, so all three go by the file (R25-72). Only a nightly
+backup still needs its job, which says in which folder it is.
 
 - **The hash confirm** is `include_hashes`, an explicit per-export
   flag, off by default. A job payload missing it, or holding
@@ -749,7 +754,8 @@ route):
   - writes the zip as `<PARLOUR_CACHE_DIR>/exports/<job id>.zip.part`,
     then renames it into place, so a download never sees half a
     bundle. The cache directory is the compose stack's `/cache`
-    volume;
+    volume. What a stop leaves half-written there, or of an upload
+    (§12), may hold hashes, so the next start removes it;
   - records the counts on the job's result: users, profiles,
     libraries, items, watch state rows, book and episode progress
     rows (`book_progress`, `episode_progress`; v3), payments (v6), recent searches,
@@ -2251,7 +2257,7 @@ All admin-only: anyone else gets a 404, and nobody signed in a 401.
 
 | part | endpoint | new in XFER8? |
 |---|---|---|
-| Export | `GET /api/v1/admin/export/estimate`, `POST /api/v1/admin/export`, `…/{job}/download`, `DELETE …/{job}` | no (§11) |
+| Export | `GET /api/v1/admin/export`, `…/estimate`, `POST /api/v1/admin/export`, `…/{job}/download`, `DELETE …/{job}` | no (§11) |
 | Export, backups, imports | `GET /api/v1/admin/jobs?kind=export_bundle` / `?kind=import_bundle` | **the `kind` filter**: one job kind only; an unknown kind is a 400 |
 | Import | `POST /api/v1/admin/import`, `…/{id}/dry-run`, `…/{id}/apply`, `DELETE …/{id}` | no (§12) |
 | Import | `GET /api/v1/admin/import` | **yes**: the uploads waiting here (`{id, bytes, uploaded_at}`, newest first). Only finished `<uuid>.zip` uploads; a `.part` still arriving or a job's staging folder isn't one |
@@ -2271,11 +2277,12 @@ The switch for writing sidecars stays where XFER5 put it:
   repeats the warning. Only then does the page send
   `include_hashes: true`. After the export starts the box is unticked
   again, so the next export is hash-free unless asked again.
-- **Bundles on this server:** the manual export jobs, newest first,
-  with Download / Delete from server, a red "holds password and PIN
-  hashes" chip, an "artwork" chip, progress while running and the
-  error when failed. Nightly bundles are listed under Nightly backups
-  instead.
+- **Bundles on this server:** every manual export on the disk, however
+  old, newest first, with Download / Delete from server, a red "holds
+  password and PIN hashes" chip and an "artwork" chip. Among them are the
+  exports that have no bundle: the progress of one that is running, and
+  the error of one that failed. Nightly bundles are listed under Nightly
+  backups instead.
 
 ### 16.3 Import
 

@@ -5,11 +5,13 @@
   import { api } from '$lib/api';
   import Pill from '$lib/Pill.svelte';
   import Feedback from '$lib/Feedback.svelte';
+  import ItemMatch from '$lib/ItemMatch.svelte';
   import Rail from '$lib/Rail.svelte';
   import WatchedMark from '$lib/WatchedMark.svelte';
   import SegmentEditor from '$lib/SegmentEditor.svelte';
   import { session } from '$lib/session.svelte';
   import {
+    artworkUrl,
     episodeLabel,
     episodeNumbers,
     formatBytes,
@@ -139,7 +141,7 @@
         <a href={`/item/${ep.id}`}>
           {#if pictured}
             <span class="still">
-              {#if ep.wide_artwork}<img src={`/api/v1/${ep.wide_artwork}`} alt="" loading="lazy" />{/if}
+              {#if ep.wide_artwork}<img src={artworkUrl(ep.wide_artwork)} alt="" loading="lazy" />{/if}
               <WatchedMark item={ep} />
               {#if !ep.user_state?.played && ep.user_state?.position_ms && ep.duration_ms}
                 <span class="part" style={`width: ${Math.min(100, (ep.user_state.position_ms / ep.duration_ms) * 100)}%`}></span>
@@ -167,7 +169,7 @@
   {@const item = detail}
   <div class="hero" class:pictured={wide}>
     {#if wide}
-      <img class="wide" src={wide} srcset={`${wide}?v=w1280 1280w, ${wide} 1920w`} alt="" />
+      <img class="wide" src={wide} srcset={`${wideUrl(item, 'w1280')} 1280w, ${wide} 1920w`} alt="" />
     {/if}
     <div class="title-head" class:bare={!detail.has_poster}>
       {#if detail.has_poster}<img class="cover" src={posterUrl(detail.id)} alt="" />{/if}
@@ -296,20 +298,30 @@
         <p class="dim streams">
           {#each file.streams as s (s.stream_index)}
             <span class="chip">
-              {s.kind}
-              {s.codec ?? ''}{#if s.width} {s.width}×{s.height}{/if}{#if s.hdr_format}
-                {s.hdr_format}{/if}{#if s.language} {s.language}{/if}
+              {[s.kind, s.codec, s.width && `${s.width}×${s.height}`, s.hdr_format, s.language].filter(Boolean).join(' ')}
             </span>
           {/each}
           {#each file.subtitles as sub (sub.path ?? sub.stream_index)}
             <span class="chip">
-              sub {sub.language ?? '?'}{#if sub.is_forced} forced{/if}{#if sub.is_sdh} SDH{/if}
-              ({sub.source})
+              {['sub', sub.language ?? '?', sub.is_forced && 'forced', sub.is_sdh && 'SDH', `(${sub.source})`].filter(Boolean).join(' ')}
             </span>
           {/each}
         </p>
       </div>
     {/each}
+  {/if}
+
+  {#if session.me?.user.is_admin && ['movie', 'series'].includes(item.kind)}
+    {@const matched = item.metadata_status === 'matched'}
+    <section aria-label="Metadata">
+      <h2>Metadata</h2>
+      <p class="dim">
+        {matched
+          ? `Matched with ${item.metadata_provider?.toUpperCase() ?? 'a provider'}. If the description and pictures are another ${item.kind === 'series' ? 'show' : 'film'}'s, pick the right one.`
+          : 'Not matched yet.'}
+      </p>
+      <ItemMatch {item} ask={matched ? 'Fix match…' : 'Match…'} onapplied={() => load(item.id)} />
+    </section>
   {/if}
 
   <!-- SEG4 (D21): admins edit the segments of anything with a playable

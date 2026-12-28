@@ -45,6 +45,7 @@
     formatDurationMs,
     formatLength,
     locateInBook,
+    picturesChanged,
     posterUrl,
     usesFallback,
     type BookDetail,
@@ -68,8 +69,6 @@
   let playing = $state(false);
   let started = $state(false);
   let saveError = $state<string | null>(null);
-  /** Bumped after a match, so the cover image is fetched again. */
-  let coverKey = $state(0);
 
   // POD8: this profile's bookmarks in the book, and the sheet's state.
   let bookmarks = $state<Bookmark[]>([]);
@@ -455,8 +454,8 @@
     if (!book) return;
     const { data } = await api<BookDetail>(`/api/v1/audiobooks/${book.id}?client=${PROFILE}`);
     if (data && book) {
+      picturesChanged();
       book = { ...data, progress: book.progress };
-      coverKey = Date.now();
     }
   }
 
@@ -510,7 +509,7 @@
   <div class="title-head">
     <div class="cover">
       <ShowArt
-        url={book.has_cover ? posterUrl(book.id, true) + (coverKey ? `&r=${coverKey}` : '') : null}
+        url={book.has_cover ? posterUrl(book.id, true) : null}
         title={book.title}
         size="lg"
       />
