@@ -525,13 +525,13 @@ async fn autoplay_flow() {
     assert_eq!(entries[1]["item_id"], s1e1.to_string());
     assert_eq!(entries[1]["detail"]["position_ms"], 4000);
 
-    // Home: S1:E1 has left Continue Watching, S1:E2 is in it, and Next
-    // Up offers S1:E2 (the first unplayed after a played one).
+    // Home: S1:E1 has left Continue Watching and S1:E2 is in it, so Next
+    // Up, where it would come next, leaves it out (D185).
     let (_, home) = app.get("/api/v1/home").await;
     let watching = ids(&home["continue_watching"]);
     assert!(!watching.contains(&s1e1.to_string()), "{home}");
     assert!(watching.contains(&s1e2.to_string()), "{home}");
-    assert!(ids(&home["next_up"]).contains(&s1e2.to_string()), "{home}");
+    assert!(ids(&home["next_up"]).is_empty(), "{home}");
 
     // A second roll, from credits that end before the file does (a
     // scene after them): the stopped report carries the real position,

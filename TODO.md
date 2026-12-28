@@ -95,6 +95,7 @@ for one developer with AI assistance, not promises.
 - [x] R25-91 P2 Emby import: when and how often things were watched comes along.
 - [x] R25-92 P1 Emby import: what was watched here since stays (D184).
 - [x] R25-93 P3 Emby import: a film and a show with one number, favourite shows, and clear names.
+- [x] R25-94 P2 Continue Watching: one tile a show (D185).
 - [x] R25-29 P2 An app's channel address ends with its access.
 - [x] R25-30 P2 Guessing PINs and passwords is limited everywhere (D181).
 - [x] R25-31 P3 A made-up invitation costs nothing.

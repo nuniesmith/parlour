@@ -104,13 +104,13 @@ fn choose(mut rows: Vec<(Uuid, i32, DateTime<Utc>)>) -> Vec<Uuid> {
 
 async fn batch(app: &AppState, end: DateTime<Utc>) -> Result<(usize, usize), sqlx::Error> {
     let rows=sqlx::query_as("WITH latest AS (
-        SELECT DISTINCT ON (u.profile_id,s.parent_id) u.profile_id,s.parent_id AS series,e.season_number,COALESCE(e.episode_number_end,e.episode_number) AS episode_number,u.updated_at
+        SELECT DISTINCT ON (u.profile_id,s.parent_id) u.profile_id,s.parent_id AS series,e.season_number,COALESCE(e.episode_number_end,e.episode_number) AS episode_number,COALESCE(u.last_played_at,u.updated_at) AS watched_at
         FROM user_data u JOIN media_items e ON e.id=u.item_id JOIN media_items s ON s.id=e.parent_id
         WHERE u.played AND e.kind='episode'
         ORDER BY u.profile_id,s.parent_id,e.season_number DESC,e.episode_number DESC
-    ) SELECT i.id,0,u.updated_at FROM user_data u JOIN media_items i ON i.id=u.item_id
-      WHERE i.available AND parlour_resume(u.played,u.position_ms,u.duration_ms)>0
-    UNION ALL SELECT n.id,1,l.updated_at FROM latest l CROSS JOIN LATERAL (
+    ) SELECT i.id,0,COALESCE(u.last_played_at,u.updated_at) FROM continue_watching u JOIN media_items i ON i.id=u.item_id
+      WHERE i.available
+    UNION ALL SELECT n.id,1,l.watched_at FROM latest l CROSS JOIN LATERAL (
         SELECT e.id FROM media_items e JOIN media_items s ON s.id=e.parent_id
         WHERE s.parent_id=l.series AND e.available AND e.kind='episode'
         AND (e.season_number,e.episode_number)>(l.season_number,l.episode_number)

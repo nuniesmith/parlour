@@ -890,7 +890,7 @@ async fn run(
     // Continue listening row (the rules those rows use)?
     let rows: Vec<IndexRow> = sqlx::query_as(
         "WITH pinned_items AS (
-             SELECT item_id FROM user_data WHERE parlour_resume(played, position_ms, duration_ms) > 0
+             SELECT item_id FROM continue_watching
              UNION
              SELECT item_id FROM book_progress
              WHERE item_id IS NOT NULL AND position_ms > 0 AND NOT finished AND NOT hidden

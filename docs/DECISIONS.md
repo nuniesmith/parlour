@@ -3980,3 +3980,15 @@ with a word.
   - A show's favourite comes along. What was watched of a show is on its episodes.
   - A title removed from Emby's Continue Watching is in Parlour's again. Emby leaves it
     out of that one list, and says nothing about it on the title.
+- **D185. Continue Watching has one tile a show.** Decided 2026-12-28, while getting
+  ready for the week without Emby (E4), as Next up has since D169.
+  - The tile is the episode watched last. Once that one is finished, the show leaves the
+    row, and Next up has it. An episode left half seen before it keeps its place on the
+    show's own page.
+  - An episode in Continue Watching isn't in Next up as well, unless the profile hides
+    the first of the two rows.
+  - Emby has one tile a show too, and keeps the places of all the other episodes. An
+    import would have put years of them in the row at once.
+  - Off-peak conversions and the copies the cache holds on to follow the row. Off-peak
+    now goes by when a title was watched. By when its row was last written, an import
+    would make everything new.

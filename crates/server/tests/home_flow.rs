@@ -587,6 +587,45 @@ async fn home_flow() {
         "{home}"
     );
 
+    // So has Continue Watching: the episode watched last, whatever its
+    // season, and none once that is finished. Another profile's viewing of
+    // the show changes nothing.
+    let other = sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO profiles (user_id, name) SELECT user_id, 'Other' FROM profiles WHERE id = $1
+         RETURNING id",
+    )
+    .bind(profile)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    for (who, title, minutes_ago) in [
+        (profile, "Long 1x3", 30),
+        (profile, "Long 2x1", 5),
+        (other, "Long 2x2", 1),
+        (profile, "Gap 1x2", 3 * 24 * 60),
+        (profile, "Late 5x3", 60),
+    ] {
+        sqlx::query(
+            "INSERT INTO user_data (profile_id, item_id, position_ms, duration_ms, last_played_at)
+             SELECT $1, id, 60000, 1200000, now() - make_interval(mins => $3)
+             FROM media_items WHERE title = $2",
+        )
+        .bind(who)
+        .bind(title)
+        .bind(minutes_ago)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let (_, home, _) = client.req(Method::GET, "/api/v1/home", c, None).await;
+    assert_eq!(
+        titles(&home["continue_watching"]),
+        ["Long 2x1", "Old Film", "Late 5x3"],
+        "{home}"
+    );
+    // Late's next episode is in that row, so Next Up leaves it out.
+    assert_eq!(titles(&home["next_up"]), ["Gap 1x4", "Long 1x2"], "{home}");
+
     // The new rails can be hidden and reordered like the others.
     let (status, body, _) = client
         .req(
@@ -596,6 +635,7 @@ async fn home_flow() {
             Some(json!({"home_rails": [
                 {"id": "latest", "visible": true},
                 {"id": "libraries", "visible": false},
+                {"id": "continue_watching", "visible": false},
             ]})),
         )
         .await;
@@ -607,6 +647,13 @@ async fn home_flow() {
     assert_eq!(
         body["home_rails"][1],
         json!({"id": "libraries", "visible": false})
+    );
+    // With Continue Watching hidden, Next Up has every show's next episode.
+    let (_, home, _) = client.req(Method::GET, "/api/v1/home", c, None).await;
+    assert_eq!(
+        titles(&home["next_up"]),
+        ["Late 5x3", "Gap 1x4", "Long 1x2"],
+        "{home}"
     );
 
     // Signed out is 401.

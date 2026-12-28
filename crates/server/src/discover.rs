@@ -266,13 +266,13 @@ async fn home(State(state): State<AppState>, user: AuthUser) -> Result<Json<Home
                     AND im.path <> '' AND im.path NOT LIKE 'pending:%'
                   ORDER BY (im.item_id = i.id) DESC, im.kind DESC LIMIT 1) AS wide_artwork,
                 i.created_at, i.updated_at, u.position_ms, u.duration_ms
-         FROM user_data u
+         FROM continue_watching u
          JOIN media_items i ON i.id = u.item_id
          JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $1
            AND parlour_rating_allows(a.max_rating, i.id)
          LEFT JOIN media_items se ON se.id = i.parent_id AND i.kind = 'episode'
          LEFT JOIN media_items sr ON sr.id = se.parent_id
-         WHERE u.profile_id = $1 AND parlour_resume(u.played, u.position_ms, u.duration_ms) > 0
+         WHERE u.profile_id = $1
          ORDER BY u.last_played_at DESC NULLS LAST, u.updated_at DESC
          LIMIT 24",
     )
@@ -302,7 +302,8 @@ async fn home(State(state): State<AppState>, user: AuthUser) -> Result<Json<Home
 
     // P7 Next Up: for each series with a played episode, the first one
     // with a file after the furthest played; the series watched last
-    // comes first. Specials have no place in the running order.
+    // comes first. Specials have no place in the running order. An episode
+    // in Continue Watching isn't repeated, unless that row is hidden (D185).
     let next_up = sqlx::query_as::<_, NextUpDto>(
         "SELECT i.id, i.library_id, i.parent_id, i.kind, i.title, i.sort_title,
                 i.year, i.season_number, i.episode_number, i.episode_number_end, i.aired_on, i.overview, i.content_rating,
@@ -339,10 +340,13 @@ async fn home(State(state): State<AppState>, user: AuthUser) -> Result<Json<Home
            ORDER BY n.season_number, n.episode_number, n.id
            LIMIT 1
          ) i
+         WHERE i.id <> ALL($2)
+            OR (SELECT 'continue_watching' = ANY(home_rails_hidden) FROM profiles WHERE id = $1)
          ORDER BY w.watched_at DESC NULLS LAST, sr.sort_title, i.id
          LIMIT 12",
     )
     .bind(profile_id)
+    .bind(continue_watching.iter().map(|c| c.item.id).collect::<Vec<_>>())
     .fetch_all(&state.pool)
     .await
     .map_err(AppError::from)?;
