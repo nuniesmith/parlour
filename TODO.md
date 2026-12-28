@@ -32,14 +32,14 @@ for one developer with AI assistance, not promises.
 - [ ] R25-62 P3 Apps: one viewing counts once on a slow connection.
 - [ ] R25-63 P3 A fast clock doesn't lose places.
 - [ ] R25-64 P3 Apps: the monthly podcast limit outlives a changed date.
-- [ ] R25-14 P1 A cleaned-up copy is made again.
-- [ ] R25-15 P2 Converted films play to their end.
-- [ ] R25-16 P2 4K HDR channels keep up.
+- [x] R25-14 P1 A cleaned-up copy is made again.
+- [x] R25-15 P2 Converted films play to their end (D74).
+- [x] R25-16 P2 4K HDR channels keep up (D88).
 - [x] R25-17 P3 A channel's dead conversion says so.
 - [x] R25-51 P2 A channel that can't be converted doesn't stop films (D78).
 - [x] R25-52 P2 Leaving a channel frees its tuner (D174).
 - [ ] R25-53 P2 Captions inside a large film reach the apps.
-- [ ] R25-54 P2 4K HDR films keep up without a graphics card.
+- [x] R25-54 P2 4K HDR films keep up without a graphics card (D88).
 - [ ] R25-55 P3 A second viewing resumes.
 - [x] R25-18 P1 Likes and playlists survive a corrected tag.
 - [x] R25-19 P1 Marks survive a renamed folder.

@@ -2526,6 +2526,12 @@ with a word.
   `mfhd`, so segment 7 with sequence 1 started at 42 s, and segment
   7 with sequence 8 started at zero. Both play at 42 s relative to
   the start of the film.
+- **One end for picture and sound (2026-12-27, R25-15).** A file's
+  picture and sound rarely end together, and both are listed for as
+  long as the file says it is. Whichever ends first holds its last
+  picture, or is silent, until then, also in a run that starts after
+  its end. A rest under a quarter of a second after the last six-second
+  mark isn't listed, because it may hold no picture at all.
 
 ## 2026-12-14 — The segment cache (T13)
 
@@ -2850,6 +2856,9 @@ with a word.
   - **The filter.** The source's colour is marked on the frames first
     (`setparams`: BT.2020, the source's transfer, limited range),
     because a file that doesn't tag it is otherwise read as BT.709.
+    The picture is made smaller before it is mapped, to the largest
+    size sent (2026-12-27, R25-16 and R25-54): mapping at 4K fell
+    behind the viewer.
     zscale goes through linear light (`npl=100`) and maps with
     `mobius`, which keeps SDR-range colours as they are and rolls off
     the highlights. On a 203-nit PQ copy of a test picture whose SDR

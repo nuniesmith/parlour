@@ -168,8 +168,8 @@ Notes:
 - **Tone mapping (T4, D88).** Built: the probe tests `libplacebo` on
   its own Vulkan device, then `zscale` + `tonemap` (`mobius`) on the
   CPU, and the first that passes maps HDR10, HLG and Dolby Vision
-  over either to SDR BT.709 before the split, with the card's
-  decoder off. Beside VA-API or QSV the graph uses zscale. The
+  over either to SDR BT.709, at the largest size sent and before the
+  split, with the card's decoder off. Beside VA-API or QSV the graph uses zscale. The
   cards' own filters (`tonemap_cuda`, `tonemap_opencl`,
   `tonemap_vaapi`) in the table above aren't used yet: each needs a
   card to test on (R4). Dolby Vision profile 5 stays refused.

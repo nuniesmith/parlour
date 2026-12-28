@@ -95,11 +95,14 @@ pub fn args(
             let (lines, kbps) = p.most();
             // Pictures that aren't interlaced pass through untouched.
             let mode = if p.card() { "send_field" } else { "send_frame" };
-            let mut filters = vec![format!("bwdif=mode={mode}:deint=interlaced")];
+            let mut filters = vec![
+                format!("bwdif=mode={mode}:deint=interlaced"),
+                format!("scale=-2:min({lines}\\,ih)"),
+            ];
+            // At 4K this alone is slower than the broadcast (R25-16).
             if let Some(t) = &p.tonemap {
                 filters.push(crate::tonemap_filter(t));
             }
-            filters.push(format!("scale=-2:min({lines}\\,ih)"));
             let (encoder, idr): (&[&str], _) = match p.backend {
                 BackendKind::Nvenc => {
                     filters.push("format=nv12".into());
@@ -184,6 +187,16 @@ mod tests {
             line.contains("send_field") && line.contains("h264_nvenc"),
             "{line}"
         );
+        // HDR is mapped at the size it is shown at: at 4K it can't keep up.
+        let hdr = Picture {
+            tonemap: Some(hls::ToneMap {
+                transfer: "arib-std-b67",
+                mapper: crate::Mapper::Zscale,
+            }),
+            ..cpu
+        };
+        let line = args("in.m3u8", Some(&hdr), true, &[]).join(" ");
+        assert!(line.find("scale=-2:") < line.find("tonemap="), "{line}");
         // A small picture is never made larger.
         let small = Picture {
             width: 720,
