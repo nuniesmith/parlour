@@ -102,6 +102,7 @@ async fn tmdb(
     }
 }
 
+#[derive(Clone)]
 struct Lab {
     pool: parlour_db::PgPool,
     root: PathBuf,
@@ -249,6 +250,7 @@ async fn match_flow() {
         tmdb_api_key: Some("key".into()),
         tmdb_base: Some(base),
         artwork_dir: root.join("artwork"),
+        picture_http: parlour_metadata::books::http_client(),
         ..Default::default()
     };
     let lab = Lab {
@@ -261,6 +263,7 @@ async fn match_flow() {
     films(&lab).await;
     shows(&lab).await;
     silence(&lab).await;
+    private(&lab).await;
     fs::remove_dir_all(&lab.root).ok();
 }
 
@@ -423,12 +426,7 @@ async fn silence(lab: &Lab) {
         lab.clip(&format!("more/{film} (2001).mkv"));
     }
     let library = lab.library("movies", "more").await;
-    let mut away = Lab {
-        pool: lab.pool.clone(),
-        root: lab.root.clone(),
-        settings: lab.settings.clone(),
-        refuse: lab.refuse.clone(),
-    };
+    let mut away = lab.clone();
     away.settings.tmdb_base = Some("http://127.0.0.1:1".to_string());
     let (_, errors) = away.run(JobKind::ScanLibrary, library).await;
     assert_eq!(errors.len(), 4, "{errors:?}");
@@ -448,4 +446,21 @@ async fn silence(lab: &Lab) {
     .unwrap();
     let (_, errors) = away.run(JobKind::DownloadArtwork, library).await;
     assert_eq!(errors.len(), 4, "{errors:?}");
+}
+
+/// The server's own client doesn't fetch a picture from a private address,
+/// here the stub's (R25-35).
+async fn private(lab: &Lab) {
+    lab.clip("home/Found Film (2001).mkv");
+    let library = lab.library("movies", "home").await;
+    let mut server = lab.clone();
+    server.settings.picture_http = MetadataSettings::default().picture_http;
+    let (_, errors) = server.run(JobKind::ScanLibrary, library).await;
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let without = "Found Film 2001 | Record 902. | PG | tt0000902 | Family | matched";
+    assert_eq!(lab.titles(library).await, [without]);
+    let (_, errors) = lab.run(JobKind::ScanLibrary, library).await;
+    assert!(errors.is_empty(), "{errors:?}");
+    let with = format!("{without} | original+w300");
+    assert_eq!(lab.titles(library).await, [with]);
 }

@@ -516,6 +516,20 @@ async fn sessions_flow() {
     assert_eq!(status, 206, "a fresh token is not revoked");
     let (status, _, _) = app.raw(&movie_url, Some("bytes=0-99")).await;
     assert_eq!(status, 401, "the old token stays revoked");
+    // A player needn't have said which file it plays (R25-33).
+    let (_, quiet) = app
+        .req(
+            reqwest::Method::POST,
+            "/api/v1/playback/start",
+            Some(json!({"item_id": movie_id, "position_ms": 0})),
+        )
+        .await;
+    let quiet = quiet["session_id"].as_str().unwrap();
+    let stop_path = format!("/api/v1/admin/sessions/{quiet}/stop");
+    let (status, _) = app.req(reqwest::Method::POST, &stop_path, None).await;
+    assert_eq!(status, 204);
+    let (status, _, _) = app.raw(&new_url, Some("bytes=0-99")).await;
+    assert_eq!(status, 401, "stopped all the same");
 
     // --- The untouched session keeps reporting, then ends by id.
     let (status, _) = app
@@ -565,6 +579,8 @@ async fn sessions_flow() {
         lines,
         [
             "jordan stopped playing Test Show S1:E1 · Episode 1",
+            "jordan stopped jordan's playback of Direct Movie",
+            "jordan started playing Direct Movie",
             "jordan stopped jordan's playback of Direct Movie",
             "jordan started playing Direct Movie",
             "jordan started playing Test Show S1:E1 · Episode 1",

@@ -4,7 +4,8 @@
   // reads it once, so a web page or a playlist file is said at once), or
   // finds one on radio-browser.info and adds it from the results (the
   // server reads its address from the directory, so it never passes
-  // through this page). The list shows each station's host only.
+  // through this page, and then the stream once). The list shows each
+  // station's host only.
   // Renaming, numbering and hiding a station are on Edit stations (the
   // channels page); an M3U playlist of stations is a source on Live TV.
   import { goto } from '$app/navigation';
@@ -84,8 +85,14 @@
     if (ok) form = { name: '', url: '', group: '' };
   }
 
+  /** A refusal is said at the station: the results can be far down the page. */
   async function addResult(r: RadioDirectoryResult) {
-    if (await add({ stationuuid: r.stationuuid }, r.name)) r.added = true;
+    if (await add({ stationuuid: r.stationuuid }, r.name)) {
+      r.added = true;
+      return;
+    }
+    r.refused = error;
+    error = null;
   }
 
   async function find(event: SubmitEvent) {
@@ -283,6 +290,7 @@
                         disabled={busy || !r.host}
                         onclick={() => void addResult(r)}>Add</button
                       >
+                      {#if r.refused}<div class="small warn refused" role="alert">{r.refused}</div>{/if}
                     {/if}
                   </td>
                 </tr>
@@ -304,6 +312,9 @@
   }
   .warn {
     color: var(--danger);
+  }
+  .refused {
+    min-width: 10rem;
   }
   .wrap {
     display: flex;

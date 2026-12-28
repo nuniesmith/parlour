@@ -27,6 +27,7 @@ use uuid::Uuid;
 use crate::config::Config;
 use crate::error::AppError;
 use crate::http::AppState;
+use crate::limiter::{ip_key, user_key};
 use crate::profiles::{list_profiles_for, ProfileDto};
 
 pub const SESSION_COOKIE: &str = "parlour_session";
@@ -690,47 +691,70 @@ struct LoginResponse {
     profiles: Vec<ProfileDto>,
 }
 
+/// Whose name and password these are, or a 401. A web session's sign-in
+/// and an app's share the backoff, per address and per account.
+pub(crate) async fn check_sign_in(
+    state: &AppState,
+    ip: Option<IpAddr>,
+    username: &str,
+    password: &str,
+) -> Result<UserRow, AppError> {
+    let user: Option<UserRow> = sqlx::query_as(
+        "SELECT id, username, password_hash, is_admin FROM users
+         WHERE lower(username) = lower($1) AND disabled_at IS NULL",
+    )
+    .bind(username)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(AppError::from)?;
+    let (from, account) = (ip_key("ip", ip), user_key(username));
+    let keys = [from.as_str(), &account];
+    state.limiter.attempt(&keys, Instant::now())?;
+    let verified = match &user {
+        Some(u) => verify_password(password, &u.password_hash),
+        None => verify_dummy(password),
+    };
+    let user = user
+        .filter(|_| verified)
+        .ok_or_else(|| AppError::Unauthorized("invalid username or password".into()))?;
+    state.limiter.succeeded(&keys);
+    Ok(user)
+}
+
+/// Ask someone who is signed in for the account's password again: a
+/// session left open mustn't be a place to guess it (R25-30).
+pub(crate) async fn check_own_password(
+    state: &AppState,
+    user: &AuthUser,
+    password: &str,
+) -> Result<(), AppError> {
+    let row: Option<(String,)> =
+        sqlx::query_as("SELECT password_hash FROM users WHERE id = $1 AND disabled_at IS NULL")
+            .bind(user.user_id)
+            .fetch_optional(&state.pool)
+            .await
+            .map_err(AppError::from)?;
+    let Some((stored_hash,)) = row else {
+        return Err(AppError::Unauthorized("not signed in".into()));
+    };
+    let key = user_key(&user.username);
+    state.limiter.attempt(&[&key], Instant::now())?;
+    if !verify_password(password, &stored_hash) {
+        return Err(AppError::Unauthorized(
+            "current password is incorrect".into(),
+        ));
+    }
+    state.limiter.succeeded(&[&key]);
+    Ok(())
+}
+
 async fn login(
     State(state): State<AppState>,
     connect: ClientIp,
     headers: HeaderMap,
     Json(body): Json<LoginRequest>,
 ) -> Result<Response, AppError> {
-    let now = Instant::now();
-    let ip_key = format!(
-        "ip:{}",
-        connect.0.map(|ip| ip.to_string()).unwrap_or_default()
-    );
-    let user_key = format!("user:{}", body.username.to_lowercase());
-    for key in [&ip_key, &user_key] {
-        if let Some(remaining) = state.limiter.locked_for(key, now) {
-            return Err(AppError::RateLimited(remaining.as_secs().max(1)));
-        }
-    }
-
-    let user: Option<UserRow> = sqlx::query_as(
-        "SELECT id, username, password_hash, is_admin FROM users
-         WHERE lower(username) = lower($1) AND disabled_at IS NULL",
-    )
-    .bind(&body.username)
-    .fetch_optional(&state.pool)
-    .await
-    .map_err(AppError::from)?;
-
-    let verified = match &user {
-        Some(u) => verify_password(&body.password, &u.password_hash),
-        None => verify_dummy(&body.password),
-    };
-    let Some(user) = user.filter(|_| verified) else {
-        state.limiter.record_failure(&ip_key, now);
-        state.limiter.record_failure(&user_key, now);
-        return Err(AppError::Unauthorized(
-            "invalid username or password".into(),
-        ));
-    };
-
-    state.limiter.record_success(&ip_key);
-    state.limiter.record_success(&user_key);
+    let user = check_sign_in(&state, connect.0, &body.username, &body.password).await?;
     let raw = create_session(&state, user.id, &headers, connect.0).await?;
     crate::activity::record(
         &state.pool,
@@ -871,21 +895,8 @@ async fn change_password(
     user: AuthUser,
     Json(body): Json<ChangePasswordRequest>,
 ) -> Result<StatusCode, AppError> {
-    let row: Option<(String,)> =
-        sqlx::query_as("SELECT password_hash FROM users WHERE id = $1 AND disabled_at IS NULL")
-            .bind(user.user_id)
-            .fetch_optional(&state.pool)
-            .await
-            .map_err(AppError::from)?;
     let session_id = user.session_id()?;
-    let Some((stored_hash,)) = row else {
-        return Err(AppError::Unauthorized("not signed in".into()));
-    };
-    if !verify_password(&body.current_password, &stored_hash) {
-        return Err(AppError::Unauthorized(
-            "current password is incorrect".into(),
-        ));
-    }
+    check_own_password(&state, &user, &body.current_password).await?;
     validate_password(&body.new_password)?;
     if body.new_password == body.current_password {
         return Err(AppError::BadRequest(
@@ -936,20 +947,7 @@ async fn change_username(
     user: AuthUser,
     Json(body): Json<ChangeUsernameRequest>,
 ) -> Result<Json<UserDto>, AppError> {
-    let row: Option<(String,)> =
-        sqlx::query_as("SELECT password_hash FROM users WHERE id = $1 AND disabled_at IS NULL")
-            .bind(user.user_id)
-            .fetch_optional(&state.pool)
-            .await
-            .map_err(AppError::from)?;
-    let Some((stored_hash,)) = row else {
-        return Err(AppError::Unauthorized("not signed in".into()));
-    };
-    if !verify_password(&body.current_password, &stored_hash) {
-        return Err(AppError::Unauthorized(
-            "current password is incorrect".into(),
-        ));
-    }
+    check_own_password(&state, &user, &body.current_password).await?;
     let new_username = body.new_username.trim();
     let old = rename_user(&state.pool, user.user_id, new_username)
         .await?

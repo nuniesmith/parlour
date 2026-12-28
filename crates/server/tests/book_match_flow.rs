@@ -446,6 +446,7 @@ async fn book_match_flow_end_to_end() {
         open_library_covers_base: Some(stub_base.clone()),
         quick_match_pace: std::time::Duration::ZERO,
         artwork_dir: artwork.clone(),
+        picture_http: parlour_metadata::books::http_client(),
         ..Default::default()
     };
     let app = parlour_server::http::router(state);

@@ -57,9 +57,8 @@ pub fn http_client() -> reqwest::Client {
 
 /// T9 (review L3): [`http_client`] with the private-address guard
 /// ([`crate::fetch_guard`]), for URLs a publisher chooses: feed
-/// checks, episode downloads, chapters and artwork. The server uses
-/// it in production; it refuses to connect anywhere but a public
-/// address, after every redirect.
+/// checks, episode downloads, chapters and artwork. It refuses to
+/// connect anywhere but a public address, after every redirect.
 pub fn public_http_client() -> reqwest::Client {
     builder()
         .connector_layer(crate::fetch_guard::GuardLayer)

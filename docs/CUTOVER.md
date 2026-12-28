@@ -81,7 +81,9 @@ else):
   checks that non-admins get 404 on every admin route.
 - **Podcast fetches can't reach the LAN.** A feed, enclosure,
   chapters file or image on a private address fails with "could not
-  connect". Live TV sources still may.
+  connect". So do a title's pictures and a station from the radio
+  directory (D181). Live TV sources, and a station given by its
+  address, still may.
 
 ## Rollback
 

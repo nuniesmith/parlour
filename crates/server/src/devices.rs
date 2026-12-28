@@ -39,7 +39,7 @@
 //!   sign-in. Without a profile it answers the account's profiles to
 //!   pick from and stores nothing.
 
-use std::time::Instant;
+use std::net::IpAddr;
 
 use axum::extract::{Path, State};
 use axum::http::{Method, StatusCode};
@@ -51,10 +51,10 @@ use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
 
-use crate::auth::{new_token, verify_dummy, verify_password, AuthUser, ClientIp, UserDto};
+use crate::auth::{check_own_password, check_sign_in, new_token, AuthUser, ClientIp, UserDto};
 use crate::error::AppError;
 use crate::http::AppState;
-use crate::profiles::{fetch_row, list_profiles_for, ProfileDto};
+use crate::profiles::{check_pin, fetch_row, list_profiles_for, ProfileDto};
 
 /// The routes a device token may use: the listener surface a native
 /// audio app needs (CL1). `(route template as registered, methods)`;
@@ -228,18 +228,13 @@ fn validate_label(label: &str) -> Result<String, AppError> {
 /// Check a profile of `user_id` and its PIN; the profile's name.
 async fn check_profile(
     state: &AppState,
+    ip: Option<IpAddr>,
     user_id: Uuid,
     profile_id: Uuid,
     pin: Option<&str>,
-    limiter_key: &str,
 ) -> Result<String, AppError> {
     let row = fetch_row(&state.pool, user_id, profile_id).await?;
-    if let Some(pin_hash) = &row.pin_hash {
-        if !pin.is_some_and(|p| verify_password(p, pin_hash)) {
-            state.limiter.record_failure(limiter_key, Instant::now());
-            return Err(AppError::Unauthorized("wrong PIN".into()));
-        }
-    }
+    check_pin(state, ip, &row, pin)?;
     Ok(row.name)
 }
 
@@ -365,35 +360,14 @@ struct CreateRequest {
 async fn create_route(
     State(state): State<AppState>,
     user: AuthUser,
+    ClientIp(ip): ClientIp,
     Json(body): Json<CreateRequest>,
 ) -> Result<Response, AppError> {
     user.session_id()?;
     let label = validate_label(&body.label)?;
-    let user_key = format!("user:{}", user.username.to_lowercase());
-    if let Some(remaining) = state.limiter.locked_for(&user_key, Instant::now()) {
-        return Err(AppError::RateLimited(remaining.as_secs().max(1)));
-    }
-    let row: Option<(String,)> =
-        sqlx::query_as("SELECT password_hash FROM users WHERE id = $1 AND disabled_at IS NULL")
-            .bind(user.user_id)
-            .fetch_optional(&state.pool)
-            .await
-            .map_err(AppError::from)?;
-    let Some((stored_hash,)) = row else {
-        return Err(AppError::Unauthorized("not signed in".into()));
-    };
-    if !verify_password(&body.password, &stored_hash) {
-        state.limiter.record_failure(&user_key, Instant::now());
-        return Err(AppError::Unauthorized("password is incorrect".into()));
-    }
-    let profile_name = check_profile(
-        &state,
-        user.user_id,
-        body.profile_id,
-        body.pin.as_deref(),
-        &user_key,
-    )
-    .await?;
+    check_own_password(&state, &user, &body.password).await?;
+    let pin = body.pin.as_deref();
+    let profile_name = check_profile(&state, ip, user.user_id, body.profile_id, pin).await?;
     let created = create(
         &state,
         user.user_id,
@@ -447,43 +421,12 @@ struct PickProfile {
 /// IP and per account), then a device token for the chosen profile.
 async fn sign_in(
     State(state): State<AppState>,
-    connect: ClientIp,
+    ClientIp(ip): ClientIp,
     Json(body): Json<SignInRequest>,
 ) -> Result<Response, AppError> {
-    let now = Instant::now();
-    let ip_key = format!(
-        "ip:{}",
-        connect.0.map(|ip| ip.to_string()).unwrap_or_default()
-    );
-    let user_key = format!("user:{}", body.username.to_lowercase());
-    for key in [&ip_key, &user_key] {
-        if let Some(remaining) = state.limiter.locked_for(key, now) {
-            return Err(AppError::RateLimited(remaining.as_secs().max(1)));
-        }
-    }
     let label = validate_label(&body.label)?;
-    let user: Option<crate::auth::UserRow> = sqlx::query_as(
-        "SELECT id, username, password_hash, is_admin FROM users
-         WHERE lower(username) = lower($1) AND disabled_at IS NULL",
-    )
-    .bind(&body.username)
-    .fetch_optional(&state.pool)
-    .await
-    .map_err(AppError::from)?;
-    let verified = match &user {
-        Some(u) => verify_password(&body.password, &u.password_hash),
-        None => verify_dummy(&body.password),
-    };
-    let Some(user) = user.filter(|_| verified) else {
-        state.limiter.record_failure(&ip_key, now);
-        state.limiter.record_failure(&user_key, now);
-        return Err(AppError::Unauthorized(
-            "invalid username or password".into(),
-        ));
-    };
+    let user = check_sign_in(&state, ip, &body.username, &body.password).await?;
     let Some(profile_id) = body.profile_id else {
-        state.limiter.record_success(&ip_key);
-        state.limiter.record_success(&user_key);
         let profiles = list_profiles_for(&state.pool, user.id).await?;
         return Ok(Json(PickProfile {
             user: UserDto::from(&user),
@@ -491,10 +434,8 @@ async fn sign_in(
         })
         .into_response());
     };
-    let profile_name =
-        check_profile(&state, user.id, profile_id, body.pin.as_deref(), &user_key).await?;
-    state.limiter.record_success(&ip_key);
-    state.limiter.record_success(&user_key);
+    let pin = body.pin.as_deref();
+    let profile_name = check_profile(&state, ip, user.id, profile_id, pin).await?;
     let created = create(
         &state,
         user.id,

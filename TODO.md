@@ -91,13 +91,14 @@ for one developer with AI assistance, not promises.
 - [ ] R25-81 P3 Web: an empty list of favourites says what it is.
 - [ ] R25-82 P3 Web: long names fit a phone.
 - [ ] R25-83 P3 Web: renaming a playlist works by keyboard.
-- [ ] R25-29 P2 An app's channel address ends with its access.
-- [ ] R25-30 P2 Guessing PINs and passwords is limited everywhere.
-- [ ] R25-31 P3 A made-up invitation costs nothing.
-- [ ] R25-32 P3 Profiles see no hidden names or server paths.
-- [ ] R25-33 P2 An admin's Stop ends every stream.
-- [ ] R25-34 P2 A picture can't run a script.
-- [ ] R25-35 P3 Every address from outside is checked before it is asked.
+- [x] R25-29 P2 An app's channel address ends with its access.
+- [x] R25-30 P2 Guessing PINs and passwords is limited everywhere (D181).
+- [x] R25-31 P3 A made-up invitation costs nothing.
+- [x] R25-32 P3 Profiles see no hidden names or server paths (D181).
+- [x] R25-33 P2 An admin's Stop ends every stream.
+- [x] R25-34 P2 A picture can't run a script.
+- [x] R25-35 P3 Addresses from an import or the radio directory are checked before they are asked (D181).
+- [x] R25-89 P2 A tuner or radio station at home can be added (D181).
 
 ## 2026-12-21 review queue (PRs #63–145)
 
@@ -5535,7 +5536,7 @@ at d1c33c9:
        not followed: radio-browser's `url_resolved` already follows
        them for directory stations. Directory stations aren't read on
        add, since the directory checks them daily and the search hides
-       broken ones.
+       broken ones. *(They are since D181, 2026-12-28.)*
     5. *Finding radio-browser's servers.* Parlour uses `/json/servers`
        through `all.api.radio-browser.info`, keeps the list for an
        hour, and tries three servers at random. The docs prefer DNS

@@ -1576,6 +1576,7 @@ address, is a 409.
   - Refused: no answer, an error status, an HTML page, and a station
     playlist file (`.pls`, or an M3U that isn't HLS). Give the stream's
     own address, or add an M3U of stations as a playlist source.
+  - The address may be on the home network, as a tuner's may.
 - **From radio-browser.info.** The search runs on the server, with
   Parlour's User-Agent (`Parlour/<version> (+https://github.com/nuniesmith/parlour)`),
   as radio-browser asks. It sends working stations only
@@ -1591,6 +1592,10 @@ address, is a 409.
     - the name;
     - the first tag, as the group;
     - the favicon, as the logo (cached by the logos pass).
+
+    It then reads the stream once, as it does one given by its address.
+    Anyone can put a station in the directory, so one at a private
+    address is refused, with "didn't answer" (D181).
   - **Clicks.** radio-browser asks clients to count a click
     (`/json/url/{stationuuid}`) each time a user starts a station.
     Parlour does so from the server, without waiting, each time
@@ -1755,7 +1760,8 @@ Anyone else gets a 404, or an empty list.
 
 ### 22.3 Refusal sentences
 
-**400 — adding a station by address**, from the address check:
+**400 — adding a station**, from the check of its address (also of one
+from radio-browser.info):
 - `The station's address must be a full http or https address.`
 - `The station didn't answer: could not connect.`
 - `The station didn't answer in time.`

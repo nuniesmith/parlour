@@ -123,23 +123,26 @@ struct InviteStatus {
     valid: bool,
 }
 
+async fn is_open(state: &AppState, token_hash: &str) -> Result<bool, AppError> {
+    let (open,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM invites
+         WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now())",
+    )
+    .bind(token_hash)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(AppError::from)?;
+    Ok(open)
+}
+
 /// Lets the invite page check a link before showing the form.
 /// Checking never consumes the invite.
 async fn invite_status(
     State(state): State<AppState>,
     Path(token): Path<String>,
 ) -> Result<Json<InviteStatus>, AppError> {
-    let count: (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM invites
-         WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()",
-    )
-    .bind(token_hash(&token))
-    .fetch_one(&state.pool)
-    .await
-    .map_err(AppError::from)?;
-    Ok(Json(InviteStatus {
-        valid: count.0 == 1,
-    }))
+    let valid = is_open(&state, &token_hash(&token)).await?;
+    Ok(Json(InviteStatus { valid }))
 }
 
 #[derive(Deserialize)]
@@ -164,6 +167,14 @@ async fn accept_invite(
 ) -> Result<(StatusCode, Json<AcceptResponse>), AppError> {
     crate::auth::validate_username(&body.username)?;
     crate::auth::validate_password(&body.password)?;
+    let token = token_hash(&body.token);
+    let unusable =
+        || AppError::BadRequest("this invite is invalid, expired, or already used".into());
+    // Hashing a password keeps a processor busy for a while, which nobody
+    // gets for a made-up invite (R25-31).
+    if !is_open(&state, &token).await? {
+        return Err(unusable());
+    }
     let hash = crate::auth::hash_password(&body.password)?;
     // T9 (review L15): claim the invite and create the account in one
     // transaction. The row lock makes a second acceptance of the same
@@ -176,15 +187,11 @@ async fn accept_invite(
          WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()
          FOR UPDATE",
     )
-    .bind(token_hash(&body.token))
+    .bind(&token)
     .fetch_optional(&mut *tx)
     .await
     .map_err(AppError::from)?;
-    let Some((invite_id,)) = invite else {
-        return Err(AppError::BadRequest(
-            "this invite is invalid, expired, or already used".into(),
-        ));
-    };
+    let (invite_id,) = invite.ok_or_else(unusable)?;
     let user_id = crate::auth::insert_user(&mut tx, &body.username, &hash, false).await?;
     sqlx::query("UPDATE invites SET used_at = now(), used_by = $2 WHERE id = $1")
         .bind(invite_id)

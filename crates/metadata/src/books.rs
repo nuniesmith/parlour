@@ -46,16 +46,21 @@ pub fn user_agent() -> String {
     )
 }
 
-/// The HTTP client for every provider and its pictures, with Parlour's
-/// User-Agent. It gives up on one that sends nothing for 20 s: scans wait
-/// for matches and artwork, so a silent provider would stop them (R25-41).
+/// The HTTP client for every provider, with Parlour's User-Agent. It gives
+/// up on one that sends nothing for 20 s: scans wait for matches and
+/// artwork, so a silent provider would stop them (R25-41).
 pub fn http_client() -> reqwest::Client {
+    client_builder()
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+}
+
+/// [`http_client`] before it is built. The one for pictures adds a guard.
+pub fn client_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .user_agent(user_agent())
         .connect_timeout(Duration::from_secs(10))
         .read_timeout(Duration::from_secs(20))
-        .build()
-        .unwrap_or_else(|_| reqwest::Client::new())
 }
 
 /// One book a provider knows, normalised. Every field but the id and

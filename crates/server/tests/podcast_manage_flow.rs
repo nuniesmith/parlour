@@ -299,7 +299,9 @@ async fn podcast_manage_flow() {
     stub.feed("tones.xml", &audio_feed(false));
 
     // ------------------------------------------------------------ server
-    let state = AppState::new(pool.clone(), None, false);
+    let mut state = AppState::new(pool.clone(), None, false);
+    // The stub is on this machine, which the server's own client refuses (D86).
+    state.podcast_http = parlour_catalog::podcasts::http_client();
     let app = parlour_server::http::router(state);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr: SocketAddr = listener.local_addr().unwrap();

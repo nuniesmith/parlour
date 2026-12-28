@@ -4349,7 +4349,8 @@ Anything else is a 401, and the message never repeats the value.
 
 **Making one.** There are two ways, and both ask for the password
 (reading 6). A profile with a PIN also needs its PIN. A wrong password
-or PIN counts against the account's sign-in backoff (A1's limiter).
+counts against the account's sign-in backoff (A1's limiter), and a wrong
+PIN against the profile's (D181).
 - **On the web**, from Settings → Devices:
   `POST /api/v1/auth/devices` `{label, profile_id, password, pin?}`
   answers 201 `{token, device}`. This route takes a web session only.

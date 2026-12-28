@@ -301,7 +301,7 @@
               {[s.kind, s.codec, s.width && `${s.width}×${s.height}`, s.hdr_format, s.language].filter(Boolean).join(' ')}
             </span>
           {/each}
-          {#each file.subtitles as sub (sub.path ?? sub.stream_index)}
+          {#each file.subtitles as sub}
             <span class="chip">
               {['sub', sub.language ?? '?', sub.is_forced && 'forced', sub.is_sdh && 'SDH', `(${sub.source})`].filter(Boolean).join(' ')}
             </span>

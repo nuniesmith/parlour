@@ -571,7 +571,7 @@ async fn livetv_playback_flow() {
         .unwrap();
     });
     let http = reqwest::Client::new();
-    let (admin, _) = login(&http, &base, "jordan").await;
+    let (admin, admin_me) = login(&http, &base, "jordan").await;
     let anon = Client {
         http: http.clone(),
         base: base.clone(),
@@ -877,6 +877,40 @@ async fn livetv_playback_flow() {
     assert_eq!(mine["plan"]["video"]["mode"], "copy");
     assert_eq!(mine["plan"]["container"], "mpegts");
     assert_eq!(sessions.as_array().unwrap().len(), 2);
+
+    // An app is never an admin (CL1), also on the admin's account: without
+    // the library's grant, what it plays ends at once (R25-29).
+    let admin_profile = admin_me["profiles"][0]["id"].as_str().unwrap();
+    let access = format!("/api/v1/admin/libraries/{library}/access");
+    let (s, _) = admin
+        .post(&access, json!({"profile_id": admin_profile}))
+        .await;
+    assert_eq!(s, 204);
+    let (s, phone) = anon
+        .post(
+            "/api/v1/auth/devices/sign-in",
+            json!({"username": "jordan", "password": FIXTURE_PHRASE, "label": "Phone",
+                   "profile_id": admin_profile}),
+        )
+        .await;
+    assert_eq!(s, 201, "{phone}");
+    let phone_info: Value = http
+        .get(format!("{base}{}", info_path(&news, "android")))
+        .bearer_auth(phone["token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let phone_url = phone_info["stream_url"].as_str().unwrap();
+    assert_eq!(anon.raw(phone_url).await.0, 200);
+    let (s, _) = admin
+        .req(Method::DELETE, &format!("{access}/{admin_profile}"), None)
+        .await;
+    assert_eq!(s, 204);
+    assert_eq!(anon.raw(phone_url).await.0, 401, "the phone's");
+    assert_eq!(anon.raw(&admin_url).await.0, 200, "the web admin's");
 
     // The admin stop: Sam's token is cut, the admin's isn't.
     let (s, _) = admin

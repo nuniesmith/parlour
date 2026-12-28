@@ -215,10 +215,11 @@ SHA-256 hash.
 - 400 `device name must be 1-64 characters`;
 - 429 `rate_limited`.
 
-Wrong passwords and PINs count against the account's and the IP's
-sign-in backoff, as the web sign-in's do. After four failures in a row,
-each further one locks for 60 s, doubling, up to an hour. The 429's
-message says how many seconds are left. There is no `Retry-After`
+A wrong password counts against the account and the IP, and a wrong PIN
+against the profile and the IP, together with those given on the web
+(D181). After four failures in a row, each further one locks for 60 s,
+doubling, up to an hour. A locked profile doesn't lock the account. The
+429's message says how many seconds are left. There is no `Retry-After`
 header.
 
 A token can also be made on the web, under Settings → Devices, and

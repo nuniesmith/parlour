@@ -753,8 +753,9 @@ pub(crate) async fn token_profile(
 }
 
 /// LTV6: what a channel-scoped stream token says about `channel_id`,
-/// by [`token_profile`]'s rules: the profile, and whether its account
-/// is an admin's (for the channel's grant).
+/// by [`token_profile`]'s rules: the profile, and whether it was an admin
+/// who asked for it (for the channel's grant). An app never is one (CL1),
+/// also on an admin's account.
 pub(crate) async fn channel_token_profile(
     app: &AppState,
     token: Option<&str>,
@@ -764,7 +765,7 @@ pub(crate) async fn channel_token_profile(
         Some(TokenCheck::Valid(pid, dev)) => {
             check_device(app, dev, pid).await?;
             let is_admin = token_account(app, pid).await?;
-            Ok(Some((pid, is_admin)))
+            Ok(Some((pid, is_admin && dev.is_none())))
         }
         Some(TokenCheck::Revoked) => Err(AppError::Unauthorized("this stream was stopped".into())),
         Some(TokenCheck::Invalid) | None => Ok(None),
@@ -4708,33 +4709,31 @@ async fn stop_session(
     let Some((profile_id, file_id, item_id, book, episode, channel)) = target else {
         return Err(AppError::NotFound("no such session".into()));
     };
-    if let Some(file_id) = file_id {
-        revoke_tokens(&app.playback, profile_id, file_id);
-        crate::transcode::admin_stop(&app, session_id);
-    }
+    crate::transcode::admin_stop(&app, session_id);
     if channel {
         // LTV6: the channel's stream token goes; its playlist and
         // segments are refused from the next request.
         revoke_tokens(&app.playback, profile_id, item_id);
         left_channel(&app, profile_id, item_id);
-    }
-    if episode {
+    } else if episode {
         // POD5: an episode's stream token is minted for the episode's
         // id. A stream redirected to the publisher can't be stopped
         // past the redirect; the next request for it is refused.
         revoke_tokens(&app.playback, profile_id, item_id);
-        crate::listening::close_by_admin(&app.pool, session_id).await;
-    } else if book {
-        // AB8: a listening session plays the book track after track,
-        // so every track's tokens go; the session closes here.
-        let tracks: Vec<(Uuid,)> = sqlx::query_as("SELECT id FROM media_files WHERE item_id = $1")
+    } else {
+        // Every file of the title: a book plays track after track, a film
+        // can have parts, and a player needn't say which one it plays
+        // (R25-33).
+        let files: Vec<(Uuid,)> = sqlx::query_as("SELECT id FROM media_files WHERE item_id = $1")
             .bind(item_id)
             .fetch_all(&app.pool)
             .await
             .unwrap_or_default();
-        for (track,) in tracks {
-            revoke_tokens(&app.playback, profile_id, track);
+        for file in files.into_iter().map(|(id,)| id).chain(file_id) {
+            revoke_tokens(&app.playback, profile_id, file);
         }
+    }
+    if book || episode {
         crate::listening::close_by_admin(&app.pool, session_id).await;
     }
     let viewer: Option<(String,)> = sqlx::query_as(

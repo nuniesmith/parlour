@@ -1154,12 +1154,26 @@ async fn device_tokens_flow() {
     let app_ipad = anon.with_bearer(&ipad);
     app_ipad.get("/api/v1/auth/me").await;
     select(&app_ipad, &main_profile, None).await;
+    // Wrong PINs count together wherever they are given, and signing in
+    // with the password alone doesn't start the count again (R25-30).
     let path = format!("/api/v1/profiles/{kid_profile}/select");
     let wrong = if kid_pin == "0000" { "0001" } else { "0000" };
-    for _ in 0..5 {
+    let sign_in = |profile: Option<&str>, pin: &str| {
+        anon.create(
+            "/api/v1/auth/devices/sign-in",
+            json!({"username": "jordan", "password": "admin-pass-123", "label": "iPad",
+                   "profile_id": profile, "pin": pin}),
+        )
+    };
+    for _ in 0..3 {
         assert_eq!(app_ipad.post(&path, json!({"pin":wrong})).await.0, 401);
     }
+    for _ in 0..2 {
+        assert_eq!(sign_in(Some(&kid_profile), wrong).await.0, 401);
+        assert_eq!(sign_in(None, wrong).await.0, 200);
+    }
     assert_eq!(admin.post(&path, json!({"pin":kid_pin})).await.0, 429);
+    assert_eq!(sign_in(Some(&kid_profile), &kid_pin).await.0, 429);
     assert_eq!(
         app_ipad.get("/api/v1/auth/me").await["active_profile"]["id"],
         main_profile

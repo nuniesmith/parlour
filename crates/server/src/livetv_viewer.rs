@@ -760,7 +760,7 @@ async fn programme_icon(
     let p = visible_programme(&app, &user, parse_id(&id, "programme")?).await?;
     let no_icon = || AppError::NotFound("no icon for that programme".into());
     let address = p.icon_address.ok_or_else(no_icon)?;
-    let (bytes, ext) = icon(&app.podcast_http, &app.metadata.artwork_dir, &address)
+    let (bytes, ext) = icon(&app.livetv_http, &app.metadata.artwork_dir, &address)
         .await
         .ok_or_else(no_icon)?;
     Ok((
