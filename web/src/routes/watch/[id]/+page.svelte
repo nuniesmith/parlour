@@ -122,6 +122,8 @@
   // segment at 0:00 isn't skipped on the way to the resume point.
   let skipper: Skipper | null = null;
   let positioned = false;
+  // The captions to start with aren't on yet (`startCaptions`).
+  let captionsDue = false;
   let offer = $state.raw<MediaSegment | null>(null);
   let skippedNotice = $state<string | null>(null);
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -779,6 +781,8 @@
     const seq = ++attachSeq;
     growing = false;
     playError = null;
+    captionsDue = false;
+    for (const track of video.textTracks) track.mode = 'disabled';
     const url = info.stream_url;
     if (info.stream_kind === 'hls') {
       try {
@@ -853,7 +857,7 @@
         // The playhead is where a reload goes on from; reports read it again.
         reloadingAt = null;
         meter.jumped();
-        applySubtitleDefault();
+        captionsDue = true;
         positioned = true;
         checkPlayhead();
         startReports();
@@ -875,15 +879,20 @@
     return `${name}${s.is_forced ? ' (forced)' : ''}${s.is_sdh ? ' SDH' : ''}`;
   }
 
-  function applySubtitleDefault() {
-    if (!video || !info) return;
+  /** Turn on the captions to start with, once the film plays. Not sooner: a
+   *  browser plays nothing until every track that isn't disabled by then has
+   *  loaded, and the server can need minutes to read them (D175). */
+  function startCaptions() {
+    // It played for a moment before it went to the resume point.
+    if (!captionsDue || !video || !info || video.readyState < video.HAVE_FUTURE_DATA) return;
+    captionsDue = false;
+    // The viewer has chosen already.
+    if ([...video.textTracks].some((track) => track.mode === 'showing')) return;
     // textTracks line up 1:1 with the rendered <track> elements,
     // which are the playable (text, URL-bearing) subtitles in order.
     const playable = info.subtitles.filter((s) => s.text && s.url);
-    const tracks = video.textTracks;
-    for (let i = 0; i < tracks.length; i++) {
-      tracks[i].mode = playable[i]?.id === info.default_subtitle_id ? 'showing' : 'hidden';
-    }
+    const chosen = playable.findIndex((s) => s.id === info?.default_subtitle_id);
+    if (video.textTracks[chosen]) video.textTracks[chosen].mode = 'showing';
   }
 
   function begin(choice: 'resume' | 'restart') {
@@ -916,6 +925,7 @@
   function onPlaying() {
     meter.playing(performance.now());
     recovering = null;
+    startCaptions();
   }
   /** T28: where the pointer is on the scrub bar, in the film. */
   function scrubTime(e: MouseEvent): number {

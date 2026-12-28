@@ -203,6 +203,9 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
 
     internal fun hasNewer(id: String) = id in changed
 
+    /** Whether the server could not give one of its caption tracks. */
+    internal fun lacksCaptions(item: Kept) = item.copy?.let { copy -> copy.answers.any { it.startsWith(CAPTION) && !files.has(answer(item, copy, it)) } } == true
+
     /** The part of a download that has arrived, or null when none is running. */
     internal fun part(item: Kept) = item.coming?.takeIf { item.wanted && it.bytes > 0 }?.let { ((got[item.id] ?: 0).toFloat() / it.bytes).coerceIn(0f, 1f) }
 
@@ -409,7 +412,7 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
                 pictures = manifest.video?.pictureSubtitlesLeftOut ?: 0)
             if (item.coming?.version != coming.version) {
                 drop(item, item.coming, item.copy)
-                val answers = collect(item, coming, manifest.video)
+                val answers = try { collect(item, coming, manifest.video) } catch (_: Unreachable) { notes[id] = "Waiting for the server"; delay(15_000); continue }
                 change(id) { it.copy(coming = coming.copy(answers = answers)) }
             }
             val need = left(item, coming)
@@ -480,7 +483,8 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
             if (!files.write(answer(item, all, first), text) || player != null && !files.write(answer(item, all, PLAYER), player)) throw TransportError("Could not save to this device. Check its free space.")
             progress(item, about)?.let { if (heard.places.none { it.id == item.id }) reached(item.id, item.episode, it) }
             (paths.map { it to it } + captions.map { caption(it) to it.url!!.removePrefix("/api/v1/") }).forEach { (name, path) ->
-                try { files.write(answer(item, all, name), api.text(path)) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+                // Without an answer all of it is asked for again. What the server refuses is left out.
+                try { files.write(answer(item, all, name), api.text(path)) } catch (e: Exception) { if (e is CancellationException || e is Unreachable) throw e }
             }
             return all.answers
         } finally { collecting = null }
@@ -521,7 +525,8 @@ private const val WIFI = "Waiting for Wi-Fi"
 
 /** What a film's player needs, kept beside the server's answers and named like one. */
 private const val PLAYER = "player"
-private fun caption(track: Caption) = "caption/${track.id}"
+private const val CAPTION = "caption/"
+private fun caption(track: Caption) = CAPTION + track.id
 
 /** Left free on the device. */
 const val SPARE = 200_000_000L

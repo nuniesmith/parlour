@@ -815,6 +815,7 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
     private var changing = true
     private var caption: String?
     private var cues = [Cue]()
+    private var reading: Task<Void, Never>?
     private static let nothing = Step(skipTo: nil, notice: nil, offer: nil, countdown: nil, asking: false, roll: false, end: false)
     private var shown = nothing
 
@@ -1054,6 +1055,7 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
     private func choose(caption id: String?) {
         touched = Date()
         caption = id
+        reading?.cancel()
         cues = []
         captions.text = nil
         listTracks()
@@ -1063,13 +1065,21 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
             return
         }
         guard path.hasPrefix("/api/v1/"), let url = URL(string: origin + path) else { return }
-        session.dataTask(with: url) { [weak self] data, response, _ in
-            guard let self, self.caption == id else { return }
-            guard (response as? HTTPURLResponse)?.statusCode == 200, let data else {
-                self.say("Captions unavailable"); return
-            }
-            self.cues = parseVTT(String(decoding: data, as: UTF8.self))
-        }.resume()
+        // They come while the server reads the film, which can take minutes (D175).
+        reading = Task { [weak self, session] in
+            do {
+                let (bytes, response) = try await session.bytes(from: url)
+                guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+                var one = ""
+                // Leaves out the empty lines, so a caption ends where the next one's time is.
+                for try await line in bytes.lines {
+                    try Task.checkCancellation()
+                    if line.contains("-->") { self?.cues += parseVTT(one); one = "" }
+                    one += line + "\n"
+                }
+                self?.cues += parseVTT(one)
+            } catch { if !Task.isCancelled { self?.say("Captions unavailable") } }
+        }
     }
 
     private func listTracks() {
@@ -1202,6 +1212,7 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
         guard !closed else { return }
         closed = true
         timer?.invalidate()
+        reading?.cancel()
         status = nil
         NotificationCenter.default.removeObserver(self)
         player.pause()

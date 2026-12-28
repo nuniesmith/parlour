@@ -41,6 +41,7 @@ class KeepTest {
         /** The profile the server has this sign-in on. */
         var active = "me"
         var film = film("m1")
+        var captions = { "WEBVTT" }
         var watched = 0L to false
         /** The file of the edition last played, once the film has several. */
         var last: String? = null
@@ -69,7 +70,7 @@ class KeepTest {
                     "editions":[${last?.let { l -> listOf("std" to "null", "cut" to "\"Final Cut\"").joinToString(",") { (id, name) -> """{"file_id":"$id","name":$name,"selected":${id == l}}""" } }.orEmpty()}]}"""
                 path == "items/s/next-episodes" -> next
                 path == "items/g" -> """{"id":"g","title":"Night","kind":"episode"}"""
-                path.startsWith("subtitles/") -> "WEBVTT"
+                path.startsWith("subtitles/") -> captions()
                 method == "POST" && "/download" in path -> { if (refused) throw TransportError("Turned off."); manifest = none("downloading"); "" }
                 "/download" in path -> if (manifest == "gone") throw Gone() else manifest
                 path == "podcast-episodes/b?client=ios" -> """{"id":"b","podcast_id":"s","show_title":"Calm","title":"Tides","downloaded":true,
@@ -423,6 +424,23 @@ class KeepTest {
         rig.keep.download("f", false, "Harbour", "", video = true); rig.after(1)
         assertNull(rig.keep.find("f"))
         assertEquals("This server can't convert this video for a phone.", rig.keep.note("f"))
+    }
+
+    @Test fun aFilmComesWithItsCaptionsOrSaysSo() = runTest {
+        val rig = Rig(this); rig.signIn()
+        fun film() = rig.keep.find("f")!!
+        rig.captions = { throw Unreachable() }
+        rig.keep.download("f", false, "Harbour", "", video = true); rig.after(1)
+        assertEquals("Waiting for the server", rig.keep.line(film()))
+        rig.captions = { "WEBVTT" }; rig.after(15_000)
+        rig.folder.arrive("mm"); rig.after(1000)
+        assertEquals("WEBVTT", rig.folder.read(rig.keep.plan("f")!!.subtitles.single().url!!))
+        assertFalse(rig.keep.lacksCaptions(film()))
+        rig.keep.remove("f")
+        rig.captions = { throw TransportError("The server returned 500.") }
+        rig.keepFilm()
+        assertTrue(rig.keep.plan("f")!!.subtitles.isEmpty(), "the film is kept without them")
+        assertTrue(rig.keep.lacksCaptions(film()))
     }
 
     @Test fun aFullDeviceFetchesNothing() = runTest {

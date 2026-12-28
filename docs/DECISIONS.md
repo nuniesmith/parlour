@@ -3121,7 +3121,8 @@ with a word.
   leave the old copies behind until a sweep. An edit that keeps the
   sidecar's old date (`rsync -a`, `touch -r`) is missed until the copy is
   swept. An extraction is stopped after 10
-  minutes, so a stuck FFmpeg cannot hold a track's turn.
+  minutes, so a stuck FFmpeg cannot hold a track's turn. Since D175 a run
+  is for a whole file and has an hour.
 - **D113. Sidecar subtitle formats come from the files (review L5).** The
   scan stores what a sidecar holds, not its extension. A `.sub` with an
   `.idx` beside it is one VobSub track, listed by the `.idx`, which is
@@ -3852,3 +3853,17 @@ with a word.
     tuners are in use.
   - A player that vanishes without a word still holds the tuner for a minute, as does
     one that is closed before the channel plays.
+- **D175. Captions inside a film come while the server reads it.** Decided
+  2026-12-28, in the full review. Taking them out means reading the whole file, which
+  is minutes for a large film. Phones gave up after 8 seconds and the server began
+  again. Browsers didn't start the film until it was done.
+  - One run takes out all the text tracks of a file (D112 had one for each). It ends
+    when nobody has waited for a minute, or after an hour. One that failed isn't
+    tried again for 10 minutes.
+  - Whoever asks meanwhile gets the captions as they are read. The web and the iPhone
+    show them right away, Android and Fire TV once all are there. After a jump ahead
+    they come when the server has read that far. All this is only so the first time.
+  - A line that can't be read is left out. It doesn't cost the film's other tracks.
+  - The web turns captions on once the film plays, and asks for no other track.
+  - A download is ready when its captions are. If the server can't read them, the
+    phone gets the film without, and its page says so.

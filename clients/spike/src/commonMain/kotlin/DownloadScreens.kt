@@ -21,6 +21,7 @@ internal fun Quiet(text: String) = Text(text, style = MaterialTheme.typography.b
 private fun Progress(keep: Keep, item: Kept) {
     Quiet(keep.line(item))
     if (item.copy != null && item.copy.pictures > 0) Quiet("Some of its subtitles are pictures, which can’t be kept.")
+    if (keep.lacksCaptions(item)) Quiet("Some of its subtitles could not be downloaded.")
     if (item.wanted && keep.waitsForWifi(item.id)) TextButton({ keep.anyway(item.id) }) { Text("Download now anyway") }
     else keep.part(item)?.let { part -> LinearProgressIndicator({ part }, Modifier.fillMaxWidth().height(3.dp)) }
 }

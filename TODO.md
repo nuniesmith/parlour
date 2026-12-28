@@ -28,6 +28,7 @@ for one developer with AI assistance, not promises.
 - [x] R25-58 P1 Apps: a profile switch without an answer mixes nothing.
 - [x] R25-59 P1 Apps: a payment stays with who paid it.
 - [ ] R25-60 P2 iPhone: a long pause doesn't end a converted film.
+- [ ] R25-86 P2 iPhone: a film shows its length the first time too.
 - [x] R25-61 P2 Apps: a finished book stays finished.
 - [ ] R25-62 P3 Apps: one viewing counts once on a slow connection.
 - [ ] R25-63 P3 A fast clock doesn't lose places.
@@ -38,7 +39,7 @@ for one developer with AI assistance, not promises.
 - [x] R25-17 P3 A channel's dead conversion says so.
 - [x] R25-51 P2 A channel that can't be converted doesn't stop films (D78).
 - [x] R25-52 P2 Leaving a channel frees its tuner (D174).
-- [ ] R25-53 P2 Captions inside a large film reach the apps.
+- [x] R25-53 P2 Captions inside a large film reach the apps, and don't hold it up on the web.
 - [x] R25-54 P2 4K HDR films keep up without a graphics card (D88).
 - [ ] R25-55 P3 A second viewing resumes.
 - [x] R25-18 P1 Likes and playlists survive a corrected tag.
@@ -84,6 +85,8 @@ for one developer with AI assistance, not promises.
 - [ ] R25-78 P3 Web: older listening stays on the page.
 - [ ] R25-79 P3 Web: an invitation says when it has run out.
 - [ ] R25-80 P3 Web: a mark that wasn't saved says so.
+- [ ] R25-85 P3 Web: chosen captions stay on after a lost connection.
+- [ ] R25-87 P3 Web: a film whose reload got stuck tries again.
 - [ ] R25-81 P3 Web: an empty list of favourites says what it is.
 - [ ] R25-82 P3 Web: long names fit a phone.
 - [ ] R25-83 P3 Web: renaming a playlist works by keyboard.

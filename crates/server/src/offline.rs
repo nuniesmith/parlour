@@ -1021,6 +1021,9 @@ async fn video_manifest(
         None => return no(manifest, NotDownloadable::Converting),
         Some(None) => return no(manifest, NotDownloadable::Changing),
     };
+    if !source.captions_ready(&app).await? {
+        return no(manifest, NotDownloadable::Converting);
+    }
     let token = crate::playback::make_download_token(
         &app.playback,
         source.file_id(),

@@ -33,7 +33,7 @@ has no leases. Starting and stopping rely on that (T18, 2026-12-12):
   when the task waiting on it ends early (`kill_on_drop`). For a
   cached copy that is the server stopping: the copy has no `.ready`
   marker, so the next request makes it again. For a subtitle
-  extraction it is the viewer going away (review 2026-12-13, R2).
+  extraction it is a minute in which nobody waited for it (D175).
   Since T29 (R8) the scans' ffprobe and the audiobook cover
   extraction run so too, each for at most 60 s
   (`parlour_catalog::PROBE_LIMIT`). One that runs past it is
@@ -538,7 +538,8 @@ The owner uses subtitles on most playback.
 
 - On scan, index every subtitle stream: codec, language, forced,
   default, SDH. Extract embedded text subtitles; generate WebVTT
-  copies for the web player.
+  copies for the web player. One run takes out all of a file's text
+  tracks, and players get them while it reads the file (D175).
 - Text (SRT/ASS/external): served as sidecar — no transcode.
 - Picture (PGS/VobSub/DVB): clients that can render them (the native
   Android app via Media3) get them as-is; the web player cannot, so
