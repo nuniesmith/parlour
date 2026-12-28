@@ -29,6 +29,13 @@
   let explicitSaving = $state<string | null>(null);
   let downloadsSaving = $state<string | null>(null);
   let grants = $state<LibraryGrant[]>([]);
+  /** Who can still be given the chosen library. Not those who have it:
+   *  giving it again would take away a rating cap set through the API. */
+  const without = $derived(
+    profiles.filter(
+      (p) => !grants.some((g) => g.library_id === grantLibrary && g.profile_id === p.id),
+    ),
+  );
   let revoking = $state<string | null>(null);
 
   async function loadGrants() {
@@ -209,6 +216,7 @@
     });
     if (status === 204) {
       notice = 'Access granted.';
+      grantProfile = '';
       await loadGrants();
       // The sidebar lists the libraries the active profile can see.
       void loadSession();
@@ -346,7 +354,7 @@
       <tr>
         <td class="dim">{new Date(inv.created_at).toLocaleDateString()}</td>
         <td class="dim">{new Date(inv.expires_at).toLocaleDateString()}</td>
-        <td>{inv.used_at ? 'Used' : 'Open'}</td>
+        <td>{inv.used_at ? 'Used' : new Date(inv.expires_at) < new Date() ? 'Expired' : 'Open'}</td>
         <td>
           {#if !inv.used_at}
             <button class="btn small danger" onclick={() => revokeInvite(inv.id)}>Revoke</button>
@@ -360,8 +368,8 @@
 
 <h2>Library access</h2>
 <p class="dim">
-  Access is per profile (your own profiles are listed; other users manage theirs by signing in —
-  grants here apply to any profile id).
+  Access is per profile. Someone who joins, and every new profile, sees no library until you
+  give it one here.
 </p>
 {#if librariesLoaded && libraries.length === 0}
   <p class="dim">
@@ -370,13 +378,13 @@
   </p>
 {:else}
 <div class="row">
-  <select bind:value={grantLibrary} aria-label="Library">
+  <select bind:value={grantLibrary} onchange={() => (grantProfile = '')} aria-label="Library">
     <option value="">Library…</option>
     {#each libraries as lib (lib.id)}<option value={lib.id}>{lib.name}</option>{/each}
   </select>
   <select bind:value={grantProfile} aria-label="Profile">
     <option value="">Profile…</option>
-    {#each session.profiles as p (p.id)}<option value={p.id}>{p.name} (yours)</option>{/each}
+    {#each without as p (p.id)}<option value={p.id}>{p.username} · {p.name}</option>{/each}
   </select>
   <button class="btn" onclick={grantAccess}>Grant</button>
 </div>

@@ -1,6 +1,6 @@
 <script lang="ts">
   // Server → Library → Emby import (Milestone 1.7).
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { api } from '$lib/api';
   import type { Job } from '$lib/types';
 
@@ -24,8 +24,18 @@
   let embyProfiles = $state<ProfileOption[]>([]);
   let embyUserId = $state('');
   let embyProfileId = $state('');
-  let embyReport = $state<ImportReport | null>(null);
+  /** The import whose report is shown. */
+  let shown = $state<Job | null>(null);
+  const embyReport = $derived(shown?.result as unknown as ImportReport | null);
+  const reportOf = $derived.by(() => {
+    const asked = shown?.payload as { emby_user_id: string; profile_id: string } | undefined;
+    const from = embyStatus?.users.find((u) => u.id === asked?.emby_user_id);
+    const to = embyProfiles.find((p) => p.id === asked?.profile_id);
+    return `${from?.name ?? 'Emby'} → ${to ? `${to.username} / ${to.name}` : 'a deleted profile'}`;
+  });
   let embyBusy = $state(false);
+  let left = false;
+  onDestroy(() => (left = true));
 
   async function loadEmby() {
     const [st, pr] = await Promise.all([
@@ -40,41 +50,31 @@
       embyProfiles = pr.data as ProfileOption[];
       if (!embyProfileId && embyProfiles.length) embyProfileId = embyProfiles[0].id;
     }
-    const j = await api('/api/v1/admin/jobs?limit=30');
-    const list = (j.data as unknown as Job[] | null) ?? [];
-    const last = list.find((x) => x.kind === 'import_emby' && x.result);
-    if (last) embyReport = last.result as unknown as ImportReport;
+    const { data: jobs } = await api<Job[]>('/api/v1/admin/jobs?kind=import_emby');
+    shown = jobs?.find((x) => x.result) ?? null;
   }
 
   async function runEmbyImport(dryRun: boolean) {
     embyBusy = true;
     error = null;
-    const { status, error: err } = await api('/api/v1/admin/emby/import', {
+    notice = null;
+    shown = null;
+    let { data: job, error: err } = await api<Job>('/api/v1/admin/emby/import', {
       method: 'POST',
       body: JSON.stringify({ emby_user_id: embyUserId, profile_id: embyProfileId, dry_run: dryRun }),
     });
-    embyBusy = false;
-    if (err) {
-      error = err;
-      return;
-    }
-    notice = dryRun ? 'Dry run queued — the report lands here in a few seconds.' : 'Import queued — watch the report below.';
-    // Poll the jobs feed for the finished import's report.
-    for (let i = 0; i < 30; i++) {
+    if (job) notice = `${dryRun ? 'Dry run' : 'Import'} started. Its report appears here when it is done.`;
+    else error = err ?? 'Could not start the import.';
+    // This import until it is done, and no other one's report (R25-68).
+    while (job && !job.finished_at && !left) {
       await new Promise((r) => setTimeout(r, 2000));
-      const j = await api('/api/v1/admin/jobs?limit=30');
-      const list = (j.data as unknown as Job[] | null) ?? [];
-      const done = list.find((x) => x.kind === 'import_emby' && x.status === 'succeeded' && x.result);
-      if (done) {
-        embyReport = done.result as unknown as ImportReport;
-        break;
-      }
-      const failed = list.find((x) => x.kind === 'import_emby' && x.status === 'failed');
-      if (failed) {
-        error = 'The import job failed — see Jobs.';
-        break;
-      }
+      job = (await api<Job>(`/api/v1/admin/jobs/${job.id}`)).data ?? job;
     }
+    embyBusy = false;
+    if (!job?.finished_at) return;
+    notice = null;
+    if (job.result) shown = job;
+    else error = 'The import job failed — see Jobs.';
   }
 
   onMount(loadEmby);
@@ -118,7 +118,7 @@
     <button class="btn primary" disabled={embyBusy} onclick={() => runEmbyImport(false)}>Import for real</button>
   </div>
   {#if embyReport}
-    <h3>Last report{embyReport.dry_run ? ' (dry run)' : ''}</h3>
+    <h3>{reportOf}{embyReport.dry_run ? ' (dry run)' : ''}</h3>
     <ul>
       <li>{embyReport.emby_items_with_state} Emby items had state worth carrying</li>
       <li>{embyReport.matched} matched{embyReport.dry_run ? '' : `, ${embyReport.applied} item states written`}</li>
@@ -126,11 +126,11 @@
     </ul>
     {#if embyReport.unmatched_items.length}
       <h4>Unmatched — nothing was imported for these</h4>
-      <ul>{#each embyReport.unmatched_items as name (name)}<li>{name}</li>{/each}</ul>
+      <ul>{#each embyReport.unmatched_items as name}<li>{name}</li>{/each}</ul>
     {/if}
     {#if embyReport.ambiguous_items.length}
       <h4>Ambiguous — the id matched more than one title; skipped on purpose</h4>
-      <ul>{#each embyReport.ambiguous_items as name (name)}<li>{name}</li>{/each}</ul>
+      <ul>{#each embyReport.ambiguous_items as name}<li>{name}</li>{/each}</ul>
     {/if}
   {/if}
 {/if}
