@@ -1188,7 +1188,6 @@ async fn offline_flow() {
                    "client_updated_at": rfc(now)}),
             json!({"position_ms": 1, "client_updated_at": rfc(now)}),
             book_rec(&shelf, -1, now),
-            book_rec(&hail, 1, now + Span::minutes(10)),
             book_rec(&private_book, 1, now - Span::days(91)),
             book_rec(&Uuid::new_v4().to_string(), 1, now),
             book_rec(&gone, 1, now),
@@ -1202,7 +1201,6 @@ async fn offline_flow() {
             "rejected:invalid",
             "rejected:invalid",
             "rejected:invalid",
-            "rejected:invalid",
             "rejected:too_old",
             "rejected:not_found",
             "rejected:not_found",
@@ -1210,13 +1208,24 @@ async fn offline_flow() {
             "rejected:not_found",
         ]
     );
-    // 5 min of clock skew is allowed.
-    assert_eq!(
-        tablet
-            .replay_statuses(vec![book_rec(&shelf, 1_000, now + Span::minutes(4))])
-            .await,
-        ["applied"]
-    );
+    // The tablet's clock runs a day fast. Its place counts from now on, so
+    // what the phone hears next isn't older, and neither is what it saved
+    // online with a clock like that (D179).
+    for (position, online) in [(1_000, false), (3_000, true)] {
+        let ahead = Utc::now() + Span::days(1);
+        if online {
+            let path = format!("/api/v1/audiobooks/{shelf}/progress");
+            let body = json!({"position_ms": position, "client_updated_at": rfc(ahead)});
+            assert_eq!(tablet.put(&path, body).await.0, 200);
+        } else {
+            let r = tablet.replay_statuses(vec![book_rec(&shelf, position, ahead)]);
+            assert_eq!(r.await, ["applied"]);
+        }
+        let later = Utc::now() + Span::milliseconds(1);
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        let r = phone.replay_statuses(vec![book_rec(&shelf, position + 1_000, later)]);
+        assert_eq!(r.await, ["applied"], "after {position}");
+    }
     assert_eq!(
         count(&pool, "SELECT COUNT(*) FROM book_progress").await,
         rows_before + 1,

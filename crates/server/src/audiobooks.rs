@@ -832,8 +832,8 @@ struct ProgressBody {
 /// stored value, except as [`apply_write`] has it: a position at the
 /// library's finishing point finishes the book, un-finishing by hand
 /// puts the position back to 0, and a change clears `hidden`.
-/// `client_updated_at` is stored as sent (the server's time when
-/// absent). The last write to arrive wins.
+/// `client_updated_at` is stored as sent (the server's time when it is
+/// absent or later than that). The last write to arrive wins.
 async fn put_progress(
     State(app): State<AppState>,
     user: AuthUser,
@@ -898,7 +898,7 @@ async fn put_progress(
              (profile_id, item_id, position_ms, duration_ms, finished, finished_at,
               last_listened_at, updated_at, hidden, client_updated_at)
          VALUES ($1, $2, $3, $4, $5, CASE WHEN $6 = 'now' THEN now() END,
-                 CASE WHEN $7 THEN now() END, now(), $8, COALESCE($9, now()))
+                 CASE WHEN $7 THEN now() END, now(), $8, LEAST($9, now()))
          ON CONFLICT (profile_id, item_id) DO UPDATE SET
              position_ms = $3,
              duration_ms = COALESCE($4, book_progress.duration_ms),
@@ -910,7 +910,7 @@ async fn put_progress(
                                      ELSE book_progress.last_listened_at END,
              updated_at = now(),
              hidden = $8,
-             client_updated_at = COALESCE($9, now())
+             client_updated_at = LEAST($9, now())
          RETURNING position_ms, duration_ms, finished, finished_at, last_listened_at,
                    updated_at, hidden, client_updated_at",
     )

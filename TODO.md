@@ -30,9 +30,10 @@ for one developer with AI assistance, not promises.
 - [x] R25-60 P2 Apps: a long pause doesn't end a converted film (D176).
 - [x] R25-86 P2 iPhone: a film shows its length the first time too.
 - [x] R25-61 P2 Apps: a finished book stays finished.
-- [ ] R25-62 P3 Apps: one viewing counts once on a slow connection.
-- [ ] R25-63 P3 A fast clock doesn't lose places.
-- [ ] R25-64 P3 Apps: the monthly podcast limit outlives a changed date.
+- [x] R25-62 P3 Apps: one viewing counts once on a slow connection.
+- [x] R25-63 P3 A fast clock doesn't lose places (D179).
+- [x] R25-64 P3 Apps: the monthly podcast limit outlives a changed date.
+- [x] R25-88 P2 Apps: live TV and radio come back with the server (D179).
 - [x] R25-14 P1 A cleaned-up copy is made again.
 - [x] R25-15 P2 Converted films play to their end (D74).
 - [x] R25-16 P2 4K HDR channels keep up (D88).

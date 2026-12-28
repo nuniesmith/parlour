@@ -106,8 +106,8 @@ class Connection(val base: String, val token: String? = null, private val client
                 else if (path.startsWith("livetv/") && e.reason != null) TransportError(e.reason)
                 else if (keep != null && e.status == 404) Gone()
                 // A proxy answers, the server doesn't.
-                else if (keep != null && e.status in 502..504 && e.reason == null) Unreachable() else e }
-            catch (e: IOException) { throw if (keep != null) Unreachable() else e }
+                else if (e.status in 502..504 && e.reason == null) Unreachable() else e }
+            catch (_: IOException) { throw Unreachable() }
         return if (isPicture(path)) withContext(Dispatchers.Default) { Base64.encodeToString(lighter(answer), Base64.NO_WRAP) } else answer.decodeToString()
     }
 

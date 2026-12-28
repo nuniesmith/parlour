@@ -1,4 +1,4 @@
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import parlour.api.*
 
@@ -491,6 +491,8 @@ class PlaybackReports(private val phone: Phone, plan: Plan, private val keep: Ke
     var plan = plan
         private set
     private var session: String? = null
+    /** The first report, until it is answered. Sent again, the server would count another viewing. */
+    private var starting: Deferred<String>? = null
     private var begun = false
     private var stoppedByAdmin = false
     /** The file and the place in it that were last saved. A player that stands still, or is closed
@@ -524,10 +526,15 @@ class PlaybackReports(private val phone: Phone, plan: Plan, private val keep: Ke
 
     private suspend fun tell(position: Long, moved: Boolean, stopped: Boolean, failed: Boolean): Boolean {
         if (stoppedByAdmin) return true
-        val current = session
-        if (current == null) {
-            if (!stopped) session = phone.report(plan, position, moved = moved)
-            return false
+        val current = session ?: run {
+            val first = starting == null
+            if (first && stopped) return false
+            // It goes on when nobody waits for it any longer.
+            val start = starting ?: CoroutineScope(currentCoroutineContext().minusKey(Job)).async { phone.report(plan, position, moved = moved) }.also { starting = it }
+            val id = try { start.await() } finally { if (start.isCompleted) starting = null }
+            session = id
+            if (first) return false
+            id
         }
         if (!stopped || failed) {
             try {
@@ -583,7 +590,7 @@ class PlaybackReports(private val phone: Phone, plan: Plan, private val keep: Ke
         try { event(position, stopped = true) }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (_: Exception) {}
-        session = null; begun = false
+        session = null; starting = null; begun = false
         if (next == null) return phone.plan(plan.itemId, plan.audioStreamIndex, part!!.fileId, part.index, caps).also { plan = it }
         edition = null
         return (keep?.plan(next.id) ?: phone.plan(next.id, caps = caps)).also { plan = it }

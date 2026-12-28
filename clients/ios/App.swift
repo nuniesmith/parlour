@@ -207,9 +207,10 @@ final class Connection: NSObject, Transport {
             // The server says which limit was reached, or what is not set up (D125).
             case 400...599 where status != 500 && (path.hasPrefix("requests") || path.hasPrefix("discover/")):
                 done(nil, reason(data) ?? "Could not reach Parlour. Check the address and connection.")
-            // Why a channel or station can't play: its tuners, provider or format (D126).
+            // Why a channel or station can't play: its tuners, provider or format (D126). Without
+            // a reason a proxy answers, the server doesn't.
             case 400...599 where status != 404 && status != 500 && path.hasPrefix("livetv/"):
-                done(nil, reason(data) ?? "Could not reach Parlour. Check the address and connection.")
+                done(nil, reason(data) ?? "unreachable")
             // Before signing in, these more likely mean the wrong address.
             case 400 where by != nil: done(nil, "The server did not accept that.")
             case 409 where path.hasPrefix("profiles/"): done(nil, "You already have a profile with that name.")

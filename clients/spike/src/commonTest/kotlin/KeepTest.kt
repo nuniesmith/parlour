@@ -540,6 +540,26 @@ class KeepTest {
         assertEquals(0, rig.keep.plan("f")!!.resumePositionMs)
     }
 
+    @Test fun aSlowAnswerDoesNotMakeAnotherViewing() = runTest {
+        val rig = Rig(this); rig.signIn(); rig.keepFilm(); rig.sent.clear()
+        rig.slow = 8_000
+        val reports = PlaybackReports(rig.api, rig.keep.plan("f")!!, rig.keep)
+        reports.event(1000, false); rig.slow = 100
+        // This one waits for the answer to the first, and then says its own place.
+        for (at in listOf(11_000L, 21_000L)) reports.event(at, false)
+        reports.event(40_000, true)
+        assertEquals(1, rig.bodies("POST playback/start").size)
+        assertEquals(listOf("11000", "21000"), rig.bodies("POST playback/progress").map { it["position_ms"]!!.jsonPrimitive.content })
+        assertEquals(listOf("s", "40000"), rig.bodies("POST playback/stopped").single().let { listOf(it["session_id"], it["position_ms"]) }.map { it!!.jsonPrimitive.content })
+        rig.keep.push()
+        assertTrue(rig.bodies("POST sync/progress").isEmpty(), "the server has the last place")
+        // One that is never answered is given up, and the next report starts it.
+        rig.slow = 0; rig.reachable = false; rig.sent.clear()
+        val again = PlaybackReports(rig.api, rig.keep.plan("f")!!, rig.keep)
+        again.event(1000, false); rig.reachable = true; again.event(11_000, false)
+        assertEquals(listOf("11000"), rig.bodies("POST playback/start").map { it["position_ms"]!!.jsonPrimitive.content })
+    }
+
     @Test fun aKeptFilmClosedHoursLaterMovesNothing() = runTest {
         val rig = Rig(this); rig.signIn(); rig.keepFilm()
         val reports = PlaybackReports(rig.api, rig.keep.plan("f")!!, rig.keep)

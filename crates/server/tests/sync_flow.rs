@@ -1111,20 +1111,22 @@ async fn sync_flow() {
         json!({"sats": 0}),
         json!({"paid": 0, "unconfirmed": 0}),
         json!({"message": "x".repeat(501)}),
-        json!({"sent_at": "2099-01-01T00:00:00Z"}),
     ] {
         let mut body = with(bad.clone());
         body["id"] = json!(Uuid::new_v4());
         assert_eq!(phone.post(route, body).await.0, 400, "{bad}");
     }
     // The money has gone: a show the profile can't reach is still kept, by
-    // the phone's title and without a link.
+    // the phone's title and without a link. So is a time the phone's clock is
+    // ahead with: it was now (D179).
     let lost = with(json!({"id": Uuid::new_v4(), "podcast_id": Uuid::new_v4(),
-                           "sats": 5, "sent_at": Utc::now()}));
+                           "sats": 5, "sent_at": "2099-01-01T00:00:00Z"}));
     let (s, v) = phone.post(route, lost).await;
     assert_eq!(s, 201, "{v}");
     assert_eq!(v["podcast_id"], Value::Null);
     assert_eq!(v["show_title"], "the phone's title");
+    let sent: DateTime<Utc> = v["sent_at"].as_str().unwrap().parse().unwrap();
+    assert!(sent <= Utc::now(), "{sent}");
     // The history: newest first, one page at a time, sums over all of it.
     let (_, first) = phone
         .req(Method::GET, &format!("{route}?limit=1"), None)

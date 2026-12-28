@@ -3906,3 +3906,16 @@ with a word.
     pausing, or leaving the page, sends it again with the time it was reached.
   - When a sign-in has ended, every page shows a line with **Sign in again**. It doesn't
     go there by itself, because a film may be playing or a form half filled in.
+- **D179. The apps wait for the server too, and a phone's wrong clock loses
+  nothing.** Decided 2026-12-28, in the full review.
+  - Live TV and radio in the apps ask for a minute when the server is away, and then
+    go on by themselves, as on the web (D178). They used to ask once, so every update
+    of the server ended them.
+  - A time from a phone whose clock runs fast counts as the moment the server hears
+    it. This is so for places, listening and payments. Before, a time more than five
+    minutes ahead was refused, and the place was lost. With its own time it would win
+    against every later one. A listen keeps its length.
+  - The first report of a film goes on until it is answered, and the next ones wait
+    for it. On a slow connection one viewing then counts once.
+  - The limit for sats while listening (D156) is counted for each month by itself.
+    Setting the phone's date to another month and back doesn't start it again.

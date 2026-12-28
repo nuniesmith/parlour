@@ -58,10 +58,11 @@ interface LiveOutput {
 
 /** Keeps one live channel or station playing, by the web players' rules:
  *  watching is a session with no saved place; a stream that stops is asked
- *  for again, at most once a minute; an administrator's stop stays stopped. */
+ *  for again, at most once a minute; an administrator's stop stays stopped.
+ *  [clock]: the time of day, which goes on while a locked phone sleeps. */
 internal class Tuner(
     private val api: Phone, private val origin: String, private val output: LiveOutput, private val scope: CoroutineScope,
-    private val clock: () -> Long = monotonic(), private val changed: () -> Unit = {},
+    private val clock: () -> Long = ::wallClock, private val changed: () -> Unit = {},
 ) {
     private class Session(val channel: String) {
         var id: String? = null
@@ -94,7 +95,8 @@ internal class Tuner(
         tuning = true
         opening = scope.launch {
             try {
-                val plan = api.live(find(), converting)
+                val channel = find()
+                val plan = onceBack { api.live(channel, converting) }
                 session = Session(plan.channelId)
                 output.open(origin + plan.streamUrl)
             } catch (e: CancellationException) { throw e }
@@ -104,6 +106,16 @@ internal class Tuner(
             changed()
         }
         changed()
+    }
+
+    /** What [ask] answers. A server that is away is asked again for a minute, and no later:
+     *  every update starts it again (D178). */
+    suspend fun <T> onceBack(ask: suspend () -> T): T {
+        val until = clock() + AWAY_FOR
+        while (true) try { return ask() } catch (e: Unreachable) {
+            delay(2_000)
+            if (clock() > until) throw e
+        }
     }
 
     /** The output is playing. The first time, that starts the session. */
@@ -180,6 +192,7 @@ internal class Tuner(
 
 private const val REPORT_EVERY = 10_000L
 private const val RESTART_GAP = 60_000L
+private const val AWAY_FOR = 60_000L
 
 /** What the live TV screen shows. */
 data class LiveState(
@@ -240,7 +253,7 @@ class LiveTv(private val api: Phone, origin: String, first: Channel, private val
 
     private suspend fun find(): String {
         while (true) {
-            val here = channel ?: api.channel(id).also { channel = it; label = it.label; show() }
+            val here = channel ?: tuner.onceBack { api.channel(id) }.also { channel = it; label = it.label; show() }
             if (steps == 0) return id
             val to = if (steps > 0) here.up else here.down
             steps -= if (steps > 0) 1 else -1

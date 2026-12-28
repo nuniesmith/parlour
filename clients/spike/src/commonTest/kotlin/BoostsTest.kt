@@ -234,6 +234,13 @@ class BoostsTest {
         listen()
         assertEquals(3, world.asked.size)
         assertEquals(100, boosts.streamed)
+        // The phone's date was wrong, and is set back.
+        world.time -= 40 * 86_400
+        assertTrue(Boosts(api, world, "me").streamFull, "also after the app started again")
+        repeat(2) { listen() }
+        assertEquals(3, world.asked.size)
+        world.time += 40 * 86_400
+        assertEquals(100, boosts.streamed)
     }
 
     @Test fun onlyWhatMayHaveGoneCountsTowardsTheLimit() = streaming { world, boosts ->

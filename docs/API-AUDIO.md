@@ -1084,7 +1084,7 @@ Content-Type: application/json
 | `position_ms` | **Required.** Where the app was, book-global for a book. Not negative; clamped onto the book or episode |
 | `finished` | Optional. Without it, the library's finish rule decides from the position |
 | `hidden` | Optional: hidden from Continue Listening. Without it, a moved position clears the flag and an unmoved one keeps it |
-| `client_updated_at` | **Required.** When the app made this state, by its own clock. It is what the rule compares |
+| `client_updated_at` | **Required.** When the app made this state, by its own clock. It is what the rule compares. One that is ahead of the server's clock counts as now (D179) |
 
 **A film or an episode of a show (D142)** follows the same rule, against the
 time its position was last set. `finished` is "watched": 90% of the length sets
@@ -1142,8 +1142,8 @@ only be refused again.
 - **Age.** A record more than **90 days** old by `client_updated_at` is
   `too_old`: CL2's tombstone window, which the cleared-progress rule
   needs.
-- **Clock.** A record more than **5 minutes ahead** of the server's
-  clock is `invalid`, since it would win every later comparison. Times
+- **Clock.** A record from a clock that runs fast counts as made when it
+  arrives. With its own time it would win every later comparison. Times
   are cut to the microsecond before they are compared, so a retry in
   nanoseconds still matches.
 - **Batch.** **1–100 records** per call, each book or episode once: the
@@ -1167,7 +1167,7 @@ only be refused again.
 | | `PUT …/progress` (online) | `POST /sync/progress` (replay) |
 |---|---|---|
 | Conflict rule | last arrival wins | newer client time wins |
-| `client_updated_at` | optional (the server's time when absent) | required |
+| `client_updated_at` | optional (the server's time when absent or ahead) | required |
 | `position_ms` | optional | required |
 | `finished: false` on a finished book | un-finishing by hand: the position goes to 0 | the app's state: the position stays as sent |
 | `last_listened_at`, `finished_at` | the server's time | the app's `client_updated_at` |
@@ -1206,7 +1206,7 @@ Content-Type: application/json
 |---|---|
 | `id` | **Required.** The app's UUID for this session. Not the nil UUID |
 | `item_id` / `episode_id` | Exactly one |
-| `started_at`, `ended_at` | **Required.** The app's clock, RFC 3339. `ended_at` is not before `started_at` |
+| `started_at`, `ended_at` | **Required.** The app's clock, RFC 3339. `ended_at` is not before `started_at`. When it is ahead of the server's clock, the session ended now, and both move back by the same time (D179) |
 | `start_position_ms`, `position_ms` | **Required**, not negative. Where it started and ended, book-global |
 | `duration_ms` | Optional: the book's or episode's length as the app knows it |
 | `listened_ms` | Optional: listening time, pauses excluded. Without it, how far the position moved forward. Either way it is capped at `ended_at − started_at` |
@@ -1226,7 +1226,7 @@ Content-Type: application/json
 | `created` | Stored for the first time |
 | `updated` | Uploaded before and different now. Stored again: last arrival wins |
 | `unchanged` | Uploaded before, identically. Nothing written (a retry) |
-| `rejected` | Not stored. `reason`: `invalid` (fields don't make a session, `ended_at` more than 5 min ahead of the server, a negative position, the nil id), `too_old` (started more than 90 days ago), `not_found` (gone or out of reach), `conflict` (the id is taken by another session: another profile's, a live one, or one on another book) |
+| `rejected` | Not stored. `reason`: `invalid` (fields don't make a session, a negative position, the nil id), `too_old` (started more than 90 days ago), `not_found` (gone or out of reach), `conflict` (the id is taken by another session: another profile's, a live one, or one on another book) |
 
 **Any status takes the session out of the outbox.**
 
@@ -1238,8 +1238,8 @@ Content-Type: application/json
 On a network error or 5xx, resend the batch: the ids make it safe.
 
 **What an uploaded session is:**
-- a closed session (`end_reason: "stopped"`) with the app's times as
-  sent, and `uploaded_at` set to the server's time;
+- a closed session (`end_reason: "stopped"`) with the app's times, and
+  `uploaded_at` set to the server's time;
 - one `playback.listened` Activity line, at first upload;
 - counted in the stats on the day it started by the app's clock;
 - in every device's next sync.
@@ -1283,7 +1283,7 @@ Content-Type: application/json
 **How a write is applied:**
 - **Last arrival wins.** The online write compares nothing.
 - **Times.** `client_updated_at` is stored as sent, or the server's time
-  when absent. `updated_at` is always the server's.
+  when it is absent or ahead of that. `updated_at` is always the server's.
 - **The position** is clamped onto the book.
 - **Finishing.** A position at the library's finishing point finishes
   the book. `finished: false` on a finished book puts the position back

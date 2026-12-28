@@ -33,7 +33,9 @@ internal data class Boost(val id: String, val show: String, val showTitle: Strin
 @Serializable
 internal data class Stream(val shows: Set<String> = emptySet(), val rate: Long = 10, val limit: Long = 5_000, val month: String = "", val spent: Long = 0,
                            /** Listened to and not paid for yet, in ms, by show. */
-                           val owed: Map<String, Long> = emptyMap())
+                           val owed: Map<String, Long> = emptyMap(),
+                           /** What was [spent] in other months: a phone's date can be changed, and changed back. */
+                           val others: Map<String, Long> = emptyMap())
 
 /** Paying each minute would cost more in network fees, and flood the show. */
 internal const val STREAM_MINUTES = 10
@@ -86,7 +88,7 @@ internal class Boosts(private var api: Phone, private val purse: Purse, private 
     private var streaming = false
     private val month get() = isoTime(purse.now() * 1000).take(7)
     /** Sent while listening this month, from this phone. */
-    val streamed get() = if (stream.month == month) stream.spent else 0
+    val streamed get() = if (stream.month == month) stream.spent else stream.others[month] ?: 0
     val streamFull get() = streamed + stream.rate * STREAM_MINUTES > stream.limit
 
     private fun streams(to: Stream): Boolean {
@@ -119,7 +121,8 @@ internal class Boosts(private var api: Phone, private val purse: Purse, private 
         val sats = stream.rate * STREAM_MINUTES
         val full = streamFull || streaming
         // Counted before it is sent, so a crash can't pass the limit.
-        val saved = streams(stream.copy(owed = stream.owed + (to.show to 0), month = month, spent = streamed + if (full) 0 else sats))
+        val saved = streams(stream.copy(owed = stream.owed + (to.show to 0), month = month, spent = streamed + if (full) 0 else sats,
+            others = stream.others + (stream.month to stream.spent)))
         if (!saved) { stream = stream.copy(owed = stream.owed + (to.show to 0)); streamProblem = "Could not save to this phone."; return }
         if (full) return
         val from = address ?: return

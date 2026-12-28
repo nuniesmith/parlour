@@ -336,12 +336,9 @@ pub const UPLOAD_MAX_SESSIONS: usize = 100;
 /// longer than that resyncs from scratch anyway.
 pub const UPLOAD_MAX_AGE_DAYS: i64 = 90;
 
-/// CL3: how far ahead of the server's clock an app's clock may run
-/// before its session counts as being in the future.
-pub const UPLOAD_CLOCK_SKEW_SECS: i64 = 300;
-
 /// One session an app recorded while offline (CL3). Every time is the
-/// app's own clock, and is stored as sent (D33).
+/// app's own clock, and is stored as sent (D33), unless that clock runs
+/// ahead of the server's (D179).
 #[derive(Debug, Clone, Deserialize)]
 pub struct UploadedSession {
     /// Made by the app, once per session, and kept until the upload
@@ -406,8 +403,8 @@ pub enum UploadStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RejectReason {
-    /// Its fields don't make a session: times out of order or in the
-    /// future, a negative position, no target or two.
+    /// Its fields don't make a session: times out of order, a negative
+    /// position, no target or two.
     Invalid,
     /// It started more than [`UPLOAD_MAX_AGE_DAYS`] ago.
     TooOld,
@@ -467,10 +464,10 @@ pub fn validate_upload(s: &UploadedSession, now: DateTime<Utc>) -> Result<ValidU
     if s.ended_at < s.started_at {
         return Err(Rejection::new(Invalid, "ended_at is before started_at"));
     }
-    if s.ended_at > now + chrono::Duration::seconds(UPLOAD_CLOCK_SKEW_SECS) {
-        return Err(Rejection::new(Invalid, "ended_at is in the future"));
-    }
-    if s.started_at < now - chrono::Duration::days(UPLOAD_MAX_AGE_DAYS) {
+    // From a clock that runs fast: it ended just now, and lasted as long.
+    let ahead = (s.ended_at - now).max(chrono::Duration::zero());
+    let (started_at, ended_at) = (s.started_at - ahead, s.ended_at - ahead);
+    if started_at < now - chrono::Duration::days(UPLOAD_MAX_AGE_DAYS) {
         return Err(Rejection::new(
             TooOld,
             format!("sessions older than {UPLOAD_MAX_AGE_DAYS} days are not taken"),
@@ -479,13 +476,13 @@ pub fn validate_upload(s: &UploadedSession, now: DateTime<Utc>) -> Result<ValidU
     if s.start_position_ms < 0 || s.position_ms < 0 {
         return Err(Rejection::new(Invalid, "positions must not be negative"));
     }
-    let span_ms = (s.ended_at - s.started_at).num_milliseconds();
+    let span_ms = (ended_at - started_at).num_milliseconds();
     let label = |raw: &Option<String>, max| crate::playback::clean_label(raw.as_deref(), max);
     Ok(ValidUpload {
         id: s.id,
         target,
-        started_at: s.started_at,
-        ended_at: s.ended_at,
+        started_at,
+        ended_at,
         start_position_ms: s.start_position_ms,
         position_ms: s.position_ms,
         duration_ms: s.duration_ms.filter(|d| *d > 0),
@@ -1253,6 +1250,14 @@ mod tests {
         s.episode_id = Some(Uuid::from_u128(20));
         let v = validate_upload(&s, at(NOW)).unwrap();
         assert_eq!(v.target, Target::Episode(Uuid::from_u128(20)));
+        // From a clock that runs fast: it ended now, and lasted as long.
+        let mut s = offline_session();
+        s.started_at = at(NOW) + chrono::Duration::days(2);
+        s.ended_at = s.started_at + chrono::Duration::minutes(30);
+        let v = validate_upload(&s, at(NOW)).unwrap();
+        assert_eq!(v.ended_at, at(NOW));
+        assert_eq!(v.started_at, at(NOW) - chrono::Duration::minutes(30));
+        assert_eq!(v.listened_ms, 1_700_000);
         // A zero or negative duration is dropped, as the reports drop it.
         s.duration_ms = Some(0);
         assert_eq!(validate_upload(&s, at(NOW)).unwrap().duration_ms, None);
@@ -1302,13 +1307,6 @@ mod tests {
         let mut s = offline_session();
         s.start_position_ms = -1;
         assert_eq!(reason(&s), Invalid, "negative start");
-        // The future: the app's clock may run up to 5 min ahead.
-        let mut s = offline_session();
-        s.started_at = at(NOW);
-        s.ended_at = at(NOW) + chrono::Duration::seconds(UPLOAD_CLOCK_SKEW_SECS);
-        assert!(validate_upload(&s, at(NOW)).is_ok(), "within the skew");
-        s.ended_at += chrono::Duration::seconds(1);
-        assert_eq!(reason(&s), Invalid, "past the skew");
         // The age limit, by the session's start.
         let mut s = offline_session();
         s.started_at = at(NOW) - chrono::Duration::days(UPLOAD_MAX_AGE_DAYS);

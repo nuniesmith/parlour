@@ -754,16 +754,6 @@ async fn listening_sessions_flow() {
             600_000,
             600_000,
         ),
-        // In the future (an hour ahead of the server).
-        offline(
-            Uuid::new_v4(),
-            ("item_id", &dune),
-            Utc::now() + Span::minutes(30),
-            30,
-            0,
-            600_000,
-            600_000,
-        ),
     ];
     assert_eq!(
         phone.upload(batch.clone()).await,
@@ -772,8 +762,7 @@ async fn listening_sessions_flow() {
             "created",
             "rejected:invalid",
             "rejected:too_old",
-            "rejected:not_found",
-            "rejected:invalid"
+            "rejected:not_found"
         ]
     );
     let (u_dune, u_ep) = (u_dune.to_string(), u_ep.to_string());
@@ -1131,6 +1120,31 @@ async fn listening_sessions_flow() {
         row(&pool, &w.to_string()).await.unwrap().profile_id,
         uuid_of(&main_profile)
     );
+
+    // From a phone whose clock runs an hour fast: it ended just now, and
+    // lasted as long as it did (D179).
+    let fast = Uuid::new_v4();
+    let ahead = Utc::now() + Span::minutes(30);
+    assert_eq!(
+        phone
+            .upload(vec![offline(
+                fast,
+                ("item_id", &hail),
+                ahead,
+                30,
+                0,
+                600_000,
+                600_000
+            )])
+            .await,
+        ["created"]
+    );
+    let mine = phone.get("/api/v1/listening/sessions").await;
+    let h = find(&mine["sessions"], "id", &fast.to_string()).expect("in the history");
+    let ended = ts(&h["ended_at"]);
+    assert!(ended <= Utc::now() && ended > Utc::now() - Span::minutes(1));
+    assert_eq!(ended - ts(&h["started_at"]), Span::minutes(30));
+    assert_eq!(h["listened_ms"], 600_000);
 
     // ------------------------------------------------ batches that can't be read
     let before = session_count(&pool).await;
