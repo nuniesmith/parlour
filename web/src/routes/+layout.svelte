@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { afterNavigate, goto } from '$app/navigation';
+  import type { Snapshot } from '@sveltejs/kit';
+  import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
   import { page } from '$app/state';
   import '../app.css';
   import { navigateRemote, tv } from '$lib/tv';
@@ -115,7 +116,29 @@
     }
   }
 
+  // Back goes to where one was, but before the page has loaded what was
+  // there. So go again as the page grows, until someone moves it (R25-71).
+  let stopReturning = () => {};
+  export const snapshot: Snapshot<number> = {
+    capture: () => window.scrollY,
+    restore: (y) => {
+      stopReturning();
+      const grown = new ResizeObserver(() => {
+        window.scrollTo(0, y);
+        if (window.scrollY >= Math.floor(y)) stopReturning();
+      });
+      const enough = setTimeout(() => stopReturning(), 10_000);
+      stopReturning = () => {
+        grown.disconnect();
+        clearTimeout(enough);
+      };
+      grown.observe(document.body);
+    },
+  };
+  beforeNavigate(() => stopReturning());
+
   function onKey(event: KeyboardEvent) {
+    stopReturning();
     navigateRemote(event, drawerOpen);
     if (event.key === 'Escape') {
       closeDrawer();
@@ -168,7 +191,11 @@
   });
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window
+  onkeydown={onKey}
+  onpointerdown={() => stopReturning()}
+  onwheel={() => stopReturning()}
+/>
 
 {#snippet account()}
   {#if session.me?.active_profile}<a class="action" href="/profiles">Switch</a>{/if}

@@ -557,6 +557,8 @@ For a profile with a grant (the web, LTV7):
   - Info, mute, volume and full screen;
   - the now/next overlay, shown for 6 s when the picture starts.
 
+  On a phone these controls are under the picture, in as many rows as they need.
+
   The keys are: space; ←/→ for 5 s (10 with Shift) inside the window; L
   to go live; Page Up / Page Down and a remote's channel keys; I for
   Info; M to mute; F for full screen. Channel up/down wraps round at

@@ -872,6 +872,30 @@
     border-color: var(--danger);
     font-weight: 700;
   }
+  /* On a phone they go under the picture, in as many rows as they need. */
+  @media (max-width: 640px) {
+    .player-wrap:not(:fullscreen) {
+      display: grid;
+    }
+    .player-wrap:not(:fullscreen) > :is(video, .veil) {
+      grid-area: 1 / 1;
+    }
+    .player-wrap:not(:fullscreen) > .veil {
+      position: relative;
+      inset: auto;
+    }
+    .player-wrap:not(:fullscreen) > .controls {
+      position: static;
+      opacity: 1 !important;
+    }
+    .controls {
+      flex-wrap: wrap;
+    }
+    .window {
+      order: -1;
+      flex: 1 0 100%;
+    }
+  }
   .keys {
     font-size: 0.85rem;
   }

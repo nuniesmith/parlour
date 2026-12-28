@@ -1,7 +1,8 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import type { Snapshot } from '@sveltejs/kit';
+  import { afterNavigate } from '$app/navigation';
   import { page } from '$app/state';
-  import { onMount } from 'svelte';
   import { api } from '$lib/api';
   import Poster from '$lib/Poster.svelte';
   import Rail from '$lib/Rail.svelte';
@@ -126,9 +127,19 @@
     if (profileId) void loadRecent();
   });
 
-  onMount(() => {
+  // Back finds what was searched for last (R25-71).
+  export const snapshot: Snapshot<string> = {
+    capture: () => q,
+    restore: (was) => {
+      q = was;
+      run(0);
+    },
+  };
+
+  afterNavigate(({ type }) => {
     // Arriving with nothing to search for: start typing right away.
-    if (page.url.searchParams.get('q') === null) document.getElementById('q')?.focus();
+    if (type !== 'popstate' && page.url.searchParams.get('q') === null)
+      document.getElementById('q')?.focus();
   });
 
   // `/search?q=…` (the sidebar search box) seeds the field and runs at once.

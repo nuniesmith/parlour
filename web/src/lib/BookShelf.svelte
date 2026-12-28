@@ -15,6 +15,7 @@
   import { api } from './api';
   import AudioShelf from './AudioShelf.svelte';
   import BookGrid from './BookGrid.svelte';
+  import type { Chosen } from './chosen';
   import ListTile from './ListTile.svelte';
   import PlaylistsRow from './PlaylistsRow.svelte';
   import { session } from './session.svelte';
@@ -30,7 +31,7 @@
     type Series,
   } from './types';
 
-  let { libraryId }: { libraryId: string } = $props();
+  let { libraryId, chosen = $bindable() }: { libraryId: string; chosen: Chosen } = $props();
 
   type View = 'home' | 'books' | 'series' | 'authors' | 'collections';
   const VIEWS: { id: View; label: string }[] = [
@@ -75,8 +76,7 @@
   let collectionError = $state<string | null>(null);
   let error = $state<string | null>(null);
   let loading = $state(true);
-  let q = $state('');
-  let sort = $state('title');
+  const q = $derived(chosen.q.trim());
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const shown = $derived(
@@ -97,7 +97,7 @@
     const mine = ++asked;
     loading = true;
     const params = new URLSearchParams({ library_id: libraryId });
-    if (q.trim()) params.set('q', q.trim());
+    if (q) params.set('q', q);
     let failed: string | null = null;
     if (view === 'home') {
       failed = await loadShelves();
@@ -114,7 +114,7 @@
       if (r.data) authors = r.data;
       else failed = r.error ?? 'Could not load the authors.';
     } else {
-      if (sort !== 'title') params.set('sort', sort);
+      params.set('sort', chosen.sort);
       const r = await api<Book[]>(`/api/v1/audiobooks?${params}`);
       if (mine !== asked) return;
       if (r.data) books = r.data;
@@ -156,6 +156,7 @@
   $effect(() => {
     void libraryId;
     void view;
+    void chosen;
     untrack(() => void load());
     return () => clearTimeout(timer);
   });
@@ -177,7 +178,7 @@
     view === 'series' ? 'Series name' : view === 'authors' ? 'Author name' : 'Title, author, narrator or series',
   );
   const empty = $derived(
-    q.trim()
+    q
       ? `No ${view === 'books' ? 'book' : view === 'series' ? 'series' : 'author'} matches that search.`
       : view === 'books'
         ? 'No books yet — scan the library from Server → Library.'
@@ -200,9 +201,9 @@
 
 {#if view !== 'home' && view !== 'collections'}
 <div class="toolbar" role="group" aria-label="Find in this library">
-  <input class="find" type="search" {placeholder} aria-label={placeholder} bind:value={q} oninput={searchSoon} />
+  <input class="find" type="search" {placeholder} aria-label={placeholder} bind:value={chosen.q} oninput={searchSoon} />
   {#if view === 'books'}
-    <select class="pick" aria-label="Sort" bind:value={sort} onchange={load}>
+    <select class="pick" aria-label="Sort" bind:value={chosen.sort} onchange={load}>
       <option value="title">Title</option>
       <option value="added">Recently added</option>
       <option value="recent">Recently listened</option>

@@ -3919,3 +3919,11 @@ with a word.
     for it. On a slow connection one viewing then counts once.
   - The limit for sats while listening (D156) is counted for each month by itself.
     Setting the phone's date to another month and back doesn't start it again.
+- **D180. Back on the web finds a page as it was left.** Decided 2026-12-28, in the
+  full review.
+  - The browser keeps the place on every page, and in a library or a search also the
+    words, filters and order, until its tab is closed. They aren't in the address, so
+    a link to a library opens all of it.
+  - A library of films or shows draws only the rows near the screen, which keeps
+    10,000 titles quick. The browser's own Find sees only what is drawn. Parlour's
+    Search finds the rest.

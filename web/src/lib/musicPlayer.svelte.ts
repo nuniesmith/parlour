@@ -241,8 +241,16 @@ class MusicPlayer {
       if (audio.src) void this.#failed();
     });
     // Media events don't bubble, but they can be caught on the way down.
-    // This element isn't in the document, so these are other players.
-    document.addEventListener('play', () => this.playing && this.pause(), true);
+    // This element isn't in the document, so these are other players, and
+    // the system's keys are theirs from now on, also after paused music.
+    document.addEventListener(
+      'play',
+      () => {
+        if (this.playing) this.pause();
+        dropMediaKeys(me);
+      },
+      true,
+    );
     window.addEventListener('pagehide', () => this.#endSession(true));
     this.#audio = audio;
     return audio;

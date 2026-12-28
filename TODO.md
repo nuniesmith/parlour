@@ -68,17 +68,17 @@ for one developer with AI assistance, not promises.
 - [x] R25-50 P3 Corrected capitals in a series' name show.
 - [x] R25-25 P2 Web: a lost connection is an answer (D178).
 - [x] R25-26 P2 Web: a library shows the titles its filter asks for.
-- [ ] R25-27 P2 Web: media keys follow the film.
+- [x] R25-27 P2 Web: media keys follow the film.
 - [x] R25-28 P3 Web: search says when it fails, and asks once.
 - [x] R25-65 P1 Web: deleting a library says what goes with it.
 - [x] R25-66 P2 Web: a place counts as saved once it is.
 - [x] R25-67 P2 Web: an invited person can be given a library.
 - [x] R25-68 P2 Web: the Emby import shows its own report.
 - [x] R25-69 P2 Web: an ended session leads to sign-in (D178).
-- [ ] R25-70 P2 Web: every Live TV button fits a phone.
-- [ ] R25-71 P2 Web: Back keeps the filters and the place.
+- [x] R25-70 P2 Web: every Live TV button fits a phone.
+- [x] R25-71 P2 Web: Back keeps the filters and the place (D180).
 - [ ] R25-72 P2 Exports are listed for as long as they exist.
-- [ ] R25-73 P2 Web: a letter opens a large library at once.
+- [x] R25-73 P2 Web: a letter opens a large library at once (D180).
 - [ ] R25-74 P3 Web: the player's keys leave buttons and the browser alone.
 - [x] R25-75 P3 Web: editing a library brings its form into view.
 - [x] R25-76 P3 Web: signing out says when it failed.

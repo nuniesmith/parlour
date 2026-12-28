@@ -20,6 +20,7 @@
   // POD8 (D35): each row can add its episode to one of this profile's
   // playlists (UI-AUDIO-REFERENCE §4.4's "add to playlist").
   import { onDestroy } from 'svelte';
+  import type { Snapshot } from '@sveltejs/kit';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { api } from '$lib/api';
@@ -48,6 +49,11 @@
   let error = $state<string | null>(null);
   let notice = $state<string | null>(null);
   let shown = $state(PAGE);
+  // Back from an episode finds as many (R25-71).
+  export const snapshot: Snapshot<number> = {
+    capture: () => shown,
+    restore: (was) => (shown = was),
+  };
   let expanded = $state(false);
   /** Episodes whose download this page queued, until they are in. */
   let queued = $state<string[]>([]);

@@ -1,10 +1,11 @@
 <script lang="ts">
   // A music library's page (D147): its albums, artists, songs and playlists, picked
-  // with `?view=`; `&genre=` narrows the albums.
+  // with `?view=`; `&genre=` narrows the albums at first.
   import { untrack } from 'svelte';
   import { page } from '$app/state';
   import { api } from './api';
   import AlbumGrid from './AlbumGrid.svelte';
+  import type { Chosen } from './chosen';
   import ListTile from './ListTile.svelte';
   import Pick from './Pick.svelte';
   import PlaylistsRow from './PlaylistsRow.svelte';
@@ -13,7 +14,7 @@
   import { music, playerQuery } from './musicPlayer.svelte';
   import { posterUrl } from './types';
 
-  let { libraryId }: { libraryId: string } = $props();
+  let { libraryId, chosen = $bindable() }: { libraryId: string; chosen: Chosen } = $props();
 
   type View = 'albums' | 'artists' | 'songs' | 'playlists';
   const VIEWS: { id: View; label: string }[] = [
@@ -27,12 +28,8 @@
   const view = $derived<View>(
     VIEWS.find((v) => v.id === page.url.searchParams.get('view'))?.id ?? 'albums',
   );
-  let genre = $state(page.url.searchParams.get('genre') ?? '');
   let genres = $state<{ name: string; album_count: number }[]>([]);
-  let q = $state('');
-  let albumSort = $state('title');
-  let songSort = $state('title');
-  let liked = $state(false);
+  const q = $derived(chosen.q.trim());
 
   let albums = $state<Album[]>([]);
   let artists = $state<Artist[]>([]);
@@ -47,9 +44,9 @@
   /** What the lists and Shuffle share. */
   function filters(): URLSearchParams {
     const params = new URLSearchParams({ library_id: libraryId });
-    if (q.trim()) params.set('q', q.trim());
-    if (view === 'albums' && genre) params.set('genre', genre);
-    if (view === 'songs' && liked) params.set('liked', 'true');
+    if (q) params.set('q', q);
+    if (view === 'albums' && chosen.genre) params.set('genre', chosen.genre);
+    if (view === 'songs' && chosen.liked) params.set('liked', chosen.liked);
     return params;
   }
 
@@ -61,7 +58,7 @@
     loading = true;
     const params = filters();
     if (showing !== 'artists') {
-      params.set('sort', showing === 'albums' ? albumSort : songSort);
+      params.set('sort', showing === 'albums' ? chosen.sort : chosen.songSort);
       params.set('limit', String(PAGE));
       params.set('offset', String(from));
     }
@@ -108,6 +105,7 @@
   $effect(() => {
     void view;
     void libraryId;
+    void chosen;
     untrack(() => void load());
     return () => clearTimeout(timer);
   });
@@ -135,13 +133,13 @@
     view === 'albums' ? albums.length : view === 'artists' ? artists.length : songs.length,
   );
   const empty = $derived(
-    q.trim() || (view === 'albums' && genre)
+    q || (view === 'albums' && chosen.genre)
       ? 'Nothing matches.'
-      : view === 'songs' && liked
+      : view === 'songs' && chosen.liked
         ? 'No liked songs yet. Press ♡ on a song to keep it here.'
-        : view === 'songs' && songSort !== 'title'
+        : view === 'songs' && chosen.songSort !== 'title'
           ? 'Nothing played yet.'
-          : view === 'albums' && albumSort === 'played'
+          : view === 'albums' && chosen.sort === 'played'
             ? 'Nothing played yet.'
             : 'No music yet. Scan the library from Server → Library.',
   );
@@ -165,33 +163,33 @@
   <input
     class="find"
     type="search"
-    bind:value={q}
+    bind:value={chosen.q}
     oninput={searchSoon}
     placeholder={view === 'albums' ? 'Album title' : view === 'artists' ? 'Artist name' : 'Song title'}
     aria-label={`Find ${view}`}
   />
   {#if view !== 'artists' && count > 0}
     <button type="button" class="btn primary" disabled={shuffling} onclick={() => void shuffle()}
-      >{view === 'albums' && genre ? `Shuffle ${genre}` : 'Shuffle'}</button
+      >{view === 'albums' && chosen.genre ? `Shuffle ${chosen.genre}` : 'Shuffle'}</button
     >
   {/if}
   {#if view === 'albums'}
-    <select class="pick" aria-label="Sort" bind:value={albumSort} onchange={() => void load()}>
+    <select class="pick" aria-label="Sort" bind:value={chosen.sort} onchange={() => void load()}>
       <option value="title">Title</option>
       <option value="artist">Artist</option>
       <option value="year">Newest</option>
       <option value="added">Recently added</option>
       <option value="played">Recently played</option>
     </select>
-    <Pick name="Genre" all="All genres" bind:value={genre} options={genres.map((g) => g.name)} onchange={() => void load()} />
+    <Pick name="Genre" all="All genres" bind:value={chosen.genre} options={genres.map((g) => g.name)} onchange={() => void load()} />
   {:else if view === 'songs'}
-    <select class="pick" aria-label="Sort" bind:value={songSort} onchange={() => void load()}>
+    <select class="pick" aria-label="Sort" bind:value={chosen.songSort} onchange={() => void load()}>
       <option value="title">Title</option>
       <option value="played">Recently played</option>
       <option value="most_played">Most played</option>
     </select>
     <div class="choices">
-      <button type="button" aria-pressed={liked} onclick={() => { liked = !liked; void load(); }}>Liked</button>
+      <button type="button" aria-pressed={!!chosen.liked} onclick={() => { chosen.liked = chosen.liked ? '' : 'true'; void load(); }}>Liked</button>
     </div>
   {/if}
 </div>

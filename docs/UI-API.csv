@@ -165,6 +165,7 @@ Web,list collections,GET,/api/v1/collections,profile,visible library + content p
 Web,list collections,GET,/api/v1/collections,profile,visible library + content policy,yes,Read,every_route_is_guarded: guard only; success gap,lib/BookShelf.svelte:122 → list_collections collections.rs:485
 Web,list invites,GET,/api/v1/admin/invites,admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/users:144 → list_invites invites.rs:361
 Web,list items,GET,/api/v1/libraries/{id}/items,profile,visible library + content policy,yes,Read,metadata_flow_end_to_end: matched Test Movie in list; web_api_flow: pages by limit/after in each sort; home_flow: favourites,routes/library/[id]:41 → list_items catalog.rs:432
+Web,library filters,GET,/api/v1/libraries/{id}/filters,profile,visible library + content policy,yes,Read,web_api_flow: values; max_rating_flow: none above the cap,routes/library/[id] → list_filters catalog.rs
 Web,list jobs,GET,/api/v1/admin/jobs,admin,none,no,Read,every_route_is_guarded: guard only; success gap,lib/ServerDashboard.svelte:50 → list_jobs catalog.rs:435
 Web,list jobs,GET,/api/v1/admin/jobs,admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/import-export:125 → list_jobs catalog.rs:435
 Web,list jobs,GET,/api/v1/admin/jobs,admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/import-export:57 → list_jobs catalog.rs:435
