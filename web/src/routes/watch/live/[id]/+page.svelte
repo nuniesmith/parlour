@@ -22,7 +22,8 @@
   //
   // Sessions ride LTV6's reports with `channel_id`: a start report once
   // it plays, then one every 10 s to keep it in Now Playing (their
-  // position is ignored), and a stopped report on leaving. An admin's
+  // position is ignored), and a stopped report on leaving, also by
+  // closing the tab, so that the tuner is free (R25-52). An admin's
   // stop answers the next report 409 (and when the stream fails first,
   // a report is sent before anything else). A channel that stops (its
   // run ended: the HLS goes 404) is asked for once more, which starts it
@@ -500,6 +501,7 @@
 </script>
 
 <svelte:window
+  onpagehide={stopReports}
   onkeydown={onKey}
   onpointermove={onActivity}
   onpointerdown={onActivity}

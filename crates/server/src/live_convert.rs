@@ -12,10 +12,14 @@
 //!   to it. When there is no room the viewer is told so.
 //! - It ends with its run, or after the idle grace when nobody asks for it
 //!   while others watch the channel as it is.
-//! - When a card fails before the first segment, the CPU tries once.
+//! - When a card fails before the first segment, the CPU tries once. The
+//!   failure counts against the card only if that works (D78): a channel
+//!   that no encoder can make must not stop films from being converted.
+//! - However it ends, its files go, so that a player gets a 404 and asks
+//!   for the channel again.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -235,10 +239,11 @@ async fn drive(
         });
     }
     let conversions = &app.transcodes.live;
+    let mut failed = None;
     for plan in plans {
         let backend = plan.picture.map(|p| p.backend);
         conversions.set(channel, run, |c| c.plan = plan);
-        match attempt(&app, channel, run, &plan).await {
+        match attempt(&app, channel, run, &plan, failed).await {
             Ended::Over(why) => {
                 tracing::info!(%channel, why, "live conversion ended");
                 conversions.end(channel, run);
@@ -247,9 +252,7 @@ async fn drive(
             Ended::NeverStarted(why) => {
                 tracing::warn!(%channel, backend = backend.map(|b| b.name()), why,
                     "live conversion failed to start");
-                if let Some(b) = backend {
-                    app.transcoding.strike(b);
-                }
+                failed = backend;
             }
         }
     }
@@ -261,12 +264,16 @@ enum Ended {
     NeverStarted(String),
 }
 
-async fn attempt(app: &AppState, channel: Uuid, run: u64, plan: &Plan) -> Ended {
-    use parlour_transcode::ffmpeg as ff;
-    let live = &app.playback.live;
-    let conversions = &app.transcodes.live;
+/// One try, in a folder of its own. `failed`: the encoder that couldn't.
+async fn attempt(
+    app: &AppState,
+    channel: Uuid,
+    run: u64,
+    plan: &Plan,
+    failed: Option<BackendKind>,
+) -> Ended {
     // Asked for here too, so the run doesn't go idle while this starts.
-    let Ok(dir) = live.touch(channel) else {
+    let Ok(dir) = app.playback.live.touch(channel, None) else {
         return Ended::Over("the channel stopped");
     };
     let dir: PathBuf = dir.join(FOLDER);
@@ -274,6 +281,22 @@ async fn attempt(app: &AppState, channel: Uuid, run: u64, plan: &Plan) -> Ended 
     if tokio::fs::create_dir_all(&dir).await.is_err() {
         return Ended::NeverStarted("its folder could not be made".into());
     }
+    let ended = convert(app, channel, run, plan, failed, &dir).await;
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+    ended
+}
+
+async fn convert(
+    app: &AppState,
+    channel: Uuid,
+    run: u64,
+    plan: &Plan,
+    failed: Option<BackendKind>,
+    dir: &Path,
+) -> Ended {
+    use parlour_transcode::ffmpeg as ff;
+    let live = &app.playback.live;
+    let conversions = &app.transcodes.live;
     let args: Vec<String> = ff::PROGRESS_ARGS
         .iter()
         .map(|a| a.to_string())
@@ -287,7 +310,7 @@ async fn attempt(app: &AppState, channel: Uuid, run: u64, plan: &Plan) -> Ended 
     tracing::info!(%channel, command = %args.join(" "), "live conversion starting ffmpeg");
     let bin = crate::transcode::ffmpeg_command();
     // Dropped, its FFmpeg is killed.
-    let ffmpeg = ff::run_watched(&bin, &args, &dir, STALL_TIMEOUT, |_| {});
+    let ffmpeg = ff::run_watched(&bin, &args, dir, STALL_TIMEOUT, |_| {});
     tokio::pin!(ffmpeg);
     let started = Instant::now();
     let playlist = dir.join(PLAYLIST);
@@ -310,19 +333,21 @@ async fn attempt(app: &AppState, channel: Uuid, run: u64, plan: &Plan) -> Ended 
             return Ended::Over("the channel stopped");
         }
         if !playing {
-            let _ = live.touch(channel);
+            let _ = live.touch(channel, None);
             conversions.touch(channel);
             if tokio::fs::try_exists(&playlist).await.unwrap_or(false) {
                 playing = true;
                 if let Some(p) = plan.picture {
                     app.transcoding.made(p.backend);
                 }
+                if let Some(b) = failed {
+                    app.transcoding.strike(b);
+                }
                 conversions.set(channel, run, |c| c.state = State::Live);
             } else if started.elapsed() > START_TIMEOUT {
                 return Ended::NeverStarted("no first segment in time".into());
             }
         } else if conversions.idle_for(channel) > live.idle() {
-            let _ = tokio::fs::remove_dir_all(&dir).await;
             return Ended::Over("nobody watching it for the idle grace");
         }
     }

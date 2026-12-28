@@ -599,9 +599,18 @@ D44's proxied remux, built in LTV6 (`parlour_server::live_runner`):
   - it answers 503;
   - it answers with `X-HDHomeRun-Error: 805`, on any status.
 
-  A busy stream is skipped. When nothing started and anything was busy,
-  the viewer is told **all tuners / connections are in use**. The count
-  is kept in the server's memory: one connection per running channel.
+  A busy stream is skipped, and asked again for 3 seconds when no other
+  one starts: who changes channel leaves the old one at about the same
+  moment. When nothing started and anything was busy, the viewer is told
+  **all tuners / connections are in use**. The count is kept in the
+  server's memory: one connection per running channel.
+- **Leaving** (D174). A viewer has left a channel when the player reports
+  `stopped`, when an admin stops the session, when the channel is refused,
+  or when the profile asks for another channel before this one has a
+  session. The run ends about 10 s after its last viewer left. It ends at
+  once when a channel of the same source is opened, which then waits until
+  this one's connection is closed, whether or not the source has a limit.
+  Another device of the profile keeps the channel by its own session.
 - **Requests** send the stream's own `#EXTVLCOPT` User-Agent, else its
   source's, else Parlour's, and the stream's Referer. Up to 5 redirects
   are followed.
@@ -621,8 +630,7 @@ D44's proxied remux, built in LTV6 (`parlour_server::live_runner`):
   its own sets: `ios` and `tvos` take H.264 with AAC, MP3, AC-3 or E-AC-3,
   because Apple's player has no MPEG-2 and takes HEVC only in fMP4, not in
   these MPEG-TS segments (D126). Android's take more. The codecs
-  are read from ffmpeg's report of its input. A run started only for a
-  refused viewer is stopped at once.
+  are read from ffmpeg's report of its input.
 - **Conversion** (D151, `live_convert`). A second ffmpeg reads the run's
   own window from disk and writes H.264 and AAC to `converted/` in the
   run's folder. It opens no connection, and everyone who needs it shares it.
@@ -630,11 +638,13 @@ D44's proxied remux, built in LTV6 (`parlour_server::live_runner`):
   - The preferred encoder makes the picture: a card up to 1080p at 8 Mb/s,
     the processor up to 720p at 4.5 Mb/s. Interlaced pictures are
     deinterlaced and HDR is mapped to SDR. If a card fails before the first
-    segment, the processor tries once.
+    segment, the processor tries once, and the card has failed only if that
+    works (D78).
   - It takes room from the same encoder budget as films. Downloads being
     converted give way to it.
   - It ends with its run, or when nobody has asked for it for the idle
-    grace, while the channel plays on for others.
+    grace, while the channel plays on for others. If its ffmpeg dies, its
+    stream is a 404, and asking playback-info again makes it anew.
   - It takes some seconds more to start than a copied channel.
 - **Sessions.** A live session is in **Now Playing** (Server →
   Sessions), shown as "Watching · live TV" with the channel's number,
@@ -642,9 +652,8 @@ D44's proxied remux, built in LTV6 (`parlour_server::live_runner`):
   instead (the session list carries the library's kind; LTV10
   discrepancy 2, fixed in the review/fix loop). It is in **Activity** (`playback.start`,
   `playback.stop`). The **admin stop** works on it: it revokes that
-  profile's channel tokens, the channel plays on for anyone else, and
-  the run stops after the idle grace when nobody is left. **No
-  `user_data` is written**: there is no position, play count or
+  profile's channel tokens, and the channel plays on for anyone else.
+  **No `user_data` is written**: there is no position, play count or
   Continue Watching.
 - **The logged ffmpeg command** shows `<address>` and `<referrer>` in
   place of the real ones. ffmpeg's own output is read for the codecs
@@ -1207,7 +1216,7 @@ device can't decode this channel.` after `convert=true`:
 |---|---|---|
 | 401 | `unauthorized`, `this stream was stopped` | the token was revoked by an admin's stop |
 | 401 | `unauthorized`, `media access denied` | no valid token and no session with access |
-| 404 | `not_found`, `not found` | not `playlist.m3u8` or `seg-<digits>.ts`, or a segment already gone |
+| 404 | `not_found`, `not found` | not `playlist.m3u8` or `seg-<digits>.ts`, a segment already gone, or a conversion that ended: ask playback-info again |
 | 503 | plain text `the channel is starting`, `Retry-After: 1` | the run is still starting |
 | 404 | `not_found`, `This channel isn't playing now. Open it again.` | the run has stopped (idle, stalled, ended): ask playback-info again |
 
@@ -1228,7 +1237,8 @@ take `episode_id`):
     stopped by an administrator`.
 - **`POST /api/v1/playback/stopped`** with `{"channel_id": "…",
   "session_id"?}` answers 204. It ends the session and writes
-  `playback.stop`.
+  `playback.stop`. **Send it on leaving a channel**: it frees the tuner
+  (§9, D174).
 - Sending `channel_id` with a different `item_id`, or with
   `episode_id`, is 400 `send one of item_id, episode_id or channel_id`.
   A channel the profile can't see is 404 `no such channel`.

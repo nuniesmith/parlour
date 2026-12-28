@@ -35,9 +35,9 @@ for one developer with AI assistance, not promises.
 - [ ] R25-14 P1 A cleaned-up copy is made again.
 - [ ] R25-15 P2 Converted films play to their end.
 - [ ] R25-16 P2 4K HDR channels keep up.
-- [ ] R25-17 P3 A channel's dead conversion says so.
-- [ ] R25-51 P2 A channel that can't be converted doesn't stop films.
-- [ ] R25-52 P2 Leaving a channel frees its tuner.
+- [x] R25-17 P3 A channel's dead conversion says so.
+- [x] R25-51 P2 A channel that can't be converted doesn't stop films (D78).
+- [x] R25-52 P2 Leaving a channel frees its tuner (D174).
 - [ ] R25-53 P2 Captions inside a large film reach the apps.
 - [ ] R25-54 P2 4K HDR films keep up without a graphics card.
 - [ ] R25-55 P3 A second viewing resumes.

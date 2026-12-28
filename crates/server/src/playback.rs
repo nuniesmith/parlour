@@ -4345,6 +4345,22 @@ async fn live_start(
     Ok(Json(serde_json::json!({ "session_id": session_id })))
 }
 
+/// R25-52: `profile_id` left the channel on one device. Its run goes on
+/// for the others, and for another device of the profile with a session.
+pub(crate) fn left_channel(app: &AppState, profile_id: Uuid, channel_id: Uuid) {
+    let cutoff = Utc::now() - chrono::Duration::seconds(SESSION_LIVE_SECS);
+    let watching = app.playback.sessions.lock().unwrap().values().any(|s| {
+        s.channel
+            && s.item_id == channel_id
+            && s.profile_id == profile_id
+            && !s.stopped
+            && s.last_seen > cutoff
+    });
+    if !watching {
+        app.playback.live.leave(channel_id, profile_id);
+    }
+}
+
 /// A live channel's stopped report: out of the registry, and one
 /// `playback.stop` line when it was still playing. Nothing is written
 /// for the profile.
@@ -4354,7 +4370,9 @@ async fn live_stopped(
     profile_id: Uuid,
     body: ReportBody,
 ) -> Result<StatusCode, AppError> {
-    if end_registry_sessions(app, profile_id, &body) {
+    let ended = end_registry_sessions(app, profile_id, &body);
+    left_channel(app, profile_id, body.item_id);
+    if ended {
         let title = crate::livetv_play::channel_label(&app.pool, body.item_id).await;
         crate::activity::record(
             &app.pool,
@@ -4630,10 +4648,9 @@ async fn stop_session(
     }
     if channel {
         // LTV6: the channel's stream token goes; its playlist and
-        // segments are refused from the next request. The channel's run
-        // goes on for anyone else watching, and stops after the idle
-        // grace when nobody is.
+        // segments are refused from the next request.
         revoke_tokens(&app.playback, profile_id, item_id);
+        left_channel(&app, profile_id, item_id);
     }
     if episode {
         // POD5: an episode's stream token is minted for the episode's

@@ -20,8 +20,14 @@
 //!   convert video, and plays for a native client; once it can, the web
 //!   player gets H.264 and AAC from the same single upstream, and a film's
 //!   download waits for it (D151);
+//! - a conversion that dies: a 404, and made again (R25-17); a card that
+//!   fails while the CPU works is set aside after three, and a channel no
+//!   encoder makes sets none aside (R25-51);
 //! - limits: a source at its `max_streams`, and an HDHomeRun-style 503
 //!   with error 805, both read "all tuners / connections in use";
+//! - leaving a channel frees its connection for the next, also when the
+//!   report comes late or it never played, and not while someone else, or
+//!   another device of the profile, is watching (R25-52);
 //! - idle: with nobody asking, every run stops, its upstream is closed
 //!   and its scratch space removed, and the old token's playlist is a
 //!   404; the freed source then plays;
@@ -47,6 +53,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
+use parlour_transcode::BackendKind;
 use reqwest::Method;
 use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
@@ -377,6 +384,80 @@ fn assert_no_address(what: &str, text: &str) {
 
 fn info_path(channel: &str, client: &str) -> String {
     format!("/api/v1/livetv/channels/{channel}/playback-info?client={client}")
+}
+
+/// A player on a channel: it has a session, and asks for its playlist
+/// every second.
+struct Player {
+    viewer: Client,
+    channel: String,
+    url: String,
+    session: String,
+    asking: tokio::task::JoinHandle<()>,
+}
+
+impl Player {
+    async fn open(viewer: &Client, channel: &str, client: &str) -> Self {
+        let info = viewer
+            .ok(Method::GET, &info_path(channel, client), None)
+            .await;
+        let url = info["stream_url"].as_str().unwrap().to_string();
+        let asking = tokio::spawn({
+            let (viewer, url) = (viewer.clone(), url.clone());
+            async move {
+                loop {
+                    viewer.raw(&url).await;
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+            }
+        });
+        let started = viewer
+            .ok(
+                Method::POST,
+                "/api/v1/playback/start",
+                Some(json!({"channel_id": channel})),
+            )
+            .await;
+        Self {
+            viewer: viewer.clone(),
+            channel: channel.to_string(),
+            url,
+            session: started["session_id"].as_str().unwrap().to_string(),
+            asking,
+        }
+    }
+
+    async fn plays(&self) -> bool {
+        self.viewer.raw(&self.url).await.0 == 200
+    }
+
+    async fn leave(self) {
+        self.asking.abort();
+        let _ = self.asking.await;
+        let report = json!({"channel_id": self.channel, "session_id": self.session});
+        self.viewer
+            .ok(Method::POST, "/api/v1/playback/stopped", Some(report))
+            .await;
+    }
+}
+
+/// Kill the ffmpeg that converts a channel, and wait until its stream at
+/// `url` is gone.
+async fn kill_conversion(live: &FsPath, viewer: &Client, url: &str) {
+    for process in std::fs::read_dir("/proc").unwrap().flatten() {
+        let cwd = std::fs::read_link(process.path().join("cwd")).unwrap_or_default();
+        if cwd.starts_with(live) && cwd.ends_with("converted") {
+            let mut kill = std::process::Command::new("kill");
+            kill.arg("-9").arg(process.file_name()).status().unwrap();
+        }
+    }
+    for _ in 0..50 {
+        if viewer.raw(url).await.0 == 404 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("a dead conversion is still served");
 }
 
 /// Files left under `dir`, at any depth.
@@ -882,6 +963,7 @@ async fn livetv_playback_flow() {
     assert_eq!(ota_info["video"]["codec"], "mpeg2video");
     assert_eq!(ota_info["audio"]["codec"], "ac3");
     assert_eq!(ota_info["converted"], false);
+    let native = Player::open(&admin, &ota, "androidtv").await;
 
     // D151: with an encoder, the web player gets it converted.
     parlour_server::transcoding::probe_now(&app, "start").await;
@@ -901,9 +983,9 @@ async fn livetv_playback_flow() {
     assert_eq!(stub.hits("live/ota.ts"), hits, "no second tuner");
     assert_eq!(stub.open("ota.ts"), 1);
     assert!(!app.transcodes.is_empty(), "downloads give way to it");
-    let url = one["stream_url"].as_str().unwrap();
+    let mut url = one["stream_url"].as_str().unwrap().to_string();
     assert!(url.contains("/converted/playlist.m3u8?token="), "{url}");
-    let (s, _, body) = anon.raw(url).await;
+    let (s, _, body) = anon.raw(&url).await;
     assert_eq!(s, 200);
     let list = String::from_utf8(body).unwrap();
     let segment = list.lines().find(|l| l.starts_with("seg-")).unwrap();
@@ -928,15 +1010,38 @@ async fn livetv_playback_flow() {
     assert!(probe.contains("h264") && probe.contains("aac"), "{probe}");
     let (s, _, _) = anon.raw(path.split('?').next().unwrap()).await;
     assert_eq!(s, 401, "not without the token");
+    // R25-17: one that dies isn't served any more, and is made again. This
+    // host has no card, so the one it is said to have fails, and the CPU
+    // makes each. After three the card is set aside (D78).
+    let live = cache.join("live");
+    app.transcoding.fake_works(BackendKind::Nvenc);
+    for _ in 0..3 {
+        kill_conversion(&live, &anon, &url).await;
+        assert_eq!(app.transcoding.preferred(), Some(BackendKind::Nvenc));
+        let again = admin.ok(Method::GET, &web, None).await;
+        url = again["stream_url"].as_str().unwrap().to_string();
+        assert_eq!(anon.raw(&url).await.0, 200);
+    }
+    assert_eq!(app.transcoding.preferred(), Some(BackendKind::Software));
+    // R25-51: a channel that no encoder makes says nothing of them.
+    kill_conversion(&live, &anon, &url).await;
+    std::env::set_var("PARLOUR_FFMPEG", "false");
+    for _ in 0..3 {
+        let (s, v) = admin.get(&web).await;
+        assert_eq!(s, 502, "{v}");
+    }
+    std::env::remove_var("PARLOUR_FFMPEG");
+    assert_eq!(app.transcoding.preferred(), Some(BackendKind::Software));
+    let again = admin.ok(Method::GET, &web, None).await;
+    let url = again["stream_url"].as_str().unwrap();
     // An app whose device can't decode H.264 with AAC gets the reason.
     let (s, v) = admin
         .get(&format!("{}&convert=true", info_path(&news, "android")))
         .await;
     assert_eq!(s, 422, "{v}");
     // The converted stream stops by itself while the channel plays on.
-    let native = ota_info["stream_url"].as_str().unwrap();
     for _ in 0..60 {
-        assert_eq!(anon.raw(native).await.0, 200);
+        assert!(native.plays().await);
         if app.transcodes.is_empty() {
             break;
         }
@@ -944,30 +1049,28 @@ async fn livetv_playback_flow() {
     }
     assert!(app.transcodes.is_empty(), "nobody asked for it");
     assert_eq!(anon.raw(url).await.0, 404);
-    assert_eq!(anon.raw(native).await.0, 200);
+    assert!(native.plays().await);
     // With no room to convert, the viewer is told, and others play on.
-    app.transcoding
-        .fake_rate(parlour_transcode::BackendKind::Software, Some(1));
+    app.transcoding.fake_rate(BackendKind::Software, Some(1));
     let (s, v) = admin.get(&info_path(&ota, "web")).await;
     assert_eq!(s, 503, "{v}");
     assert!(v["error"]["message"]
         .as_str()
         .unwrap()
         .contains("as many videos as it can"));
-    assert_eq!(anon.raw(native).await.0, 200);
+    assert!(native.plays().await);
+    native.leave().await;
 
     // ------------------------------------------------------------ 6. limits
-    // Harbour now holds two connections (News, Meadow OTA). News went idle
-    // while nobody asked for it above.
-    admin.ok(Method::GET, &info_path(&news, "web"), None).await;
+    // Harbour allows two connections. Sam watches Meadow OTA and the admin
+    // News, so the admin's phone gets no third channel.
+    let source = format!("/api/v1/admin/livetv/sources/{}", source_ids[0]);
     admin
-        .ok(
-            Method::PUT,
-            &format!("/api/v1/admin/livetv/sources/{}", source_ids[0]),
-            Some(json!({"max_streams": 2})),
-        )
+        .ok(Method::PUT, &source, Some(json!({"max_streams": 2})))
         .await;
-    let (s, v) = admin.get(&info_path(&sports, "web")).await;
+    let sams = Player::open(&sam, &ota, "androidtv").await;
+    let mine = Player::open(&admin, &news, "web").await;
+    let (s, v) = admin.get(&info_path(&sports, "ios")).await;
     assert_eq!(s, 503, "{v}");
     assert_eq!(v["error"]["code"], "all_tuners_in_use");
     let busy_message = v["error"]["message"].as_str().unwrap().to_string();
@@ -981,9 +1084,53 @@ async fn livetv_playback_flow() {
     assert_eq!(s, 503, "{v}");
     assert_eq!(v["error"]["code"], "all_tuners_in_use");
     assert_eq!(v["error"]["message"], busy_message.as_str());
-    assert_eq!(stub.hits("busy/auto-v2"), 1);
+    assert!(stub.hits("busy/auto-v2") >= 1);
 
-    // --------------------------------------------------------------- 7. idle
+    // --------------------------------------------------- 7. leaving (R25-52)
+    // The next channel gets the connection of the one that was left.
+    mine.leave().await;
+    let mine = Player::open(&admin, &sports, "web").await;
+    assert_eq!((stub.open("news.ts"), stub.open("ota.ts")), (0, 1));
+    assert!(sams.plays().await);
+    // Also when the report comes after the next channel is asked for.
+    let to_news = info_path(&news, "web");
+    tokio::join!(admin.ok(Method::GET, &to_news, None), async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        mine.leave().await;
+    });
+    // And when the one before never played, so that nothing is reported.
+    let mine = Player::open(&admin, &sports, "web").await;
+    // One connection now, and both on its channel: it stays Sam's.
+    sams.leave().await;
+    admin
+        .ok(Method::PUT, &source, Some(json!({"max_streams": 1})))
+        .await;
+    let sams = Player::open(&sam, &sports, "web").await;
+    mine.leave().await;
+    let (s, v) = admin.get(&to_news).await;
+    assert_eq!(s, 503, "{v}");
+    // Also when he stops on one of two devices.
+    Player::open(&sam, &sports, "ios").await.leave().await;
+    let (s, v) = admin.get(&to_news).await;
+    assert_eq!(s, 503, "{v}");
+    assert!(sams.plays().await);
+    // With nobody left it closes by itself, long before the idle grace.
+    sams.leave().await;
+    let left = std::time::Instant::now();
+    wait_until("the channel everyone left to close", || {
+        stub.open("sports.ts") == 0
+    })
+    .await;
+    assert!(left.elapsed() < IDLE / 2, "{:?}", left.elapsed());
+    // An admin's stop leaves the channel too.
+    let sams = Player::open(&sam, &sports, "web").await;
+    let stop = format!("/api/v1/admin/sessions/{}/stop", sams.session);
+    admin.ok(Method::POST, &stop, None).await;
+    admin.ok(Method::GET, &to_news, None).await;
+    sams.asking.abort();
+    assert_eq!((stub.open("news.ts"), stub.open("sports.ts")), (1, 0));
+
+    // --------------------------------------------------------------- 8. idle
     assert!(files_under(&cache.join("live")) > 0);
     tokio::time::sleep(IDLE + Duration::from_secs(3)).await;
     wait_until("every upstream to close", || {
@@ -996,16 +1143,15 @@ async fn livetv_playback_flow() {
     // The source is free again.
     let sports_info = sam.ok(Method::GET, &info_path(&sports, "web"), None).await;
     assert_eq!(sports_info["video"]["codec"], "h264");
-    assert_eq!(stub.hits("live/sports.ts"), 1);
 
-    // ------------------------------------------------------ 8. an HLS upstream
+    // ------------------------------------------------------ 9. an HLS upstream
     let reel_info = admin.ok(Method::GET, &info_path(&reel, "web"), None).await;
     seen.push(reel_info.to_string());
     assert_eq!(reel_info["video"]["codec"], "h264");
     assert!(stub.hits("live/reel.m3u8") >= 1);
     assert!(stub.hits("live/reel-0.ts") + stub.hits("live/reel-1.ts") >= 1);
 
-    // ------------------------------------------------------------- 9. hidden
+    // ------------------------------------------------------------ 10. hidden
     admin
         .ok(
             Method::PATCH,
@@ -1018,7 +1164,7 @@ async fn livetv_playback_flow() {
     let (s, _) = admin.get(&info_path(&sports, "web")).await;
     assert_eq!(s, 200, "an admin still plays it");
 
-    // ------------------------------------------------------------ 10. secrets
+    // ----------------------------------------------------------- 11. secrets
     let activity = admin
         .ok(Method::GET, "/api/v1/admin/activity?limit=200", None)
         .await;

@@ -40,6 +40,14 @@
 //!   upstream closed. An upstream that ends ends the run, and so does
 //!   one that stalls (no new segment in [`STALL_TIMEOUT`]); the next
 //!   playback-info starts a new one.
+//! - **Leaving (R25-52).** A run knows the profiles on it: one gets on by
+//!   asking for the channel or its HLS, and off by [`LiveRuns::leave`]. A
+//!   run everyone left goes on for a sixth of the idle grace, for whoever
+//!   comes back, and ends at once when another channel wants its source.
+//!   That one opens its connection when this one's is closed, because a
+//!   provider may allow fewer than the source says. A busy stream is asked
+//!   for again for a few seconds: who changes channel leaves the old one at
+//!   about the same moment.
 //!
 //! - **Radio (LTV10).** A radio library's station is a channel with no
 //!   picture. Its run maps only the first audio stream (`-vn`: an MP3
@@ -78,6 +86,11 @@ const HLS_LIST_SIZE: u32 = 6;
 pub const WINDOW_SECS: u32 = HLS_TIME_SECS * HLS_LIST_SIZE;
 /// How long a live run keeps going with nobody asking for it.
 pub const DEFAULT_IDLE_SECS: u64 = 60;
+/// How often a busy stream is asked for, and how long apart.
+const BUSY_TRIES: u32 = 4;
+const BUSY_PAUSE: Duration = Duration::from_secs(1);
+/// How long to wait for a run that was ended to close its connection.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long opening one stream may take, to its response's headers.
 const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long one stream has, from being opened, to give a first
@@ -476,15 +489,19 @@ struct Run {
     id: u64,
     dir: PathBuf,
     state: RunState,
-    /// The source whose connection this run holds or is trying, counted
-    /// against its limit while the run is starting or live.
-    source_id: Option<Uuid>,
     last_access: Instant,
-    /// The profiles playback-info has handed this run to.
-    admitted: HashSet<Uuid>,
+    /// The profiles on this run, and when each last asked for it.
+    viewers: HashMap<Uuid, Instant>,
     stop: Arc<Notify>,
     /// LTV10: the station's latest ICY title.
     now_playing: Option<NowPlaying>,
+}
+
+impl Run {
+    /// Nobody is on it: each viewer left, or went quiet for the idle grace.
+    fn left(&self, idle: Duration) -> bool {
+        self.viewers.values().all(|asked| asked.elapsed() > idle)
+    }
 }
 
 /// Every channel's run, and how runs are made. Cheap to clone: the
@@ -498,6 +515,9 @@ pub struct LiveRuns {
     ffmpeg: String,
     http: reqwest::Client,
     runs: Arc<Mutex<HashMap<Uuid, Run>>>,
+    /// The source each run has a connection of, by the run's id: counted
+    /// against its limit until the connection is closed.
+    held: Arc<Mutex<HashMap<u64, Uuid>>>,
     next_id: Arc<AtomicU64>,
 }
 
@@ -516,6 +536,7 @@ impl LiveRuns {
                 .build()
                 .unwrap_or_else(|_| reqwest::Client::new()),
             runs: Arc::new(Mutex::new(HashMap::new())),
+            held: Arc::new(Mutex::new(HashMap::new())),
             next_id: Arc::new(AtomicU64::new(1)),
         }
     }
@@ -546,11 +567,14 @@ impl LiveRuns {
         self.idle
     }
 
-    /// Join the channel's run when it is starting or live, else start
-    /// one over `attempts`. The run's id.
-    pub fn ensure(&self, channel_id: Uuid, attempts: Vec<Attempt>) -> u64 {
+    /// Put `profile_id` on the channel's run when it is starting or live,
+    /// else on a new one over `attempts`. The run's id.
+    pub fn ensure(&self, channel_id: Uuid, profile_id: Uuid, attempts: Vec<Attempt>) -> u64 {
+        let now = Instant::now();
         let mut runs = self.runs.lock().unwrap();
-        if let Some(run) = runs.get(&channel_id).filter(|r| r.state.joinable()) {
+        if let Some(run) = runs.get_mut(&channel_id).filter(|r| r.state.joinable()) {
+            run.viewers.insert(profile_id, now);
+            run.last_access = now;
             return run.id;
         }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
@@ -562,9 +586,8 @@ impl LiveRuns {
                 id,
                 dir: dir.clone(),
                 state: RunState::Starting,
-                source_id: None,
-                last_access: Instant::now(),
-                admitted: HashSet::new(),
+                last_access: now,
+                viewers: HashMap::from([(profile_id, now)]),
                 stop: stop.clone(),
                 now_playing: None,
             },
@@ -601,34 +624,35 @@ impl LiveRuns {
         }
     }
 
-    /// Record that `profile_id` was handed run `id`.
-    pub fn admit(&self, channel_id: Uuid, id: u64, profile_id: Uuid) {
-        let mut runs = self.runs.lock().unwrap();
-        if let Some(run) = runs.get_mut(&channel_id).filter(|r| r.id == id) {
-            run.admitted.insert(profile_id);
-            run.last_access = Instant::now();
-        }
-    }
-
-    /// Stop run `id` when nobody was ever handed it (a viewer whose
-    /// player can't decode the channel started it for nothing).
-    pub fn stop_if_unwatched(&self, channel_id: Uuid, id: u64) {
+    /// The channels `profile_id` is on.
+    pub fn channels_of(&self, profile_id: Uuid) -> Vec<Uuid> {
         let runs = self.runs.lock().unwrap();
-        if let Some(run) = runs.get(&channel_id).filter(|r| r.id == id) {
-            if run.admitted.is_empty() {
-                run.stop.notify_one();
-            }
+        runs.iter()
+            .filter(|(_, r)| r.viewers.contains_key(&profile_id))
+            .map(|(channel_id, _)| *channel_id)
+            .collect()
+    }
+
+    /// Take `profile_id` off the channel's run. Asking for the HLS puts it
+    /// back.
+    pub fn leave(&self, channel_id: Uuid, profile_id: Uuid) {
+        if let Some(run) = self.runs.lock().unwrap().get_mut(&channel_id) {
+            run.viewers.remove(&profile_id);
         }
     }
 
-    /// A viewer asked for the channel's HLS: the live run's folder, its
-    /// idle clock reset. `Err(true)` while it is starting, `Err(false)`
-    /// when nothing is playing.
-    pub fn touch(&self, channel_id: Uuid) -> Result<PathBuf, bool> {
+    /// `profile_id`, or the channel's conversion (`None`), asked for the
+    /// channel's HLS: the live run's folder, its idle clock reset.
+    /// `Err(true)` while it is starting, `Err(false)` when nothing is
+    /// playing.
+    pub fn touch(&self, channel_id: Uuid, profile_id: Option<Uuid>) -> Result<PathBuf, bool> {
         let mut runs = self.runs.lock().unwrap();
         match runs.get_mut(&channel_id) {
             Some(run) if matches!(run.state, RunState::Live(_)) => {
                 run.last_access = Instant::now();
+                if let Some(profile_id) = profile_id {
+                    run.viewers.insert(profile_id, run.last_access);
+                }
                 Ok(run.dir.clone())
             }
             Some(run) if matches!(run.state, RunState::Starting) => Err(true),
@@ -661,41 +685,54 @@ impl LiveRuns {
         }
     }
 
-    /// How many runs hold a connection of `source_id` now.
+    /// How many connections of `source_id` the runs have now.
     pub fn running_on(&self, source_id: Uuid) -> usize {
-        let runs = self.runs.lock().unwrap();
-        runs.values()
-            .filter(|r| r.state.joinable() && r.source_id == Some(source_id))
-            .count()
+        let held = self.held.lock().unwrap();
+        held.values().filter(|s| **s == source_id).count()
     }
 
     /// Take a connection of the attempt's source for run `id`, unless
-    /// the source is full. The run's previous source is let go.
-    fn reserve(&self, channel_id: Uuid, id: u64, attempt: &Attempt) -> bool {
-        let mut runs = self.runs.lock().unwrap();
-        let running = runs
-            .iter()
-            .filter(|(ch, r)| {
-                **ch != channel_id && r.state.joinable() && r.source_id == Some(attempt.source_id)
-            })
-            .count();
-        let Some(run) = runs.get_mut(&channel_id).filter(|r| r.id == id) else {
-            return false;
-        };
+    /// the source is full. The runs everyone left let go of theirs first.
+    async fn reserve(&self, id: u64, attempt: &Attempt) -> bool {
+        let until = Instant::now() + CLOSE_TIMEOUT;
+        while self.close_left(attempt.source_id) && Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let mut held = self.held.lock().unwrap();
+        let running = held.values().filter(|s| **s == attempt.source_id).count();
         if source_full(attempt.max_streams, running) {
-            run.source_id = None;
             return false;
         }
-        run.source_id = Some(attempt.source_id);
+        held.insert(id, attempt.source_id);
         true
     }
 
+    /// End the runs on `source_id` that everyone left. Whether an ended
+    /// run still has a connection of it.
+    fn close_left(&self, source_id: Uuid) -> bool {
+        let mut runs = self.runs.lock().unwrap();
+        let held = self.held.lock().unwrap();
+        let mut on_source: HashSet<u64> = held
+            .iter()
+            .filter(|(_, s)| **s == source_id)
+            .map(|(id, _)| *id)
+            .collect();
+        for run in runs.values_mut().filter(|r| r.state.joinable()) {
+            if on_source.contains(&run.id) && run.left(self.idle) {
+                run.state = RunState::Ended;
+                run.stop.notify_one();
+            } else {
+                on_source.remove(&run.id);
+            }
+        }
+        !on_source.is_empty()
+    }
+
+    /// A run that ended stays so: a later viewer gets a new one.
     fn set_state(&self, channel_id: Uuid, id: u64, state: RunState) {
         let mut runs = self.runs.lock().unwrap();
-        if let Some(run) = runs.get_mut(&channel_id).filter(|r| r.id == id) {
-            if !state.joinable() {
-                run.source_id = None;
-            }
+        let run = runs.get_mut(&channel_id).filter(|r| r.id == id);
+        if let Some(run) = run.filter(|r| r.state.joinable()) {
             if matches!(state, RunState::Live(_)) {
                 run.last_access = Instant::now();
             }
@@ -703,17 +740,26 @@ impl LiveRuns {
         }
     }
 
-    fn idle_for(&self, channel_id: Uuid, id: u64) -> Duration {
-        let runs = self.runs.lock().unwrap();
-        runs.get(&channel_id)
-            .filter(|r| r.id == id)
-            .map(|r| r.last_access.elapsed())
-            .unwrap_or(Duration::MAX)
+    /// End live run `id` when nobody is watching it. Why, when it ended.
+    fn end_unwatched(&self, channel_id: Uuid, id: u64) -> Option<&'static str> {
+        let mut runs = self.runs.lock().unwrap();
+        let Some(run) = runs.get_mut(&channel_id).filter(|r| r.id == id) else {
+            return Some("stopped");
+        };
+        let unasked = run.last_access.elapsed();
+        let why = if unasked > self.idle {
+            "nobody watching for the idle grace"
+        } else if unasked > self.idle / 6 && run.left(self.idle) {
+            "everyone left"
+        } else {
+            return None;
+        };
+        run.state = RunState::Ended;
+        Some(why)
     }
 
-    /// The run itself: try each stream in turn until one goes live,
-    /// keep it going until it ends, goes idle or is stopped, then
-    /// remove its scratch space.
+    /// The run itself: play the channel until that ends, then remove its
+    /// scratch space.
     async fn drive(
         self,
         channel_id: Uuid,
@@ -722,50 +768,71 @@ impl LiveRuns {
         attempts: Vec<Attempt>,
         stop: Arc<Notify>,
     ) {
+        let ended = self.play(channel_id, id, &dir, &attempts, &stop).await;
+        self.set_state(channel_id, id, ended);
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+    }
+
+    /// Try each stream in turn until one goes live, and the busy ones a
+    /// few times; keep it going until it ends, goes idle or is stopped.
+    /// The state that leaves the run in.
+    async fn play(
+        &self,
+        channel_id: Uuid,
+        id: u64,
+        dir: &Path,
+        attempts: &[Attempt],
+        stop: &Notify,
+    ) -> RunState {
         if attempts.is_empty() {
             tracing::info!(%channel_id, "live channel has no stream to play");
-            self.set_state(channel_id, id, RunState::Failed(Failure::NoStream));
-            return;
+            return RunState::Failed(Failure::NoStream);
         }
-        let mut busy = false;
-        for attempt in &attempts {
-            if !self.reserve(channel_id, id, attempt) {
-                tracing::info!(%channel_id, source = %attempt.source_name,
-                    stream_id = %attempt.stream_id, "live stream skipped: its source is at its limit");
-                busy = true;
-                continue;
+        let mut next: Vec<&Attempt> = attempts.iter().collect();
+        for tried in 0..BUSY_TRIES {
+            if tried > 0 {
+                tokio::select! {
+                    _ = tokio::time::sleep(BUSY_PAUSE) => {}
+                    _ = stop.notified() => return RunState::Ended,
+                }
             }
-            let _ = tokio::fs::remove_dir_all(&dir).await;
-            if tokio::fs::create_dir_all(&dir).await.is_err() {
-                tracing::warn!(%channel_id, dir = %dir.display(), "live scratch folder could not be made");
-                break;
-            }
-            let outcome = self.attempt(channel_id, id, &dir, attempt, &stop).await;
-            match outcome {
-                Outcome::Busy => {
+            let mut busy = Vec::new();
+            for attempt in next {
+                if !self.reserve(id, attempt).await {
                     tracing::info!(%channel_id, source = %attempt.source_name,
-                        stream_id = %attempt.stream_id, "live stream busy: all tuners / connections in use");
-                    busy = true;
+                        stream_id = %attempt.stream_id, "live stream skipped: its source is at its limit");
+                    busy.push(attempt);
+                    continue;
                 }
-                Outcome::Failed(why) => {
-                    tracing::warn!(%channel_id, source = %attempt.source_name,
-                        stream_id = %attempt.stream_id, why, "live stream failed to start; trying the next");
+                let _ = tokio::fs::remove_dir_all(dir).await;
+                if tokio::fs::create_dir_all(dir).await.is_err() {
+                    tracing::warn!(%channel_id, dir = %dir.display(), "live scratch folder could not be made");
+                    return RunState::Failed(Failure::Unreachable);
                 }
-                Outcome::Ended(why) => {
-                    tracing::info!(%channel_id, why, "live run ended");
-                    self.set_state(channel_id, id, RunState::Ended);
-                    let _ = tokio::fs::remove_dir_all(&dir).await;
-                    return;
+                let outcome = self.attempt(channel_id, id, dir, attempt, stop).await;
+                self.held.lock().unwrap().remove(&id);
+                match outcome {
+                    Outcome::Busy => {
+                        tracing::info!(%channel_id, source = %attempt.source_name,
+                            stream_id = %attempt.stream_id, "live stream busy: all tuners / connections in use");
+                        busy.push(attempt);
+                    }
+                    Outcome::Failed(why) => {
+                        tracing::warn!(%channel_id, source = %attempt.source_name,
+                            stream_id = %attempt.stream_id, why, "live stream failed to start; trying the next");
+                    }
+                    Outcome::Ended(why) => {
+                        tracing::info!(%channel_id, why, "live run ended");
+                        return RunState::Ended;
+                    }
                 }
             }
+            if busy.is_empty() {
+                return RunState::Failed(Failure::Unreachable);
+            }
+            next = busy;
         }
-        let failure = if busy {
-            Failure::Busy
-        } else {
-            Failure::Unreachable
-        };
-        self.set_state(channel_id, id, RunState::Failed(failure));
-        let _ = tokio::fs::remove_dir_all(&dir).await;
+        RunState::Failed(Failure::Busy)
     }
 
     /// Try one stream: open it, start ffmpeg on it, wait for the first
@@ -823,15 +890,18 @@ impl LiveRuns {
             None
         };
         let mut head: Vec<u8> = Vec::new();
-        let sniffed = tokio::time::timeout(OPEN_TIMEOUT, async {
+        let sniff = async {
             while head.len() < SNIFF_BYTES {
                 match resp.chunk().await {
                     Ok(Some(chunk)) => head.extend_from_slice(&chunk),
                     _ => break,
                 }
             }
-        })
-        .await;
+        };
+        let sniffed = tokio::select! {
+            r = tokio::time::timeout(OPEN_TIMEOUT, sniff) => r,
+            _ = stop.notified() => return Outcome::Ended("stopped while starting"),
+        };
         if sniffed.is_err() || head.is_empty() {
             return Outcome::Failed("the stream sent nothing");
         }
@@ -922,6 +992,7 @@ impl LiveRuns {
         let _ = child.wait().await;
         if let Some(feeder) = feeder {
             feeder.abort();
+            let _ = feeder.await;
         }
         outcome
     }
@@ -988,8 +1059,8 @@ impl LiveRuns {
                 _ = stop.notified() => return Outcome::Ended("stopped"),
                 _ = tokio::time::sleep(tick) => {}
             }
-            if self.idle_for(channel_id, id) > self.idle {
-                return Outcome::Ended("nobody watching for the idle grace");
+            if let Some(why) = self.end_unwatched(channel_id, id) {
+                return Outcome::Ended(why);
             }
             let fresh = tokio::fs::metadata(&playlist)
                 .await
@@ -1266,11 +1337,12 @@ mod tests {
         let lab = lab();
         let base = upstream().await;
         let runs = runs(&lab, false, 600);
-        let channel = Uuid::new_v4();
+        let (channel, ann, ben) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         let source = Uuid::new_v4();
         let ok = attempt(&base, "/ok", source, 0);
         let id = runs.ensure(
             channel,
+            ann,
             vec![
                 attempt(&base, "/busy", Uuid::new_v4(), 0),
                 attempt(&base, "/gone", Uuid::new_v4(), 0),
@@ -1279,7 +1351,7 @@ mod tests {
             ],
         );
         // A second viewer joins the same run.
-        assert_eq!(runs.ensure(channel, vec![]), id);
+        assert_eq!(runs.ensure(channel, ben, vec![]), id);
         let RunState::Live(facts) = runs.settle(channel, id, WAIT).await else {
             panic!("not live: {:?}", runs.state(channel));
         };
@@ -1287,22 +1359,22 @@ mod tests {
         assert_eq!(facts.input.video.as_deref(), Some("h264"));
         assert_eq!(facts.input.audio.as_deref(), Some("aac"));
         assert_eq!(runs.running_on(source), 1);
-        let dir = runs.touch(channel).expect("live");
+        let dir = runs.touch(channel, Some(ann)).expect("live");
         assert!(dir.join(PLAYLIST).exists());
         assert!(dir.starts_with(lab.join(LIVE_DIR)));
         // Asked for within the grace, it keeps going.
         for _ in 0..4 {
             tokio::time::sleep(Duration::from_millis(250)).await;
-            assert!(runs.touch(channel).is_ok());
+            assert!(runs.touch(channel, Some(ann)).is_ok());
         }
         // Then nobody asks: it stops, frees its source and is cleared.
         tokio::time::sleep(Duration::from_millis(2000)).await;
         assert!(matches!(runs.state(channel), Some((_, RunState::Ended))));
-        assert_eq!(runs.touch(channel), Err(false));
+        assert_eq!(runs.touch(channel, Some(ann)), Err(false));
         assert_eq!(runs.running_on(source), 0);
         assert!(!dir.exists(), "scratch space removed");
         // A later viewer starts a new run.
-        let again = runs.ensure(channel, vec![ok]);
+        let again = runs.ensure(channel, ann, vec![ok]);
         assert_ne!(again, id);
         assert!(matches!(
             runs.settle(channel, again, WAIT).await,
@@ -1318,7 +1390,8 @@ mod tests {
         let runs = runs(&lab, false, 60_000);
         let source = Uuid::new_v4();
         let (one, two) = (Uuid::new_v4(), Uuid::new_v4());
-        let first = runs.ensure(one, vec![attempt(&base, "/ok", source, 1)]);
+        let (ann, ben) = (Uuid::new_v4(), Uuid::new_v4());
+        let first = runs.ensure(one, ann, vec![attempt(&base, "/ok", source, 1)]);
         assert!(matches!(
             runs.settle(one, first, WAIT).await,
             RunState::Live(_)
@@ -1326,6 +1399,7 @@ mod tests {
         // The source's one connection is taken; the HDHomeRun says 805.
         let second = runs.ensure(
             two,
+            ben,
             vec![
                 attempt(&base, "/ok", source, 1),
                 attempt(&base, "/busy", Uuid::new_v4(), 0),
@@ -1335,25 +1409,49 @@ mod tests {
             runs.settle(two, second, WAIT).await,
             RunState::Failed(Failure::Busy)
         ));
-        // Stopping the first (nobody was handed it) frees the source.
-        runs.stop_if_unwatched(one, first);
-        for _ in 0..100 {
-            if runs.running_on(source) == 0 {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        assert!(matches!(runs.state(one), Some((_, RunState::Ended))));
-        let third = runs.ensure(two, vec![attempt(&base, "/ok", source, 1)]);
+        // Its viewer leaves: the source is free for the next to ask.
+        runs.leave(one, ann);
+        let third = runs.ensure(two, ben, vec![attempt(&base, "/ok", source, 1)]);
         assert!(matches!(
             runs.settle(two, third, WAIT).await,
             RunState::Live(_)
         ));
-        // A run someone was handed isn't stopped for nothing.
-        runs.admit(two, third, Uuid::new_v4());
-        runs.stop_if_unwatched(two, third);
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        assert!(runs.touch(two).is_ok());
+        assert!(matches!(runs.state(one), Some((_, RunState::Ended))));
+        assert_eq!(runs.running_on(source), 1);
+        // A run someone else is on isn't taken.
+        assert_eq!(runs.ensure(two, ann, vec![]), third);
+        runs.leave(two, ben);
+        let fourth = runs.ensure(one, ben, vec![attempt(&base, "/ok", source, 1)]);
+        assert!(matches!(
+            runs.settle(one, fourth, WAIT).await,
+            RunState::Failed(Failure::Busy)
+        ));
+        assert!(runs.touch(two, Some(ann)).is_ok());
+        let _ = std::fs::remove_dir_all(&lab);
+    }
+
+    #[tokio::test]
+    async fn a_run_everyone_left_waits_a_moment_for_someone_to_come_back() {
+        let lab = lab();
+        let base = upstream().await;
+        let runs = runs(&lab, false, 9_000);
+        let (channel, ann, source) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let id = runs.ensure(channel, ann, vec![attempt(&base, "/ok", source, 0)]);
+        assert!(matches!(
+            runs.settle(channel, id, WAIT).await,
+            RunState::Live(_)
+        ));
+        // A page that is loaded again joins what goes on.
+        runs.leave(channel, ann);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(runs.ensure(channel, ann, vec![]), id);
+        tokio::time::sleep(Duration::from_millis(2_500)).await;
+        assert!(runs.touch(channel, Some(ann)).is_ok());
+        // Nobody comes back: long before the idle grace it is over.
+        runs.leave(channel, ann);
+        tokio::time::sleep(Duration::from_millis(3_000)).await;
+        assert!(matches!(runs.state(channel), Some((_, RunState::Ended))));
+        assert_eq!(runs.running_on(source), 0);
         let _ = std::fs::remove_dir_all(&lab);
     }
 
@@ -1364,15 +1462,15 @@ mod tests {
         // The stand-in writes one playlist and never another: a stall.
         let mut runs = runs(&lab, false, 60_000);
         runs.set_stall(Duration::from_millis(800));
-        let (channel, source) = (Uuid::new_v4(), Uuid::new_v4());
-        let id = runs.ensure(channel, vec![attempt(&base, "/ok", source, 0)]);
+        let (channel, ann, source) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let id = runs.ensure(channel, ann, vec![attempt(&base, "/ok", source, 0)]);
         assert!(matches!(
             runs.settle(channel, id, WAIT).await,
             RunState::Live(_)
         ));
         for _ in 0..50 {
             tokio::time::sleep(Duration::from_millis(100)).await;
-            if runs.touch(channel).is_err() {
+            if runs.touch(channel, Some(ann)).is_err() {
                 break;
             }
         }
@@ -1386,14 +1484,15 @@ mod tests {
         let lab = lab();
         let base = upstream().await;
         let runs = runs(&lab, true, 60_000);
-        let channel = Uuid::new_v4();
-        let id = runs.ensure(channel, vec![]);
+        let (channel, ann) = (Uuid::new_v4(), Uuid::new_v4());
+        let id = runs.ensure(channel, ann, vec![]);
         assert!(matches!(
             runs.settle(channel, id, WAIT).await,
             RunState::Failed(Failure::NoStream)
         ));
         let id = runs.ensure(
             channel,
+            ann,
             vec![
                 attempt(&base, "/gone", Uuid::new_v4(), 0),
                 attempt(&base, "/ok", Uuid::new_v4(), 0),

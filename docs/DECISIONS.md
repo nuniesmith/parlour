@@ -2627,7 +2627,10 @@ with a word.
   - **Strikes.** A backend that fails three sessions in a row, each
     moved on, counts as failed until the next test (start or Server →
     Streaming). A run of it that makes a segment clears its count.
-    Kept in memory, beside the test's result.
+    Kept in memory, beside the test's result. A failure on a live
+    channel (D151) counts only when the CPU then makes that channel
+    (2026-12-28, R25-51). Three tries at one that no encoder could make
+    used to stop films from being converted.
   - **Not yet.** The speed watchdog (§5 item 2) waits for T11's
     budget. VAAPI and QSV join the chain when they are built.
 
@@ -3824,3 +3827,19 @@ with a word.
   - An app writes a place on the phone first, with the time it was reached. A place
     that couldn't be sent for 15 seconds goes out with that time, and the newest of
     all devices counts.
+- **D174. Leaving a channel frees its tuner.** Decided 2026-12-28, in the full
+  review. A channel used to keep its tuner for a minute after the last viewer left,
+  so with one tuner every change of channel was refused.
+  - It now ends about 10 seconds after the last viewer left, and at once when
+    another channel of the same provider is opened. The 10 seconds are for a page
+    that is loaded again and a station that is paused.
+  - Someone has left when their player says so, when an admin stops them, or when
+    they open another channel before this one played. Someone else on the channel
+    keeps it, and so does another device of the same profile once it plays.
+  - The next channel waits until the last one's connection is closed. This is also so
+    when no limit is set here, because the provider may have one. Going back to a
+    channel therefore starts it again.
+  - A busy provider is asked again for 3 seconds before the viewer hears that all
+    tuners are in use.
+  - A player that vanishes without a word still holds the tuner for a minute, as does
+    one that is closed before the channel plays.

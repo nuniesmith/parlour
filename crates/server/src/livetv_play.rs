@@ -18,8 +18,7 @@
 //!     can't convert them, with the reason. Otherwise the client gets the
 //!     channel converted (D151, `crate::live_convert`). `convert=true`
 //!     asks for that: an app found that its device can't decode what the
-//!     server took for playable. A run started only for a refusal is
-//!     stopped at once.
+//!     server took for playable. A refused viewer has left the channel.
 //!     Also (LTV8) a channel whose only available streams a tuner tags
 //!     `drm`, before any run starts.
 //!   - **502** — none of its streams started; **409** — it has no
@@ -33,6 +32,8 @@
 //!
 //! Sessions: `POST /api/v1/playback/{start,progress,stopped}` take
 //! `channel_id` in place of `item_id` (as POD5's take `episode_id`).
+//! `stopped` leaves the channel, so its tuner is free for another; so
+//! does asking for another one before this one has a session (R25-52).
 //! The session is in Now Playing and Activity, the admin stop revokes
 //! the channel's token, and nothing is written for the profile: no
 //! position, no Continue Watching.
@@ -201,7 +202,13 @@ async fn playback_info(
     let network = crate::client_addr::network_of(ip);
     let live = &app.playback.live;
     let asked = std::time::Instant::now();
-    let run = live.ensure(channel_id, attempts(&app, channel_id).await?);
+    let attempts = attempts(&app, channel_id).await?;
+    for other in live.channels_of(profile_id) {
+        if other != channel_id {
+            crate::playback::left_channel(&app, profile_id, other);
+        }
+    }
+    let run = live.ensure(channel_id, profile_id, attempts);
     let facts = match live.settle(channel_id, run, START_WAIT).await {
         RunState::Live(facts) => facts,
         RunState::Starting => {
@@ -233,14 +240,13 @@ async fn playback_info(
         match crate::live_convert::ensure(&app, channel_id, run, input, &why, left).await {
             Ok(plan) => Some(plan),
             Err(e) => {
-                live.stop_if_unwatched(channel_id, run);
+                crate::playback::left_channel(&app, profile_id, channel_id);
                 return Err(e);
             }
         }
     } else {
         None
     };
-    live.admit(channel_id, run, profile_id);
     // LTV10: radio-browser asks for a click each time a user starts a
     // station it lists (its docs); sent from the server, unawaited.
     crate::radio::count_click(&app, facts.stream_id);
@@ -370,7 +376,7 @@ async fn serve(
     if !servable(&asset) {
         return Err(AppError::NotFound("not found".into()));
     }
-    let dir = match app.playback.live.touch(channel_id) {
+    let dir = match app.playback.live.touch(channel_id, Some(profile_id)) {
         Ok(dir) if converted => {
             app.transcodes.live.touch(channel_id);
             dir.join(crate::live_convert::FOLDER)

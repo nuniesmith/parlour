@@ -291,6 +291,8 @@
   });
 </script>
 
+<svelte:window onpagehide={stopReports} />
+
 <svelte:head><title>{library ? `${library.name} · Radio` : 'Radio'} · Parlour</title></svelte:head>
 
 <div class="head">
