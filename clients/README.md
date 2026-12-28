@@ -308,8 +308,9 @@ with the phone locked, and see one payment of 10 sats in the wallet.
 
 **Download to this device** on a book's or an episode's page keeps it for
 listening without the server; **Downloads** lists them (D135). iOS
-fetches the files itself, also while the app is closed, though swiping the app
-away in the app switcher stops it. An episode the server only streams is
+fetches the files itself, also while the app is closed. Swiping the app away in
+the app switcher stops it; open the app again and it goes on where it stopped, as
+it does after a lost connection (D177). An episode the server only streams is
 downloaded there first (D140); keep the app open until the percentage shows. Each file must match the server's SHA-256.
 Without a server, the sign-in screen opens a profile's downloads, after its PIN
 if it has one. Your place and listening time are kept and sent when the server

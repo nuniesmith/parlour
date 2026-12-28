@@ -635,6 +635,10 @@ token** in its query string:
 - **Range.** Originals and AAC copies are served with HTTP Range
   (`206 Partial Content`, `Accept-Ranges: bytes`), so playback seeks
   and downloads resume.
+- **`ETag`.** It names the file as it is now: its size and the time it was
+  last written. Send it back to go on with the same file. With `If-Range` a
+  changed file comes whole (`200`), with `If-Match` it is a `412`. With
+  `If-None-Match` a file you hold already is a `304`.
 
 **The stream routes:**
 
@@ -995,7 +999,7 @@ The same book with no `?client=` lists the originals:
 | `container`, `codec` | Always the source's |
 | `delivery` | `file` or `aac`. It is **always present**: `file` when no `?client=` was sent (CL6 reading 1) |
 | `plan` | The decision for the named profile (§5.4). `null` without `?client=` |
-| `url` | Fetch with Range; a download can resume. It carries a 6-hour stream token, needs no header, and stops when the device token is revoked |
+| `url` | Fetch with Range; a download can resume, with the answer's `ETag` (§5.2). It carries a 6-hour stream token, needs no header, and stops when the device token is revoked |
 | `version` | A hash over the kind, the id, and every file's id, size and SHA-256 in order. It changes when any file is added, removed, reordered, changed or re-made, and it differs between profiles that get different files. `null` when not downloadable |
 | `total_bytes` | The sum of `size_bytes` |
 | `urls_expire_at` | When the URLs' tokens run out. After that, ask again |

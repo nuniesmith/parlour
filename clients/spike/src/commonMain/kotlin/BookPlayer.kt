@@ -176,8 +176,10 @@ class BookPlayer(
         if (session != null || away) sync(stopped = true)
     }
 
+    private fun fileAt(at: Long) = book.tracks.orEmpty().indexOfLast { it.startMs <= at }.coerceAtLeast(0)
+
     private fun open(at: Long, play: Boolean) {
-        val index = book.tracks.orEmpty().indexOfLast { it.startMs <= at }.coerceAtLeast(0)
+        val index = fileAt(at)
         position = at
         wanted = play
         // Still opening this file: it starts from the new place.
@@ -195,16 +197,18 @@ class BookPlayer(
         track = index
         opening = scope.launch {
             try {
-                if (stale && !local) {
-                    book = if (episode == null) api.book(book.id) else api.episode(book.id).asBook(book.chapters.orEmpty())
-                }
+                // From this device when it is here. An update can have replaced its files meanwhile.
+                val here = keep?.local(book, episode)
+                if (here != null) book = here
+                else if (stale || local) book = if (episode == null) api.book(book.id) else api.episode(book.id).asBook(book.chapters.orEmpty())
                 stale = false
-                val file = book.tracks!![index]
+                track = fileAt(position)
+                val file = book.tracks!![track]
                 if (file.isCopy) while (!api.ready(file.streamUrl)) { preparing = true; delay(2000) }
                 speaker.load(if (file.isLocal) file.streamUrl else origin + file.streamUrl, position - file.startMs, wanted, speed)
                 show()
                 // Have the next file's copy made before it is needed.
-                book.tracks!!.getOrNull(index + 1)?.takeIf { it.isCopy }?.let { next -> scope.launch {
+                book.tracks!!.getOrNull(track + 1)?.takeIf { it.isCopy }?.let { next -> scope.launch {
                     try { api.ready(next.streamUrl) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
                 } }
             } catch (e: CancellationException) { throw e }
@@ -361,7 +365,7 @@ class BookPlayer(
                 stale = true; track = -1
                 error = "An administrator stopped this listening session."
             } catch (e: Exception) {
-                if (!kept || e !is Unreachable) { error = NOT_SAVED; return@withLock }
+                if (!kept || e.isRefusal) { error = NOT_SAVED; return@withLock }
                 session = null
                 if (!away) heardAway(at, spent)
                 if (moved) book = book.copy(progress = BookProgress(at, finished))

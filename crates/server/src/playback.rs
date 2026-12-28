@@ -49,6 +49,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::time::UNIX_EPOCH;
 
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
@@ -2133,17 +2134,35 @@ async fn stream_file(
 /// token.
 pub(crate) const IMMUTABLE: &str = "private, max-age=31536000, immutable";
 
+/// The file at `path`, or the part of it that `headers` ask for. Its `ETag`
+/// names the file as it is now, so an interrupted download goes on where it
+/// stopped and starts again only when the file has changed (R25-12).
 pub(crate) async fn serve_range(
     path: &str,
     size: i64,
     headers: &HeaderMap,
     content_type: &'static str,
 ) -> Result<Response, AppError> {
-    let mut f = tokio::fs::File::open(path)
-        .await
-        .map_err(|_| AppError::NotFound("file".into()))?;
+    let missing = |_| AppError::NotFound("file".into());
+    let mut f = tokio::fs::File::open(path).await.map_err(missing)?;
+    let tag = file_tag(&f.metadata().await.map_err(missing)?);
+    let asked = |name| headers.get(name).and_then(|v| v.to_str().ok());
+    // Android's download manager goes on only with the file it began.
+    if asked(header::IF_MATCH).is_some_and(|held| held != "*" && !held.contains(&tag)) {
+        return Ok(StatusCode::PRECONDITION_FAILED.into_response());
+    }
+    // A browser asks whether what it kept still holds.
+    if asked(header::IF_NONE_MATCH).is_some_and(|held| held.contains(&tag)) {
+        return Ok((StatusCode::NOT_MODIFIED, [(header::ETAG, tag)]).into_response());
+    }
+    let changed = asked(header::IF_RANGE).is_some_and(|held| held != tag);
     let total = size.max(0) as u64;
-    let (start, end, status) = match parse_range(headers, total) {
+    let range = if changed {
+        RangeResult::Full
+    } else {
+        parse_range(headers, total)
+    };
+    let (start, end, status) = match range {
         RangeResult::Full => (0, total.saturating_sub(1), StatusCode::OK),
         RangeResult::Partial(s, e) => (s, e, StatusCode::PARTIAL_CONTENT),
         RangeResult::Unsatisfiable => {
@@ -2163,6 +2182,7 @@ pub(crate) async fn serve_range(
         .status(status)
         .header(header::CONTENT_TYPE, content_type)
         .header(header::CONTENT_LENGTH, len)
+        .header(header::ETAG, tag)
         .header(header::ACCEPT_RANGES, "bytes");
     if status == StatusCode::PARTIAL_CONTENT {
         builder = builder.header(
@@ -2173,6 +2193,13 @@ pub(crate) async fn serve_range(
     builder
         .body(Body::from_stream(stream))
         .map_err(|e| AppError::Internal(e.to_string()))
+}
+
+/// An `ETag` of a file's size and the time it was last written.
+fn file_tag(file: &std::fs::Metadata) -> String {
+    let changed = file.modified().unwrap_or(UNIX_EPOCH);
+    let changed = changed.duration_since(UNIX_EPOCH).unwrap_or_default();
+    format!("\"{:x}-{:x}\"", file.len(), changed.as_nanos())
 }
 
 enum RangeResult {

@@ -1,6 +1,7 @@
 package org.parlour.phone
 
 import Owner
+import posterPath
 import android.app.DownloadManager
 import android.graphics.Bitmap
 import android.net.Uri
@@ -97,16 +98,18 @@ class DownloadsTest {
         store.edit().clear().putString("https://home.example.com", """{"identity":{"server_id":"srv"},"addresses":{},"token":"t","admin":false}""").commit()
     }
 
-    private fun show() {
+    /** What the server answers with. */
+    private var status = 200
+    private val client by lazy {
         val picture = java.io.ByteArrayOutputStream().also { Bitmap.createBitmap(300, 300, Bitmap.Config.ARGB_8888).apply { eraseColor(0xff2e5a7a.toInt()) }.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
+        OkHttpClient.Builder().addInterceptor { chain ->
             if (!reachable) throw IOException()
             val asked = chain.request()
-            Response.Builder().request(asked).protocol(Protocol.HTTP_1_1).code(200).message("")
+            Response.Builder().request(asked).protocol(Protocol.HTTP_1_1).code(status).message("")
                 .body(if ("artwork" in asked.url.encodedPath) picture.toResponseBody() else answer(asked).toResponseBody()).build()
         }.build()
-        ui.setContent { ParlourPhone(Accounts(store, client), listening) }
     }
+    private fun show() = ui.setContent { ParlourPhone(Accounts(store, client), listening) }
     private fun signIn() {
         click("home.example.com"); click("Alex")
         if (pin) { ui.onNode(hasSetTextAction()).performTextInput("4321"); click("Continue") }
@@ -312,6 +315,21 @@ class DownloadsTest {
         click("Pause")
         shown("Parlour can't be reached. Your place is kept on this device and sent later.")
         reachable = true
+        ui.mainClock.advanceTimeBy(31_000)
+        until("not sent") { sent.any { it.startsWith("POST sync/progress") && "\"position_ms\":80000" in it } }
+    }
+
+    @Test fun aDownloadPlaysWhileTheServerAnswersWithErrors() {
+        assumeFalse(isTv)
+        show(); signIn(); download(); back()
+        status = 500
+        click("Downloads"); click("Tidewater"); click("Resume at 1:10")
+        moved(20_000, 80_000)
+        click("Pause")
+        shown("Parlour can't be reached. Your place is kept on this device and sent later.")
+        val own = Connection("https://home.example.com", "t", client).apply { keep = listening.keep }
+        assertTrue(kotlinx.coroutines.runBlocking { own.cover(posterPath("t", large = true)) }.isNotEmpty())
+        status = 200
         ui.mainClock.advanceTimeBy(31_000)
         until("not sent") { sent.any { it.startsWith("POST sync/progress") && "\"position_ms\":80000" in it } }
     }

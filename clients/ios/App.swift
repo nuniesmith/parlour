@@ -262,6 +262,8 @@ private final class Downloads: NSObject, KeptFiles, URLSessionDownloadDelegate {
     var finished: (() -> Void)?
     private var session: URLSession!
     private var running = [String: Int64]()
+    /// What interrupted transfers go on from. iOS ends them all when the app is swiped away.
+    private var rests = [String: Data]()
     private var waiting: [() -> Void]? = []
     private let network = NWPathMonitor()
 
@@ -322,7 +324,8 @@ private final class Downloads: NSObject, KeptFiles, URLSessionDownloadDelegate {
         var request = URLRequest(url: url)
         request.allowsCellularAccess = !wifi
         request.allowsExpensiveNetworkAccess = !wifi
-        let task = session.downloadTask(with: request)
+        // A rest has the address it began with. When that has run out, the next try starts again.
+        let task = rests.removeValue(forKey: path).map(session.downloadTask(withResumeData:)) ?? session.downloadTask(with: request)
         task.taskDescription = path + "\n" + sha256
         running[path] = 0
         task.resume()
@@ -331,6 +334,8 @@ private final class Downloads: NSObject, KeptFiles, URLSessionDownloadDelegate {
     func arrived(path: String) -> Int64 { running[path] ?? -1 }
 
     func cancel(folder: String) {
+        // What is asked for next can be allowed on another network.
+        rests = rests.filter { !$0.key.hasPrefix(folder + "/") }
         session.getAllTasks { tasks in
             for task in tasks where self.target(task)?.path.hasPrefix(folder + "/") == true { task.cancel() }
         }
@@ -347,15 +352,16 @@ private final class Downloads: NSObject, KeptFiles, URLSessionDownloadDelegate {
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        guard let (path, sha256) = target(downloadTask), (downloadTask.response as? HTTPURLResponse)?.statusCode == 200,
-              digest(location) == sha256 else { return }
+        // The SHA-256 alone decides. The answer's status is 206 after an interruption.
+        guard let (path, sha256) = target(downloadTask), digest(location) == sha256 else { return }
         // Fails when the download was removed meanwhile, with its folder.
         try? FileManager.default.moveItem(at: location, to: root.appendingPathComponent(path))
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let path = target(task)?.path else { return }
-        DispatchQueue.main.async { self.running[path] = nil }
+        let rest = (error as? URLError)?.downloadTaskResumeData
+        DispatchQueue.main.async { self.running[path] = nil; self.rests[path] = rest }
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {

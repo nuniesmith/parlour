@@ -20,10 +20,10 @@ for one developer with AI assistance, not promises.
 - [x] R25-07 P1 iPhone: a profile switch that fails leaves no one's pages behind.
 - [x] R25-08 P1 A report is saved for the profile that is playing.
 - [x] R25-09 P2 Apps: an unsent newer place counts.
-- [ ] R25-10 P2 Apps: downloads open while the server answers with errors.
-- [ ] R25-11 P2 Apps: a damaged list of downloads doesn't lock the profile.
-- [ ] R25-12 P2 Downloads resume.
-- [ ] R25-13 P3 Apps: updating a download while it plays.
+- [x] R25-10 P2 Apps: downloads open while the server answers with errors (D177).
+- [x] R25-11 P2 Apps: a damaged list of downloads doesn't lock the profile.
+- [x] R25-12 P2 Downloads resume.
+- [x] R25-13 P3 Apps: updating a download while it plays.
 - [x] R25-57 P1 Apps: a place is on the phone before it is sent.
 - [x] R25-58 P1 Apps: a profile switch without an answer mixes nothing.
 - [x] R25-59 P1 Apps: a payment stays with who paid it.

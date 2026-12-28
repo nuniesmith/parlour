@@ -3882,3 +3882,16 @@ with a word.
   - While the server still prepares a film, the iPhone shows the length from the
     library. A jump past the part that is ready stops at its end, and the player says
     that the rest is still being prepared.
+- **D177. A download goes on where it stopped, and plays while the server is in
+  trouble.** Decided 2026-12-28, in the full review.
+  - The server names each file in its `ETag` by its size and the time it was last
+    written. An interrupted download goes on with the same file, and begins again when
+    the file has changed. The SHA-256 still decides whether it is kept.
+  - What is on the phone stands in for any answer the server can't give: none at all,
+    an error, or a sign-in it no longer takes. Two answers do count: the title is no
+    longer there, or someone else is watching (D173).
+  - When the list of downloads on a phone is damaged, the downloads are removed,
+    because nothing else says what the files are. The places reached in them stay and
+    are still sent. The Downloads page says what happened.
+  - A book goes on playing while its download is updated: the next file it opens is a
+    new one, at the same place in the book. If the download is removed, it streams.

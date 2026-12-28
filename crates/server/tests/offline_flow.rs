@@ -646,18 +646,26 @@ async fn offline_flow() {
     }
     // No server path leaks into a manifest.
     assert!(!m.to_string().contains(&root.to_string_lossy().to_string()));
-    // A resumed download: Range.
-    let res = http
-        .get(format!("{base}{}", files[0]["url"].as_str().unwrap()))
-        .header("Range", "bytes=299990-")
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(res.status().as_u16(), 206);
-    assert_eq!(
-        res.bytes().await.unwrap().to_vec(),
-        track0[299_990..].to_vec()
-    );
+    // R25-12: an interrupted download goes on where it stopped. iOS asks with
+    // If-Range, Android's download manager with If-Match.
+    let resume = |url: &str, name: &'static str, tag: &str| {
+        let asking = http
+            .get(format!("{base}{url}"))
+            .header("Range", "bytes=199990-")
+            .header(name, tag);
+        async move {
+            let res = asking.send().await.unwrap();
+            (res.status().as_u16(), res.bytes().await.unwrap().to_vec())
+        }
+    };
+    let url1 = files[1]["url"].as_str().unwrap();
+    let res = http.get(format!("{base}{url1}")).send().await.unwrap();
+    let tag = res.headers()["etag"].to_str().unwrap().to_string();
+    let rest = track1[199_990..].to_vec();
+    assert_eq!(resume(url1, "If-Range", &tag).await, (206, rest.clone()));
+    assert_eq!(resume(url1, "If-Match", &tag).await, (206, rest));
+    // A browser that has the file is told so.
+    assert_eq!(resume(url1, "If-None-Match", &tag).await, (304, vec![]));
     let ch = m["chapters"].as_array().unwrap();
     assert_eq!(ch.len(), 2);
     assert_eq!(ch[1]["title"], "Book Two");
@@ -705,6 +713,13 @@ async fn offline_flow() {
         .await;
     let v2 = m2["version"].as_str().unwrap().to_string();
     assert_ne!(v2, v1, "a changed file is a new version: the copy is stale");
+    // A download of it that was interrupted before starts again.
+    assert_eq!(
+        resume(url1, "If-Range", &tag).await,
+        (200, track1b.clone()),
+        "the rest of another file"
+    );
+    assert_eq!(resume(url1, "If-Match", &tag).await, (412, vec![]));
     assert_eq!(m2["files"][0]["sha256"], sha_hex(&track0), "track 1 kept");
     assert_eq!(
         m2["files"][1]["sha256"],

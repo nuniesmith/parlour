@@ -21,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -110,9 +111,10 @@ class Connection(val base: String, val token: String? = null, private val client
         return if (isPicture(path)) withContext(Dispatchers.Default) { Base64.encodeToString(lighter(answer), Base64.NO_WRAP) } else answer.decodeToString()
     }
 
-    /** Artwork, from the device when the server can't be reached. */
+    /** Artwork, from the device when the server can't give it. */
     internal suspend fun cover(path: String) = try { bytes(path) }
-        catch (e: IOException) { keep?.saved(path)?.let { Base64.decode(it, Base64.DEFAULT) } ?: throw e }
+        catch (e: CancellationException) { throw e }
+        catch (e: Exception) { keep?.saved(path)?.let { Base64.decode(it, Base64.DEFAULT) } ?: throw e }
 
     /** A picture from outside the server, asked for without the sign-in. */
     suspend fun picture(address: String) = withContext(Dispatchers.IO) {

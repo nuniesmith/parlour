@@ -71,6 +71,7 @@ internal fun NextDownloads(keep: Keep, series: Video) = Column(verticalArrangeme
 /** [offline]: opened without the server, from the sign-in screen. */
 internal fun LazyListScope.downloads(keep: Keep, offline: Boolean, enabled: Boolean, open: (Kept) -> Unit, remove: (String) -> Unit) {
     if (offline) item { Quiet("You are using Parlour without the server. Your place is kept on this device and sent when you next sign in.") }
+    if (keep.damaged) item { Quiet("The list of downloads on this device was damaged, so the downloads were removed. Download them again.") }
     if (keep.kept.isEmpty()) item { Text("Nothing downloaded. Open a title and choose Download.") }
     items(keep.kept, key = { it.id }) { item ->
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

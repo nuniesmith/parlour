@@ -32,6 +32,8 @@ class KeepTest {
     private class Rig(val test: TestScope) {
         val folder = Folder()
         var reachable = true
+        /** What the server answers with instead. */
+        var trouble: Exception? = null
         var offline = false
         var slow = 0L
         var refused = false
@@ -61,6 +63,7 @@ class KeepTest {
         private suspend fun server(profile: String?, method: String, path: String, body: String?): String {
             if (slow > 0) kotlinx.coroutines.delay(slow)
             if (!reachable) throw Unreachable()
+            trouble?.let { throw it }
             if (profile != active) throw OtherProfile()
             if (body != null) sent.add("$method $path" to Json.parseToJsonElement(body).jsonObject)
             return when {
@@ -215,6 +218,32 @@ class KeepTest {
         assertEquals("Tides", rig.api.book("b").title, "its page moved to the new version")
     }
 
+    @Test fun aBookPlaysOnThroughAnUpdate() = runTest {
+        val rig = Rig(this); rig.signIn(); rig.downloaded()
+        val output = BookPlayerTest.Output { currentTime }
+        val player = rig.play(output)
+        player.play(); rig.after(5000)
+        // Cut into other files, which start at 0, 20 and 50 s.
+        rig.manifest = manifest("v2", "cc", "dd", "ee").replace(":60000", ":20000").replace(":120000", ":50000")
+        rig.keep.download("b", false, "Tides", "Ann"); rig.after(1)
+        listOf("cc", "dd", "ee").forEach(rig.folder::arrive); rig.after(1000)
+        // The phone has let go of the file that played.
+        output.events!!.failed(); rig.after(1)
+        assertEquals("srv-me/b/cc.mp3 @${player.position}", output.loads.last())
+        output.pause(); output.events!!.ended(); rig.after(1)
+        assertEquals("srv-me/b/dd.mp3 @0", output.loads.last())
+        assertTrue(player.playing); assertNull(player.error)
+        // Its first files again, and the end of one that isn't there any more.
+        rig.manifest = manifest("v3", "aa", "bb")
+        rig.keep.download("b", false, "Tides", "Ann"); rig.after(1)
+        listOf("aa", "bb").forEach(rig.folder::arrive); rig.after(1000)
+        output.pause(); output.events!!.ended(); rig.after(1)
+        assertEquals("srv-me/b/aa.mp3 @50000", output.loads.last(), "by its place in the book")
+        rig.keep.remove("b")
+        output.pause(); output.events!!.ended(); rig.after(1)
+        assertEquals("https://h/api/v1/one @60000", output.loads.last(), "it streams on")
+    }
+
     @Test fun cancellingAnUpdateKeepsWhatWasThere() = runTest {
         val rig = Rig(this); rig.signIn(); rig.downloaded()
         rig.manifest = manifest("v2", "aa", "cc")
@@ -296,6 +325,26 @@ class KeepTest {
         assertEquals(5000, currentTime - before)
         assertEquals("picture", rig.api.poster("b"))
         assertFailsWith<Unreachable> { rig.reachable = false; rig.api.book("other") }
+    }
+
+    @Test fun aServerInTroubleIsLikeNone() = runTest {
+        val rig = Rig(this); rig.signIn(); rig.downloaded()
+        // iOS says what is wrong in words, Android with an exception of its own.
+        for (trouble in listOf(TransportError("Check your username, password or profile PIN."), IllegalStateException("500"))) {
+            rig.keep.at("b", false, 20_000, false)
+            rig.trouble = trouble
+            assertEquals(20_000, rig.api.book("b").progress!!.positionMs)
+            assertEquals("picture", rig.api.poster("b"))
+            val player = rig.play(BookPlayerTest.Output { currentTime })
+            player.play(); rig.after(20_000)
+            assertTrue(player.playing && player.away); assertNull(player.error)
+            rig.trouble = null; rig.sent.clear(); rig.after(15_000)
+            assertFalse(player.away)
+            assertEquals("50000", rig.bodies("POST sync/progress").last()["progress"]!!.jsonArray.single().jsonObject["position_ms"]!!.jsonPrimitive.content)
+            player.close(); rig.after(1)
+        }
+        rig.trouble = Gone()
+        assertFailsWith<Gone> { rig.api.book("b") }
     }
 
     @Test fun listeningOfflineKeepsThePlaceAndSendsItOnce() = runTest {
@@ -560,6 +609,25 @@ class KeepTest {
         assertEquals("Lantern Bay", page.keptAs(old).seriesTitle)
         assertEquals("Its own name", page.copy(seriesTitle = "Its own name").keptAs(old).seriesTitle)
         assertEquals(null, page.keptAs(old.copy(by = "")).seriesTitle, "a film is in no show")
+    }
+
+    @Test fun aDamagedFileLocksNobodyOut() = runTest {
+        val rig = Rig(this); rig.signIn(); rig.downloaded()
+        rig.keep.at("b", false, 20_000, false)
+        val (list, places) = listOf("srv-me/kept.json", "srv-me/heard.json").map { it to rig.folder.held.getValue(it) }
+        rig.folder.held[places.first] = places.second.dropLast(5); rig.open()
+        assertEquals("On this device · 1 kB", rig.keep.line(rig.item()), "the downloads don't go with the places")
+        rig.folder.held[places.first] = places.second
+        for (rest in listOf("", list.second.dropLast(5))) {
+            rig.folder.held[list.first] = rest; rig.folder.held["srv-me/b/aa.mp3"] = "sound"
+            rig.open()
+            assertTrue(rig.keep.damaged && rig.keep.kept.isEmpty())
+            assertEquals(setOf(places.first), rig.folder.held.keys, "nobody could play or remove the rest")
+        }
+        rig.sent.clear(); rig.keep.push()
+        assertEquals(1, rig.bodies("POST sync/progress").size, "the place still goes out")
+        rig.downloaded(); rig.open()
+        assertNotNull(rig.item().copy); assertFalse(rig.keep.damaged)
     }
 
     @Test fun sizesReadNaturally() = assertEquals(listOf("1 kB", "312 MB", "1.0 GB", "1.3 GB"), listOf(100L, 312_400_000L, 1_000_000_000L, 1_250_000_000L).map(::size))

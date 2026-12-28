@@ -63,10 +63,12 @@ interface KeptFiles {
 
 private val wire = Json { ignoreUnknownKeys = true }
 
+/** What was stored as [this], or null when it is damaged. */
+private inline fun <reified T> String.stored() = try { wire.decodeFromString<T>(this) } catch (_: IllegalArgumentException) { null }
+
 /** Everyone with downloads on this device, for listening without the server. */
 internal fun KeptFiles.owners() = folders().mapNotNull { folder ->
-    read("$folder/$SHELF")?.let { runCatching { wire.decodeFromString<Shelf>(it) }.getOrNull() }
-        ?.takeIf { shelf -> shelf.kept.any { it.copy != null } }?.owner
+    read("$folder/$SHELF")?.stored<Shelf>()?.takeIf { shelf -> shelf.kept.any { it.copy != null } }?.owner
 }
 
 /** Removes everything kept from [server], for every profile. */
@@ -90,9 +92,12 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
         private set
     private val folder = owner.folder
     private val jobs = SupervisorJob(scope.coroutineContext[Job])
-    internal var kept by mutableStateOf(files.read("$folder/$SHELF")?.let { wire.decodeFromString<Shelf>(it).kept }.orEmpty())
+    internal var kept by mutableStateOf(emptyList<Kept>())
         private set
-    private var heard = files.read("$folder/$HEARD")?.let { wire.decodeFromString<Heard>(it) } ?: Heard()
+    /** The list of downloads could not be read, so they were removed: nothing else says what the files are. */
+    internal var damaged = false
+        private set
+    private var heard = files.read("$folder/$HEARD")?.stored<Heard>() ?: Heard()
     private val got = mutableStateMapOf<String, Long>()
     private val notes = mutableStateMapOf<String, String>()
     private val changed = mutableStateListOf<String>()
@@ -102,6 +107,14 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
     private var collecting: String? = null
 
     init {
+        files.read("$folder/$SHELF")?.let { list ->
+            val shelf = list.stored<Shelf>()
+            if (shelf != null) kept = shelf.kept else {
+                damaged = true
+                files.cancel(folder); files.write(folder, null)
+                files.write("$folder/$HEARD", wire.encodeToString(heard))
+            }
+        }
         // The name, PIN and address can have changed since.
         if (kept.isNotEmpty()) save()
         files.whenReady { kept.filter { it.wanted }.forEach { work(it.id) } }
@@ -241,14 +254,14 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
     }
 
     /** Sends one request, or answers it from what is kept. A null [send]: the app is offline on purpose.
-     *  With a kept answer at hand, a slow server isn't waited for. */
+     *  With a kept answer at hand, a slow server isn't waited for, and one in trouble isn't needed. */
     suspend fun answer(method: String, path: String, send: (suspend () -> String)?): String {
         val item = if (method == "GET") kept.find { it.id != collecting && it.copy?.let { copy -> at(copy, path) >= 0 } == true } else null
         val asked = now()
         val ask: (suspend () -> String)? = send?.let { suspend {
             // What was heard here goes first, so that the title's page says the newer place.
             if (method == "GET" && heard.places.any { !it.sent && path.substringBefore('?').endsWith("/" + it.id) }) try { push() }
-                catch (e: CancellationException) { throw e } catch (_: TransportError) { /* Its own request says what is wrong. */ }
+                catch (e: CancellationException) { throw e } catch (_: Exception) { /* Its own request says what is wrong. */ }
             it()
         } }
         if (item == null) {
@@ -256,7 +269,8 @@ class Keep internal constructor(private var api: Phone, private val files: KeptF
             placed(method, path, fresh, asked)
             return fresh
         }
-        val fresh = if (ask == null) null else try { withTimeoutOrNull(5000) { ask() } } catch (_: Unreachable) { null }
+        val fresh = if (ask == null) null else try { withTimeoutOrNull(5000) { ask() } }
+            catch (e: CancellationException) { throw e } catch (e: Exception) { if (e.isRefusal) throw e; null }
         val copy = find(item.id)?.copy
         if (fresh == null) {
             val text = copy?.let { files.read(answer(item, it, path)) } ?: throw Unreachable()

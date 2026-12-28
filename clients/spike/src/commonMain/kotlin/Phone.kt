@@ -609,6 +609,10 @@ class Gone : TransportError("That is no longer on the server.")
 /** This sign-in is on another profile than the one a request named (D173). */
 class OtherProfile : TransportError("Choose who is watching again.")
 
+/** The server answered, and this profile can't have it. Any other failure is the server's or the
+ *  network's trouble, and what is on the device stands in for it. */
+internal val Exception.isRefusal get() = this is Gone || this is OtherProfile
+
 internal fun serverId(identity: JsonElement) = identity.jsonObject["server_id"]?.jsonPrimitive?.contentOrNull
 
 /** A 503 to [Phone.ready]: the server is still making the copy. */
