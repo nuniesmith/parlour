@@ -115,20 +115,22 @@ define when to check each item. Device checks stay open after code merges.
 - [x] R21-08 P2 Document and verify [UI/API coverage](docs/UI-API.md).
 - [x] R21-09 Add read-only [MCP checks](docs/MCP.md) for a test profile.
 - [x] R21-10 Add confirmed MCP playback and scan trials.
-- [ ] R21-11 Record private environment and hardware checks. Sullivan's run is [recorded](docs/HARDWARE-CHECKS.md); hardware rows and the two phone checks deferred (D109). Owed: off-peak cache reuse, which needs `PARLOUR_PRETRANSCODE_UTC` on Sullivan, or its deferral.
+- [ ] R21-11 Record private environment and hardware checks. Sullivan's run is [recorded](docs/HARDWARE-CHECKS.md); hardware rows and the two phone checks deferred (D109). Owed: off-peak cache reuse, which needs `PARLOUR_PRETRANSCODE_UTC` on Oryx, or its deferral.
 - [ ] R21-12 Record household device results separately by platform.
 
-**Current position (2026-12-23):** Parlour runs daily on the owner's
-server, and since D131 it is open to testers and contributors.
-- **Built:** the server and web UI, software transcoding, recommendations,
-  requests, import and export, segments, audiobooks, podcasts, Live TV and
-  radio, and the iOS, Android and Fire TV apps.
-- **Built, but never run on the real thing:** GPU transcoding (T26, D109),
-  and the Android and Fire TV apps (N5, S5).
-- **Next to build:** polish of the phone apps (S5, D162).
+**Current position (2026-12-28):** Parlour runs daily on the owner's
+server, which is Oryx since D139, and since D131 it is open to testers and
+contributors.
+- **Built:** the server and web UI, transcoding, recommendations, requests,
+  import and export, segments, music, audiobooks, podcasts, Live TV and
+  radio, and the iOS, Android and Fire TV apps with downloads on the phones.
+  Everything the full review found is fixed.
+- **Built, but never seen to work on the real thing:** a film converted on
+  Oryx's card (T26), and the Android and Fire TV apps (N5, S5).
+- **Next to build:** what the cutover week and the device checks turn up. No
+  open task can start before them or a decision of the owner's.
 - **Waiting for the owner:** the cutover week (E4), the device checks
-  (R21-11, R21-12), a trial payment from a real wallet (P2.0-4), and the
-  questions in `docs/OFFLINE-VIDEO.md`.
+  (R21-11, R21-12), and a trial payment from a real wallet (P2.0-4).
 
 Unchecked boxes below are the open work. The dated notes under each task
 are its history.

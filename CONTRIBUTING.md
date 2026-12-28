@@ -23,7 +23,7 @@ private way to talk.
 - Contributions are under the [MIT licence](LICENSE).
 - AI tools are fine. You answer for the result, so run it and read it first.
   [AGENTS.md](AGENTS.md) has the instructions agents follow here; its notes
-  about Sullivan and Princess are for the maintainer's own machines.
+  about Oryx, Sullivan and Princess are for the maintainer's own machines.
 
 ## Set up
 

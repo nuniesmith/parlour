@@ -13,7 +13,7 @@ One Rust binary + PostgreSQL. The SvelteKit web UI is built as a static
 SPA and embedded in the binary (`rust-embed`). No Node at runtime, no
 Redis, no S3 requirement, no plugin runtime, no multi-node clustering.
 
-Deployment target today: the owner's media host (sullivan), replacing
+Deployment target today: the owner's server (Oryx, D139), replacing
 Emby. A Docker Compose of `parlour + postgres` is the install.
 
 **One server per database.** No clustering also means the job queue
