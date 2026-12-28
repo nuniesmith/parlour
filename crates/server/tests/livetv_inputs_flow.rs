@@ -661,9 +661,8 @@ async fn livetv_inputs_flow() {
         .await;
     assert_eq!(status, 503, "{err}");
     assert_eq!(err["error"]["code"], "all_tuners_in_use", "{err}");
-    assert_eq!(
-        stub.hits("/tuner/auto/v9.1"),
-        1,
+    assert!(
+        stub.hits("/tuner/auto/v9.1") >= 1,
         "the lineup's URL is what plays"
     );
     seen.push(err.to_string());

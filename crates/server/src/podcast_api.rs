@@ -933,7 +933,7 @@ async fn put_progress(
              (profile_id, episode_id, position_ms, duration_ms, finished, finished_at,
               last_listened_at, updated_at, hidden, client_updated_at)
          VALUES ($1, $2, $3, $4, $5, CASE WHEN $6 = 'now' THEN now() END,
-                 CASE WHEN $7 THEN now() END, now(), $8, COALESCE($9, now()))
+                 CASE WHEN $7 THEN now() END, now(), $8, LEAST($9, now()))
          ON CONFLICT (profile_id, episode_id) DO UPDATE SET
              position_ms = $3,
              duration_ms = COALESCE($4, book_progress.duration_ms),
@@ -945,7 +945,7 @@ async fn put_progress(
                                      ELSE book_progress.last_listened_at END,
              updated_at = now(),
              hidden = $8,
-             client_updated_at = COALESCE($9, now())
+             client_updated_at = LEAST($9, now())
          RETURNING position_ms, duration_ms, finished, finished_at, last_listened_at,
                    updated_at, hidden, client_updated_at",
     )

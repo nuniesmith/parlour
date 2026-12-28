@@ -68,11 +68,6 @@ pub const REPLAY_MAX_RECORDS: usize = 100;
 /// record could bring back progress someone cleared.
 pub const REPLAY_MAX_AGE_DAYS: i64 = crate::sync::TOMBSTONE_DAYS;
 
-/// How far ahead of the server's clock an app's clock may run before
-/// its record counts as being in the future (CL3's allowance). A record
-/// from the future would win every later comparison.
-pub const REPLAY_CLOCK_SKEW_SECS: i64 = crate::listening::UPLOAD_CLOCK_SKEW_SECS;
-
 /// How many files are hashed at once, server-wide: a first manifest of
 /// a large book reads every byte of it once.
 const HASHING_AT_ONCE: usize = 2;
@@ -1021,6 +1016,9 @@ async fn video_manifest(
         None => return no(manifest, NotDownloadable::Converting),
         Some(None) => return no(manifest, NotDownloadable::Changing),
     };
+    if !source.captions_ready(&app).await? {
+        return no(manifest, NotDownloadable::Converting);
+    }
     let token = crate::playback::make_download_token(
         &app.playback,
         source.file_id(),
@@ -1094,8 +1092,9 @@ pub struct ValidReplay {
     pub position_ms: i64,
     pub finished: Option<bool>,
     pub hidden: Option<bool>,
-    /// Cut to the microsecond the database keeps, so a retry compares
-    /// equal to what its first send stored.
+    /// Never later than the server's time (D179), and cut to the
+    /// microsecond the database keeps, so a retry compares equal to what
+    /// its first send stored.
     pub at: DateTime<Utc>,
 }
 
@@ -1119,7 +1118,7 @@ pub enum ReplayStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReplayReject {
-    /// No target or two, a negative position, or a time in the future.
+    /// No target or two, or a negative position.
     Invalid,
     /// Made more than [`REPLAY_MAX_AGE_DAYS`] ago.
     TooOld,
@@ -1143,11 +1142,9 @@ pub fn validate_replay(
     if r.position_ms < 0 {
         return Err((Invalid, "position_ms must not be negative".into()));
     }
-    let at = DateTime::from_timestamp_micros(r.client_updated_at.timestamp_micros())
-        .unwrap_or(r.client_updated_at);
-    if at > now + Duration::seconds(REPLAY_CLOCK_SKEW_SECS) {
-        return Err((Invalid, "client_updated_at is in the future".into()));
-    }
+    // Kept as sent, a time from a clock that runs fast would win every later comparison.
+    let at = r.client_updated_at.min(now);
+    let at = DateTime::from_timestamp_micros(at.timestamp_micros()).unwrap_or(at);
     if at < now - Duration::days(REPLAY_MAX_AGE_DAYS) {
         return Err((
             TooOld,
@@ -1734,14 +1731,6 @@ mod tests {
             reason(&record(-1, "2026-11-30T11:00:00Z")),
             ReplayReject::Invalid
         );
-        // The future: 5 min of skew is allowed, a moment more isn't.
-        let edge = at(NOW) + Duration::seconds(REPLAY_CLOCK_SKEW_SECS);
-        assert!(validate_replay(&record(0, &edge.to_rfc3339()), at(NOW)).is_ok());
-        let past_edge = edge + Duration::milliseconds(1);
-        assert_eq!(
-            reason(&record(0, &past_edge.to_rfc3339())),
-            ReplayReject::Invalid
-        );
         // 90 days back is taken; a moment older isn't.
         let oldest = at(NOW) - Duration::days(REPLAY_MAX_AGE_DAYS);
         assert!(validate_replay(&record(0, &oldest.to_rfc3339()), at(NOW)).is_ok());
@@ -1757,6 +1746,9 @@ mod tests {
     fn replay_times_are_cut_to_the_databases_microsecond() {
         let v = validate_replay(&record(0, "2026-11-30T11:00:00.123456789Z"), at(NOW)).unwrap();
         assert_eq!(v.at, at("2026-11-30T11:00:00.123456Z"));
+        // From a clock that runs fast, it is the server's.
+        let v = validate_replay(&record(0, "2027-11-30T11:00:00Z"), at(NOW)).unwrap();
+        assert_eq!(v.at, at(NOW));
     }
 
     #[test]

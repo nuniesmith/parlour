@@ -51,6 +51,11 @@ class ListeningTest {
     private val writes = CopyOnWriteArrayList<String>()
     private val reads = CopyOnWriteArrayList<String>()
     private var bookmarks = "[]"
+    /** The profile the server has this sign-in on. */
+    private var who = "p"
+    /** The profile each kind of write last named, and what was asked in nobody's name. */
+    private val named = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val unnamed = CopyOnWriteArrayList<String>()
     /** How long the server takes to save a place. */
     private var slow = 0L
 
@@ -147,7 +152,8 @@ class ListeningTest {
         return when {
             path == "server/identity" -> """{"server_id":"test"}"""
             path == "profiles" -> """[{"id":"p","name":"Alex","has_pin":false},{"id":"q","name":"Sam","has_pin":false}]"""
-            path == "auth/me" -> """{"active_profile":{"id":"p","name":"Alex","has_pin":false}}"""
+            path == "auth/me" -> """{"active_profile":{"id":"$who","name":"${if (who == "p") "Alex" else "Sam"}","has_pin":false}}"""
+            path.endsWith("/select") -> "{}".also { who = path.split('/')[1] }
             path == "feedback" -> "{}"
             path.startsWith("recommendations") || path.startsWith("requests") -> "[]"
             path == "home" -> """{"libraries":[${if (musical) """{"name":"Music","id":"m","kind":"music"},""" else ""}{"name":"Audiobooks","id":"b","kind":"audiobooks"},{"name":"Podcasts","id":"o","kind":"podcasts"}]}"""
@@ -197,7 +203,12 @@ class ListeningTest {
         androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(!isTv)
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val asked = chain.request().run { "$method ${url.encodedPath.substringAfter("/api/v1/")}" }
-            val refused = refusal?.takeIf { it.first == asked }?.second
+            val profile = chain.request().header("X-Parlour-Profile")
+            val open = listOf("server/", "profiles", "auth/").any { it in asked }
+            if (profile != null) named[asked] = profile else if (!open) unnamed += asked
+            // As the real one does: what plays keeps its profile, and is all that may differ.
+            val stray = !open && profile != who && "playback/" !in asked && !asked.endsWith("/progress")
+            val refused = refusal?.takeIf { it.first == asked }?.second ?: 412.takeIf { stray }
             val body = if (refused != null) "{}".toResponseBody() else if ("artwork" in asked) picture.toResponseBody() else answer(chain.request()).toResponseBody()
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(refused ?: 200).message("").body(body).build()
         }.build()
@@ -293,7 +304,10 @@ class ListeningTest {
         ui.onAllNodesWithText("Boost this show").assertCountEquals(0)
     }
 
-    @After fun quiet() { ui.runOnIdle { listening.close() } }
+    @After fun quiet() {
+        ui.runOnIdle { listening.close() }
+        assertEquals("asked in nobody's name", emptyList<String>(), unnamed.toList())
+    }
 
     private fun until(what: String, check: () -> Boolean) = try { ui.waitUntil(10_000) { ui.waitForIdle(); check() } }
         catch (e: ComposeTimeoutException) { throw AssertionError("$what: $writes $reads", e) }
@@ -334,15 +348,15 @@ class ListeningTest {
         wrote("""POST playback/start 70000 "Parlour Android" "t"""")
         shown("Slack")
         picture("listen-book")
+        heardTo(12_000)
         click("Pause")
-        wrote("PUT audiobooks/t/progress 70000")
-        ui.runOnIdle { decoder.move(12_000) }
+        wrote("PUT audiobooks/t/progress 72000")
         click("+30 s")
-        wrote("PUT audiobooks/t/progress 100000")
+        wrote("PUT audiobooks/t/progress 102000")
         ui.runOnIdle { listening.close() }
-        shown("Resume at 1:40")
-        click("Resume at 1:40")
-        loaded("/api/v1/t/two", 40_000)
+        shown("Resume at 1:42")
+        click("Resume at 1:42")
+        loaded("/api/v1/t/two", 42_000)
         // A chapter in the other file.
         ui.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToIndex(5)
         picture("listen-chapters")
@@ -388,8 +402,9 @@ class ListeningTest {
         click("Resume at 1:10")
         loaded("/api/v1/t/two", 10_000)
         wrote("""POST playback/start 70000 "Parlour Android" "t"""")
+        heardTo(12_000)
         back()
-        shown("50 s left")
+        shown("48 s left")
         picture("listen-mini")
         // The same profile keeps its book.
         profiles()
@@ -399,12 +414,34 @@ class ListeningTest {
         slow = 500
         profiles()
         click("Sam")
-        wrote("POST profiles/q/select")
+        // The last place gets there after the switch, and is still Alex's.
+        wrote("""POST playback/stopped 72000 "t"""")
+        assertTrue("$writes", writes.indexOf("PUT audiobooks/t/progress 72000") > writes.indexOf("POST profiles/q/select"))
+        assertEquals(listOf("p", "p", "q"), listOf("PUT audiobooks/t/progress", "POST playback/stopped", "GET home").map { named[it] })
         ui.runOnIdle { assertNull(listening.player) }
-        val all = writes.toList()
-        assertTrue("$all", all.indexOf("PUT audiobooks/t/progress 70000") in 0 until all.indexOf("POST profiles/q/select"))
-        assertTrue("$all", all.indexOf("POST playback/stopped 70000 \"t\"") in 0 until all.indexOf("POST profiles/q/select"))
-        assertTrue("$all", all.last() == "POST profiles/q/select")
+    }
+
+    @Test fun aSwitchThatFailsMixesNobodysPages() {
+        start()
+        // The server takes the choice, and its answer is lost. Alex's pages are still there, and ask as Alex.
+        profiles()
+        refusal = "POST profiles/q/select" to 500; who = "q"
+        click("Sam")
+        shown("Server returned 500. Check your server version and access.")
+        refusal = null
+        back()
+        click(if (isTv) "Tidewater" else "Home")
+        shown("Choose who is watching again.")
+        click("Alex")
+        shown("Audiobooks")
+        // This time the choice works, and Home doesn't.
+        profiles()
+        refusal = "GET home" to 500
+        click("Sam")
+        shown("Server returned 500. Check your server version and access.")
+        assertEquals("q", who)
+        back()
+        shown("home.example.com")
     }
 
     @Test fun booksAreSearchedMarkedAndFinished() {

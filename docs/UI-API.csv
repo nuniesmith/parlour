@@ -39,7 +39,7 @@ Web,admin set explicit,PUT,/api/v1/admin/profiles/{id}/explicit,admin,none,no,ad
 Web,all sessions,GET,/api/v1/admin/listening/sessions,admin,none,no,Read,every_route_is_guarded: guard only; success gap,lib/ListeningHistory.svelte:31 → all_sessions listening.rs:1184
 Web,all sessions,GET,/api/v1/admin/listening/sessions,admin,none,no,Read,every_route_is_guarded: guard only; success gap,lib/ListeningHistory.svelte:46 → all_sessions listening.rs:1184
 Web,apply,POST,/api/v1/admin/audiobooks/{id}/match,admin,none,no,apply,every_route_is_guarded: guard only; success gap,lib/BookMatch.svelte:56 → apply book_match.rs:298
-Web,apply endpoint,POST,/api/v1/admin/items/{id}/metadata/apply,admin,none,no,apply endpoint,every_route_is_guarded: guard only; success gap,routes/admin/metadata:26 → apply_endpoint metadata.rs:770
+Web,apply endpoint,POST,/api/v1/admin/items/{id}/metadata/apply,admin,none,no,apply endpoint,metadata_flow_end_to_end: 200 matched; 502 refusal,lib/ItemMatch.svelte (item page and admin/metadata) → apply_endpoint metadata.rs
 Web,apply upload,POST,/api/v1/admin/import/{id}/apply,admin,none,no,Apply reviewed restore,import_flow: 202 job,routes/admin/import-export:197 → apply_upload import/mod.rs:525
 Web,approve,POST,/api/v1/admin/requests/{id}/approve,admin,none,no,Approve for dispatch,metadata_flow_end_to_end: 204 then 409,routes/requests:12–148 → decide requests.rs:283
 Web,artwork library endpoint,POST,/api/v1/admin/libraries/{id}/artwork,admin,none,no,Queue artwork job,every_route_is_guarded: guard only; success gap,routes/admin/library:260 → artwork_library_endpoint metadata.rs:774
@@ -116,6 +116,7 @@ Web,get item,GET,/api/v1/items/{id},profile,visible library + content policy,yes
 Web,get item,GET,/api/v1/items/{id},profile,visible library + content policy,yes,Read,playback_flow: detail returns saved position,routes/watch/[id]:1000 → get_item catalog.rs:433
 Web,get item,GET,/api/v1/items/{id},profile,visible library + content policy,yes,Read,playback_flow: detail returns saved position,routes/watch/[id]:429 → get_item catalog.rs:433
 Web,get job,GET,/api/v1/admin/jobs/{id},admin,none,no,Read,metadata_flow_end_to_end: wait_job checks succeeded,routes/admin/import-export:217 → get_job catalog.rs:436
+Web,get job,GET,/api/v1/admin/jobs/{id},admin,none,no,Read,metadata_flow_end_to_end: wait_job checks succeeded,routes/admin/library/emby-import:71 → get_job catalog.rs:436
 Web,get library,GET,/api/v1/libraries/{id},profile,visible library + content policy,yes,Read,every_route_is_guarded: guard only; success gap,routes/library/[id]:65 → get_library libraries.rs:635
 Web,get library admin,GET,/api/v1/admin/libraries/{id},admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/library:45 → get_library_admin libraries.rs:640
 Web,get playlist,GET,/api/v1/playlists/{id},profile,own playlist; visible entries,yes,Read,every_route_is_guarded: guard only; success gap,routes/playlist/[id]:36 → get_playlist playlists.rs:850
@@ -161,15 +162,16 @@ Web,list books,GET,/api/v1/audiobooks,profile,visible library + content policy,y
 Web,list channels,GET,/api/v1/admin/livetv/libraries/{id}/channels,admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/livetv/channels:48 → list_channels livetv_admin.rs:2053
 Web,list channels,GET,/api/v1/livetv/channels,profile,visible library + content policy,yes,Read,every_route_is_guarded: guard only; success gap,routes/livetv:37 → list_channels livetv_viewer.rs:840
 Web,list collections,GET,/api/v1/collections,profile,visible library + content policy,yes,Read,every_route_is_guarded: guard only; success gap,lib/AddToCollection.svelte:20 → list_collections collections.rs:485
+Web,list bundles,GET,/api/v1/admin/export,admin,none,no,Read,export_flow: listed after the job is gone,routes/admin/import-export → list_bundles export/mod.rs
 Web,list collections,GET,/api/v1/collections,profile,visible library + content policy,yes,Read,every_route_is_guarded: guard only; success gap,lib/BookShelf.svelte:122 → list_collections collections.rs:485
 Web,list invites,GET,/api/v1/admin/invites,admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/users:144 → list_invites invites.rs:361
 Web,list items,GET,/api/v1/libraries/{id}/items,profile,visible library + content policy,yes,Read,metadata_flow_end_to_end: matched Test Movie in list; web_api_flow: pages by limit/after in each sort; home_flow: favourites,routes/library/[id]:41 → list_items catalog.rs:432
+Web,library filters,GET,/api/v1/libraries/{id}/filters,profile,visible library + content policy,yes,Read,web_api_flow: values; max_rating_flow: none above the cap,routes/library/[id] → list_filters catalog.rs
 Web,list jobs,GET,/api/v1/admin/jobs,admin,none,no,Read,every_route_is_guarded: guard only; success gap,lib/ServerDashboard.svelte:50 → list_jobs catalog.rs:435
 Web,list jobs,GET,/api/v1/admin/jobs,admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/import-export:125 → list_jobs catalog.rs:435
 Web,list jobs,GET,/api/v1/admin/jobs,admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/import-export:57 → list_jobs catalog.rs:435
 Web,list jobs,GET,/api/v1/admin/jobs,admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/jobs:33 → list_jobs catalog.rs:435
-Web,list jobs,GET,/api/v1/admin/jobs,admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/library/emby-import:43 → list_jobs catalog.rs:435
-Web,list jobs,GET,/api/v1/admin/jobs,admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/library/emby-import:65 → list_jobs catalog.rs:435
+Web,list jobs,GET,/api/v1/admin/jobs,admin,none,no,Read,every_route_is_guarded: guard only; success gap,routes/admin/library/emby-import:53 → list_jobs catalog.rs:435
 Web,list libraries,GET,/api/v1/libraries,profile,visible library + content policy,yes,Read,every_route_is_guarded: guard only; success gap,lib/session.svelte.ts:41 → list_libraries libraries.rs:634
 Web,list notices,GET,/api/v1/admin/notices,admin,none,no,Read,every_route_is_guarded: guard only; success gap,lib/ServerDashboard.svelte:51 → list_notices notices.rs:702
 Web,list playlists,GET,/api/v1/playlists,profile,own playlist; visible entries,yes,Read,every_route_is_guarded: guard only; success gap,lib/AddToPlaylist.svelte:31 → list_playlists playlists.rs:846
@@ -278,7 +280,7 @@ Web,search,GET,/api/v1/admin/audiobooks/{id}/match/search,admin,none,no,Read,eve
 Web,search,GET,/api/v1/requests/search,profile,uncapped matching library,yes,Query upstream,every_route_is_guarded: guard only; success gap,routes/requests:12–148 → search requests.rs:279
 Web,search,GET,/api/v1/search,profile,"visible library + content policy; podcasts: explicit setting; channels and stations: not hidden, or admin",yes,Read,"search_flow: episodes, podcasts, channels and stations by their access rules; device_tokens_flow: bearer gets items array; gap: ranking",routes/search:43 → search discover.rs:953
 Web,search directory,POST,/api/v1/admin/libraries/{id}/podcasts/search,admin,none,no,Query provider,every_route_is_guarded: guard only; success gap,routes/admin/podcasts:165 → search_directory podcast_admin.rs:761
-Web,search endpoint,GET,/api/v1/admin/metadata/search,admin,none,no,Query metadata provider,every_route_is_guarded: guard only; success gap,routes/admin/metadata:44 → search_endpoint metadata.rs:783
+Web,search endpoint,GET,/api/v1/admin/metadata/search,admin,none,no,Query metadata provider,metadata_flow_end_to_end: 200 candidates,lib/ItemMatch.svelte (item page and admin/metadata) → search_endpoint metadata.rs
 Web,search stations,POST,/api/v1/admin/livetv/libraries/{id}/stations/search,admin,none,no,Query directory,every_route_is_guarded: guard only; success gap,routes/admin/livetv/radio:98 → search_stations radio.rs:790
 Web,search transcripts,GET,/api/v1/podcasts/transcript-search,profile,visible library + content policy,yes,Read,"podcast_refresh_flow: words, prefixes, first passage, grants and explicit rule; page checked by hand",routes/search → search_transcripts podcast_api.rs
 Web,seasons,GET,/api/v1/requests/seasons/{id},profile,uncapped matching library,yes,Query upstream,every_route_is_guarded: guard only; success gap,routes/discover:38 → seasons requests.rs:281

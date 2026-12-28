@@ -86,6 +86,8 @@ additive; the statuses are unchanged):
 - **2026-12-02, review/fix loop.** The framework's 400 / 415 / 422
   answers are JSON (above), and a failed AAC copy is 500
   `conversion_failed` instead of 500 `internal_error` (§5.6).
+- **2026-12-27, D173.** A request can name its profile, and is refused with a
+  412 when another one is in use (§3.3). Without the header nothing changes.
 
 ---
 
@@ -309,6 +311,16 @@ A token also reads, adds to and clears its own profile's recent searches:
 
   `POST /profiles/{id}/select` changes that selection on this device
   only. Protected profiles require a PIN, with the web's rate limit.
+
+  **Name the profile with every request (D173),** in the header
+  `X-Parlour-Profile: <profile id>`. The answer to a `select` can get lost,
+  and then the server acts as another profile than the app shows. With the
+  name it never does: it answers as that profile, or with a 412
+  `other_profile` when the token is on another one. The app then asks who is
+  using it, and keeps its outboxes for the profile they belong to. What still
+  plays for the profile that was left is the exception: its reports and
+  places are taken until it stops. `/auth/*` and `/profiles*` don't look at
+  the header.
 - **Never an admin.** `is_admin` is false for a token everywhere, even
   an admin's own.
 - **No expiry.** It lasts until it is revoked.
@@ -623,6 +635,10 @@ token** in its query string:
 - **Range.** Originals and AAC copies are served with HTTP Range
   (`206 Partial Content`, `Accept-Ranges: bytes`), so playback seeks
   and downloads resume.
+- **`ETag`.** It names the file as it is now: its size and the time it was
+  last written. Send it back to go on with the same file. With `If-Range` a
+  changed file comes whole (`200`), with `If-Match` it is a `412`. With
+  `If-None-Match` a file you hold already is a `304`.
 
 **The stream routes:**
 
@@ -983,7 +999,7 @@ The same book with no `?client=` lists the originals:
 | `container`, `codec` | Always the source's |
 | `delivery` | `file` or `aac`. It is **always present**: `file` when no `?client=` was sent (CL6 reading 1) |
 | `plan` | The decision for the named profile (§5.4). `null` without `?client=` |
-| `url` | Fetch with Range; a download can resume. It carries a 6-hour stream token, needs no header, and stops when the device token is revoked |
+| `url` | Fetch with Range; a download can resume, with the answer's `ETag` (§5.2). It carries a 6-hour stream token, needs no header, and stops when the device token is revoked |
 | `version` | A hash over the kind, the id, and every file's id, size and SHA-256 in order. It changes when any file is added, removed, reordered, changed or re-made, and it differs between profiles that get different files. `null` when not downloadable |
 | `total_bytes` | The sum of `size_bytes` |
 | `urls_expire_at` | When the URLs' tokens run out. After that, ask again |
@@ -1068,7 +1084,7 @@ Content-Type: application/json
 | `position_ms` | **Required.** Where the app was, book-global for a book. Not negative; clamped onto the book or episode |
 | `finished` | Optional. Without it, the library's finish rule decides from the position |
 | `hidden` | Optional: hidden from Continue Listening. Without it, a moved position clears the flag and an unmoved one keeps it |
-| `client_updated_at` | **Required.** When the app made this state, by its own clock. It is what the rule compares |
+| `client_updated_at` | **Required.** When the app made this state, by its own clock. It is what the rule compares. One that is ahead of the server's clock counts as now (D179) |
 
 **A film or an episode of a show (D142)** follows the same rule, against the
 time its position was last set. `finished` is "watched": 90% of the length sets
@@ -1126,8 +1142,8 @@ only be refused again.
 - **Age.** A record more than **90 days** old by `client_updated_at` is
   `too_old`: CL2's tombstone window, which the cleared-progress rule
   needs.
-- **Clock.** A record more than **5 minutes ahead** of the server's
-  clock is `invalid`, since it would win every later comparison. Times
+- **Clock.** A record from a clock that runs fast counts as made when it
+  arrives. With its own time it would win every later comparison. Times
   are cut to the microsecond before they are compared, so a retry in
   nanoseconds still matches.
 - **Batch.** **1–100 records** per call, each book or episode once: the
@@ -1151,7 +1167,7 @@ only be refused again.
 | | `PUT …/progress` (online) | `POST /sync/progress` (replay) |
 |---|---|---|
 | Conflict rule | last arrival wins | newer client time wins |
-| `client_updated_at` | optional (the server's time when absent) | required |
+| `client_updated_at` | optional (the server's time when absent or ahead) | required |
 | `position_ms` | optional | required |
 | `finished: false` on a finished book | un-finishing by hand: the position goes to 0 | the app's state: the position stays as sent |
 | `last_listened_at`, `finished_at` | the server's time | the app's `client_updated_at` |
@@ -1190,7 +1206,7 @@ Content-Type: application/json
 |---|---|
 | `id` | **Required.** The app's UUID for this session. Not the nil UUID |
 | `item_id` / `episode_id` | Exactly one |
-| `started_at`, `ended_at` | **Required.** The app's clock, RFC 3339. `ended_at` is not before `started_at` |
+| `started_at`, `ended_at` | **Required.** The app's clock, RFC 3339. `ended_at` is not before `started_at`. When it is ahead of the server's clock, the session ended now, and both move back by the same time (D179) |
 | `start_position_ms`, `position_ms` | **Required**, not negative. Where it started and ended, book-global |
 | `duration_ms` | Optional: the book's or episode's length as the app knows it |
 | `listened_ms` | Optional: listening time, pauses excluded. Without it, how far the position moved forward. Either way it is capped at `ended_at − started_at` |
@@ -1210,7 +1226,7 @@ Content-Type: application/json
 | `created` | Stored for the first time |
 | `updated` | Uploaded before and different now. Stored again: last arrival wins |
 | `unchanged` | Uploaded before, identically. Nothing written (a retry) |
-| `rejected` | Not stored. `reason`: `invalid` (fields don't make a session, `ended_at` more than 5 min ahead of the server, a negative position, the nil id), `too_old` (started more than 90 days ago), `not_found` (gone or out of reach), `conflict` (the id is taken by another session: another profile's, a live one, or one on another book) |
+| `rejected` | Not stored. `reason`: `invalid` (fields don't make a session, a negative position, the nil id), `too_old` (started more than 90 days ago), `not_found` (gone or out of reach), `conflict` (the id is taken by another session: another profile's, a live one, or one on another book) |
 
 **Any status takes the session out of the outbox.**
 
@@ -1222,8 +1238,8 @@ Content-Type: application/json
 On a network error or 5xx, resend the batch: the ids make it safe.
 
 **What an uploaded session is:**
-- a closed session (`end_reason: "stopped"`) with the app's times as
-  sent, and `uploaded_at` set to the server's time;
+- a closed session (`end_reason: "stopped"`) with the app's times, and
+  `uploaded_at` set to the server's time;
 - one `playback.listened` Activity line, at first upload;
 - counted in the stats on the day it started by the app's clock;
 - in every device's next sync.
@@ -1267,7 +1283,7 @@ Content-Type: application/json
 **How a write is applied:**
 - **Last arrival wins.** The online write compares nothing.
 - **Times.** `client_updated_at` is stored as sent, or the server's time
-  when absent. `updated_at` is always the server's.
+  when it is absent or ahead of that. `updated_at` is always the server's.
 - **The position** is clamped onto the book.
 - **Finishing.** A position at the library's finishing point finishes
   the book. `finished: false` on a finished book puts the position back
@@ -1351,6 +1367,7 @@ These never sync through the server, and there is no route for them:
 | 400 `bad_request` / 415 `unsupported_media_type` / 422 `unprocessable` | A body that isn't JSON (400), has no JSON content type (415), or has a missing or mistyped field (422). The whole call is refused. The `message` is the framework's sentence | JSON (plain text before 2026-12-02) |
 | 401 `unauthorized` | `not signed in` (no credential); `device token not recognised` (revoked, malformed, a disabled user, a non-Bearer header); `device tokens aren't accepted here` (a route off the allowlist); `media access denied` (a stream URL with an expired or missing token); `this device was signed out` (a stream URL minted under a revoked token); `this stream was stopped` (an admin stop) | JSON |
 | 404 `not_found` | Gone, **or out of the profile's reach**: no grant, or an explicit show or episode with D41 off. The two are never told apart. On the sign-in, `no such profile` | JSON |
+| 412 `other_profile` | The request named a profile, and the token is on another one (§3.3) | JSON |
 | 409 `conflict` | A live progress report after an admin stop; a playlist duplicate or a reorder that doesn't name every entry | JSON |
 | 429 `rate_limited` | Sign-in backoff; the message gives the seconds left | JSON |
 | 500 `conversion_failed` | An AAC copy that can't be made (§5.6) | JSON |

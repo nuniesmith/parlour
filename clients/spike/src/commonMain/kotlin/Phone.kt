@@ -1,4 +1,4 @@
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import parlour.api.*
 
@@ -17,12 +17,23 @@ internal fun phoneOrigin(input: String): String {
 
 internal fun List<Viewer>.automaticViewer() = singleOrNull()?.takeUnless { it.hasPin }
 
+/** What signs a request: the app's [token], and the [profile] whose page asks, once one was chosen.
+ *  The server answers as that profile or refuses, whatever was chosen since (D173). */
+class Signed(val token: String, val profile: String?)
+
 /** [client]: the server's name for the kind of device, which decides the formats it sends. */
 /** [plays]: formats this device was found to play, beyond what every one of its [client]s does. Only music asks. */
-class Phone(private val client: String = "ios", private var token: String? = null, private val plays: () -> String = { "" },
-            private val request: suspend (method: String, path: String, body: String?, token: String?) -> String) {
+/** [profile]: whose pages this serves. */
+class Phone(private val client: String = "ios", private var token: String? = null, private val plays: () -> String = { "" }, val profile: String? = null,
+            private val transport: suspend (method: String, path: String, body: String?, by: Signed?) -> String) {
+    /** The same sign-in, for the pages of [profile]. */
+    fun of(profile: String) = Phone(client, token, plays, profile, transport).also { it.admin = admin; it.server = server }
+
     private val musician get() = "client=$client" + plays().let { if (it.isEmpty()) "" else "&plays=$it" }
     private val app = if (client == "ios") "Parlour iOS" else "Parlour Android"
+
+    private suspend fun request(method: String, path: String, body: String?, token: String?) =
+        transport(method, path, body, token?.let { Signed(it, profile) })
 
     private suspend fun send(path: String, body: String?, token: String?) =
         request(if (body == null) "GET" else "POST", path, body, token)
@@ -175,10 +186,10 @@ class Phone(private val client: String = "ios", private var token: String? = nul
         send("items/$series/next-episodes", null, checkNotNull(token)))
 
     /** [audio]: the `stream_index` of the track to play (D121). [file]: one of the edition's (D158).
-     *  [part]: which of its parts (D159). */
-    suspend fun plan(id: String, audio: Int? = null, file: String? = null, part: Int? = null): Plan {
+     *  [part]: which of its parts (D159). [caps]: what this device plays as it is. */
+    suspend fun plan(id: String, audio: Int? = null, file: String? = null, part: Int? = null, caps: String = PLAIN_CAPS): Plan {
         val plan = phoneWire.decodeFromString<Plan>(send("items/$id/playback-info?client=$client" + audio?.let { "&audio=$it" }.orEmpty() +
-            file?.let { "&file_id=$it" }.orEmpty() + part?.let { "&part=$it" }.orEmpty(), PLAIN_CAPS, checkNotNull(token)))
+            file?.let { "&file_id=$it" }.orEmpty() + part?.let { "&part=$it" }.orEmpty(), caps, checkNotNull(token)))
         require(plan.itemId == id && plan.streamKind == "hls" && plan.streamUrl.startsWith("/api/v1/"))
         return plan
     }
@@ -454,10 +465,12 @@ class Phone(private val client: String = "ios", private var token: String? = nul
         return if (stopped) null else phoneWire.decodeFromString<Started>(answer).sessionId
     }
 
-    suspend fun report(plan: Plan, position: Long, session: String? = null, stopped: Boolean = false): String {
+    /** [moved]: false when the player still stands where it last reported. The saved place then stays as it is. */
+    suspend fun report(plan: Plan, position: Long, session: String? = null, stopped: Boolean = false, moved: Boolean = true): String {
         val event = if (session == null) "start" else if (stopped) "stopped" else "progress"
         val body = buildJsonObject {
             put("item_id", plan.itemId); put("file_id", plan.fileId); put("position_ms", position)
+            if (!moved) put("moved", false)
             plan.durationMs?.let { put("duration_ms", it) }
             plan.transcodeId?.let { put("transcode_id", it) }
             if (session == null) put("client_name", app) else put("session_id", session)
@@ -471,28 +484,39 @@ class Phone(private val client: String = "ios", private var token: String? = nul
  *  player's first report that isn't a stop, so leaving before playback
  *  (the caption picker's Cancel, a failed open) reports nothing and
  *  counts no play. What [keep] has plays from the device, also without
- *  the server. [edition]: a file of the one that was chosen (D158). */
-class PlaybackReports(private val phone: Phone, plan: Plan, private val keep: Keep? = null, private var edition: String? = null) {
+ *  the server. [edition]: a file of the one that was chosen (D158).
+ *  [caps]: what this device plays as it is. */
+class PlaybackReports(private val phone: Phone, plan: Plan, private val keep: Keep? = null, private var edition: String? = null, private var caps: String = PLAIN_CAPS,
+                      private val clock: () -> Long = ::wallClock) {
     var plan = plan
         private set
     private var session: String? = null
+    /** The first report, until it is answered. Sent again, the server would count another viewing. */
+    private var starting: Deferred<String>? = null
     private var begun = false
     private var stoppedByAdmin = false
+    /** The file and the place in it that were last saved. A player that stands still, or is closed
+     *  hours later, doesn't save it again: another device may have moved on since. */
+    private var saved: Pair<String, Long>? = null
+    /** Where the stream last broke off, and when. */
+    private var broke: Pair<Long, Long>? = null
 
     /** Reports one player event. Returns true once an admin has stopped
      *  the session (R21-04): the player closes, offers no retry, and
      *  nothing more is reported. A failed player asks the server first,
      *  because a stop revokes the stream and looks like a media error. */
     suspend fun event(position: Long, stopped: Boolean, failed: Boolean = false): Boolean {
-        val keep = keep?.takeIf { plan.kept } ?: return tell(position, stopped, failed)
+        val here = plan.fileId to position
+        val moved = here != saved
+        val keep = keep?.takeIf { plan.kept } ?: return tell(position, moved, stopped, failed).also { if (session != null) saved = here }
         if (stoppedByAdmin) return true
         if (!begun && stopped) return false
         begun = true
         // On the device first. The server hears it now, or from Keep.push() later.
-        keep.at(plan, position)
+        if (moved) { keep.at(plan, position); saved = here }
         try {
-            val admin = withTimeoutOrNull(5000) { tell(position, stopped, failed) } ?: return false
-            if (session != null) keep.told(plan.itemId, position)
+            val admin = withTimeoutOrNull(5000) { tell(position, moved, stopped, failed) } ?: return false
+            if (session != null && moved) keep.told(plan.itemId, position)
             return admin
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (_: Gone) { session = null }
@@ -500,16 +524,21 @@ class PlaybackReports(private val phone: Phone, plan: Plan, private val keep: Ke
         return false
     }
 
-    private suspend fun tell(position: Long, stopped: Boolean, failed: Boolean): Boolean {
+    private suspend fun tell(position: Long, moved: Boolean, stopped: Boolean, failed: Boolean): Boolean {
         if (stoppedByAdmin) return true
-        val current = session
-        if (current == null) {
-            if (!stopped) session = phone.report(plan, position)
-            return false
+        val current = session ?: run {
+            val first = starting == null
+            if (first && stopped) return false
+            // It goes on when nobody waits for it any longer.
+            val start = starting ?: CoroutineScope(currentCoroutineContext().minusKey(Job)).async { phone.report(plan, position, moved = moved) }.also { starting = it }
+            val id = try { start.await() } finally { if (start.isCompleted) starting = null }
+            session = id
+            if (first) return false
+            id
         }
         if (!stopped || failed) {
             try {
-                phone.report(plan, position, current)
+                phone.report(plan, position, current, moved = moved)
             } catch (_: StoppedByAdmin) {
                 // The server saved the position with its 409.
                 stoppedByAdmin = true
@@ -519,7 +548,7 @@ class PlaybackReports(private val phone: Phone, plan: Plan, private val keep: Ke
                 if (!stopped) throw e // Still send the final stop after a failed probe.
             }
         }
-        if (stopped) phone.report(plan, position, current, true)
+        if (stopped) phone.report(plan, position, current, true, moved)
         return false
     }
 
@@ -529,8 +558,27 @@ class PlaybackReports(private val phone: Phone, plan: Plan, private val keep: Ke
      *  stream still plays. */
     suspend fun audio(streamIndex: Int, position: Long): Plan {
         if (session != null && event(position, stopped = false)) throw StoppedByAdmin()
-        // Of a film in parts, this part again, wherever the saved place is.
-        return phone.plan(plan.itemId, streamIndex, if (plan.part != null) plan.fileId else edition, plan.part?.index).also { plan = it }
+        return same(streamIndex)
+    }
+
+    /** Of a film in parts, this part again, wherever the saved place is. */
+    private suspend fun same(audio: Int?) =
+        phone.plan(plan.itemId, audio, if (plan.part != null) plan.fileId else edition, plan.part?.index, caps).also { plan = it }
+
+    /** The stream broke off at [position]. The server ends a conversion that nobody asks for, as
+     *  during a long pause, so it is asked for again. One that never began to play, or that breaks
+     *  off at the same place at once, comes as what every phone plays from then on (D176). Null once
+     *  that has failed too. */
+    suspend fun again(position: Long): Plan? {
+        if (plan.kept) return null
+        if (session != null && event(position, stopped = false)) throw StoppedByAdmin()
+        val now = clock()
+        if (session == null || broke?.let { (place, at) -> position - place in 0..10_000 && now - at < 100_000 } == true) {
+            if (caps == PLAIN_CAPS) return null
+            caps = PLAIN_CAPS
+        }
+        broke = position to now
+        return same(plan.audioStreamIndex)
     }
 
     /** Ends this episode, or this part of a film, at [position] and opens the next. A lost stop
@@ -542,10 +590,10 @@ class PlaybackReports(private val phone: Phone, plan: Plan, private val keep: Ke
         try { event(position, stopped = true) }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (_: Exception) {}
-        session = null; begun = false
-        if (next == null) return phone.plan(plan.itemId, plan.audioStreamIndex, part!!.fileId, part.index).also { plan = it }
+        session = null; starting = null; begun = false
+        if (next == null) return phone.plan(plan.itemId, plan.audioStreamIndex, part!!.fileId, part.index, caps).also { plan = it }
         edition = null
-        return (keep?.plan(next.id) ?: phone.plan(next.id)).also { plan = it }
+        return (keep?.plan(next.id) ?: phone.plan(next.id, caps = caps)).also { plan = it }
     }
 }
 
@@ -564,6 +612,13 @@ class Unreachable : TransportError("Could not reach Parlour. Check the address a
 
 /** The server no longer has it, or not for this profile. */
 class Gone : TransportError("That is no longer on the server.")
+
+/** This sign-in is on another profile than the one a request named (D173). */
+class OtherProfile : TransportError("Choose who is watching again.")
+
+/** The server answered, and this profile can't have it. Any other failure is the server's or the
+ *  network's trouble, and what is on the device stands in for it. */
+internal val Exception.isRefusal get() = this is Gone || this is OtherProfile
 
 internal fun serverId(identity: JsonElement) = identity.jsonObject["server_id"]?.jsonPrimitive?.contentOrNull
 

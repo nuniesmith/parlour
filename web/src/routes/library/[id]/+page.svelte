@@ -1,16 +1,16 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
+  import type { Snapshot } from '@sveltejs/kit';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { api } from '$lib/api';
   import BookShelf from '$lib/BookShelf.svelte';
+  import { nothingChosen, type Chosen } from '$lib/chosen';
   import MusicShelf from '$lib/MusicShelf.svelte';
   import Pick from '$lib/Pick.svelte';
   import PodcastShelf from '$lib/PodcastShelf.svelte';
   import Poster from '$lib/Poster.svelte';
   import type { Item } from '$lib/types';
-
-  const PAGE = 60;
 
   const SORTS = [
     ['title', 'Title'],
@@ -19,74 +19,115 @@
     ['rating', 'Top rated'],
   ];
 
-  let items = $state<Item[]>([]);
-  let bothKinds = $state(false);
-  let allGenres = $state<string[]>([]);
-  let allRatings = $state<string[]>([]);
-  let allYears = $state<number[]>([]);
+  const FILTERS = ['kind', 'genre', 'rating', 'year', 'unwatched', 'favorite'] as const;
+
+  let items = $state.raw<Item[]>([]);
+  /** What there is to filter by. */
+  let offered = $state<{ kinds: string[]; genres: string[]; ratings: string[]; years: number[] }>();
   let error = $state<string | null>(null);
   let loading = $state(true);
-  let visible = $state(PAGE);
 
-  let kind = $state('');
-  let genre = $state('');
-  let rating = $state('');
-  let year = $state('');
-  let unwatched = $state(false);
-  let favorite = $state(false);
-  let sort = $state('title');
-  const narrowed = $derived(!!(kind || genre || rating || year) || unwatched || favorite);
+  let chosen = $state<Chosen>({
+    ...nothingChosen,
+    genre: page.url.searchParams.get('genre') ?? '',
+  });
+  export const snapshot: Snapshot<Chosen> = {
+    capture: () => $state.snapshot(chosen),
+    restore: (was) => {
+      chosen = { ...nothingChosen, ...was };
+      // A page that has just opened asks once it knows what it is.
+      if (libraryKind && !shelf) void load();
+    },
+  };
+  const narrowed = $derived(FILTERS.some((name) => chosen[name]));
 
-  function clear() {
-    kind = genre = rating = year = '';
-    unwatched = favorite = false;
+  function toggle(name: 'unwatched' | 'favorite') {
+    chosen[name] = chosen[name] ? '' : 'true';
     void load();
   }
 
+  function clear() {
+    for (const name of FILTERS) chosen[name] = '';
+    void load();
+  }
+
+  // Only the rows on the screen are drawn, and a few more either way: every
+  // poster of a large library takes seconds (R25-73). The grid is as high as
+  // if they all were.
+  const SPARE = 3;
+  let grid: HTMLDivElement | null = $state(null);
+  let width = $state(0);
+  let columns = $state(1);
+  /** A row's height, with the gap under it. */
+  let row = $state(0);
+  let first = $state(0);
+  let last = $state(1);
+  const rows = $derived(Math.ceil(items.length / columns));
+  /** The first title on the screen. */
+  let top = 0;
+
+  async function look() {
+    const poster = grid?.firstElementChild;
+    if (!grid || !poster) return;
+    const { gridTemplateColumns, rowGap } = getComputedStyle(grid);
+    const across = gridTemplateColumns.split(' ').length;
+    const height = poster.getBoundingClientRect().height + parseFloat(rowGap);
+    let above = -grid.getBoundingClientRect().top;
+    // Turning a phone keeps that title there.
+    const turned = across !== columns && top > 0;
+    if (turned) above = Math.floor(top / across) * height;
+    else top = Math.max(0, Math.floor(above / height)) * across;
+    columns = across;
+    row = height;
+    first = Math.max(0, Math.floor(above / height) - SPARE);
+    last = Math.ceil((above + window.innerHeight) / height) + SPARE;
+    if (!turned) return;
+    await tick();
+    window.scrollBy(0, grid.getBoundingClientRect().top + above);
+  }
+
+  $effect(() => {
+    void [items, width, grid];
+    untrack(() => void look());
+  });
+
   // The letters down the side (D163), in title order only.
   const LETTERS = ['#', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
-  let grid: HTMLDivElement | null = $state(null);
 
   async function jump(letter: string) {
     const found = letter === '#' ? 0 : items.findIndex((i) => i.sort_title.localeCompare(letter, 'en', { sensitivity: 'base' }) >= 0);
     // Nothing from this letter on: the end of the library.
     const index = found < 0 ? items.length - 1 : found;
-    visible = Math.max(visible, index + PAGE);
+    first = Math.floor(index / columns);
+    last = first + 1;
     await tick();
-    grid?.children[index]?.scrollIntoView({ block: 'start' });
+    grid?.children[index % columns]?.scrollIntoView({ block: 'start' });
+    void look();
   }
 
-  let sentinel: HTMLDivElement | null = $state(null);
+  let asked = 0;
 
   async function load() {
+    const mine = ++asked;
     loading = true;
-    const params = new URLSearchParams();
-    if (kind) params.set('kind', kind);
-    if (genre) params.set('genre', genre);
-    if (rating) params.set('rating', rating);
-    if (year) params.set('year', year);
-    if (unwatched) params.set('unwatched', 'true');
-    if (favorite) params.set('favorite', 'true');
-    if (sort !== 'title') params.set('sort', sort);
-    const qs = params.toString();
+    const params = new URLSearchParams({ sort: chosen.sort });
+    for (const name of FILTERS) if (chosen[name]) params.set(name, chosen[name]);
     const { data, error: err } = await api<Item[]>(
-      `/api/v1/libraries/${page.params.id}/items${qs ? `?${qs}` : ''}`,
+      `/api/v1/libraries/${page.params.id}/items?${params}`,
     );
+    // A slow answer to what was chosen before.
+    if (mine !== asked) return;
     loading = false;
+    error = data ? null : (err ?? 'Could not load this library.');
     if (data) {
       items = data;
-      visible = PAGE;
-      if (allGenres.length === 0) {
-        bothKinds = new Set(data.map((i) => i.kind)).size > 1;
-        allGenres = [...new Set(data.flatMap((i) => i.genres))].sort();
-        allRatings = [...new Set(data.map((i) => i.content_rating).filter(Boolean) as string[])].sort();
-        allYears = [...new Set(data.map((i) => i.year).filter(Boolean) as number[])].sort(
-          (a, b) => b - a,
-        );
-      }
-    } else {
-      error = err ?? 'Could not load this library.';
+      first = top = 0;
     }
+  }
+
+  async function loadFilters() {
+    const { data } = await api<typeof offered>(`/api/v1/libraries/${page.params.id}/filters`);
+    if (data) offered = data;
   }
 
   // Audiobooks libraries list books instead (Phase 10, AB5),
@@ -94,6 +135,7 @@
   // albums (D147); the library's kind decides
   // which view this page is.
   let libraryKind = $state<string | null>(null);
+  const shelf = $derived(['audiobooks', 'podcasts', 'music'].includes(libraryKind ?? ''));
 
   onMount(async () => {
     const { data, error: err } = await api<{ kind: string }>(`/api/v1/libraries/${page.params.id}`);
@@ -113,30 +155,20 @@
       return;
     }
     libraryKind = data.kind;
-    if (!['audiobooks', 'podcasts', 'music'].includes(data.kind)) await load();
+    if (shelf) return;
+    void loadFilters();
+    void load();
   });
-
-  // The grid (and its sentinel) only exists once the kind is known.
-  $effect(() => {
-    if (!sentinel) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting)) visible += PAGE;
-      },
-      { rootMargin: '600px' },
-    );
-    observer.observe(sentinel);
-    return () => observer.disconnect();
-  });
-
 </script>
 
+<svelte:window onscroll={look} onresize={look} />
+
 {#if libraryKind === 'audiobooks'}
-  <BookShelf libraryId={page.params.id ?? ''} />
+  <BookShelf libraryId={page.params.id ?? ''} bind:chosen />
 {:else if libraryKind === 'podcasts'}
-  <PodcastShelf libraryId={page.params.id ?? ''} />
+  <PodcastShelf libraryId={page.params.id ?? ''} bind:chosen />
 {:else if libraryKind === 'music'}
-  <MusicShelf libraryId={page.params.id ?? ''} />
+  <MusicShelf libraryId={page.params.id ?? ''} bind:chosen />
 {:else if libraryKind === null}
   {#if error}
     <p class="error" role="alert">{error}</p>
@@ -147,18 +179,20 @@
   <div class="toolbar">
     <div class="choices" role="group" aria-label="Sort">
       {#each SORTS as [id, label] (id)}
-        <button type="button" aria-pressed={sort === id} onclick={() => { sort = id; void load(); }}>{label}</button>
+        <button type="button" aria-pressed={chosen.sort === id} onclick={() => { chosen.sort = id; void load(); }}>{label}</button>
       {/each}
     </div>
     <div class="choices" role="group" aria-label="Filters">
-      <button type="button" aria-pressed={unwatched} onclick={() => { unwatched = !unwatched; void load(); }}>Unwatched</button>
-      <button type="button" aria-pressed={favorite} onclick={() => { favorite = !favorite; void load(); }}>Favourites</button>
-      {#if bothKinds}
-        <Pick name="Type" all="All types" bind:value={kind} options={[['movie', 'Movies'], ['series', 'Series']]} onchange={load} />
+      <button type="button" aria-pressed={!!chosen.unwatched} onclick={() => toggle('unwatched')}>Unwatched</button>
+      <button type="button" aria-pressed={!!chosen.favorite} onclick={() => toggle('favorite')}>Favourites</button>
+      {#if offered}
+        {#if offered.kinds.length > 1}
+          <Pick name="Type" all="All types" bind:value={chosen.kind} options={[['movie', 'Movies'], ['series', 'Series']]} onchange={load} />
+        {/if}
+        <Pick name="Genre" all="All genres" bind:value={chosen.genre} options={offered.genres} onchange={load} />
+        <Pick name="Rating" all="All ratings" bind:value={chosen.rating} options={offered.ratings} onchange={load} />
+        <Pick name="Year" all="All years" bind:value={chosen.year} options={offered.years.map(String)} onchange={load} />
       {/if}
-      <Pick name="Genre" all="All genres" bind:value={genre} options={allGenres} onchange={load} />
-      <Pick name="Rating" all="All ratings" bind:value={rating} options={allRatings} onchange={load} />
-      <Pick name="Year" all="All years" bind:value={year} options={allYears.map(String)} onchange={load} />
       {#if narrowed}<button type="button" class="clear" onclick={clear}>Clear</button>{/if}
     </div>
   </div>
@@ -170,22 +204,24 @@
   {:else if items.length === 0}
     <p class="dim">Nothing matches. Try clearing a filter — or scan the library from Server → Library.</p>
   {:else}
-    {#if sort === 'title'}
+    {#if chosen.sort === 'title'}
       <nav class="letters" aria-label="Jump to a letter">
         {#each LETTERS as letter (letter)}
           <button aria-label={letter === '#' ? 'Go to the start' : `Go to ${letter}`} onclick={() => jump(letter)}>{letter}</button>
         {/each}
       </nav>
     {/if}
-    <div class="grid" class:lettered={sort === 'title'} bind:this={grid}>
-      {#each items.slice(0, visible) as item (item.id)}
+    <div
+      class="grid"
+      class:lettered={chosen.sort === 'title'}
+      style:padding-block={`${first * row}px ${Math.max(0, rows - last) * row}px`}
+      bind:this={grid}
+      bind:clientWidth={width}
+    >
+      {#each items.slice(first * columns, last * columns) as item (item.id)}
         <Poster {item} />
       {/each}
     </div>
-    <div bind:this={sentinel} class="sentinel" aria-hidden="true"></div>
-    {#if visible < items.length}
-      <p class="dim center">Showing {Math.min(visible, items.length)} of {items.length}</p>
-    {/if}
   {/if}
 {/if}
 
@@ -243,11 +279,5 @@
   .letters button:focus-visible {
     color: var(--accent);
     font-weight: 700;
-  }
-  .sentinel {
-    height: 1px;
-  }
-  .center {
-    text-align: center;
   }
 </style>

@@ -108,6 +108,10 @@
   // The id the server gave this playback session, sent back on
   // every later report so two tabs on one item stay distinct.
   let sessionId: string | null = null;
+  // The file and the place in it that were last saved. A player that
+  // stands still, or closes hours later, says so: another device may
+  // have moved on since (D173).
+  let saved = '';
   // An admin ended this session from the Dashboard (UI3).
   let stoppedByAdmin = $state(false);
 
@@ -118,6 +122,8 @@
   // segment at 0:00 isn't skipped on the way to the resume point.
   let skipper: Skipper | null = null;
   let positioned = false;
+  // The captions to start with aren't on yet (`startCaptions`).
+  let captionsDue = false;
   let offer = $state.raw<MediaSegment | null>(null);
   let skippedNotice = $state<string | null>(null);
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -198,11 +204,14 @@
     if (kind === 'progress' && !reported) return Promise.resolve();
     const sentFor = info.file_id;
     const lengthMs = mediaDurationMs();
+    const at = positionMs ?? playheadMs();
+    const place = `${info.file_id} ${at}`;
     const body: Record<string, unknown> = {
       item_id: info.item_id,
       file_id: info.file_id,
       transcode_id: info.transcode_id,
-      position_ms: positionMs ?? playheadMs(),
+      position_ms: at,
+      moved: place === saved ? false : undefined,
       duration_ms: lengthMs ? Math.round(lengthMs) : undefined,
     };
     if (kind === 'start') {
@@ -218,16 +227,16 @@
       method: 'POST',
       body: JSON.stringify(body),
       keepalive: kind === 'stopped',
-    })
-      .then(({ status, data }) => {
-        // Answers about an episode or a part the player has since rolled
-        // on from are stale.
-        if (info?.file_id !== sentFor) return;
-        if (kind === 'start' && data) sessionId = data.session_id;
-        // 409: the server stopped this session and revoked its stream.
-        if (kind === 'progress' && status === 409) onStoppedByAdmin();
-      })
-      .catch(() => {});
+    }).then(({ status, data }) => {
+      // A 409 comes after the place was saved.
+      if ((status && status < 300) || status === 409) saved = place;
+      // Answers about an episode or a part the player has since rolled
+      // on from are stale.
+      if (info?.file_id !== sentFor) return;
+      if (kind === 'start' && data) sessionId = data.session_id;
+      // 409: the server stopped this session and revoked its stream.
+      if (kind === 'progress' && status === 409) onStoppedByAdmin();
+    });
   }
 
   /** The start report goes out once the episode is at its opening
@@ -450,26 +459,20 @@
     // episode stays, paused, and the overlay says why.
     // A picture subtitle chosen here was this episode's track.
     burnChoice = null;
-    const loaded = await Promise.all([
+    const [about, plays] = await Promise.all([
       api<ItemDetail>(`/api/v1/items/${nextId}`),
       playbackInfo(nextId, part),
-    ]).then(
-      ([d, p]) =>
-        d.data && p.data
-          ? { detail: d.data, info: p.data }
-          : (p.error ?? d.error ?? 'It could not be loaded.'),
-      (e: unknown) => (e instanceof Error ? e.message : String(e)),
-    );
+    ]);
     if (destroyed) return;
-    if (typeof loaded === 'string') {
+    if (!about.data || !plays.data) {
       rolling = false;
-      rollError = loaded;
+      rollError = plays.error ?? about.error ?? 'It could not be loaded.';
       return;
     }
-    const p = loaded.info;
+    const p = plays.data;
     hls?.destroy();
     hls = null;
-    detail = loaded.detail;
+    detail = about.data;
     info = p;
     skipper = new Skipper(p.segments, playerSkipMode(p.segment_skip, false));
     autoplay = new Autoplay(p.segments, p.autoplay_next && p.next_episode !== null);
@@ -736,10 +739,7 @@
     const part = info.part ? { file_id: info.file_id, index: info.part.index } : undefined;
     const p = sameSession
       ? { data: info, error: null }
-      : await playbackInfo(sentFor, part).catch((e: unknown) => ({
-          data: null,
-          error: errorText(e),
-        }));
+      : await playbackInfo(sentFor, part);
     // An administrator may have stopped the session meanwhile: its
     // stream stays stopped.
     if (destroyed || rolling || stoppedByAdmin || info?.item_id !== sentFor) return;
@@ -770,6 +770,8 @@
     const seq = ++attachSeq;
     growing = false;
     playError = null;
+    captionsDue = false;
+    for (const track of video.textTracks) track.mode = 'disabled';
     const url = info.stream_url;
     if (info.stream_kind === 'hls') {
       try {
@@ -844,7 +846,7 @@
         // The playhead is where a reload goes on from; reports read it again.
         reloadingAt = null;
         meter.jumped();
-        applySubtitleDefault();
+        captionsDue = true;
         positioned = true;
         checkPlayhead();
         startReports();
@@ -866,15 +868,20 @@
     return `${name}${s.is_forced ? ' (forced)' : ''}${s.is_sdh ? ' SDH' : ''}`;
   }
 
-  function applySubtitleDefault() {
-    if (!video || !info) return;
+  /** Turn on the captions to start with, once the film plays. Not sooner: a
+   *  browser plays nothing until every track that isn't disabled by then has
+   *  loaded, and the server can need minutes to read them (D175). */
+  function startCaptions() {
+    // It played for a moment before it went to the resume point.
+    if (!captionsDue || !video || !info || video.readyState < video.HAVE_FUTURE_DATA) return;
+    captionsDue = false;
+    // The viewer has chosen already.
+    if ([...video.textTracks].some((track) => track.mode === 'showing')) return;
     // textTracks line up 1:1 with the rendered <track> elements,
     // which are the playable (text, URL-bearing) subtitles in order.
     const playable = info.subtitles.filter((s) => s.text && s.url);
-    const tracks = video.textTracks;
-    for (let i = 0; i < tracks.length; i++) {
-      tracks[i].mode = playable[i]?.id === info.default_subtitle_id ? 'showing' : 'hidden';
-    }
+    const chosen = playable.findIndex((s) => s.id === info?.default_subtitle_id);
+    if (video.textTracks[chosen]) video.textTracks[chosen].mode = 'showing';
   }
 
   function begin(choice: 'resume' | 'restart') {
@@ -907,6 +914,7 @@
   function onPlaying() {
     meter.playing(performance.now());
     recovering = null;
+    startCaptions();
   }
   /** T28: where the pointer is on the scrub bar, in the film. */
   function scrubTime(e: MouseEvent): number {

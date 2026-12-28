@@ -6,7 +6,7 @@
   import Icon from './Icon.svelte';
   import { countLabel, kindLook } from './libraryKinds';
   import Shelf from './Shelf.svelte';
-  import type { LibraryTile } from './types';
+  import { artworkUrl, type LibraryTile } from './types';
 
   let { libraries }: { libraries: LibraryTile[] } = $props();
 </script>
@@ -24,7 +24,7 @@
         aria-label={`${lib.name}, ${count}`}
       >
         {#if lib.art_item_id}
-          <img src={`/api/v1/items/${lib.art_item_id}/artwork/backdrop?v=w780`} alt="" loading="lazy" />
+          <img src={artworkUrl(`items/${lib.art_item_id}/artwork/backdrop?v=w780`)} alt="" loading="lazy" />
         {/if}
         <span class="icon"><Icon name={look.icon} /></span>
         <span class="name">{lib.name}</span>

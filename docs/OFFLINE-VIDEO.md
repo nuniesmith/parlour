@@ -112,6 +112,9 @@ the skip times and which episode comes next.
 
 - **Sound:** the one track chosen on the title's page, or the profile's
   language.
+- **Text subtitles** inside the file are taken out before the download starts.
+  The server reads the whole file for that, and the manifest says `converting`
+  until it has (D175).
 - **Picture subtitles** (PGS, VobSub) aren't kept in the first version.
   Drawing them in means a full conversion per language. The page says so.
 - **Not kept:** scrub thumbnails.

@@ -1,4 +1,3 @@
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
@@ -33,12 +32,18 @@ class KeepTest {
     private class Rig(val test: TestScope) {
         val folder = Folder()
         var reachable = true
+        /** What the server answers with instead. */
+        var trouble: Exception? = null
         var offline = false
         var slow = 0L
         var refused = false
         var manifest = manifest("v1", "aa", "bb")
         var place = 10_000L
+        var length = 120_000L
+        /** The profile the server has this sign-in on. */
+        var active = "me"
         var film = film("m1")
+        var captions = { "WEBVTT" }
         var watched = 0L to false
         /** The file of the edition last played, once the film has several. */
         var last: String? = null
@@ -48,16 +53,18 @@ class KeepTest {
         val owner = Owner("srv", "me", "Jo", false, "https://h")
         lateinit var keep: Keep
         var api = phone(null)
-        private fun phone(token: String?) = Phone(token = token) { method, path, body, _ -> keep.answer(method, path, if (offline) null else ({ server(method, path, body) })) }
+        private fun phone(token: String?) = Phone(token = token) { method, path, body, by -> keep.answer(method, path, if (offline) null else ({ server(by?.profile, method, path, body) })) }.of("me")
         init { open() }
         fun open() { keep = Keep(api, folder, owner, "https://h", test.backgroundScope, plays = { """{"caps":"PLAYS"}""" }, now = { NOW + test.currentTime }) }
         /** The app starts again without a server, so nobody signs in. */
         fun restartOffline() { offline = true; api = phone("offline"); open() }
         suspend fun signIn() = api.restore("""{"token":"fixture","identity":{"server_id":"srv"}}""")
 
-        private suspend fun server(method: String, path: String, body: String?): String {
+        private suspend fun server(profile: String?, method: String, path: String, body: String?): String {
             if (slow > 0) kotlinx.coroutines.delay(slow)
             if (!reachable) throw Unreachable()
+            trouble?.let { throw it }
+            if (profile != active) throw OtherProfile()
             if (body != null) sent.add("$method $path" to Json.parseToJsonElement(body).jsonObject)
             return when {
                 path == "profiles" -> "[]"
@@ -66,7 +73,7 @@ class KeepTest {
                     "editions":[${last?.let { l -> listOf("std" to "null", "cut" to "\"Final Cut\"").joinToString(",") { (id, name) -> """{"file_id":"$id","name":$name,"selected":${id == l}}""" } }.orEmpty()}]}"""
                 path == "items/s/next-episodes" -> next
                 path == "items/g" -> """{"id":"g","title":"Night","kind":"episode"}"""
-                path.startsWith("subtitles/") -> "WEBVTT"
+                path.startsWith("subtitles/") -> captions()
                 method == "POST" && "/download" in path -> { if (refused) throw TransportError("Turned off."); manifest = none("downloading"); "" }
                 "/download" in path -> if (manifest == "gone") throw Gone() else manifest
                 path == "podcast-episodes/b?client=ios" -> """{"id":"b","podcast_id":"s","show_title":"Calm","title":"Tides","downloaded":true,
@@ -75,12 +82,16 @@ class KeepTest {
                     "tracks":[${song("w")},${song("k")}]}"""
                 path.startsWith("music/tracks/") -> """{"passages":[{"text":"Words of ${path.split('/')[2]}"}]}"""
                 path.endsWith("/chapters") -> """{"chapters":[]}"""
-                path == "audiobooks/b?client=ios" -> """{"id":"b","title":"Tides","authors":["Ann"],"duration_ms":120000,"has_cover":true,
+                path == "audiobooks/b?client=ios" -> """{"id":"b","title":"Tides","authors":["Ann"],"duration_ms":$length,"has_cover":true,
                     "progress":{"position_ms":$place,"finished":false},"tracks":[{"start_ms":0,"stream_url":"/api/v1/one"}],
                     "chapters":[{"title":"A","start_ms":0,"end_ms":120000}]}"""
                 path.endsWith("/bookmarks") -> "[]"
                 "artwork" in path -> "picture"
-                path == "sync/progress" -> """{"results":[${replies.removeFirstOrNull() ?: """{"status":"applied"}"""}]}"""
+                path == "sync/progress" && replies.isEmpty() -> {
+                    place = Json.parseToJsonElement(body!!).jsonObject["progress"]!!.jsonArray.last().jsonObject["position_ms"]!!.jsonPrimitive.long
+                    """{"results":[{"status":"applied"}]}"""
+                }
+                path == "sync/progress" -> """{"results":[${replies.removeFirst()}]}"""
                 method == "PUT" -> """{"position_ms":${Json.parseToJsonElement(body!!).jsonObject["position_ms"]},"finished":false}"""
                 path == "listening/sessions" -> """{"results":[]}"""
                 else -> """{"session_id":"s"}"""
@@ -207,6 +218,32 @@ class KeepTest {
         assertEquals("Tides", rig.api.book("b").title, "its page moved to the new version")
     }
 
+    @Test fun aBookPlaysOnThroughAnUpdate() = runTest {
+        val rig = Rig(this); rig.signIn(); rig.downloaded()
+        val output = BookPlayerTest.Output { currentTime }
+        val player = rig.play(output)
+        player.play(); rig.after(5000)
+        // Cut into other files, which start at 0, 20 and 50 s.
+        rig.manifest = manifest("v2", "cc", "dd", "ee").replace(":60000", ":20000").replace(":120000", ":50000")
+        rig.keep.download("b", false, "Tides", "Ann"); rig.after(1)
+        listOf("cc", "dd", "ee").forEach(rig.folder::arrive); rig.after(1000)
+        // The phone has let go of the file that played.
+        output.events!!.failed(); rig.after(1)
+        assertEquals("srv-me/b/cc.mp3 @${player.position}", output.loads.last())
+        output.pause(); output.events!!.ended(); rig.after(1)
+        assertEquals("srv-me/b/dd.mp3 @0", output.loads.last())
+        assertTrue(player.playing); assertNull(player.error)
+        // Its first files again, and the end of one that isn't there any more.
+        rig.manifest = manifest("v3", "aa", "bb")
+        rig.keep.download("b", false, "Tides", "Ann"); rig.after(1)
+        listOf("aa", "bb").forEach(rig.folder::arrive); rig.after(1000)
+        output.pause(); output.events!!.ended(); rig.after(1)
+        assertEquals("srv-me/b/aa.mp3 @50000", output.loads.last(), "by its place in the book")
+        rig.keep.remove("b")
+        output.pause(); output.events!!.ended(); rig.after(1)
+        assertEquals("https://h/api/v1/one @60000", output.loads.last(), "it streams on")
+    }
+
     @Test fun cancellingAnUpdateKeepsWhatWasThere() = runTest {
         val rig = Rig(this); rig.signIn(); rig.downloaded()
         rig.manifest = manifest("v2", "aa", "cc")
@@ -230,15 +267,54 @@ class KeepTest {
     @Test fun anotherProfileNeitherLosesNorTakesWhatIsKept() = runTest {
         val rig = Rig(this); rig.signIn(); rig.downloaded()
         rig.keep.at("b", false, 20_000, false)
-        rig.sent.clear(); rig.slow = 100
-        // The next profile can't reach the book, and is chosen while it is being looked up.
-        val checking = launch { rig.keep.check() }; rig.after(1)
-        rig.keep.leave { rig.manifest = "gone" }
-        checking.join(); rig.keep.check(); rig.keep.push()
+        rig.sent.clear()
+        // The server took the choice of another one, who can't reach the book. Its answer was lost.
+        rig.active = "mia"; rig.manifest = "gone"
+        assertFailsWith<OtherProfile> { rig.keep.check() }
+        assertFailsWith<OtherProfile> { rig.keep.push() }
         assertNotNull(rig.item().copy, "it was dropped for them")
         assertTrue(rig.sent.isEmpty(), "its place was saved as theirs")
-        rig.open(); rig.keep.push()
+        rig.active = "me"; rig.keep.push()
         assertEquals(1, rig.bodies("POST sync/progress").size, "sent once its own profile is back")
+    }
+
+    @Test fun aServerThatNeverAnswersHoldsUpNoPlace() = runTest {
+        val rig = Rig(this); rig.length = 5 * 3_600_000L; rig.signIn(); rig.downloaded()
+        // A network, but no way to the server: every request takes 20 s to fail.
+        rig.slow = 20_000; rig.reachable = false
+        val player = rig.play(BookPlayerTest.Output { currentTime })
+        player.play(); rig.after(3_600_000)
+        rig.offline = true
+        assertTrue(player.position - rig.api.book("b").progress!!.positionMs <= 15_000, "written down as it is reached")
+        rig.offline = false
+        player.pause(); val paused = NOW + currentTime
+        // In the morning the server is back, and somebody else was further on in the night.
+        rig.after(8 * 3_600_000L); rig.slow = 0; rig.reachable = true; rig.sent.clear()
+        player.close(); rig.after(1); rig.keep.push()
+        val place = rig.bodies("POST sync/progress").single()["progress"]!!.jsonArray.single().jsonObject
+        assertEquals(listOf("${player.position}", isoTime(paused)), listOf("position_ms", "client_updated_at").map { place[it]!!.jsonPrimitive.content })
+        assertTrue(rig.bodies("PUT audiobooks/b/progress").isEmpty(), "not as if it was reached just now")
+    }
+
+    @Test fun aSlowAnswerDoesNotStandInForANewerPlace() = runTest {
+        val rig = Rig(this); rig.signIn(); rig.downloaded()
+        val player = rig.play(BookPlayerTest.Output { currentTime })
+        player.play(); rig.after(14_000)
+        rig.slow = 20_000; rig.after(20_000)
+        // The first answer comes after the second place was reached. Then the server is gone.
+        rig.reachable = false; rig.after(3_000)
+        rig.offline = true
+        assertEquals(40_000, rig.api.book("b").progress!!.positionMs)
+    }
+
+    @Test fun whatWasHeardAwayIsSentBeforeItsPageOpens() = runTest {
+        val rig = Rig(this); rig.signIn(); rig.downloaded()
+        rig.keep.at("b", false, 90_000, false)
+        assertEquals(90_000, rig.api.book("b").progress!!.positionMs)
+        // One that isn't kept, too.
+        rig.keep.at("c", false, 70_000, false); rig.sent.clear()
+        assertFails { rig.api.book("c") }
+        assertEquals(1, rig.bodies("POST sync/progress").size)
     }
 
     @Test fun aSlowServerIsNotWaitedForWhenThePageIsHere() = runTest {
@@ -249,6 +325,26 @@ class KeepTest {
         assertEquals(5000, currentTime - before)
         assertEquals("picture", rig.api.poster("b"))
         assertFailsWith<Unreachable> { rig.reachable = false; rig.api.book("other") }
+    }
+
+    @Test fun aServerInTroubleIsLikeNone() = runTest {
+        val rig = Rig(this); rig.signIn(); rig.downloaded()
+        // iOS says what is wrong in words, Android with an exception of its own.
+        for (trouble in listOf(TransportError("Check your username, password or profile PIN."), IllegalStateException("500"))) {
+            rig.keep.at("b", false, 20_000, false)
+            rig.trouble = trouble
+            assertEquals(20_000, rig.api.book("b").progress!!.positionMs)
+            assertEquals("picture", rig.api.poster("b"))
+            val player = rig.play(BookPlayerTest.Output { currentTime })
+            player.play(); rig.after(20_000)
+            assertTrue(player.playing && player.away); assertNull(player.error)
+            rig.trouble = null; rig.sent.clear(); rig.after(15_000)
+            assertFalse(player.away)
+            assertEquals("50000", rig.bodies("POST sync/progress").last()["progress"]!!.jsonArray.single().jsonObject["position_ms"]!!.jsonPrimitive.content)
+            player.close(); rig.after(1)
+        }
+        rig.trouble = Gone()
+        assertFailsWith<Gone> { rig.api.book("b") }
     }
 
     @Test fun listeningOfflineKeepsThePlaceAndSendsItOnce() = runTest {
@@ -379,6 +475,23 @@ class KeepTest {
         assertEquals("This server can't convert this video for a phone.", rig.keep.note("f"))
     }
 
+    @Test fun aFilmComesWithItsCaptionsOrSaysSo() = runTest {
+        val rig = Rig(this); rig.signIn()
+        fun film() = rig.keep.find("f")!!
+        rig.captions = { throw Unreachable() }
+        rig.keep.download("f", false, "Harbour", "", video = true); rig.after(1)
+        assertEquals("Waiting for the server", rig.keep.line(film()))
+        rig.captions = { "WEBVTT" }; rig.after(15_000)
+        rig.folder.arrive("mm"); rig.after(1000)
+        assertEquals("WEBVTT", rig.folder.read(rig.keep.plan("f")!!.subtitles.single().url!!))
+        assertFalse(rig.keep.lacksCaptions(film()))
+        rig.keep.remove("f")
+        rig.captions = { throw TransportError("The server returned 500.") }
+        rig.keepFilm()
+        assertTrue(rig.keep.plan("f")!!.subtitles.isEmpty(), "the film is kept without them")
+        assertTrue(rig.keep.lacksCaptions(film()))
+    }
+
     @Test fun aFullDeviceFetchesNothing() = runTest {
         val rig = Rig(this); rig.signIn()
         rig.folder.free = 200_000_050
@@ -425,6 +538,39 @@ class KeepTest {
         rig.offline = true
         assertTrue(rig.api.detail("f").userState!!.played, "95 of 100 seconds counts as watched")
         assertEquals(0, rig.keep.plan("f")!!.resumePositionMs)
+    }
+
+    @Test fun aSlowAnswerDoesNotMakeAnotherViewing() = runTest {
+        val rig = Rig(this); rig.signIn(); rig.keepFilm(); rig.sent.clear()
+        rig.slow = 8_000
+        val reports = PlaybackReports(rig.api, rig.keep.plan("f")!!, rig.keep)
+        reports.event(1000, false); rig.slow = 100
+        // This one waits for the answer to the first, and then says its own place.
+        for (at in listOf(11_000L, 21_000L)) reports.event(at, false)
+        reports.event(40_000, true)
+        assertEquals(1, rig.bodies("POST playback/start").size)
+        assertEquals(listOf("11000", "21000"), rig.bodies("POST playback/progress").map { it["position_ms"]!!.jsonPrimitive.content })
+        assertEquals(listOf("s", "40000"), rig.bodies("POST playback/stopped").single().let { listOf(it["session_id"], it["position_ms"]) }.map { it!!.jsonPrimitive.content })
+        rig.keep.push()
+        assertTrue(rig.bodies("POST sync/progress").isEmpty(), "the server has the last place")
+        // One that is never answered is given up, and the next report starts it.
+        rig.slow = 0; rig.reachable = false; rig.sent.clear()
+        val again = PlaybackReports(rig.api, rig.keep.plan("f")!!, rig.keep)
+        again.event(1000, false); rig.reachable = true; again.event(11_000, false)
+        assertEquals(listOf("11000"), rig.bodies("POST playback/start").map { it["position_ms"]!!.jsonPrimitive.content })
+    }
+
+    @Test fun aKeptFilmClosedHoursLaterMovesNothing() = runTest {
+        val rig = Rig(this); rig.signIn(); rig.keepFilm()
+        val reports = PlaybackReports(rig.api, rig.keep.plan("f")!!, rig.keep)
+        reports.event(1000, false)
+        rig.reachable = false; reports.event(30_000, false); val paused = NOW + currentTime
+        rig.after(8 * 3_600_000L); rig.reachable = true; rig.sent.clear()
+        reports.event(30_000, false); reports.event(30_000, true)
+        assertEquals(listOf(JsonPrimitive(false)), rig.sent.map { it.second["moved"] }.distinct(), "another device may have moved on: ${rig.sent}")
+        rig.keep.push()
+        val place = rig.bodies("POST sync/progress").single()["progress"]!!.jsonArray.single().jsonObject
+        assertEquals(listOf("30000", isoTime(paused)), listOf("position_ms", "client_updated_at").map { place[it]!!.jsonPrimitive.content })
     }
 
     @Test fun theNextEpisodeFollowsOnlyWhenItIsHere() = runTest {
@@ -483,6 +629,25 @@ class KeepTest {
         assertEquals("Lantern Bay", page.keptAs(old).seriesTitle)
         assertEquals("Its own name", page.copy(seriesTitle = "Its own name").keptAs(old).seriesTitle)
         assertEquals(null, page.keptAs(old.copy(by = "")).seriesTitle, "a film is in no show")
+    }
+
+    @Test fun aDamagedFileLocksNobodyOut() = runTest {
+        val rig = Rig(this); rig.signIn(); rig.downloaded()
+        rig.keep.at("b", false, 20_000, false)
+        val (list, places) = listOf("srv-me/kept.json", "srv-me/heard.json").map { it to rig.folder.held.getValue(it) }
+        rig.folder.held[places.first] = places.second.dropLast(5); rig.open()
+        assertEquals("On this device · 1 kB", rig.keep.line(rig.item()), "the downloads don't go with the places")
+        rig.folder.held[places.first] = places.second
+        for (rest in listOf("", list.second.dropLast(5))) {
+            rig.folder.held[list.first] = rest; rig.folder.held["srv-me/b/aa.mp3"] = "sound"
+            rig.open()
+            assertTrue(rig.keep.damaged && rig.keep.kept.isEmpty())
+            assertEquals(setOf(places.first), rig.folder.held.keys, "nobody could play or remove the rest")
+        }
+        rig.sent.clear(); rig.keep.push()
+        assertEquals(1, rig.bodies("POST sync/progress").size, "the place still goes out")
+        rig.downloaded(); rig.open()
+        assertNotNull(rig.item().copy); assertFalse(rig.keep.damaged)
     }
 
     @Test fun sizesReadNaturally() = assertEquals(listOf("1 kB", "312 MB", "1.0 GB", "1.3 GB"), listOf(100L, 312_400_000L, 1_000_000_000L, 1_250_000_000L).map(::size))

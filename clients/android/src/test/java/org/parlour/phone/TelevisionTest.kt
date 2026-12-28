@@ -36,6 +36,7 @@ import org.robolectric.annotation.GraphicsMode
 import parlour.api.Channel
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.time.*
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -49,8 +50,9 @@ class TelevisionTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>(kotlinx.coroutines.test.StandardTestDispatcher())
 
     private val calls = CopyOnWriteArrayList<String>()
-    /** Paths the server refuses: status and its reason. */
-    private val refused = mutableMapOf<String, Pair<Int, String>>()
+    /** Paths the server refuses: status and its reason. Without a reason a proxy
+     *  answers for it, and at 0 nothing does. */
+    private val refused = mutableMapOf<String, Pair<Int, String?>>()
     private val starred = mutableSetOf<String>()
 
     private var decoder = Screenless()
@@ -126,7 +128,8 @@ class TelevisionTest {
             else if (path.endsWith("/playback-info")) "tune ${path.split("/")[2]} ${request.url.query}"
             else (if (request.method == "GET") "" else request.method + " ") + path + request.url.query?.let { "?$it" }.orEmpty()
         val refusal = refused[path]
-        val body = if (refusal != null) """{"error":{"code":"x","message":"${refusal.second}"}}""".toResponseBody()
+        if (refusal?.first == 0) throw IOException()
+        val body = if (refusal != null) (refusal.second?.let { """{"error":{"code":"x","message":"$it"}}""" } ?: "<html>").toResponseBody()
             else if (path.endsWith("/logo")) picture.toResponseBody() else answer(request).toResponseBody()
         Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(refusal?.first ?: 200).message("").body(body).build()
     }.build()
@@ -299,6 +302,23 @@ class TelevisionTest {
         ui.runOnIdle { screen.fail(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) }
         shown("It stopped playing.")
         assertEquals(2, screen.opened.size)
+    }
+
+    @Test @Config(qualifiers = "w820dp-h390dp-land-xhdpi") fun aChannelComesBackWithItsServer() {
+        val info = "livetv/channels/a/playback-info"
+        fun asked(times: Int) = until("not asked $times times") { later(1); calls.count { it.startsWith("tune a") } == times }
+        television()
+        called("start a")
+        // Nothing answers while it starts again, and then the proxy in front of it does.
+        refused[info] = 0 to null
+        ui.runOnIdle { screen.fail(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) }
+        asked(2)
+        refused[info] = 502 to null
+        asked(3)
+        ui.onNodeWithText("Try again").assertDoesNotExist()
+        refused -= info
+        asked(4)
+        on("a", 2)
     }
 
     @Test @Config(qualifiers = "w820dp-h390dp-land-xhdpi") fun aStreamThatStallsIsAskedForAgain() {

@@ -57,8 +57,9 @@ async fn stub_search_tv(Query(q): Query<HashMap<String, String>>) -> Json<Value>
     Json(json!({ "results": results }))
 }
 
-async fn stub_movie(AxumPath(id): AxumPath<i64>) -> Json<Value> {
-    Json(match id {
+async fn stub_movie(AxumPath(id): AxumPath<i64>) -> Result<Json<Value>, axum::http::StatusCode> {
+    Ok(Json(match id {
+        404 => return Err(axum::http::StatusCode::NOT_FOUND),
         101 => json!({
             "id": 101, "title": "Test Movie", "release_date": "2021-05-01",
             "overview": "A test movie.", "runtime": 95, "vote_average": 7.5,
@@ -83,7 +84,7 @@ async fn stub_movie(AxumPath(id): AxumPath<i64>) -> Json<Value> {
             "credits": {"cast": []}
         }),
         _ => json!({"id": id, "title": "Stub"}),
-    })
+    }))
 }
 
 async fn stub_tv(AxumPath(id): AxumPath<i64>) -> Json<Value> {
@@ -102,7 +103,7 @@ async fn stub_tv(AxumPath(id): AxumPath<i64>) -> Json<Value> {
 }
 
 async fn stub_season(
-    AxumPath((_, season)): AxumPath<(i64, i32)>,
+    AxumPath((show, season)): AxumPath<(i64, i32)>,
 ) -> Result<Json<Value>, axum::http::StatusCode> {
     // As TMDB does for a season it doesn't have.
     if season > 100 {
@@ -111,7 +112,7 @@ async fn stub_season(
     Ok(Json(json!({ "episodes": [
         {"season_number": season, "episode_number": 1, "name": if season == 2 { "The Return" } else { "The Beginning" },
          "overview": "It begins.", "air_date": "2020-03-01", "runtime": 42,
-         "still_path": "/still301.jpg"},
+         "still_path": format!("/still{show}.jpg")},
         {"season_number": season, "episode_number": 5, "name": "Low Tide",
          "overview": "Out.", "air_date": "2020-03-29", "runtime": 40},
         {"season_number": season, "episode_number": 6, "name": "High Tide",
@@ -625,6 +626,34 @@ async fn metadata_flow_end_to_end() {
         .expect("review queue entry");
     assert_eq!(entry["candidates"].as_array().unwrap().len(), 2);
 
+    // Fix match (R25-84): the admin searches, and picks. A refusal says so.
+    let (s, found) = client
+        .req(
+            reqwest::Method::GET,
+            "/api/v1/admin/metadata/search?kind=movie&q=Ambiguous%20Tale&year=2020",
+            Some(&cookie),
+            None,
+        )
+        .await;
+    assert_eq!(s, 200, "{found}");
+    let ids: Vec<_> = found
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| (c["provider"].as_str(), c["provider_id"].as_i64()))
+        .collect();
+    assert_eq!(ids, [(Some("tmdb"), Some(201)), (Some("tmdb"), Some(202))]);
+    let (s, refused) = client
+        .req(
+            reqwest::Method::POST,
+            &format!("/api/v1/admin/items/{ambig_id}/metadata/apply"),
+            Some(&cookie),
+            Some(json!({"provider_id": 404, "provider": "tmdb"})),
+        )
+        .await;
+    assert_eq!(s, 502, "{refused}");
+    assert_eq!(refused["error"]["message"], "TMDB refused that (HTTP 404).");
+
     // Manual fix: apply candidate 201; status flips, artwork is
     // cached by the apply flow itself.
     let (s, applied) = client
@@ -710,36 +739,42 @@ async fn metadata_flow_end_to_end() {
         .to_string();
     assert!(ct.contains("svg"), "generated tile served as svg, got {ct}");
 
-    // Matching a show again replaces its episodes' pictures. The second
+    // Another match replaces a show's episodes' pictures. The second
     // download used to fail, because the first one's row had the path.
-    for _ in 0..2 {
+    for id in [302, 301] {
         let (s, applied) = client
             .req(
                 reqwest::Method::POST,
                 &format!("/api/v1/admin/items/{show_id}/metadata/apply"),
                 Some(&cookie),
-                Some(json!({"provider_id": 301})),
+                Some(json!({"provider_id": id})),
             )
             .await;
         assert_eq!(s, 200, "{applied}");
-        let (s, job) = client
-            .req(
-                reqwest::Method::POST,
-                &format!("/api/v1/admin/libraries/{lib_id}/artwork"),
-                Some(&cookie),
-                None,
-            )
-            .await;
-        assert_eq!(s, 202, "{job}");
-        let job = client.wait_job(&cookie, job["id"].as_str().unwrap()).await;
-        assert_eq!(job["errors"], json!([]), "{job}");
+        // The choice itself queues the job that fetches them (R25-84). The
+        // first time one was still waiting.
+        let job: uuid::Uuid = sqlx::query_scalar(
+            "SELECT id FROM jobs WHERE kind = 'download_artwork' AND status = 'queued'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(parlour_jobs::claim_by_id(&pool, job).await.unwrap());
+        let claimed = parlour_jobs::get(&pool, job).await.unwrap().unwrap();
+        parlour_server::metadata::run_artwork_job_claimed(pool.clone(), claimed, &settings).await;
+        let job = parlour_jobs::get(&pool, job).await.unwrap().unwrap();
+        assert_eq!(
+            (job.status.as_str(), &job.errors),
+            ("succeeded", &json!([]))
+        );
         let stills: Vec<String> =
-            sqlx::query_scalar("SELECT path FROM images WHERE kind = 'still'")
+            sqlx::query_scalar("SELECT path || source_url FROM images WHERE kind = 'still'")
                 .fetch_all(&pool)
                 .await
                 .unwrap();
         assert_eq!(stills.len(), 1, "{stills:?}");
-        assert!(stills[0].ends_with("still-original.jpg"), "{stills:?}");
+        assert!(stills[0].contains("still-original.jpg"), "{stills:?}");
+        assert!(stills[0].ends_with(&format!("still{id}.jpg")), "{stills:?}");
     }
 
     let requests = "/api/v1/requests";

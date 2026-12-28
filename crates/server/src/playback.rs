@@ -49,6 +49,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::time::UNIX_EPOCH;
 
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
@@ -72,7 +73,7 @@ use parlour_playback::{
     CapsSource, DeviceCaps, FileFacts, FileFormat, SubtitleChoice,
 };
 
-use crate::auth::{AdminUser, AuthUser, ClientIp, UnreadableHop};
+use crate::auth::{AdminUser, AuthUser, ClientIp, Credential, UnreadableHop};
 
 /// Optional-auth extractor: media URLs are authorised by stream
 /// token *or* session cookie, so a missing/invalid session must
@@ -123,6 +124,8 @@ pub struct SessionInfo {
     /// Video copies start counting at the start report. Video encodes
     /// already count in the transcode registry from playback-info.
     copy_route: Option<crate::uplink::Route>,
+    /// The browser session or device it plays on.
+    credential: Credential,
     pub profile_id: Uuid,
     pub item_id: Uuid,
     pub file_id: Option<Uuid>,
@@ -449,9 +452,10 @@ pub struct PlaybackState {
     /// T21 (D58): the cache manager that keeps the copies above within
     /// their budget.
     pub cache: crate::cache::CacheState,
-    /// Review L4 (D112): one turn per subtitle track, so concurrent
-    /// requests for an uncached track wait for one extraction.
-    subtitle_turns: Mutex<HashMap<Uuid, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+    /// Review L4 (D112): one turn per file with captions, by the media
+    /// file's id or the sidecar track's, so that many who ask at once start
+    /// one run. It holds the run (D175).
+    caption_turns: Mutex<HashMap<Uuid, std::sync::Arc<CaptionTurn>>>,
 }
 
 impl PlaybackState {
@@ -474,17 +478,27 @@ impl PlaybackState {
             remux_abandoned: Mutex::new(REMUX_ABANDONED),
             live: crate::live_runner::LiveRuns::new(std::path::Path::new("cache")),
             cache: crate::cache::CacheState::new(),
-            subtitle_turns: Mutex::new(HashMap::new()),
+            caption_turns: Mutex::new(HashMap::new()),
         }
     }
 
-    /// The lock a request for `track`'s WebVTT holds while it checks
-    /// and makes the cached copy. Locks no request holds are dropped on
-    /// the way, so the map only lists tracks being asked for now.
-    fn subtitle_turn(&self, track: Uuid) -> std::sync::Arc<tokio::sync::Mutex<()>> {
-        let mut turns = self.subtitle_turns.lock().unwrap();
-        turns.retain(|_, turn| std::sync::Arc::strong_count(turn) > 1);
-        turns.entry(track).or_default().clone()
+    /// The turn a request holds while it looks for a copy in WebVTT or
+    /// starts the run that makes it. Turns that no request holds go, unless
+    /// their run goes on or failed just now.
+    fn caption_turn(&self, of: Uuid) -> std::sync::Arc<CaptionTurn> {
+        let mut turns = self.caption_turns.lock().unwrap();
+        turns.retain(|_, turn| {
+            let matters = |run: &CaptionRun| match run.state() {
+                Taking::Running => true,
+                Taking::Failed(at) => at.elapsed() < CAPTIONS_AGAIN,
+                Taking::Done | Taking::Left => false,
+            };
+            std::sync::Arc::strong_count(turn) > 1
+                || turn
+                    .try_lock()
+                    .is_ok_and(|run| run.as_ref().is_some_and(matters))
+        });
+        turns.entry(of).or_default().clone()
     }
 
     pub fn configure(&mut self, cache_dir: PathBuf, secret: Option<String>) {
@@ -2120,17 +2134,35 @@ async fn stream_file(
 /// token.
 pub(crate) const IMMUTABLE: &str = "private, max-age=31536000, immutable";
 
+/// The file at `path`, or the part of it that `headers` ask for. Its `ETag`
+/// names the file as it is now, so an interrupted download goes on where it
+/// stopped and starts again only when the file has changed (R25-12).
 pub(crate) async fn serve_range(
     path: &str,
     size: i64,
     headers: &HeaderMap,
     content_type: &'static str,
 ) -> Result<Response, AppError> {
-    let mut f = tokio::fs::File::open(path)
-        .await
-        .map_err(|_| AppError::NotFound("file".into()))?;
+    let missing = |_| AppError::NotFound("file".into());
+    let mut f = tokio::fs::File::open(path).await.map_err(missing)?;
+    let tag = file_tag(&f.metadata().await.map_err(missing)?);
+    let asked = |name| headers.get(name).and_then(|v| v.to_str().ok());
+    // Android's download manager goes on only with the file it began.
+    if asked(header::IF_MATCH).is_some_and(|held| held != "*" && !held.contains(&tag)) {
+        return Ok(StatusCode::PRECONDITION_FAILED.into_response());
+    }
+    // A browser asks whether what it kept still holds.
+    if asked(header::IF_NONE_MATCH).is_some_and(|held| held.contains(&tag)) {
+        return Ok((StatusCode::NOT_MODIFIED, [(header::ETAG, tag)]).into_response());
+    }
+    let changed = asked(header::IF_RANGE).is_some_and(|held| held != tag);
     let total = size.max(0) as u64;
-    let (start, end, status) = match parse_range(headers, total) {
+    let range = if changed {
+        RangeResult::Full
+    } else {
+        parse_range(headers, total)
+    };
+    let (start, end, status) = match range {
         RangeResult::Full => (0, total.saturating_sub(1), StatusCode::OK),
         RangeResult::Partial(s, e) => (s, e, StatusCode::PARTIAL_CONTENT),
         RangeResult::Unsatisfiable => {
@@ -2150,6 +2182,7 @@ pub(crate) async fn serve_range(
         .status(status)
         .header(header::CONTENT_TYPE, content_type)
         .header(header::CONTENT_LENGTH, len)
+        .header(header::ETAG, tag)
         .header(header::ACCEPT_RANGES, "bytes");
     if status == StatusCode::PARTIAL_CONTENT {
         builder = builder.header(
@@ -2160,6 +2193,13 @@ pub(crate) async fn serve_range(
     builder
         .body(Body::from_stream(stream))
         .map_err(|e| AppError::Internal(e.to_string()))
+}
+
+/// An `ETag` of a file's size and the time it was last written.
+fn file_tag(file: &std::fs::Metadata) -> String {
+    let changed = file.modified().unwrap_or(UNIX_EPOCH);
+    let changed = changed.duration_since(UNIX_EPOCH).unwrap_or_default();
+    format!("\"{:x}-{:x}\"", file.len(), changed.as_nanos())
 }
 
 enum RangeResult {
@@ -2279,10 +2319,12 @@ fn ensure_job(app: &AppState, job: CacheJob) {
                 // copy of a since-changed source finishes first, and the
                 // next request (still answered 503) starts the new one.
                 RemuxStatus::Queued | RemuxStatus::Starting | RemuxStatus::Running => return,
-                RemuxStatus::Ready | RemuxStatus::Failed(_) if same => return,
+                RemuxStatus::Failed(_) if same => return,
                 // T21: kept until a viewer starts the video again
                 // (`forget_no_room`), so the player hears why.
                 RemuxStatus::NoRoom if same => return,
+                // Ready without its `.ready`: the cache's clean-up, or
+                // somebody by hand, took the copy away since (R25-14).
                 _ => {}
             }
         }
@@ -2432,18 +2474,14 @@ fn ensure_job(app: &AppState, job: CacheJob) {
                 status = RemuxStatus::Failed(e.to_string());
             }
         }
-        match &status {
-            RemuxStatus::Ready => {
-                let _ = tokio::fs::write(dir.join(".ready"), stamp.as_bytes()).await;
+        if status == RemuxStatus::Ready {
+            if let Err(e) = tokio::fs::write(dir.join(".ready"), stamp.as_bytes()).await {
+                status = RemuxStatus::Failed(e.to_string());
             }
-            RemuxStatus::Failed(msg) => {
-                tracing::warn!(dir = %dir.display(), %msg, "cached ffmpeg job failed");
-                let _ = tokio::fs::write(dir.join(".failed"), msg).await;
-            }
-            RemuxStatus::Queued
-            | RemuxStatus::Starting
-            | RemuxStatus::Running
-            | RemuxStatus::NoRoom => {}
+        }
+        if let RemuxStatus::Failed(msg) = &status {
+            tracing::warn!(dir = %dir.display(), %msg, "cached ffmpeg job failed");
+            let _ = tokio::fs::write(dir.join(".failed"), msg).await;
         }
         app.playback.remux_asked.lock().unwrap().remove(&dir);
         map.lock().unwrap().insert(dir, (stamp, status));
@@ -2876,6 +2914,36 @@ impl VideoSource {
                 VideoFile::Making
             }
         }
+    }
+
+    /// Whether a phone can fetch the captions inside this video without a
+    /// wait (D175). Until then they are being taken out, also while the
+    /// phone is away. Those that can't be read keep nobody waiting.
+    pub(crate) async fn captions_ready(&self, app: &AppState) -> Result<bool, AppError> {
+        let turn = app.playback.caption_turn(self.file.id);
+        let mut held = turn.lock().await;
+        let run = match held.as_ref().map(|run| (run.state(), run)) {
+            Some((Taking::Running, run)) => run.clone(),
+            before => {
+                let tracks = uncopied(app, self.file.id).await?;
+                let failed = before.filter(|(state, _)| matches!(state, Taking::Failed(_)));
+                let tried = |id: &Uuid| failed.is_some_and(|(_, run)| run.parts.contains_key(id));
+                if tracks.iter().all(|(id, _)| tried(id)) {
+                    return Ok(true);
+                }
+                let input = vec!["-i".into(), self.file.path.clone()];
+                take_captions(app, input, &tracks)?
+            }
+        };
+        *held = Some(run.clone());
+        drop(held);
+        // Goes on when the request ends, because the run stops once nobody
+        // waits for it.
+        let mut state = run.state.subscribe();
+        let ended = tokio::spawn(async move {
+            let _ = state.wait_for(|s| *s != Taking::Running).await;
+        });
+        Ok(tokio::time::timeout(CAPTIONS_PING, ended).await.is_ok())
     }
 
     /// The copy's address, without its token.
@@ -3566,6 +3634,10 @@ struct ReportBody {
     channel_id: Option<Uuid>,
     file_id: Option<Uuid>,
     position_ms: Option<i64>,
+    /// D173, videos only: false when the player still stands where it last
+    /// reported. The saved place then stays as it is: another device may
+    /// have moved on since.
+    moved: Option<bool>,
     duration_ms: Option<i64>,
     /// The id `start` returned. Optional: without it the session
     /// is matched by profile + item.
@@ -3581,6 +3653,18 @@ struct ReportBody {
     /// measured (`crate::qoe::Qoe`). Read field by field and never a
     /// reason to refuse the report, so any JSON is taken here.
     qoe: Option<serde_json::Value>,
+}
+
+/// Whether something plays as `profile` on this browser session or device
+/// (D173).
+pub(crate) fn plays_as(state: &PlaybackState, credential: Credential, profile: Uuid) -> bool {
+    let now = Utc::now();
+    state.sessions.lock().unwrap().values().any(|s| {
+        s.credential == credential
+            && s.profile_id == profile
+            && !s.stopped
+            && (now - s.last_seen).num_seconds() <= SESSION_FORGET_SECS
+    })
 }
 
 /// Find the session a report belongs to: by id when the client
@@ -3742,9 +3826,15 @@ async fn upsert_position(
     body: &ReportBody,
     bump_count: bool,
 ) -> Result<(), AppError> {
-    let mut position = body.position_ms.unwrap_or(0).max(0);
+    let mut position = body
+        .position_ms
+        .filter(|_| body.moved != Some(false))
+        .map(|p| p.max(0));
+    if position.is_none() && !bump_count {
+        return Ok(());
+    }
     let mut duration = body.duration_ms;
-    let mut played = watched(position, duration);
+    let mut played = position.is_some_and(|p| watched(p, duration));
     let mut bump_count = bump_count;
     // D159: a part reports its own place. The film's is saved.
     let parts = match body.file_id {
@@ -3754,26 +3844,27 @@ async fn upsert_position(
     if let Some(at) = parts.iter().position(|p| Some(p.id) == body.file_id) {
         bump_count &= at == 0;
         if let (Some(start), Some(total)) = (parts[at].start_ms, parts[at].total_ms) {
-            position += start;
+            position = position.map(|p| p + start);
             duration = Some(total);
-            played = watched(position, duration);
+            played = position.is_some_and(|p| watched(p, duration));
         } else {
             played &= at + 1 == parts.len();
         }
     }
     sqlx::query(
         "INSERT INTO user_data (profile_id, item_id, position_ms, duration_ms, played, last_played_at, play_count, updated_at, position_at, file_id)
-         VALUES ($1, $2, $3, $4, $5, now(), $6, now(), now(),
+         VALUES ($1, $2, COALESCE($3, 0), $4, $5, now(), $6, now(), now(),
                  (SELECT id FROM media_files WHERE id = $7 AND item_id = $2))
          ON CONFLICT (profile_id, item_id) DO UPDATE SET
-            position_ms = EXCLUDED.position_ms,
+            position_ms = COALESCE($3, user_data.position_ms),
             duration_ms = COALESCE(EXCLUDED.duration_ms, user_data.duration_ms),
             played = user_data.played OR EXCLUDED.played,
             last_played_at = now(),
             play_count = user_data.play_count + $6,
             updated_at = now(),
-            position_at = now(),
-            file_id = COALESCE(EXCLUDED.file_id, user_data.file_id)",
+            position_at = CASE WHEN $3 IS NULL THEN user_data.position_at ELSE now() END,
+            file_id = CASE WHEN $3 IS NULL THEN user_data.file_id
+                           ELSE COALESCE(EXCLUDED.file_id, user_data.file_id) END",
     )
     .bind(profile_id)
     .bind(body.item_id)
@@ -3852,7 +3943,7 @@ async fn report_start(
     let (client, remote) = client_and_remote(&app, &body, ip, version, &headers);
     match report_target(&kind, body.item_id) {
         ReportTarget::Listen(target) => {
-            return listen_start(&app, profile_id, target, body, client, remote).await
+            return listen_start(&app, &user, profile_id, target, body, client, remote).await
         }
         ReportTarget::Live => {
             return live_start(&app, &user, profile_id, body, client, remote).await
@@ -3885,6 +3976,7 @@ async fn report_start(
                     crate::client_addr::network_of(ip),
                     unreadable,
                 )),
+                credential: user.credential,
                 profile_id,
                 item_id: body.item_id,
                 file_id: body.file_id,
@@ -3935,7 +4027,7 @@ async fn report_progress(
     match report_target(&kind, body.item_id) {
         ReportTarget::Listen(target) => {
             let (client, remote) = client_and_remote(&app, &body, ip, version, &headers);
-            return listen_progress(&app, profile_id, target, body, client, remote).await;
+            return listen_progress(&app, &user, profile_id, target, body, client, remote).await;
         }
         // LTV6: a live session keeps its place in Now Playing; nothing
         // is written.
@@ -4105,6 +4197,7 @@ fn listen_labels(client: &ClientInfo) -> crate::listening::ClientLabels {
 /// closes.
 async fn listen_start(
     app: &AppState,
+    user: &AuthUser,
     profile_id: Uuid,
     target: crate::listening::Target,
     body: ReportBody,
@@ -4131,6 +4224,7 @@ async fn listen_start(
     sessions.insert(
         session_id,
         SessionInfo {
+            credential: user.credential,
             profile_id,
             item_id: body.item_id,
             file_id: None,
@@ -4159,6 +4253,7 @@ async fn listen_start(
 /// player to use from then on.
 async fn listen_progress(
     app: &AppState,
+    user: &AuthUser,
     profile_id: Uuid,
     target: crate::listening::Target,
     body: ReportBody,
@@ -4212,6 +4307,7 @@ async fn listen_progress(
         // database's, so it comes back into Now Playing here.
         let entry = sessions.entry(session.id).or_insert_with(|| SessionInfo {
             copy_route: None,
+            credential: user.credential,
             profile_id,
             item_id: body.item_id,
             file_id: None,
@@ -4280,6 +4376,7 @@ async fn live_start(
         sessions.insert(
             session_id,
             SessionInfo {
+                credential: user.credential,
                 profile_id,
                 item_id: channel_id,
                 file_id: None,
@@ -4314,6 +4411,22 @@ async fn live_start(
     Ok(Json(serde_json::json!({ "session_id": session_id })))
 }
 
+/// R25-52: `profile_id` left the channel on one device. Its run goes on
+/// for the others, and for another device of the profile with a session.
+pub(crate) fn left_channel(app: &AppState, profile_id: Uuid, channel_id: Uuid) {
+    let cutoff = Utc::now() - chrono::Duration::seconds(SESSION_LIVE_SECS);
+    let watching = app.playback.sessions.lock().unwrap().values().any(|s| {
+        s.channel
+            && s.item_id == channel_id
+            && s.profile_id == profile_id
+            && !s.stopped
+            && s.last_seen > cutoff
+    });
+    if !watching {
+        app.playback.live.leave(channel_id, profile_id);
+    }
+}
+
 /// A live channel's stopped report: out of the registry, and one
 /// `playback.stop` line when it was still playing. Nothing is written
 /// for the profile.
@@ -4323,7 +4436,9 @@ async fn live_stopped(
     profile_id: Uuid,
     body: ReportBody,
 ) -> Result<StatusCode, AppError> {
-    if end_registry_sessions(app, profile_id, &body) {
+    let ended = end_registry_sessions(app, profile_id, &body);
+    left_channel(app, profile_id, body.item_id);
+    if ended {
         let title = crate::livetv_play::channel_label(&app.pool, body.item_id).await;
         crate::activity::record(
             &app.pool,
@@ -4599,10 +4714,9 @@ async fn stop_session(
     }
     if channel {
         // LTV6: the channel's stream token goes; its playlist and
-        // segments are refused from the next request. The channel's run
-        // goes on for anyone else watching, and stops after the idle
-        // grace when nobody is.
+        // segments are refused from the next request.
         revoke_tokens(&app.playback, profile_id, item_id);
+        left_channel(&app, profile_id, item_id);
     }
     if episode {
         // POD5: an episode's stream token is minted for the episode's
@@ -4760,9 +4874,47 @@ async fn mark(
 // ---------------------------------------------------------------------
 // P6: subtitle extraction to WebVTT
 
-/// The longest a subtitle extraction may run. Pulling a track out of a
-/// large file reads the whole file.
-const SUBTITLE_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
+/// The longest a run may take. Taking captions out of a film reads all of
+/// it: in an hour 60 GB, at 17 MB/s.
+const CAPTIONS_LIMIT: std::time::Duration = std::time::Duration::from_secs(3600);
+/// How long a run goes on that nobody waits for. A player that loads its
+/// stream again asks again.
+const CAPTIONS_GRACE: std::time::Duration = std::time::Duration::from_secs(60);
+/// A run that failed isn't tried again for this long: a phone that keeps a
+/// film asks for each of its tracks, and the film is read for every try.
+const CAPTIONS_AGAIN: std::time::Duration = std::time::Duration::from_secs(600);
+/// How long a request waits for the whole copy before it answers with what
+/// there is, and how often it sends something from then on: a phone gives up
+/// after 8 seconds without a byte.
+const CAPTIONS_PING: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// D175: one FFmpeg run that takes captions out of a file. It makes the
+/// copies of all its text tracks, because reading the file is what takes
+/// the time.
+#[derive(Clone)]
+struct CaptionRun {
+    /// Where each track's copy is being written.
+    parts: std::sync::Arc<HashMap<Uuid, PathBuf>>,
+    /// Whoever waits for the run holds a receiver.
+    state: tokio::sync::watch::Sender<Taking>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Taking {
+    Running,
+    Done,
+    Failed(std::time::Instant),
+    /// Ended because nobody waited for it.
+    Left,
+}
+
+impl CaptionRun {
+    fn state(&self) -> Taking {
+        *self.state.borrow()
+    }
+}
+
+type CaptionTurn = tokio::sync::Mutex<Option<CaptionRun>>;
 
 /// Review L4 (D112): the input options for a sidecar whose bytes are not
 /// UTF-8. FFmpeg refuses such a text subtitle, so it is read as
@@ -4795,47 +4947,214 @@ async fn subtitle_cached(cache_file: &std::path::Path, sidecar: Option<&str>) ->
     }
 }
 
-/// Run `program args… <temp file>` and, only when it succeeds, move the
-/// temp file to `cache_file`. A run that fails, or a server stopped
-/// mid-run, never leaves a partial file at `cache_file` for the next
-/// request to serve as if it were whole, and a second request racing
-/// the first never reads a file still being written. A request dropped
-/// mid-run (the viewer went away) stops the run with it; the cache scan
-/// removes the part file once it is stale (T21). A run that takes longer
-/// than [`SUBTITLE_LIMIT`] is stopped, so it can't hold the track's
-/// turn (L4) for ever.
-async fn extract_to_cache(
+/// Where a track's copy goes.
+fn caption_copy(app: &AppState, track: Uuid) -> PathBuf {
+    let dir = app.playback.cache_dir.join("subtitles");
+    dir.join(format!("{track}.vtt"))
+}
+
+/// The text tracks inside a file that have no copy, each with its stream's
+/// index.
+async fn uncopied(app: &AppState, file_id: Uuid) -> Result<Vec<(Uuid, Option<i32>)>, AppError> {
+    let tracks: Vec<(Uuid, Option<i32>, Option<String>)> = sqlx::query_as(
+        "SELECT id, stream_index, format FROM subtitle_tracks
+         WHERE file_id = $1 AND source = 'embedded' AND stream_index IS NOT NULL
+         ORDER BY stream_index",
+    )
+    .bind(file_id)
+    .fetch_all(&app.pool)
+    .await
+    .map_err(AppError::from)?;
+    let mut missing = Vec::new();
+    for (id, index, format) in tracks {
+        if is_text_sub(format.as_deref()) && !subtitle_cached(&caption_copy(app, id), None).await {
+            missing.push((id, index));
+        }
+    }
+    Ok(missing)
+}
+
+/// Start the run that copies `tracks` from the file `input` opens: each
+/// track's id, and its stream's index in a file of several.
+fn take_captions(
+    app: &AppState,
+    input: Vec<String>,
+    tracks: &[(Uuid, Option<i32>)],
+) -> Result<CaptionRun, AppError> {
+    // What can't be read of one track is left out. FFmpeg would end with an
+    // error, and the others would go with it.
+    let mut args = ["-y", "-v", "error", "-max_error_rate", "1"]
+        .map(String::from)
+        .to_vec();
+    args.extend(input);
+    let run = Uuid::new_v4().simple();
+    let dir = app.playback.cache_dir.join("subtitles");
+    std::fs::create_dir_all(&dir).map_err(|e| AppError::Internal(e.to_string()))?;
+    let mut parts = HashMap::new();
+    let mut copies = Vec::new();
+    for (track, stream) in tracks {
+        if let Some(index) = stream {
+            args.extend(["-map".into(), format!("0:{index}")]);
+        }
+        // Written caption by caption, for the answers that follow it.
+        args.extend(["-flush_packets", "1", "-f", "webvtt"].map(String::from));
+        let part = format!("{track}.{run}.part");
+        parts.insert(*track, dir.join(&part));
+        copies.push((dir.join(&part), caption_copy(app, *track)));
+        args.push(part);
+    }
+    // T13 (R5): no sweep deletes a copy between making and reading it.
+    let claims: Vec<_> = copies
+        .iter()
+        .map(|(_, copy)| crate::cache::claim(app, copy))
+        .collect();
+    let ffmpeg = std::env::var("PARLOUR_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
+    let state = tokio::sync::watch::Sender::new(Taking::Running);
+    let taking = state.clone();
+    tokio::spawn(async move {
+        extract(&ffmpeg, &args, &dir, &copies, &taking, CAPTIONS_GRACE).await;
+        drop(claims);
+    });
+    Ok(CaptionRun {
+        parts: std::sync::Arc::new(parts),
+        state,
+    })
+}
+
+/// Run `program args` in `dir` and, only when it succeeds, move each part
+/// file to its copy, so that a part is never served as if it were whole.
+/// Then `run` says how it ended. When nobody has waited for `grace`, the
+/// program is stopped. A server stopped mid-run leaves its parts to the
+/// cache scan, which removes them once they are stale (T21).
+async fn extract(
     program: &str,
     args: &[String],
-    cache_file: &std::path::Path,
-) -> Result<(), AppError> {
-    let mut part = cache_file.as_os_str().to_owned();
-    part.push(format!(".{}.part", Uuid::new_v4().simple()));
-    let part = PathBuf::from(part);
-    let status = tokio::time::timeout(
-        SUBTITLE_LIMIT,
-        tokio::process::Command::new(program)
-            .args(args)
-            .arg(&part)
-            .stdin(std::process::Stdio::null())
-            .kill_on_drop(true)
-            .status(),
-    )
-    .await;
-    let result = match status {
-        Ok(Ok(s)) if s.success() => tokio::fs::rename(&part, cache_file)
-            .await
-            .map_err(|e| AppError::Internal(e.to_string())),
-        Ok(Ok(s)) => Err(AppError::Internal(format!(
-            "subtitle extraction exited {s}"
-        ))),
-        Ok(Err(e)) => Err(AppError::Internal(e.to_string())),
-        Err(_) => Err(AppError::Internal("subtitle extraction timed out".into())),
+    dir: &std::path::Path,
+    copies: &[(PathBuf, PathBuf)],
+    run: &tokio::sync::watch::Sender<Taking>,
+    grace: std::time::Duration,
+) {
+    let status = tokio::process::Command::new(program)
+        .args(args)
+        .current_dir(dir)
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .status();
+    let mut ended = tokio::select! {
+        status = tokio::time::timeout(CAPTIONS_LIMIT, status) => {
+            let why = match status {
+                Ok(Ok(s)) if s.success() => None,
+                Ok(Ok(s)) => Some(format!("it exited {s}")),
+                Ok(Err(e)) => Some(e.to_string()),
+                Err(_) => Some("it took too long".into()),
+            };
+            if let Some(why) = &why {
+                tracing::warn!(command = %args.join(" "), why, "captions could not be taken out");
+            }
+            why.map_or(Taking::Done, |_| Taking::Failed(std::time::Instant::now()))
+        }
+        () = nobody_waits(run, grace) => Taking::Left,
     };
-    if result.is_err() {
-        let _ = tokio::fs::remove_file(&part).await;
+    for (part, copy) in copies {
+        if ended == Taking::Done && tokio::fs::rename(part, copy).await.is_err() {
+            ended = Taking::Failed(std::time::Instant::now());
+        }
+        let _ = tokio::fs::remove_file(part).await;
     }
-    result
+    run.send_replace(ended);
+}
+
+/// Return once nobody has waited for a run for `grace`.
+async fn nobody_waits(run: &tokio::sync::watch::Sender<Taking>, grace: std::time::Duration) {
+    loop {
+        run.closed().await;
+        tokio::time::sleep(grace).await;
+        if run.is_closed() {
+            return;
+        }
+    }
+}
+
+const UNREADABLE: &str = "the captions could not be read";
+
+/// A copy while it is being made: each caption as it is written, and an
+/// empty line, which WebVTT ignores, when there has been none for a while.
+/// A run that fails breaks the answer off, so that nobody takes the first
+/// captions for all of them.
+fn follow(
+    part: PathBuf,
+    copy: PathBuf,
+    state: tokio::sync::watch::Receiver<Taking>,
+) -> impl IntoResponse {
+    struct Follow {
+        part: PathBuf,
+        copy: PathBuf,
+        state: tokio::sync::watch::Receiver<Taking>,
+        file: Option<tokio::fs::File>,
+        read: Vec<u8>,
+        begun: bool,
+    }
+    const TITLE: &[u8] = b"WEBVTT\n";
+    let follow = Follow {
+        part,
+        copy,
+        state,
+        file: None,
+        read: Vec::new(),
+        begun: false,
+    };
+    let body = futures_util::stream::try_unfold(follow, |mut f| async move {
+        if !std::mem::replace(&mut f.begun, true) {
+            return Ok(Some(([TITLE, b"\n"].concat(), f)));
+        }
+        let since = std::time::Instant::now();
+        loop {
+            // Asked before the file is read: a run writes nothing more once
+            // it has ended.
+            let state = *f.state.borrow_and_update();
+            if matches!(state, Taking::Failed(_) | Taking::Left) {
+                return Err(std::io::Error::other(UNREADABLE));
+            }
+            if f.file.is_none() {
+                let done = state == Taking::Done;
+                match tokio::fs::File::open(if done { &f.copy } else { &f.part }).await {
+                    Ok(mut file) => {
+                        // Its title is sent already.
+                        file.seek(std::io::SeekFrom::Start(TITLE.len() as u64))
+                            .await?;
+                        f.file = Some(file);
+                    }
+                    Err(e) if done => return Err(e),
+                    Err(_) => {}
+                }
+            }
+            if let Some(file) = &mut f.file {
+                file.read_to_end(&mut f.read).await?;
+            }
+            // Up to the last caption that an empty line ends.
+            let whole = match state {
+                Taking::Done => f.read.len(),
+                _ => {
+                    let end = f.read.windows(2).rposition(|two| two == b"\n\n");
+                    end.map_or(0, |at| at + 2)
+                }
+            };
+            if whole > 0 {
+                let text = f.read.drain(..whole).collect();
+                return Ok(Some((text, f)));
+            }
+            if state == Taking::Done {
+                return Ok(None);
+            }
+            if since.elapsed() >= CAPTIONS_PING {
+                return Ok(Some((b"\n".to_vec(), f)));
+            }
+            let wait = std::time::Duration::from_millis(200);
+            let _ = tokio::time::timeout(wait, f.state.changed()).await;
+        }
+    });
+    // nginx keeps an answer until it has some kilobytes, unless told not to.
+    ([("x-accel-buffering", "no")], Body::from_stream(body))
 }
 
 async fn subtitle_vtt(
@@ -4848,13 +5167,12 @@ async fn subtitle_vtt(
     struct TrackFile {
         file_id: Uuid,
         source: String,
-        stream_index: Option<i32>,
         format: Option<String>,
         sub_path: Option<String>,
         media_path: String,
     }
     let track = sqlx::query_as::<_, TrackFile>(
-        "SELECT t.file_id, t.source, t.stream_index, t.format, t.path AS sub_path, f.path AS media_path
+        "SELECT t.file_id, t.source, t.format, t.path AS sub_path, f.path AS media_path
          FROM subtitle_tracks t JOIN media_files f ON f.id = t.file_id
          WHERE t.id = $1",
     )
@@ -4865,13 +5183,10 @@ async fn subtitle_vtt(
     .ok_or_else(|| AppError::NotFound("not found".into()))?;
     authorise_media(&app, track.file_id, q.token.as_deref(), user.0.as_ref()).await?;
 
-    let cache_file = app
-        .playback
-        .cache_dir
-        .join("subtitles")
-        .join(format!("{track_id}.vtt"));
+    let vtt = [(header::CONTENT_TYPE, "text/vtt; charset=utf-8")];
+    let copy = caption_copy(&app, track_id);
     // T13 (R5): no sweep deletes it between making and reading it.
-    let _claim = crate::cache::claim(&app, &cache_file);
+    let _claim = crate::cache::claim(&app, &copy);
     let sidecar = match track.source.as_str() {
         "sidecar" => Some(
             track
@@ -4881,55 +5196,68 @@ async fn subtitle_vtt(
         ),
         _ => None,
     };
-    // L4 (D112): one request at a time makes a track's copy; the others
-    // wait for it and serve what it made.
-    let turn = app.playback.subtitle_turn(track_id);
-    let held = turn.lock().await;
-    if !subtitle_cached(&cache_file, sidecar.as_deref()).await {
-        tokio::fs::create_dir_all(cache_file.parent().unwrap())
-            .await
-            .map_err(|e| AppError::Internal(e.to_string()))?;
-        let ffmpeg = std::env::var("PARLOUR_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
-        let mut args: Vec<String> = vec!["-y".into(), "-v".into(), "error".into()];
-        match &sidecar {
-            Some(src) => {
-                let bytes = tokio::fs::read(src)
+    // L4 (D112): a copy is made once, however many ask for it at a time.
+    let turn = app
+        .playback
+        .caption_turn(sidecar.as_ref().map_or(track.file_id, |_| track_id));
+    let mut held = turn.lock().await;
+    // Asked before the copy is looked for: a run that ends in between has
+    // made it. A sidecar is short, so one that failed is tried again.
+    let making = held
+        .as_ref()
+        .filter(|run| match run.state() {
+            Taking::Running => true,
+            Taking::Failed(_) => sidecar.is_none(),
+            Taking::Done | Taking::Left => false,
+        })
+        .filter(|run| run.parts.contains_key(&track_id));
+    if !subtitle_cached(&copy, sidecar.as_deref()).await {
+        let run = match (making, &sidecar) {
+            (Some(run), _) => run.clone(),
+            (None, Some(path)) => {
+                let bytes = tokio::fs::read(path)
                     .await
                     .map_err(|_| AppError::NotFound("file".into()))?;
-                args.extend(
-                    sidecar_charset(&bytes)
-                        .into_iter()
-                        .flatten()
-                        .map(String::from),
-                );
+                let mut input: Vec<String> = sidecar_charset(&bytes)
+                    .into_iter()
+                    .flatten()
+                    .map(String::from)
+                    .collect();
                 // L5 (D113): the scan read which text a `.sub` holds; FFmpeg
                 // can't always tell from a short file.
                 if let Some(f @ ("microdvd" | "subviewer")) = track.format.as_deref() {
-                    args.extend(["-f".into(), f.into()]);
+                    input.extend(["-f".into(), f.into()]);
                 }
-                args.extend(["-i".into(), src.clone()]);
+                input.extend(["-i".into(), path.clone()]);
+                take_captions(&app, input, &[(track_id, None)])?
             }
-            None => {
-                let idx = track
-                    .stream_index
-                    .ok_or_else(|| AppError::NotFound("not found".into()))?;
-                args.extend([
-                    "-i".into(),
-                    track.media_path.clone(),
-                    "-map".into(),
-                    format!("0:{idx}"),
-                ]);
+            (None, None) => {
+                let tracks = uncopied(&app, track.file_id).await?;
+                // A picture track.
+                if !tracks.iter().any(|(id, _)| *id == track_id) {
+                    return Err(AppError::NotFound("not found".into()));
+                }
+                let input = vec!["-i".into(), track.media_path.clone()];
+                take_captions(&app, input, &tracks)?
             }
+        };
+        *held = Some(run.clone());
+        let part = run.parts[&track_id].clone();
+        let mut state = run.state.subscribe();
+        drop(held);
+        let ended = state.wait_for(|s| *s != Taking::Running);
+        let ended = tokio::time::timeout(CAPTIONS_PING, ended).await;
+        match ended.map(|s| s.map(|s| *s)) {
+            Err(_) => return Ok((vtt, follow(part, copy, state)).into_response()),
+            Ok(Ok(Taking::Done)) => {}
+            Ok(_) => return Err(AppError::Internal(UNREADABLE.into())),
         }
-        args.extend(["-f".into(), "webvtt".into()]);
-        extract_to_cache(&ffmpeg, &args, &cache_file).await?;
     }
-    let bytes = tokio::fs::read(&cache_file)
+    let bytes = tokio::fs::read(&copy)
         .await
         .map_err(|_| AppError::NotFound("file".into()))?;
-    drop(held);
-    crate::cache::touch(&app, &cache_file);
-    Ok(([(header::CONTENT_TYPE, "text/vtt; charset=utf-8")], bytes).into_response())
+    crate::cache::touch(&app, &copy);
+    Ok((vtt, bytes).into_response())
 }
 
 // ---------------------------------------------------------------------
@@ -4973,6 +5301,7 @@ pub fn routes() -> Router<AppState> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::sync::watch;
 
     fn read_report(value: serde_json::Value) -> Result<Option<DeviceCaps>, String> {
         let report: CapsReport = serde_json::from_value(value).expect("the report's shape");
@@ -5062,29 +5391,29 @@ mod tests {
         vec!["-c".into(), script.into()]
     }
 
-    #[tokio::test]
-    async fn a_failed_extraction_leaves_nothing_in_the_cache() {
+    /// A folder, a part in it with the copy it becomes, and a run's state.
+    fn captions() -> (PathBuf, [(PathBuf, PathBuf); 1], watch::Sender<Taking>) {
         let dir = std::env::temp_dir().join(format!("parlour-vtt-{}", Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir).unwrap();
-        let cache_file = dir.join("track.vtt");
+        let copies = [(dir.join("part"), dir.join("track.vtt"))];
+        (dir, copies, watch::Sender::new(Taking::Running))
+    }
 
+    #[tokio::test]
+    async fn a_failed_extraction_leaves_nothing_in_the_cache() {
+        let (dir, copies, run) = captions();
+        let state = run.subscribe();
         // ffmpeg wrote half a file, then died.
-        let err = extract_to_cache(
-            "sh",
-            &sh("printf 'WEBVTT\\n\\n00:' > \"$0\"; exit 1"),
-            &cache_file,
-        )
-        .await
-        .unwrap_err();
-        assert!(err.to_string().contains("exited"), "{err}");
-        assert!(!cache_file.exists(), "no partial file is cached");
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "temp removed");
+        let half = sh("printf 'WEBVTT\\n\\n00:' > part; exit 1");
+        extract("sh", &half, &dir, &copies, &run, CAPTIONS_GRACE).await;
+        assert!(matches!(*state.borrow(), Taking::Failed(_)));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
 
-        // A whole run lands at the cache path, and only there.
-        extract_to_cache("sh", &sh("printf 'WEBVTT\\n' > \"$0\""), &cache_file)
-            .await
-            .unwrap();
-        assert_eq!(std::fs::read_to_string(&cache_file).unwrap(), "WEBVTT\n");
+        // A whole run lands at the copy's place, and only there.
+        let whole = sh("printf 'WEBVTT\\n' > part");
+        extract("sh", &whole, &dir, &copies, &run, CAPTIONS_GRACE).await;
+        assert_eq!(*state.borrow(), Taking::Done);
+        assert_eq!(std::fs::read_to_string(&copies[0].1).unwrap(), "WEBVTT\n");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -5102,50 +5431,82 @@ mod tests {
         assert_eq!(sidecar_charset(b"\xfe\xff\x001\x00\n"), None);
     }
 
-    /// Review 2026-12-13 (R2): a request dropped mid-run (the viewer went
-    /// away) takes its program with it; nothing writes on afterwards.
+    /// D175: a run goes on while someone waits for it, and a moment longer
+    /// for whoever asks again. Then it takes its program with it (review
+    /// 2026-12-13, R2): nothing writes on afterwards.
     #[tokio::test]
-    async fn a_dropped_extraction_stops_its_program() {
-        use std::time::{Duration, Instant};
-        let dir = std::env::temp_dir().join(format!("parlour-vtt-{}", Uuid::new_v4().simple()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let cache_file = dir.join("track.vtt");
-        let written = |dir: &std::path::Path| -> u64 {
-            std::fs::read_dir(dir)
-                .unwrap()
-                .flatten()
-                .map(|e| e.metadata().map(|m| m.len()).unwrap_or(0))
-                .sum()
-        };
-
-        // A long run, writing as it goes. Bounded (about 15 s), so that if
-        // the guard is ever lost the stray program ends by itself and
+    async fn a_run_nobody_waits_for_stops_its_program() {
+        use std::time::Duration;
+        let (dir, copies, run) = captions();
+        let state = run.subscribe();
+        // Bounded (about 15 s), so that a stray program ends by itself and
         // doesn't hold the test's output open for ever.
-        let args =
-            sh("i=0; while [ $i -lt 300 ]; do printf x >> \"$0\"; i=$((i+1)); sleep 0.05; done");
-        let mut run = Box::pin(extract_to_cache("sh", &args, &cache_file));
-        let started = Instant::now();
-        while written(&dir) == 0 {
-            tokio::select! {
-                _ = &mut run => panic!("the run ended before the request went away"),
-                _ = tokio::time::sleep(Duration::from_millis(20)) => {}
-            }
-            assert!(
-                started.elapsed() < Duration::from_secs(10),
-                "it never wrote"
-            );
-        }
-
-        drop(run);
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        let stopped_at = written(&dir);
+        let args = sh("i=0; while [ $i -lt 300 ]; do echo x >> log; i=$((i+1)); sleep 0.05; done");
+        let written = || std::fs::metadata(dir.join("log")).map_or(0, |m| m.len());
+        let grace = Duration::from_millis(300);
+        let gone = async {
+            tokio::time::sleep(Duration::from_millis(800)).await;
+            assert_eq!(*state.borrow(), Taking::Running, "someone waits");
+            drop(state);
+            // Loaded again before the grace is over.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let state = run.subscribe();
+            tokio::time::sleep(Duration::from_millis(800)).await;
+            assert_eq!(*state.borrow(), Taking::Running, "someone came back");
+        };
+        tokio::join!(extract("sh", &args, &dir, &copies, &run, grace), gone);
+        assert_eq!(*run.borrow(), Taking::Left);
+        let stopped_at = written();
+        assert!(stopped_at > 0, "it never wrote");
         tokio::time::sleep(Duration::from_millis(500)).await;
-        assert_eq!(
-            written(&dir),
-            stopped_at,
-            "nothing writes once the request is gone"
-        );
-        assert!(!cache_file.exists(), "a part file is never served");
+        assert_eq!(written(), stopped_at, "it writes on");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// D175: an answer that follows a run sends whole captions as they come,
+    /// says something at least every 8 seconds, and breaks off when the run
+    /// fails.
+    #[tokio::test]
+    async fn an_answer_follows_the_captions_being_written() {
+        use futures_util::StreamExt;
+        use std::io::Write;
+        let (dir, copies, run) = captions();
+        let [(part, copy)] = copies;
+        let answer = || {
+            let response = follow(part.clone(), copy.clone(), run.subscribe()).into_response();
+            let mut body = response.into_body().into_data_stream();
+            async move { body.next().await.map(|c| (c.map(|c| c.to_vec()), body)) }
+        };
+        // Before FFmpeg has opened its file.
+        let (first, mut body) = answer().await.unwrap();
+        assert_eq!(first.unwrap(), b"WEBVTT\n\n");
+        let asked = std::time::Instant::now();
+        let quiet = body.next().await.unwrap().unwrap();
+        assert_eq!(&quiet[..], b"\n");
+        assert!(asked.elapsed() < std::time::Duration::from_secs(6));
+
+        let mut file = std::fs::File::create(&part).unwrap();
+        file.write_all(b"WEBVTT\n\n00:01.000 --> 00:02.000\nOne\n\n00:03.000 --> 00:")
+            .unwrap();
+        let one = body.next().await.unwrap().unwrap();
+        assert_eq!(&one[..], b"\n00:01.000 --> 00:02.000\nOne\n\n");
+        file.write_all(b"04.000\nTwo\n").unwrap();
+        let (first, mut late) = answer().await.unwrap();
+        assert_eq!(first.unwrap(), b"WEBVTT\n\n");
+        std::fs::rename(&part, &copy).unwrap();
+        run.send_replace(Taking::Done);
+        let two = body.next().await.unwrap().unwrap();
+        assert_eq!(&two[..], b"00:03.000 --> 00:04.000\nTwo\n");
+        assert!(body.next().await.is_none(), "the end");
+        // One that hadn't read any yet reads the copy.
+        let both = late.next().await.unwrap().unwrap();
+        assert_eq!(both.len(), one.len() + two.len());
+        assert!(late.next().await.is_none());
+
+        run.send_replace(Taking::Running);
+        let (_, mut body) = answer().await.unwrap();
+        run.send_replace(Taking::Failed(asked));
+        assert!(body.next().await.unwrap().is_err(), "not the end");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

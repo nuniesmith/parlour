@@ -22,7 +22,8 @@
   //
   // Sessions ride LTV6's reports with `channel_id`: a start report once
   // it plays, then one every 10 s to keep it in Now Playing (their
-  // position is ignored), and a stopped report on leaving. An admin's
+  // position is ignored), and a stopped report on leaving, also by
+  // closing the tab, so that the tuner is free (R25-52). An admin's
   // stop answers the next report 409 (and when the stream fails first,
   // a report is sent before anything else). A channel that stops (its
   // run ended: the HLS goes 404) is asked for once more, which starts it
@@ -31,7 +32,7 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import Hls from 'hls.js';
-  import { api } from '$lib/api';
+  import { api, apiOnceBack } from '$lib/api';
   import {
     OVERLAY_MS,
     atLive,
@@ -149,13 +150,11 @@
       method: 'POST',
       body: JSON.stringify(body),
       keepalive: kind === 'stopped',
-    })
-      .then(({ status, data }) => {
-        if (info?.channel_id !== sentFor) return;
-        if (kind === 'start' && data) sessionId = data.session_id;
-        if (kind === 'progress' && status === 409) onStoppedByAdmin();
-      })
-      .catch(() => {});
+    }).then(({ status, data }) => {
+      if (info?.channel_id !== sentFor) return;
+      if (kind === 'start' && data) sessionId = data.session_id;
+      if (kind === 'progress' && status === 409) onStoppedByAdmin();
+    });
   }
 
   function stopReports() {
@@ -225,8 +224,10 @@
 
   /** The playback-info answer, as a stream or a reason. */
   async function ask(id: string): Promise<LivePlaybackInfo | string> {
-    const { status, data, error } = await api<LivePlaybackInfo>(
+    const gen = generation;
+    const { status, data, error } = await apiOnceBack<LivePlaybackInfo>(
       `/api/v1/livetv/channels/${id}/playback-info?client=web`,
+      () => gen === generation && !destroyed,
     );
     if (data) return data;
     if (status === 422) return `This channel can't play in your browser. ${error ?? ''}`.trim();
@@ -269,7 +270,10 @@
 
   /** Load the channel's detail (now/next, up/down). */
   async function loadDetail(id: string, gen: number) {
-    const { status, data } = await api<LiveChannelDetail>(`/api/v1/livetv/channels/${id}`);
+    const { status, data } = await apiOnceBack<LiveChannelDetail>(
+      `/api/v1/livetv/channels/${id}`,
+      () => gen === generation && !destroyed,
+    );
     if (gen !== generation) return;
     if (status === 404) missing = true;
     if (data && data.id === channelId) {
@@ -500,6 +504,7 @@
 </script>
 
 <svelte:window
+  onpagehide={stopReports}
   onkeydown={onKey}
   onpointermove={onActivity}
   onpointerdown={onActivity}
@@ -866,6 +871,30 @@
     background: var(--danger);
     border-color: var(--danger);
     font-weight: 700;
+  }
+  /* On a phone they go under the picture, in as many rows as they need. */
+  @media (max-width: 640px) {
+    .player-wrap:not(:fullscreen) {
+      display: grid;
+    }
+    .player-wrap:not(:fullscreen) > :is(video, .veil) {
+      grid-area: 1 / 1;
+    }
+    .player-wrap:not(:fullscreen) > .veil {
+      position: relative;
+      inset: auto;
+    }
+    .player-wrap:not(:fullscreen) > .controls {
+      position: static;
+      opacity: 1 !important;
+    }
+    .controls {
+      flex-wrap: wrap;
+    }
+    .window {
+      order: -1;
+      flex: 1 0 100%;
+    }
   }
   .keys {
     font-size: 0.85rem;

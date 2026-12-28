@@ -427,6 +427,9 @@ pub struct AuthUser {
     pub active_profile_id: Option<Uuid>,
 }
 
+/// Names the profile a request is for ([`AuthUser::asked_as`]).
+const PROFILE_HEADER: &str = "x-parlour-profile";
+
 impl AuthUser {
     /// The web session behind this request. A device token has none;
     /// the routes that need one are not open to device tokens, so this
@@ -438,6 +441,32 @@ impl AuthUser {
                 "a device token can't be used for this".into(),
             )),
         }
+    }
+
+    /// D173: a request can name the profile its page was opened as, and is
+    /// answered as that one or refused. The profile in use may have changed
+    /// since: another browser tab chose one, or an app never got the answer
+    /// to its own choice. What plays keeps its profile until it stops, so
+    /// its place is still saved. The routes that say or choose who is
+    /// watching don't look at the name.
+    fn asked_as(mut self, parts: &Parts, state: &AppState) -> Result<Self, AppError> {
+        let path = parts.uri.path();
+        let Some(named) = parts.headers.get(PROFILE_HEADER).filter(|_| {
+            !["/api/v1/auth/", "/api/v1/profiles"]
+                .iter()
+                .any(|route| path.starts_with(route))
+        }) else {
+            return Ok(self);
+        };
+        let named = named.to_str().ok().and_then(|v| Uuid::parse_str(v).ok());
+        if self.active_profile_id != named {
+            self.active_profile_id = Some(
+                named
+                    .filter(|p| crate::playback::plays_as(&state.playback, self.credential, *p))
+                    .ok_or(AppError::OtherProfile)?,
+            );
+        }
+        Ok(self)
     }
 
     /// The device token behind this request, if it came from an app.
@@ -483,6 +512,13 @@ impl FromRequestParts<AppState> for AuthUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
+        Self::signed_in(parts, state).await?.asked_as(parts, state)
+    }
+}
+
+impl AuthUser {
+    /// Who the request's credential belongs to, on the profile in use.
+    async fn signed_in(parts: &Parts, state: &AppState) -> Result<Self, AppError> {
         if let Some(bearer) = bearer_from_headers(&parts.headers) {
             return device_user(parts, state, bearer).await;
         }
@@ -592,7 +628,8 @@ pub async fn device_live(
 }
 
 /// A7: admin-only routes. A non-admin gets a 404 — admin surfaces
-/// do not exist as far as they can tell, never a 403.
+/// do not exist as far as they can tell, never a 403. They are the same
+/// for every profile, so they don't look at the one a request names.
 pub struct AdminUser(pub AuthUser);
 
 impl FromRequestParts<AppState> for AdminUser {
@@ -602,7 +639,7 @@ impl FromRequestParts<AppState> for AdminUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let user = AuthUser::from_request_parts(parts, state).await?;
+        let user = AuthUser::signed_in(parts, state).await?;
         if user.is_admin {
             Ok(Self(user))
         } else {

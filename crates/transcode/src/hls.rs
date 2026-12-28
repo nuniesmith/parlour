@@ -208,11 +208,16 @@ pub fn rungs_out(plan: &LadderPlan, fps: Option<f64>) -> Vec<RungOut> {
         .collect()
 }
 
+/// A rest shorter than this after the last whole segment isn't listed: it
+/// may hold no frame, and every segment listed has to exist (R25-15).
+const LEAST_REST_MS: u64 = 250;
+
 /// How many segments the film has: its length in whole segments, the
 /// last one shorter. At least one.
 pub fn segment_count(duration_ms: u64) -> u32 {
     let seg = u64::from(SEGMENT_SECS) * 1000;
-    u32::try_from(duration_ms.div_ceil(seg).max(1)).unwrap_or(u32::MAX)
+    let count = duration_ms.saturating_add(seg - LEAST_REST_MS) / seg;
+    u32::try_from(count.max(1)).unwrap_or(u32::MAX)
 }
 
 /// A segment's file name, as FFmpeg writes it and the playlists list it.
@@ -335,11 +340,7 @@ pub fn media_playlist(duration_ms: u64, init: &str, start_secs: u32) -> String {
     }
     text.push_str(&format!("#EXT-X-MAP:URI=\"{init}\"\n"));
     for n in 0..count {
-        let len = if n + 1 == count {
-            duration_ms - u64::from(n) * seg_ms
-        } else {
-            seg_ms
-        };
+        let len = (duration_ms - u64::from(n) * seg_ms).min(seg_ms);
         text.push_str(&format!(
             "#EXTINF:{}.{:03},\n{}\n",
             len / 1000,
@@ -594,6 +595,10 @@ mod tests {
         assert!(media_playlist(60_000, "init_0.mp4", 42).contains("#EXT-X-START:TIME-OFFSET=42\n"));
         // A tiny file still has one segment.
         assert_eq!(segment_count(0), 1);
-        assert_eq!(segment_count(6_001), 2);
+        // A rest too short to be sure of a frame isn't listed.
+        assert_eq!(segment_count(6_249), 1);
+        assert!(media_playlist(6_249, "i", 0).contains("#EXTINF:6.000,\nseg-00000.m4s\n#EXT-X-END"));
+        assert_eq!(segment_count(6_250), 2);
+        assert!(media_playlist(6_250, "i", 0).contains("#EXTINF:0.250,\nseg-00001.m4s\n#EXT-X-END"));
     }
 }

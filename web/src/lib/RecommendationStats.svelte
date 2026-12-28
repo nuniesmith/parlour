@@ -14,20 +14,16 @@
   let runFailed = $state(false);
   let failed = $state(false);
   onMount(() => {
-    void api<Row[]>(path).then(({ data }) => { rows = data; failed = !data; })
-      .catch(() => { failed = true; });
+    void api<Row[]>(path).then(({ data }) => { rows = data; failed = !data; });
   });
   async function evaluate() {
     busy = true;
     runFailed = false;
     trials = null;
-    try {
-      const { data } = await api<[number, number, number][]>(path, { method: 'POST' });
-      trials = data;
-      runFailed = !data;
-    } catch {
-      runFailed = true;
-    } finally { busy = false; }
+    const { data } = await api<[number, number, number][]>(path, { method: 'POST' });
+    trials = data;
+    runFailed = !data;
+    busy = false;
   }
 </script>
 

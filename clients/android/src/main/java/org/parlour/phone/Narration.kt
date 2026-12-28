@@ -126,13 +126,12 @@ internal class Listening(private val context: Context, private val files: KeptFi
         work.complete()
     }
 
-    /** Before the sign-in moves to [viewer]: another profile's book stops, and
-     *  its last place is saved while the server still counts it as theirs. */
-    suspend fun leave(server: String, viewer: String, offline: Boolean = false) {
+    /** Before the sign-in moves to [viewer]: another profile's book stops. Its last
+     *  place is saved as theirs, however late it arrives (D173). */
+    fun leave(server: String, viewer: String, offline: Boolean = false) {
         // A book opened without the server never sends anything, so it stops too.
         if (this.server == server && this.viewer == viewer && (offline || api?.offline != true)) return
         close()
-        work.join()
     }
 
     /** Gives [api] the downloads of [owner]. */

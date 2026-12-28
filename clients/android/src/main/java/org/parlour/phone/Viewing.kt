@@ -41,8 +41,10 @@ private fun Plan.media(base: String?, caption: String?, file: (String) -> File):
         .apply { if (streamKind == "hls") setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
 }
 
-private fun Plan.report(position: Long, session: String?) = buildJsonObject {
+/** [moved]: false when the player still stands where it last reported. The saved place then stays as it is. */
+private fun Plan.report(position: Long, session: String?, moved: Boolean) = buildJsonObject {
     put("item_id", itemId); put("file_id", fileId); put("position_ms", position)
+    if (!moved) put("moved", false)
     durationMs?.let { put("duration_ms", it) }
     transcodeId?.let { put("transcode_id", it) }
     if (session == null) put("client_name", "Parlour Android") else put("session_id", session)
@@ -89,10 +91,15 @@ internal class Viewing(
     private var failed = emptySet<String>()
     /** The device failed at a stream it said it decodes, so the server converts from there on. */
     private var plain = false
+    /** Where the server last refused to go on with a stream, and when. */
+    private var broke: Pair<Long, Long>? = null
     private var session: String? = null
     /** Reports for a title that plays from the device. */
     private var kept: PlaybackReports? = null
     private var position: Long? = null
+    /** The file and the place in it that were last saved. A player that stands still, or is closed
+     *  hours later, doesn't save it again: another device may have moved on since. */
+    private var saved: Pair<String, Long>? = null
     private var placing = false
     private var reported: Long? = null
     private var beat: Job? = null
@@ -152,7 +159,7 @@ internal class Viewing(
             return show(plan, null, at, play)
         }
         while (true) try {
-            val link = api?.takeIf { it.base !in failed } ?: accounts.connect(server, failed).also { api = it }
+            val link = api?.takeIf { it.base !in failed } ?: accounts.connect(server, failed).of(here?.profile).also { api = it }
             show(ask(link, heard), link, at, play)
             return
         } catch (e: CancellationException) { throw e }
@@ -312,6 +319,12 @@ internal class Viewing(
         when {
             !network && !plain && kept == null -> { plain = true; load(position, player.playWhenReady) }
             !network -> giveUp("Cannot play this stream (${failure.errorCodeName}).")
+            // It ends a conversion that nobody asks for, as during a long pause (D176).
+            failure.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS &&
+                broke?.let { (place, at) -> (position ?: 0) - place in 0..10_000 && clock() - at < 100_000 } != true -> {
+                broke = (position ?: 0) to clock()
+                load(position, player.playWhenReady)
+            }
             elsewhere() -> load(position, player.playWhenReady)
             else -> giveUp("Playback stopped. Check your connection or choose another title.")
         }
@@ -336,8 +349,10 @@ internal class Viewing(
         val link = api ?: return
         try {
             val open = session
-            if (open == null) session = link.read<Started>("playback/start", plan.report(at, null)).sessionId
-            else link.bytes("playback/progress", plan.report(at, open))
+            val report = plan.report(at, open, plan.fileId to at != saved)
+            if (open == null) session = link.read<Started>("playback/start", report).sessionId
+            else link.bytes("playback/progress", report)
+            saved = plan.fileId to at
             unsaved = false
         } catch (_: StoppedByAdmin) { session = null; stoppedByAdmin = true } // Its place was saved.
         catch (_: IOException) { unsaved = true }
@@ -357,7 +372,8 @@ internal class Viewing(
         session = null
         val plan = plan ?: return
         val link = api ?: return
-        try { link.bytes("playback/stopped", plan.report(position ?: return, open)) }
+        val at = position ?: return
+        try { link.bytes("playback/stopped", plan.report(at, open, plan.fileId to at != saved)) }
         catch (_: IOException) { unsaved = true }
         catch (_: HttpFailure) { unsaved = true }
     }

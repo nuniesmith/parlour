@@ -18,15 +18,13 @@
     busy = true;
     error = '';
     const next = picks.includes(genre) ? picks.filter((g) => g !== genre) : [...picks, genre];
-    try {
-      const result = await api(url, { method: 'PUT', body: JSON.stringify(next) });
-      if (result.error) error = result.error;
-      else {
-        for (const g of genres) g.selected = next.includes(g.genre);
-        await refresh();
-      }
-    } catch { error = 'Could not update recommendations. Please try again.'; }
-    finally { busy = false; }
+    const result = await api(url, { method: 'PUT', body: JSON.stringify(next) });
+    if (result.error) error = result.error;
+    else {
+      for (const g of genres) g.selected = next.includes(g.genre);
+      await refresh();
+    }
+    busy = false;
   }
 </script>
 

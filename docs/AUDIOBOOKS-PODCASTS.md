@@ -5030,7 +5030,7 @@ for a live session; the change only adds a field.
   the app's `ended_at` instead of the server's time. It failed at the
   sync check, as it should: the late upload was lost behind the
   cursor.
-- **Unit tests.** Validation (each refusal, the 5-minute skew and the
+- **Unit tests.** Validation (each refusal, a clock that runs fast and the
   90-day edges), the listening-time cap, the batch rules, which stored
   sessions an upload may replace, and the outcome names.
 
@@ -5054,8 +5054,9 @@ for a live session; the change only adds a field.
 2. **The app sends `started_at`, `ended_at` and `listened_ms`, plus the
    two positions.**
    - **Stored as sent.** `started_at`, `last_seen_at` and `ended_at` are
-     the app's clock. The server corrects no skew; it only refuses a
-     session that ends more than 5 min after its own clock.
+     the app's clock. *Since D179, a session that ends after the
+     server's own clock is moved back to end when it arrived. Until then
+     one more than 5 min ahead was refused.*
    - **The server's times.** `uploaded_at` and `updated_at` are the
      upload's.
    - **In CL2's feed:** confirmed. The feed reads `updated_at`, so a late
@@ -5086,7 +5087,6 @@ for a live session; the change only adds a field.
    - **Refused as `invalid`:**
      - no target or both;
      - `ended_at` before `started_at`;
-     - `ended_at` more than 5 min ahead of the server;
      - a negative position;
      - the nil id.
    - **`too_old`:** it started more than **90 days** ago
@@ -5390,7 +5390,7 @@ clamping, the hide flag) except where noted here:
 - **Negative control.** The flow was run once with the rule switched off
   (every record applied, the SQL guard removed). It failed at the rewind
   check, as it should: the week-old record moved the book back.
-- **Unit tests.** Validation (each refusal, the 5-minute skew and the
+- **Unit tests.** Validation (each refusal, a clock that runs fast and the
   90-day edges, the cut to microseconds), the batch rules, the conflict
   rule (newer, older, tie, retry, cleared), the replay's state rules,
   manifest versions, file names, the whole-file hash, and the outcome
@@ -5490,8 +5490,9 @@ clamping, the hide flag) except where noted here:
      tombstone, which is kept 90 days. An older record could bring back
      progress someone cleared after it. It is also CL3's session limit;
      an app away that long resyncs from scratch anyway.
-   - **The future.** A record more than 5 minutes ahead of the server's
-     clock is `invalid`: it would win every later comparison.
+   - **The future.** A record ahead of the server's clock would win every
+     later comparison. *Since D179 it counts as made when it arrives. Until
+     then one more than 5 minutes ahead was `invalid`.*
    - **Batch.** 1–**100** records per call (CL3's size). Each book or
      episode appears once, because the app sends its latest state, not
      a history.

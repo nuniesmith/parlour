@@ -10,6 +10,7 @@
 //!   (an empty body means both off). `include_hashes` is the
 //!   explicit per-export confirm D14 asks for: without it no
 //!   password or PIN hash leaves the server.
+//! - `GET /api/v1/admin/export`: the bundles on the server's disk.
 //! - `GET /api/v1/admin/export/{job}/download`: the finished bundle.
 //! - `DELETE /api/v1/admin/export/{job}`: remove a bundle from the
 //!   server's disk once it has been fetched.
@@ -21,12 +22,14 @@
 //! differ only in their export time; and stores the zip under the
 //! cache directory (`<PARLOUR_CACHE_DIR>/exports/<job id>.zip`). The
 //! job's result carries the counts and the download's file name, and
-//! the Jobs page offers the download. The request runs the job at
+//! the Jobs page offers the download. The job is deleted after 30 days
+//! and the file isn't, so listing, downloading and deleting go by the
+//! file (R25-72). The request runs the job at
 //! once; [`spawn_worker`] picks up any export left queued (a restart
 //! between the queueing and the start).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::io::{BufWriter, Read, Write};
+use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
 use axum::body::Body;
@@ -42,12 +45,12 @@ use uuid::Uuid;
 
 use crate::auth::AdminUser;
 use crate::bundle::{
-    artwork_file_name, without_sign_in_ip, AccessGrant, ActivityEntry, BookMatch, BookProgress,
-    Bundle, BundleWriter, CatalogFile, Credit, EpisodeProgress, Image, ImageKind, Item, ItemKind,
-    ItemRef, ItemUserData, LibrariesFile, Library, LibraryKind, Manifest, MatchMode,
-    MetadataStatus, Payment, PaymentAction, Preferences, Profile, ProfileRef, ProfileUserData,
-    ProfilesFile, RecentSearch, Segment, SegmentKind, SegmentSkip, SegmentSource, ShowRef,
-    SubtitleMode, User, UserDataFile, UsersFile,
+    artwork_file_name, bundles_in, clear_unfinished, read_manifest, without_sign_in_ip,
+    AccessGrant, ActivityEntry, BookMatch, BookProgress, Bundle, BundleWriter, CatalogFile, Credit,
+    EpisodeProgress, Image, ImageKind, Item, ItemKind, ItemRef, ItemUserData, LibrariesFile,
+    Library, LibraryKind, Manifest, MatchMode, MetadataStatus, Payment, PaymentAction, Preferences,
+    Profile, ProfileRef, ProfileUserData, ProfilesFile, RecentSearch, Segment, SegmentKind,
+    SegmentSkip, SegmentSource, ShowRef, SubtitleMode, User, UserDataFile, UsersFile,
 };
 use crate::error::AppError;
 use crate::http::AppState;
@@ -1445,12 +1448,14 @@ pub fn export_dir(cache_dir: &Path) -> PathBuf {
 
 /// The worker for export jobs left queued (the request that queued
 /// one normally runs it at once), and for the nightly backups the
-/// nightly tick queues (XFER7). Called once from `main`.
+/// nightly tick queues (XFER7). Called once from `main`, before the
+/// server takes requests.
 pub fn spawn_worker(
     pool: parlour_db::PgPool,
     export_dir: PathBuf,
     backup: Option<crate::backup::BackupSettings>,
 ) {
+    clear_unfinished(&export_dir);
     tokio::spawn(async move {
         loop {
             match parlour_jobs::claim_next(&pool, parlour_jobs::JobKind::ExportBundle).await {
@@ -1575,10 +1580,64 @@ async fn start_export(
     Ok((StatusCode::ACCEPTED, Json(job)))
 }
 
-/// The export job behind `{id}`, finished: the download and the
-/// delete both need one.
-async fn finished_export(app: &AppState, id: &str) -> Result<parlour_jobs::Job, AppError> {
-    let job_id = Uuid::parse_str(id).map_err(|_| AppError::BadRequest("invalid id".into()))?;
+/// A manual export's bundle, as its file tells it.
+#[derive(Debug, Serialize)]
+struct StoredBundle {
+    id: Uuid,
+    file_name: String,
+    bytes: u64,
+    exported_at: DateTime<Utc>,
+    hashes_included: bool,
+    artwork_included: bool,
+}
+
+fn stored_bundle(id: Uuid, path: &Path, meta: &std::fs::Metadata) -> StoredBundle {
+    let manifest = std::fs::File::open(path)
+        .ok()
+        .and_then(|file| read_manifest(BufReader::new(file)).ok());
+    let exported_at = match &manifest {
+        Some(manifest) => manifest.exported_at,
+        None => meta.modified().map(DateTime::from).unwrap_or_default(),
+    };
+    StoredBundle {
+        id,
+        file_name: download_name(exported_at),
+        bytes: meta.len(),
+        exported_at,
+        // One that can't be read may hold them.
+        hashes_included: manifest.as_ref().is_none_or(|m| m.hashes_included),
+        artwork_included: manifest.is_some_and(|m| m.artwork_included),
+    }
+}
+
+/// `GET /api/v1/admin/export`: the manual exports on the server's disk,
+/// newest first.
+async fn list_bundles(
+    State(app): State<AppState>,
+    _admin: AdminUser,
+) -> Result<Json<Vec<StoredBundle>>, AppError> {
+    let dir = app.export_dir.clone();
+    let mut bundles: Vec<StoredBundle> = tokio::task::spawn_blocking(move || {
+        let found = bundles_in(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        Ok(found
+            .iter()
+            .map(|(id, path, meta)| stored_bundle(*id, path, meta))
+            .collect())
+    })
+    .await
+    .map_err(|e| AppError::Internal(e.to_string()))?
+    .map_err(AppError::Internal)?;
+    bundles.sort_by_key(|b| std::cmp::Reverse((b.exported_at, b.id)));
+    Ok(Json(bundles))
+}
+
+fn bundle_id(id: &str) -> Result<Uuid, AppError> {
+    Uuid::parse_str(id).map_err(|_| AppError::BadRequest("invalid id".into()))
+}
+
+/// The export job behind an id that has no file among the manual exports:
+/// a nightly backup's, or it says why there is none.
+async fn finished_export(app: &AppState, job_id: Uuid) -> Result<parlour_jobs::Job, AppError> {
     let job = parlour_jobs::get(&app.pool, job_id)
         .await
         .map_err(AppError::from)?
@@ -1613,22 +1672,37 @@ async fn download(
     _admin: AdminUser,
     AxumPath(id): AxumPath<String>,
 ) -> Result<Response, AppError> {
-    let job = finished_export(&app, &id).await?;
+    let id = bundle_id(&id)?;
     let gone = || AppError::NotFound("that bundle has been deleted from the server".into());
-    let path = match nightly_file_name(&job) {
+    let path = bundle_path(&app.export_dir, id);
+    let manual = {
+        let path = path.clone();
+        tokio::task::spawn_blocking(move || {
+            let meta = std::fs::metadata(&path).ok()?;
+            Some(stored_bundle(id, &path, &meta).file_name)
+        })
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?
+    };
+    let (path, name) = match manual {
+        Some(name) => (path, name),
         // XFER7/D39: a nightly bundle is read from the folder its job
         // wrote it to (the server recorded it on the result; the
         // setting may have moved since), by a name that must look
         // like a backup's.
-        Some(name) => job
-            .result
-            .as_ref()
-            .and_then(|r| r["folder"].as_str())
-            .filter(|folder| folder.starts_with('/'))
-            .filter(|_| crate::backup::is_backup_name(&name))
-            .map(|folder| Path::new(folder).join(&name))
-            .ok_or_else(gone)?,
-        None => bundle_path(&app.export_dir, job.id),
+        None => {
+            let job = finished_export(&app, id).await?;
+            let name = nightly_file_name(&job)
+                .filter(|name| crate::backup::is_backup_name(name))
+                .ok_or_else(gone)?;
+            let folder = job
+                .result
+                .as_ref()
+                .and_then(|r| r["folder"].as_str())
+                .filter(|folder| folder.starts_with('/'))
+                .ok_or_else(gone)?;
+            (Path::new(folder).join(&name), name)
+        }
     };
     let file = tokio::fs::File::open(path).await.map_err(|_| gone())?;
     let size = file
@@ -1636,17 +1710,6 @@ async fn download(
         .await
         .map_err(|e| AppError::Internal(e.to_string()))?
         .len();
-    // The name came from `download_name`; anything else falls back.
-    let name = job
-        .result
-        .as_ref()
-        .and_then(|r| r["file_name"].as_str())
-        .filter(|n| {
-            n.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-        })
-        .unwrap_or("parlour-export.zip")
-        .to_string();
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/zip")
@@ -1665,18 +1728,18 @@ async fn delete_bundle(
     _admin: AdminUser,
     AxumPath(id): AxumPath<String>,
 ) -> Result<StatusCode, AppError> {
-    let job = finished_export(&app, &id).await?;
-    if nightly_file_name(&job).is_some() {
-        return Err(AppError::Conflict(
-            "nightly backups are removed by retention (the number kept), not from here".into(),
-        ));
-    }
-    match tokio::fs::remove_file(bundle_path(&app.export_dir, job.id)).await {
+    let id = bundle_id(&id)?;
+    match tokio::fs::remove_file(bundle_path(&app.export_dir, id)).await {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err(AppError::NotFound(
-                "that bundle has already been deleted".into(),
-            ))
+            let job = finished_export(&app, id).await?;
+            return Err(match nightly_file_name(&job) {
+                Some(_) => AppError::Conflict(
+                    "nightly backups are removed by retention (the number kept), not from here"
+                        .into(),
+                ),
+                None => AppError::NotFound("that bundle has already been deleted".into()),
+            });
         }
         Err(e) => return Err(AppError::Internal(e.to_string())),
     }
@@ -1684,7 +1747,7 @@ async fn delete_bundle(
         "UPDATE jobs SET result = COALESCE(result, '{}'::jsonb) || '{\"deleted\": true}'::jsonb
          WHERE id = $1",
     )
-    .bind(job.id)
+    .bind(id)
     .execute(&app.pool)
     .await
     .map_err(AppError::from)?;
@@ -1693,7 +1756,7 @@ async fn delete_bundle(
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/v1/admin/export", post(start_export))
+        .route("/api/v1/admin/export", post(start_export).get(list_bundles))
         .route("/api/v1/admin/export/estimate", get(estimate))
         .route("/api/v1/admin/export/{id}/download", get(download))
         .route("/api/v1/admin/export/{id}", delete(delete_bundle))

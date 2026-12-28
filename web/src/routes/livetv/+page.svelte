@@ -6,6 +6,7 @@
   // Live TV library when the profile has several. Logos come from
   // Parlour's cache only.
   import { onDestroy } from 'svelte';
+  import type { Snapshot } from '@sveltejs/kit';
   import { page } from '$app/state';
   import { api } from '$lib/api';
   import { programmeProgress } from '$lib/liveMode';
@@ -21,6 +22,11 @@
   let channels = $state<LiveChannel[] | null>(null);
   let error = $state<string | null>(null);
   let group = $state('');
+  // Back from a channel finds the same group (R25-71).
+  export const snapshot: Snapshot<string> = {
+    capture: () => group,
+    restore: (was) => (group = was),
+  };
   let now = $state(Date.now());
   let open = $state<{ programme: LiveProgramme; channel: LiveChannel } | null>(null);
 

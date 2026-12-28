@@ -2526,6 +2526,12 @@ with a word.
   `mfhd`, so segment 7 with sequence 1 started at 42 s, and segment
   7 with sequence 8 started at zero. Both play at 42 s relative to
   the start of the film.
+- **One end for picture and sound (2026-12-27, R25-15).** A file's
+  picture and sound rarely end together, and both are listed for as
+  long as the file says it is. Whichever ends first holds its last
+  picture, or is silent, until then, also in a run that starts after
+  its end. A rest under a quarter of a second after the last six-second
+  mark isn't listed, because it may hold no picture at all.
 
 ## 2026-12-14 — The segment cache (T13)
 
@@ -2627,7 +2633,10 @@ with a word.
   - **Strikes.** A backend that fails three sessions in a row, each
     moved on, counts as failed until the next test (start or Server →
     Streaming). A run of it that makes a segment clears its count.
-    Kept in memory, beside the test's result.
+    Kept in memory, beside the test's result. A failure on a live
+    channel (D151) counts only when the CPU then makes that channel
+    (2026-12-28, R25-51). Three tries at one that no encoder could make
+    used to stop films from being converted.
   - **Not yet.** The speed watchdog (§5 item 2) waits for T11's
     budget. VAAPI and QSV join the chain when they are built.
 
@@ -2847,6 +2856,9 @@ with a word.
   - **The filter.** The source's colour is marked on the frames first
     (`setparams`: BT.2020, the source's transfer, limited range),
     because a file that doesn't tag it is otherwise read as BT.709.
+    The picture is made smaller before it is mapped, to the largest
+    size sent (2026-12-27, R25-16 and R25-54): mapping at 4K fell
+    behind the viewer.
     zscale goes through linear light (`npl=100`) and maps with
     `mobius`, which keeps SDR-range colours as they are and rolls off
     the highlights. On a 203-nit PQ copy of a test picture whose SDR
@@ -3109,7 +3121,8 @@ with a word.
   leave the old copies behind until a sweep. An edit that keeps the
   sidecar's old date (`rsync -a`, `touch -r`) is missed until the copy is
   swept. An extraction is stopped after 10
-  minutes, so a stuck FFmpeg cannot hold a track's turn.
+  minutes, so a stuck FFmpeg cannot hold a track's turn. Since D175 a run
+  is for a whole file and has an hour.
 - **D113. Sidecar subtitle formats come from the files (review L5).** The
   scan stores what a sidecar holds, not its extension. A `.sub` with an
   `.idx` beside it is one VobSub track, listed by the `.idx`, which is
@@ -3298,8 +3311,8 @@ with a word.
   current chapter: its notification, lock screen and headset buttons ask
   `BookPlayer`, which knows the other files and saves the place. The same
   profile can sign in again and its book goes on. Choosing another profile
-  stops it and waits for its last place to be saved first, because the
-  server files progress under whichever profile the token has. A video
+  stops it. Since D173 it no longer waits for the last place to be saved,
+  because a report names its profile. A video
   pauses the book, as on iOS; a phone call or another app's sound pauses it
   too. The shared calls name the client, so the server picks Android's formats.
 - **D130. An Android device says itself which channels it can't decode.**
@@ -3804,3 +3817,113 @@ with a word.
     pictures a title has stay until the new ones are here.
   - A provider has 20 seconds to answer, and three requests in a row without an
     answer end the job, because the scans wait for it.
+- **D173. A request says whose page it is for.** Decided 2026-12-27, in the full
+  review. The profile in use belongs to a browser's session or a device's sign-in,
+  and it can change behind a page's back: in another tab, or when the answer to a
+  choice gets lost. Places, marks and payments then went to whoever was chosen last.
+  - The web and the apps name the profile in `X-Parlour-Profile`. The server answers
+    as that profile or refuses with a 412, and never answers as another one. A
+    request without a name works as before.
+  - What plays keeps its profile until it stops, or until an hour after its last
+    report. A film goes on in one tab while someone else is chosen in another, and
+    its place is saved for the one who watches it. This is also so for a profile with
+    a PIN: whoever entered it here may finish what plays.
+  - On a refusal the web goes to the Home of the profile in use, and an app asks who
+    is watching. What an app still had to send waits until that profile is chosen
+    again.
+  - A player saves a place only when it moved. A film that stands still says so in its
+    reports (`moved: false`). Closing one that was paused hours ago then doesn't undo
+    what another device did.
+  - An app writes a place on the phone first, with the time it was reached. A place
+    that couldn't be sent for 15 seconds goes out with that time, and the newest of
+    all devices counts.
+- **D174. Leaving a channel frees its tuner.** Decided 2026-12-28, in the full
+  review. A channel used to keep its tuner for a minute after the last viewer left,
+  so with one tuner every change of channel was refused.
+  - It now ends about 10 seconds after the last viewer left, and at once when
+    another channel of the same provider is opened. The 10 seconds are for a page
+    that is loaded again and a station that is paused.
+  - Someone has left when their player says so, when an admin stops them, or when
+    they open another channel before this one played. Someone else on the channel
+    keeps it, and so does another device of the same profile once it plays.
+  - The next channel waits until the last one's connection is closed. This is also so
+    when no limit is set here, because the provider may have one. Going back to a
+    channel therefore starts it again.
+  - A busy provider is asked again for 3 seconds before the viewer hears that all
+    tuners are in use.
+  - A player that vanishes without a word still holds the tuner for a minute, as does
+    one that is closed before the channel plays.
+- **D175. Captions inside a film come while the server reads it.** Decided
+  2026-12-28, in the full review. Taking them out means reading the whole file, which
+  is minutes for a large film. Phones gave up after 8 seconds and the server began
+  again. Browsers didn't start the film until it was done.
+  - One run takes out all the text tracks of a file (D112 had one for each). It ends
+    when nobody has waited for a minute, or after an hour. One that failed isn't
+    tried again for 10 minutes.
+  - Whoever asks meanwhile gets the captions as they are read. The web and the iPhone
+    show them right away, Android and Fire TV once all are there. After a jump ahead
+    they come when the server has read that far. All this is only so the first time.
+  - A line that can't be read is left out. It doesn't cost the film's other tracks.
+  - The web turns captions on once the film plays, and asks for no other track.
+  - A download is ready when its captions are. If the server can't read them, the
+    phone gets the film without, and its page says so.
+- **D176. A film that breaks off is asked for again, and the iPhone says what it
+  plays.** Decided 2026-12-28, in the full review.
+  - The server ends a conversion that nobody has watched for two minutes. After such a
+    pause the apps ask for the film again and go on from the same place, or from the
+    place the viewer jumped to.
+  - A film that breaks off twice within 100 seconds and gets no further isn't asked for
+    a third time in the same way. The iPhone then asks for H.264 and AAC, which every
+    phone plays. Android and Fire TV try the server's other address. After that the
+    player says that it can't go on.
+  - The iPhone gets HEVC, 10-bit and HDR pictures and Dolby sound as they are, where it
+    decodes them. On a mobile network or a hotspot it has HEVC films converted as
+    before, because only those come in several sizes and follow the connection.
+  - While the server still prepares a film, the iPhone shows the length from the
+    library. A jump past the part that is ready stops at its end, and the player says
+    that the rest is still being prepared.
+- **D177. A download goes on where it stopped, and plays while the server is in
+  trouble.** Decided 2026-12-28, in the full review.
+  - The server names each file in its `ETag` by its size and the time it was last
+    written. An interrupted download goes on with the same file, and begins again when
+    the file has changed. The SHA-256 still decides whether it is kept.
+  - What is on the phone stands in for any answer the server can't give: none at all,
+    an error, or a sign-in it no longer takes. Two answers do count: the title is no
+    longer there, or someone else is watching (D173).
+  - When the list of downloads on a phone is damaged, the downloads are removed,
+    because nothing else says what the files are. The places reached in them stay and
+    are still sent. The Downloads page says what happened.
+  - A book goes on playing while its download is updated: the next file it opens is a
+    new one, at the same place in the book. If the download is removed, it streams.
+- **D178. The web says when the server is away, and waits for it.** Decided
+  2026-12-28, in the full review. Every merge starts the server again (D118), which
+  takes about 15 seconds.
+  - A request that nothing answers says "Parlour can't be reached." where a refusal
+    would show. A page that asks again and again keeps the list it has.
+  - Live TV and radio ask for a minute and then go on by themselves. Films have their
+    own way back (D65).
+  - A book's or an episode's place counts as saved once the server says so. Until then
+    pausing, or leaving the page, sends it again with the time it was reached.
+  - When a sign-in has ended, every page shows a line with **Sign in again**. It doesn't
+    go there by itself, because a film may be playing or a form half filled in.
+- **D179. The apps wait for the server too, and a phone's wrong clock loses
+  nothing.** Decided 2026-12-28, in the full review.
+  - Live TV and radio in the apps ask for a minute when the server is away, and then
+    go on by themselves, as on the web (D178). They used to ask once, so every update
+    of the server ended them.
+  - A time from a phone whose clock runs fast counts as the moment the server hears
+    it. This is so for places, listening and payments. Before, a time more than five
+    minutes ahead was refused, and the place was lost. With its own time it would win
+    against every later one. A listen keeps its length.
+  - The first report of a film goes on until it is answered, and the next ones wait
+    for it. On a slow connection one viewing then counts once.
+  - The limit for sats while listening (D156) is counted for each month by itself.
+    Setting the phone's date to another month and back doesn't start it again.
+- **D180. Back on the web finds a page as it was left.** Decided 2026-12-28, in the
+  full review.
+  - The browser keeps the place on every page, and in a library or a search also the
+    words, filters and order, until its tab is closed. They aren't in the address, so
+    a link to a library opens all of it.
+  - A library of films or shows draws only the rows near the screen, which keeps
+    10,000 titles quick. The browser's own Find sees only what is drawn. Parlour's
+    Search finds the rest.

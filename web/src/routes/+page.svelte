@@ -82,20 +82,17 @@
   onDestroy(() => clearInterval(timer));
 
   onMount(() => {
-    void Promise.allSettled([
+    void Promise.all([
       rails.includes('recommendations') && loadRows(),
       rails.some(isAudioRail) && loadShelves(),
-    ]).then((results) => {
-      if (results.some((r) => r.status === 'rejected')) shelvesFailed = true;
-      loadingShelves = false;
-    });
+    ]).then(() => (loadingShelves = false));
     void api<HomeData>('/api/v1/home').then(({ data, error: err }) => {
       if (data) {
         home = data;
         void loadOnNow();
       }
       else error = err ?? 'Could not load Home.';
-    }).catch(() => { error = 'Could not load Home. Check your connection and reload.'; });
+    });
   });
 
   function shelfHas(id: string): boolean {

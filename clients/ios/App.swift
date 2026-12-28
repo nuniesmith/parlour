@@ -166,7 +166,7 @@ final class Connection: NSObject, Transport {
     /// R21-04: an admin stopped the session; close the player as if Done.
     func close() { watching?.close() }
 
-    func send(origin: String, path: String, method: String, body: String?, token: String?,
+    func send(origin: String, path: String, method: String, body: String?, by: Signed?,
               done: @escaping (String?, String?) -> Void) {
         guard let url = URL(string: origin), url.scheme?.lowercased() == "https",
               let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
@@ -185,7 +185,8 @@ final class Connection: NSObject, Transport {
             request.httpBody = Data(body.utf8)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+        if let by { request.setValue("Bearer " + by.token, forHTTPHeaderField: "Authorization") }
+        if let profile = by?.profile { request.setValue(profile, forHTTPHeaderField: "X-Parlour-Profile") }
         // Posters, channel logos and programme icons.
         let picture = ["/artwork", "/logo", "/icon"].contains(where: path.contains)
         (picture ? pictures : session).dataTask(with: request) { data, response, _ in
@@ -201,20 +202,22 @@ final class Connection: NSObject, Transport {
             case 429: done(nil, "Too many attempts. Wait before retrying.")
             // R21-04: keep in sync with STOPPED_BY_ADMIN in PhoneController.kt.
             case 409 where path == "playback/progress": done(nil, "stopped-by-admin")
+            case 412: done(nil, "other-profile") // OTHER_PROFILE there.
             case 503 where method == "HEAD": done(nil, "not-ready") // NOT_READY there.
             // The server says which limit was reached, or what is not set up (D125).
             case 400...599 where status != 500 && (path.hasPrefix("requests") || path.hasPrefix("discover/")):
                 done(nil, reason(data) ?? "Could not reach Parlour. Check the address and connection.")
-            // Why a channel or station can't play: its tuners, provider or format (D126).
+            // Why a channel or station can't play: its tuners, provider or format (D126). Without
+            // a reason a proxy answers, the server doesn't.
             case 400...599 where status != 404 && status != 500 && path.hasPrefix("livetv/"):
-                done(nil, reason(data) ?? "Could not reach Parlour. Check the address and connection.")
+                done(nil, reason(data) ?? "unreachable")
             // Before signing in, these more likely mean the wrong address.
-            case 400 where token != nil: done(nil, "The server did not accept that.")
+            case 400 where by != nil: done(nil, "The server did not accept that.")
             case 409 where path.hasPrefix("profiles/"): done(nil, "You already have a profile with that name.")
             // Both in words by PhoneController.kt. 502 to 504: a proxy answers, the server doesn't.
-            case 404 where token != nil: done(nil, "gone")
+            case 404 where by != nil: done(nil, "gone")
             case 0, 502, 503, 504: done(nil, "unreachable")
-            case 409 where token != nil: done(nil, "That changed somewhere else. Check it and try again.")
+            case 409 where by != nil: done(nil, "That changed somewhere else. Check it and try again.")
             default: done(nil, "Could not reach Parlour. Check the address and connection.")
             }
         }.resume()
@@ -260,6 +263,8 @@ private final class Downloads: NSObject, KeptFiles, URLSessionDownloadDelegate {
     var finished: (() -> Void)?
     private var session: URLSession!
     private var running = [String: Int64]()
+    /// What interrupted transfers go on from. iOS ends them all when the app is swiped away.
+    private var rests = [String: Data]()
     private var waiting: [() -> Void]? = []
     private let network = NWPathMonitor()
 
@@ -320,7 +325,8 @@ private final class Downloads: NSObject, KeptFiles, URLSessionDownloadDelegate {
         var request = URLRequest(url: url)
         request.allowsCellularAccess = !wifi
         request.allowsExpensiveNetworkAccess = !wifi
-        let task = session.downloadTask(with: request)
+        // A rest has the address it began with. When that has run out, the next try starts again.
+        let task = rests.removeValue(forKey: path).map(session.downloadTask(withResumeData:)) ?? session.downloadTask(with: request)
         task.taskDescription = path + "\n" + sha256
         running[path] = 0
         task.resume()
@@ -329,6 +335,8 @@ private final class Downloads: NSObject, KeptFiles, URLSessionDownloadDelegate {
     func arrived(path: String) -> Int64 { running[path] ?? -1 }
 
     func cancel(folder: String) {
+        // What is asked for next can be allowed on another network.
+        rests = rests.filter { !$0.key.hasPrefix(folder + "/") }
         session.getAllTasks { tasks in
             for task in tasks where self.target(task)?.path.hasPrefix(folder + "/") == true { task.cancel() }
         }
@@ -345,15 +353,16 @@ private final class Downloads: NSObject, KeptFiles, URLSessionDownloadDelegate {
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        guard let (path, sha256) = target(downloadTask), (downloadTask.response as? HTTPURLResponse)?.statusCode == 200,
-              digest(location) == sha256 else { return }
+        // The SHA-256 alone decides. The answer's status is 206 after an interruption.
+        guard let (path, sha256) = target(downloadTask), digest(location) == sha256 else { return }
         // Fails when the download was removed meanwhile, with its folder.
         try? FileManager.default.moveItem(at: location, to: root.appendingPathComponent(path))
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let path = target(task)?.path else { return }
-        DispatchQueue.main.async { self.running[path] = nil }
+        let rest = (error as? URLError)?.downloadTaskResumeData
+        DispatchQueue.main.async { self.running[path] = nil; self.rests[path] = rest }
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
@@ -792,6 +801,31 @@ private func parseVTT(_ text: String) -> [Cue] {
     }
 }
 
+/// A film as a stream. It has no end while the server is still making it, and the system's player would
+/// show it as a broadcast, without a time bar also once it is whole. So its length comes from the plan.
+private final class Film: AVURLAsset, @unchecked Sendable {
+    let length: CMTime
+    init(url: URL, length: CMTime) { self.length = length; super.init(url: url, options: nil) }
+    override var duration: CMTime { length }
+}
+
+private final class FilmItem: AVPlayerItem {
+    var length = CMTime.indefinite
+    /// Where it was last told to go, until it plays there. For the main thread; the time bar seeks on others.
+    var wanted: CMTime?
+    /// Told when someone goes to a place that isn't made yet. The player stops at the last one that is.
+    var beyond: () -> Void = {}
+    var growing: Bool { super.duration.isIndefinite }
+    /// How far it is made. The player leaves a growing stream's last parts out of what it can seek in, at first all of them.
+    var made: CMTime { (seekableTimeRanges + loadedTimeRanges).map(\.timeRangeValue.end).max() ?? .zero }
+    override var duration: CMTime { growing ? length : super.duration }
+    override func seek(to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime, completionHandler: ((Bool) -> Void)?) {
+        if growing && time > made { DispatchQueue.main.async(execute: beyond) }
+        DispatchQueue.main.async { self.wanted = time }
+        super.seek(to: time, toleranceBefore: toleranceBefore, toleranceAfter: toleranceAfter, completionHandler: completionHandler)
+    }
+}
+
 /// The open player. `PlayerGuide` (shared Kotlin) decides when to skip, offer
 /// the next episode and ask "Still watching?"; this draws it and drives AVPlayer.
 private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIGestureRecognizerDelegate {
@@ -811,8 +845,14 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
     private var closed = false
     /// A stream is being replaced or a seek is running, so the playhead means nothing.
     private var changing = true
+    /// The server doesn't have a part of the stream any more.
+    private var gone = false
+    /// It is asked for the stream again.
+    private var asking = false
+    private var holding = false
     private var caption: String?
     private var cues = [Cue]()
+    private var reading: Task<Void, Never>?
     private static let nothing = Step(skipTo: nil, notice: nil, offer: nil, countdown: nil, asking: false, roll: false, end: false)
     private var shown = nothing
 
@@ -937,9 +977,17 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
 
     // MARK: Streams
 
+    /// What becomes of the last stream doesn't matter once another is on its way.
+    private func forget() {
+        NotificationCenter.default.removeObserver(self)
+        status = nil
+        gone = false
+    }
+
     /// Replaces what plays, keeping this screen (and picture-in-picture) open.
     private func load(_ plan: Plan, at start: Int64, play: Bool) {
         self.plan = plan
+        forget()
         changing = true
         ended = false
         position = start
@@ -950,13 +998,20 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
         guard let url = local ? Downloads.shared.root.appendingPathComponent(plan.streamUrl) : URL(string: origin + plan.streamUrl) else { finish(true); return }
         let open = { [weak self] in
             guard let self, !self.closed, self.plan === plan else { return }
-            let item = AVPlayerItem(url: url)
+            let item: AVPlayerItem
+            if local { item = AVPlayerItem(url: url) } else {
+                let length = plan.durationMs.map { CMTime(value: $0.int64Value, timescale: 1000) } ?? .indefinite
+                let film = FilmItem(asset: Film(url: url, length: length))
+                film.length = length
+                film.beyond = { [weak self] in self?.say("The rest is still being prepared.") }
+                item = film
+            }
             // AVPlayer follows network changes, including metered Wi-Fi hotspots.
             item.preferredPeakBitRate = 0
             item.preferredPeakBitRateForExpensiveNetworks = 1_500_000
-            NotificationCenter.default.removeObserver(self)
             NotificationCenter.default.addObserver(self, selector: #selector(self.reachedEnd), name: AVPlayerItem.didPlayToEndTimeNotification, object: item)
             NotificationCenter.default.addObserver(self, selector: #selector(self.fail), name: AVPlayerItem.failedToPlayToEndTimeNotification, object: item)
+            NotificationCenter.default.addObserver(self, selector: #selector(self.refused), name: AVPlayerItem.newErrorLogEntryNotification, object: item)
             self.status = item.observe(\.status) { [weak self] item, _ in
                 DispatchQueue.main.async {
                     guard let self, !self.closed, self.player.currentItem === item else { return }
@@ -1000,8 +1055,7 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
     /// Starts at `start`, once a stream that is still being made reaches it.
     private func begin(_ item: AVPlayerItem, at start: Int64, play: Bool) {
         guard !closed, player.currentItem === item else { return }
-        let made = item.seekableTimeRanges.last?.timeRangeValue.end.seconds ?? 0
-        if item.duration.isIndefinite && made * 1000 < Double(start) {
+        if let film = item as? FilmItem, film.growing, film.made < CMTime(value: start, timescale: 1000) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.begin(item, at: start, play: play) }
             return
         }
@@ -1052,6 +1106,7 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
     private func choose(caption id: String?) {
         touched = Date()
         caption = id
+        reading?.cancel()
         cues = []
         captions.text = nil
         listTracks()
@@ -1061,13 +1116,21 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
             return
         }
         guard path.hasPrefix("/api/v1/"), let url = URL(string: origin + path) else { return }
-        session.dataTask(with: url) { [weak self] data, response, _ in
-            guard let self, self.caption == id else { return }
-            guard (response as? HTTPURLResponse)?.statusCode == 200, let data else {
-                self.say("Captions unavailable"); return
-            }
-            self.cues = parseVTT(String(decoding: data, as: UTF8.self))
-        }.resume()
+        // They come while the server reads the film, which can take minutes (D175).
+        reading = Task { [weak self, session] in
+            do {
+                let (bytes, response) = try await session.bytes(from: url)
+                guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+                var one = ""
+                // Leaves out the empty lines, so a caption ends where the next one's time is.
+                for try await line in bytes.lines {
+                    try Task.checkCancellation()
+                    if line.contains("-->") { self?.cues += parseVTT(one); one = "" }
+                    one += line + "\n"
+                }
+                self?.cues += parseVTT(one)
+            } catch { if !Task.isCancelled { self?.say("Captions unavailable") } }
+        }
     }
 
     private func listTracks() {
@@ -1099,6 +1162,8 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
     // MARK: The playhead
 
     private func tick() {
+        // Not while a finger is on the time bar: where to isn't known yet.
+        if gone && !holding { gone = false; fail() }
         guard !closed, !changing else { return }
         let time = player.currentTime().seconds
         if time.isFinite {
@@ -1106,6 +1171,7 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
             if ended && now < position - 1000 { ended = false } // Moved back from the end.
             position = now
         }
+        if player.timeControlStatus == .playing { (player.currentItem as? FilmItem)?.wanted = nil }
         captions.text = cues.first { $0.start <= time && time < $0.end }?.text
         let playing = player.timeControlStatus != .paused
         if playing && Date().timeIntervalSince(reported) >= 10 { report() }
@@ -1143,6 +1209,7 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
 
     /// Plays the film's next part, or the next episode, in this same player.
     private func roll() {
+        forget()
         changing = true
         let last = guide.lastPosition(position: position, ended: ended)
         player.pause()
@@ -1176,6 +1243,7 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
     // MARK: Touches, picture-in-picture and closing
 
     @objc private func touchedPlayer(_ touch: UIGestureRecognizer) {
+        holding = touch.state == .began || touch.state == .changed
         guard touch.state == .began else { return }
         touched = Date()
         guide.interaction()
@@ -1193,15 +1261,42 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
     }
 
     @objc private func reachedEnd() { DispatchQueue.main.async { self.ended = true; self.tick() } }
-    @objc private func fail() { DispatchQueue.main.async { self.finish(true) } }
+    /// The player fails by itself at most refusals, but goes on asking for half a minute after a 404 (-12938).
+    @objc private func refused(_ note: Notification) {
+        guard (note.object as? AVPlayerItem)?.errorLog()?.events.last?.errorStatusCode == -12938 else { return }
+        DispatchQueue.main.async { self.gone = true }
+    }
+    /// The stream broke off, as a converted one does after a long pause. It is asked for again (D176).
+    @objc private func fail() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.closed, !self.asking else { return }
+            self.asking = true
+            self.changing = true
+            // The player may have stopped by itself just now. Somebody else did if it stood still before.
+            let play = self.player.timeControlStatus != .paused || self.pausedTicks < 2
+            self.player.pause()
+            self.spinner.startAnimating()
+            // The time bar goes on to where it was let go once this ends its last jump.
+            self.player.currentItem?.cancelPendingSeeks()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+                guard let self, !self.closed else { return }
+                let start = (self.player.currentItem as? FilmItem)?.wanted.map { Int64($0.seconds * 1000) } ?? self.position
+                self.viewing.again(position: start) { [weak self] plan in
+                    guard let self, !self.closed else { return }
+                    self.asking = false
+                    if let plan { self.load(plan, at: start, play: play) } else { self.finish(true) }
+                }
+            }
+        }
+    }
     func close() { finish(false) }
 
     private func finish(_ failed: Bool, at last: Int64? = nil) {
         guard !closed else { return }
         closed = true
         timer?.invalidate()
-        status = nil
-        NotificationCenter.default.removeObserver(self)
+        reading?.cancel()
+        forget()
         player.pause()
         let time = player.currentTime().seconds
         if !changing && time.isFinite && time > 0 { position = Int64(time * 1000) }

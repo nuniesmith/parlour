@@ -105,6 +105,11 @@ class BookPlayer(
     private var stoppedByAdmin = false
     private var listened = 0L
     private var told = book.resumePosition
+    /** The place that was last saved. A player that stands still, or is closed hours later,
+     *  doesn't save it again: another device may have moved on since. */
+    private var saved = book.resumePosition
+    /** Counts the places to save, because only the newest has to be sent. */
+    private var saves = 0
     private var lastTick = 0L
     private var lastSync = 0L
     private val order = Mutex()
@@ -171,8 +176,10 @@ class BookPlayer(
         if (session != null || away) sync(stopped = true)
     }
 
+    private fun fileAt(at: Long) = book.tracks.orEmpty().indexOfLast { it.startMs <= at }.coerceAtLeast(0)
+
     private fun open(at: Long, play: Boolean) {
-        val index = book.tracks.orEmpty().indexOfLast { it.startMs <= at }.coerceAtLeast(0)
+        val index = fileAt(at)
         position = at
         wanted = play
         // Still opening this file: it starts from the new place.
@@ -190,16 +197,18 @@ class BookPlayer(
         track = index
         opening = scope.launch {
             try {
-                if (stale && !local) {
-                    book = if (episode == null) api.book(book.id) else api.episode(book.id).asBook(book.chapters.orEmpty())
-                }
+                // From this device when it is here. An update can have replaced its files meanwhile.
+                val here = keep?.local(book, episode)
+                if (here != null) book = here
+                else if (stale || local) book = if (episode == null) api.book(book.id) else api.episode(book.id).asBook(book.chapters.orEmpty())
                 stale = false
-                val file = book.tracks!![index]
+                track = fileAt(position)
+                val file = book.tracks!![track]
                 if (file.isCopy) while (!api.ready(file.streamUrl)) { preparing = true; delay(2000) }
                 speaker.load(if (file.isLocal) file.streamUrl else origin + file.streamUrl, position - file.startMs, wanted, speed)
                 show()
                 // Have the next file's copy made before it is needed.
-                book.tracks!!.getOrNull(index + 1)?.takeIf { it.isCopy }?.let { next -> scope.launch {
+                book.tracks!!.getOrNull(track + 1)?.takeIf { it.isCopy }?.let { next -> scope.launch {
                     try { api.ready(next.streamUrl) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
                 } }
             } catch (e: CancellationException) { throw e }
@@ -285,6 +294,8 @@ class BookPlayer(
         count()
         ticking?.cancel()
         playing = false; wanted = false; sleepLeft = null; sleepAtChapterEnd = false
+        // Or the end of a phone call would start it again.
+        speaker.pause()
         if (episode != null) measure()
         if (book.durationMs > 0) position = book.durationMs
         show()
@@ -316,22 +327,31 @@ class BookPlayer(
     private fun sync(save: Boolean = true, stopped: Boolean = false, finished: Boolean = false) {
         lastSync = clock()
         val at = position
+        val moved = save && (at != saved || finished)
+        // On the phone first, so the place survives whatever happens next, with the time it was reached.
+        val kept = keep != null && (!moved || keep.at(book.id, episode != null, at, finished))
+        if (moved) saves++
+        if (kept) saved = at
+        val turn = saves
         scope.launch { order.withLock {
+            // A newer one waits behind this. With a server that doesn't answer there would be more and more.
+            if (moved && !stopped && turn != saves) return@withLock
             val spent = listened
-            // Kept first, so the place survives whatever happens next.
-            val kept = keep?.let { !save || it.at(book.id, episode != null, at, finished) } ?: false
             if (away) heardAway(at, spent)
             try {
                 if (away) {
                     keep!!.push()
                     listen = null
-                    if (stopped) return@withLock
+                    // The place went along.
+                    if (!playing) return@withLock
                 }
-                if (save) {
-                    val saved = api.progress(book.id, at, true.takeIf { finished }, episode = episode != null)
-                    book = book.copy(progress = saved)
+                if (moved) {
+                    val waited = keep?.takeIf { it.waited(book.id) }
+                    waited?.push()
+                    book = book.copy(progress = if (waited != null) BookProgress(at, finished) else api.progress(book.id, at, true.takeIf { finished }, episode = episode != null))
+                    if (!kept) saved = at
                 }
-                if (stopped && session == null) return@withLock
+                if (!playing && session == null) return@withLock
                 val reported = session != null
                 session = api.listened(book, at, spent, session, stopped, episode != null)
                 if (reported) listened -= spent
@@ -344,14 +364,14 @@ class BookPlayer(
                 pause()
                 stale = true; track = -1
                 error = "An administrator stopped this listening session."
-            } catch (_: Unreachable) {
-                if (!kept) { error = NOT_SAVED; return@withLock }
+            } catch (e: Exception) {
+                if (!kept || e.isRefusal) { error = NOT_SAVED; return@withLock }
                 session = null
                 if (!away) heardAway(at, spent)
-                if (save) book = book.copy(progress = BookProgress(at, finished))
+                if (moved) book = book.copy(progress = BookProgress(at, finished))
                 if (stopped) listen = null
                 if (error == NOT_SAVED) error = null
-            } catch (_: Exception) { error = NOT_SAVED }
+            }
         } }
     }
 

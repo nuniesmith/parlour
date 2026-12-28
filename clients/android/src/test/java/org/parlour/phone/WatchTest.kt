@@ -148,7 +148,7 @@ class WatchTest {
                 val at = body?.get("position_ms")?.jsonPrimitive?.content
                 val session = body?.get("session_id")?.jsonPrimitive?.content
                 calls += listOfNotNull(host.substringBefore('.'), path.removePrefix("playback/").removePrefix("items/"),
-                    request.url.queryParameter("audio")?.let { "audio=$it" }, request.url.queryParameter("file_id"), request.url.queryParameter("part"), at, session, "plain".takeIf { body?.toString() == PLAIN_CAPS }).joinToString(" ")
+                    request.url.queryParameter("audio")?.let { "audio=$it" }, request.url.queryParameter("file_id"), request.url.queryParameter("part"), at, session, "still".takeIf { body?.get("moved")?.jsonPrimitive?.boolean == false }, "plain".takeIf { body?.toString() == PLAIN_CAPS }).joinToString(" ")
             }
             if (status == 0) throw IOException()
             if (path.startsWith("trickplay/")) {
@@ -333,6 +333,31 @@ class WatchTest {
         assertEquals("one play", 1, calls.count { " start " in it })
     }
 
+    @Test fun aStreamTheServerEndedDuringAPauseGoesOn() {
+        watch()
+        called("home start 6000")
+        fun refuse(opened: Int) {
+            ui.mainClock.advanceTimeBy(400)
+            ui.runOnIdle { player.fail(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) }
+            until("not reopened") { player.opened.size == opened }
+        }
+        fun host() = player.opened.last().localConfiguration!!.uri.host
+        move(42_000)
+        refuse(2)
+        assertEquals("home.example.com" to 42_000L, host() to position())
+        // A second pause before it got anywhere.
+        ui.mainClock.advanceTimeBy(120_000)
+        refuse(3)
+        assertEquals("home.example.com" to 42_000L, host() to position())
+        move(60_000)
+        refuse(4)
+        assertEquals("home.example.com" to 60_000L, host() to position())
+        // No further on, at once: that address doesn't have it.
+        refuse(5)
+        assertEquals("away.example.com" to 60_000L, host() to position())
+        assertEquals("one play", 1, calls.count { " start " in it })
+    }
+
     @Test fun anAdminStopEndsItWithoutTryingAnotherAddress() {
         watch()
         called("home start 6000")
@@ -341,6 +366,21 @@ class WatchTest {
         shown("Playback was stopped by an administrator.")
         assertEquals(1, player.opened.size)
         assertTrue("$calls", calls.none { "stopped" in it })
+    }
+
+    @Test fun aPausedFilmLeavesItsPlaceAlone() {
+        watch()
+        called("home start 6000")
+        move(42_000)
+        ui.runOnIdle { player.pause() }
+        called("home progress 42000 s1")
+        // Another device goes on from there, and this one is closed much later.
+        calls.clear()
+        ui.mainClock.advanceTimeBy(60_000)
+        called("home progress 42000 s1 still")
+        ui.runOnIdle { open = false }
+        called("home stopped 42000 s1 still")
+        assertTrue("$calls", calls.all { it.endsWith(" still") })
     }
 
     @Test fun theCountdownWaitsForTheStream() {

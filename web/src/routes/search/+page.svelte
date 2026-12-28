@@ -1,7 +1,8 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import type { Snapshot } from '@sveltejs/kit';
+  import { afterNavigate } from '$app/navigation';
   import { page } from '$app/state';
-  import { onMount } from 'svelte';
   import { api } from '$lib/api';
   import Poster from '$lib/Poster.svelte';
   import Rail from '$lib/Rail.svelte';
@@ -60,12 +61,15 @@
   /** What podcast transcripts say; its own request, `null` until it is in. */
   let said = $state<TranscriptHit[] | null>(null);
   let searching = $state(false);
+  let error = $state<string | null>(null);
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   function run(delay: number) {
     if (timer) clearTimeout(timer);
     const query = q.trim();
     if (query.length < 2) {
+      searching = false;
+      error = null;
       results = null;
       said = null;
       return;
@@ -74,11 +78,12 @@
       searching = true;
       said = null;
       void searchTranscripts(query);
-      const { data } = await api<SearchData>(`/api/v1/search?q=${encodeURIComponent(query)}`);
+      const { data, error: err } = await api<SearchData>(`/api/v1/search?q=${encodeURIComponent(query)}`);
       // A newer keystroke or sidebar search may have superseded this one.
       if (query !== q.trim()) return;
       searching = false;
       results = data;
+      error = data ? null : (err ?? 'Could not search.');
     }, delay);
   }
 
@@ -122,9 +127,19 @@
     if (profileId) void loadRecent();
   });
 
-  onMount(() => {
+  // Back finds what was searched for last (R25-71).
+  export const snapshot: Snapshot<string> = {
+    capture: () => q,
+    restore: (was) => {
+      q = was;
+      run(0);
+    },
+  };
+
+  afterNavigate(({ type }) => {
     // Arriving with nothing to search for: start typing right away.
-    if (page.url.searchParams.get('q') === null) document.getElementById('q')?.focus();
+    if (type !== 'popstate' && page.url.searchParams.get('q') === null)
+      document.getElementById('q')?.focus();
   });
 
   // `/search?q=…` (the sidebar search box) seeds the field and runs at once.
@@ -179,6 +194,8 @@
 <div class="results" onclick={onResultClick}>
   {#if searching}
     <p class="dim">Searching…</p>
+  {:else if error}
+    <p class="error" role="alert">{error}</p>
   {:else if results}
     {#if found(results) === 0 && !said?.length}
       <p class="dim">{said ? `No matches for "${q}".` : 'Searching…'}</p>

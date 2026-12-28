@@ -736,7 +736,14 @@ async fn qoe_flow() {
     let job = finished.expect("the clean-up finished");
     assert_eq!(job.status, "succeeded");
     let result = job.result.unwrap();
-    assert_eq!(result["quality_deleted"], 1, "{result}");
+    // After 07:30 UTC the server starts one itself, which can be first.
+    let deleted: i64 = sqlx::query_scalar(
+        "SELECT sum((result->>'quality_deleted')::int) FROM jobs WHERE kind = 'purge_activity'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(deleted, 1, "{result}");
     assert!(
         result["deleted"].is_u64(),
         "Activity's count is still there: {result}"

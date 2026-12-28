@@ -47,7 +47,7 @@ use sqlx::FromRow;
 use uuid::Uuid;
 
 use parlour_catalog::artwork;
-use parlour_metadata::{AnyProvider, MediaKind, MetadataProvider};
+use parlour_metadata::{AnyProvider, MediaKind, MetadataProvider, ProviderError};
 
 use crate::auth::{AdminUser, AuthUser};
 use crate::config::Config;
@@ -170,6 +170,16 @@ fn provider_or_503(state: &AppState) -> Result<AnyProvider, AppError> {
         // A 503 that says what to do (sullivan finding C); it was a
         // 500 whose message the error mapping hid.
         .ok_or_else(|| AppError::Unavailable(NO_PROVIDER.into()))
+}
+
+/// What an admin's search or choice says when the provider fails.
+fn no_answer(provider: &AnyProvider, e: &ProviderError) -> AppError {
+    let name = provider.name().to_uppercase();
+    tracing::warn!(provider = name, error = %e, "the metadata provider failed");
+    AppError::Upstream(match e {
+        ProviderError::Status(status) => format!("{name} refused that (HTTP {status})."),
+        _ => format!("{name} didn't answer. Try again in a minute."),
+    })
 }
 
 // ---------------------------------------------------------------- job runners
@@ -641,7 +651,7 @@ async fn search_endpoint(
     let results = provider
         .search(kind, &q.q, q.year)
         .await
-        .map_err(|e| AppError::Internal(e.to_string()))?;
+        .map_err(|e| no_answer(&provider, &e))?;
     let mut scored: Vec<ScoredCandidate> = results
         .into_iter()
         .map(|c| ScoredCandidate {
@@ -684,6 +694,7 @@ async fn apply_endpoint(
             parlour_catalog::MatchError::Skipped(k) => {
                 AppError::BadRequest(format!("{k} items do not take metadata directly"))
             }
+            parlour_catalog::MatchError::Provider(e) => no_answer(&provider, &e),
             other => AppError::Internal(other.to_string()),
         })?;
     // XFER4: the admin's fix wins over the item's sidecars; where the
@@ -711,6 +722,10 @@ async fn apply_endpoint(
             tracing::warn!(%item_id, error = %e, "artwork download or copy failed");
         }
     }
+    // A show's episodes have pictures too, which are too many to wait for.
+    let library_id = library_of_item(&state, item_id).await?;
+    let why = serde_json::json!({ "trigger": "manual" });
+    queue_wanted_artwork(&state.pool, library_id, why).await;
     Ok(Json(serde_json::json!({
         "status": "matched",
         "sidecars": sidecars,

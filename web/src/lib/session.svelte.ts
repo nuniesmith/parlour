@@ -2,7 +2,8 @@
 // profile, and the libraries that profile can see. Loaded once
 // by the app shell; pages read from here instead of refetching.
 
-import { api } from './api';
+import { goto } from '$app/navigation';
+import { api, askAs, onSignedOut } from './api';
 import type { Library, Me, Profile } from './types';
 
 export type Signal = 'up' | 'down' | 'not_interested';
@@ -13,6 +14,8 @@ export const session = $state<{
   profiles: Profile[];
   libraries: Library[];
   loaded: boolean;
+  /** The sign-in ended while a page was open. */
+  ended: boolean;
 }>({
   feedback: {},
   saving: {},
@@ -20,15 +23,21 @@ export const session = $state<{
   profiles: [],
   libraries: [],
   loaded: false,
+  ended: false,
 });
+onSignedOut(() => (session.ended = true));
 
-export type SessionState = 'anon' | 'pick-profile' | 'ready';
+export type SessionState = 'anon' | 'away' | 'pick-profile' | 'ready';
 
 export async function loadSession(): Promise<SessionState> {
   const mine = await api<Me>('/api/v1/auth/me');
+  // Only the server can say that nobody is signed in.
+  if (!mine.data && mine.status !== 401) return 'away';
+  session.ended = false;
   session.feedback = {};
   session.saving = {};
-  if (mine.status === 401 || !mine.data) {
+  askAs(mine.data?.active_profile?.id ?? null);
+  if (!mine.data) {
     session.me = null;
     session.profiles = [];
     session.libraries = [];
@@ -39,7 +48,7 @@ export async function loadSession(): Promise<SessionState> {
   const [profiles, libraries, feedback] = await Promise.all([
     api<Profile[]>('/api/v1/profiles'),
     mine.data.active_profile ? api<Library[]>('/api/v1/libraries') : null,
-    mine.data.active_profile ? api<Record<string, Signal>>('/api/v1/feedback').catch(() => null) : null,
+    mine.data.active_profile ? api<Record<string, Signal>>('/api/v1/feedback') : null,
   ]);
   if (session.me?.active_profile?.id === mine.data.active_profile?.id) {
     session.feedback = feedback?.data ?? {};
@@ -63,10 +72,16 @@ export async function selectProfile(
   return { ok: true, error: null };
 }
 
-export async function signOut(): Promise<void> {
-  await api('/api/v1/auth/logout', { method: 'POST' });
+/** Signs out and goes to the sign-in page, or says why it couldn't. */
+export async function signOut(): Promise<string | null> {
+  const { status, error } = await api('/api/v1/auth/logout', { method: 'POST' });
+  if (status !== 200 && status !== 401) return `You are still signed in. ${error ?? ''}`;
+  askAs(null);
+  session.ended = false;
   session.feedback = {};
   session.me = null;
   session.profiles = [];
   session.libraries = [];
+  await goto('/login');
+  return null;
 }

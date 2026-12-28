@@ -108,6 +108,7 @@ class BookPlayerTest {
         rig.after(59_500)
         rig.output.events!!.ended(); rig.after(1)
         assertFalse(player.playing)
+        assertNull(rig.output.since, "the end of a phone call would start it again")
         assertEquals(120_000, player.position)
         assertTrue("progress 120000 true" in rig.calls, "${rig.calls}")
         assertTrue(rig.calls.last().startsWith("stopped 120000 s"), "${rig.calls}")
@@ -195,6 +196,27 @@ class BookPlayerTest {
         assertEquals(30_000, player.left.positionMs)
         player.close()
         assertEquals(30_000, player.book.copy(progress = player.left).resumePosition)
+    }
+
+    @Test fun closingAPausedPlayerMovesNothing() = runTest {
+        val rig = Rig(this)
+        val player = rig.open()
+        player.play(); rig.after(20_000); player.pause(); rig.after(1)
+        assertTrue("progress 20000" in rig.calls, "${rig.calls}")
+        // Hours later, another device is further on.
+        rig.calls.clear(); rig.after(5 * 3_600_000L)
+        player.close(); rig.after(1)
+        assertEquals(listOf("stopped 20000 s 0"), rig.calls)
+    }
+
+    @Test fun aPlaceTheServerDidNotTakeIsSentAgain() = runTest {
+        val rig = Rig(this)
+        val player = rig.open()
+        player.play(); rig.after(20_000)
+        rig.offline = true; player.pause(); rig.after(1)
+        assertNotNull(player.error)
+        rig.offline = false; player.close(); rig.after(1)
+        assertTrue("progress 20000" in rig.calls, "${rig.calls}")
     }
 
     @Test fun closingEndsTheSession() = runTest {

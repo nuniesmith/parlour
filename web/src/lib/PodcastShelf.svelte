@@ -9,19 +9,21 @@
   // those with an episode this profile hasn't finished.
   // POD8 (D35): the Playlists row above the shows — this profile's own
   // playlists of episodes, as round buttons (§2.2 / §4.4).
+  import { untrack } from 'svelte';
   import { api } from '$lib/api';
+  import type { Chosen } from '$lib/chosen';
   import { session } from '$lib/session.svelte';
   import PlaylistsRow from '$lib/PlaylistsRow.svelte';
   import ShowArt from '$lib/ShowArt.svelte';
   import type { ListenerShow } from '$lib/types';
 
-  let { libraryId }: { libraryId: string } = $props();
+  let { libraryId, chosen = $bindable() }: { libraryId: string; chosen: Chosen } = $props();
 
   const VIEW_KEY = 'parlour.podcasts.view';
 
   let shows = $state<ListenerShow[] | null>(null);
   let error = $state<string | null>(null);
-  let q = $state('');
+  const q = $derived(chosen.q.trim());
   let view = $state<'all' | 'current'>(
     (typeof localStorage !== 'undefined' && localStorage.getItem(VIEW_KEY) === 'current'
       ? 'current'
@@ -32,8 +34,7 @@
   async function load() {
     const mine = ++seq;
     const params = new URLSearchParams({ library_id: libraryId });
-    const query = q.trim();
-    if (query) params.set('q', query);
+    if (q) params.set('q', q);
     const { data, error: err } = await api<ListenerShow[]>(`/api/v1/podcasts?${params}`);
     if (mine !== seq) return;
     if (data) {
@@ -46,8 +47,9 @@
 
   $effect(() => {
     void libraryId;
+    void chosen;
     shows = null;
-    void load();
+    untrack(() => void load());
   });
 
   let debounce: ReturnType<typeof setTimeout> | null = null;
@@ -87,7 +89,7 @@
       >Current</button
     >
   </div>
-  <input class="find" type="search" placeholder="Title or author" bind:value={q} oninput={onSearch} aria-label="Filter shows" />
+  <input class="find" type="search" placeholder="Title or author" bind:value={chosen.q} oninput={onSearch} aria-label="Filter shows" />
 </div>
 
 {#if error}
@@ -96,8 +98,8 @@
   <p class="dim">Loading…</p>
 {:else if shows.length === 0}
   <p class="dim">
-    {#if q.trim()}
-      No show matches “{q.trim()}”.
+    {#if q}
+      No show matches “{q}”.
     {:else}
       There are no shows in this library yet.
       {#if session.me?.user.is_admin}Add them on <a href="/admin/podcasts">Server → Podcasts</a>.{/if}

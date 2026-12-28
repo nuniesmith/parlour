@@ -12,6 +12,7 @@ class LiveTest {
         var shuts = 0
         var admin = false
         var refusal: String? = null
+        var away = false
         var wait = 0L
         var sessions = 0
         lateinit var state: LiveState
@@ -22,11 +23,13 @@ class LiveTest {
                     val id = path.split('/')[2]
                     calls.add("tune $id" + if ("convert" in path) " converted" else "")
                     if (wait > 0) kotlinx.coroutines.delay(wait)
+                    if (away) throw Unreachable()
                     refusal?.let { throw TransportError(it) }
                     """{"channel_id":"$id","stream_url":"/api/v1/$id.m3u8"}"""
                 }
                 path.startsWith("livetv/channels/") -> {
                     kotlinx.coroutines.delay(100)
+                    if (away) throw Unreachable()
                     val id = path.substringAfterLast('/').toInt()
                     fun near(n: Int) = """{"id":"$n","number":"10$n","name":"N$n"}"""
                     """{"id":"$id","number":"10$id","name":"N$id","up":${near((id + 1) % 3)},"down":${near((id + 2) % 3)}}"""
@@ -132,6 +135,45 @@ class LiveTest {
         tuner.lost(); rig.after(1)
         assertNull(tuner.problem)
         assertEquals(5, rig.opened.size)
+    }
+
+    @Test fun aServerThatStartsAgainIsWaitedForAMinute() = runTest {
+        val rig = Rig(this)
+        rig.api.restore("""{"token":"fixture"}""")
+        val tuner = rig.tuner()
+        tuner.tune { "0" }; rig.after(1); tuner.playing(); rig.after(1)
+        rig.away = true
+        tuner.lost(); rig.after(15_000)
+        assertTrue(tuner.tuning); assertNull(tuner.problem)
+        rig.away = false; rig.after(2_000)
+        assertFalse(tuner.tuning)
+        assertEquals(2, rig.opened.size)
+        // One that stays away isn't waited for, and doesn't start to play by itself later on.
+        rig.after(60_000); tuner.playing(); rig.after(1)
+        rig.away = true
+        tuner.lost(); rig.after(59_000)
+        assertTrue(tuner.tuning)
+        rig.after(5_000)
+        assertEquals("Could not reach Parlour. Check the address and connection.", tuner.problem)
+        rig.away = false; rig.after(60_000)
+        assertEquals(2, rig.opened.size)
+        // Stopping ends the wait.
+        rig.away = true; tuner.tune { "0" }; rig.after(1)
+        tuner.stop(); rig.away = false; rig.after(60_000)
+        assertEquals(2, rig.opened.size)
+    }
+
+    @Test fun aPressWhileTheServerIsAwayIsTakenOnceItIsBack() = runTest {
+        val rig = Rig(this)
+        val tv = rig.tv()
+        rig.after(200)
+        rig.away = true
+        tv.step(true); rig.after(5_000); tv.step(true); rig.after(5_000)
+        assertTrue(rig.state.tuning)
+        rig.away = false; rig.after(3_000)
+        assertEquals("102 N2" to false, rig.state.label to rig.state.tuning)
+        assertEquals("https://h/api/v1/2.m3u8", rig.opened.last())
+        assertEquals(2, rig.opened.size, "the one passed over isn't started")
     }
 
     @Test fun anAdministratorsStopIsNotRestarted() = runTest {

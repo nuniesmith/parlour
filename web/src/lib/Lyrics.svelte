@@ -34,7 +34,7 @@
     void (async () => {
       const { data, error: err } = await api<{ passages: Line[] }>(
         `/api/v1/music/tracks/${id}/lyrics`,
-      ).catch(() => ({ data: null, error: null }));
+      );
       if (id !== song) return;
       if (data) lines = data.passages;
       else error = err ?? 'Could not load the lyrics.';

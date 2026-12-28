@@ -20,18 +20,18 @@ class PhoneTest {
     }
 
     @Test fun profileSelectionPrecedesAuthenticatedHome() = runTest {
-        val phone = Phone { _, path, body, token ->
+        val phone = Phone { _, path, body, by ->
             if (path == "items/v/artwork/poster?v=w300") {
                 assertNull(body)
-                assertEquals("fixture", token)
+                assertEquals("fixture", by?.token)
                 "YXJ0"
             } else if (path == "home") {
                 assertNull(body)
-                assertEquals("fixture", token)
+                assertEquals("fixture", by?.token)
                 """{"recently_added":[{"id":"v","kind":"movie","title":"Harbour"}],"extra":true}"""
             } else {
                 assertEquals("auth/devices/sign-in", path)
-                assertNull(token)
+                assertNull(by)
                 val request = Json.parseToJsonElement(requireNotNull(body)).jsonObject
                 if ("profile_id" !in request) {
                     assertFalse("pin" in request)
@@ -59,8 +59,9 @@ class PhoneTest {
         })
         assertEquals(listOf("https://lan", "https://origin"), probes)
         val events = mutableListOf<Pair<String, Long>>()
-        val phone = Phone { _, path, body, token ->
-            assertEquals("fixture", token)
+        val phone = Phone { _, path, body, by ->
+            assertEquals("fixture", by?.token)
+            assertEquals("p".takeUnless { path.startsWith("profiles") }, by?.profile, "each page's requests name its profile")
             when (path) {
                 "profiles" -> """[{"id":"p","name":"Alex","has_pin":false}]"""
                 "profiles/p/select" -> ""
@@ -80,10 +81,12 @@ class PhoneTest {
             }
         }
         phone.select(phone.restore(record).single(), "")
-        val plan = phone.plan(phone.detail(phone.library("l", TitleFilter(), null).single().id).id)
-        val session = phone.report(plan, plan.resumePositionMs)
-        phone.report(plan, 15100, session)
-        phone.report(plan, 16900, session, true)
+        val own = phone.of("p")
+        assertEquals("abc", own.server)
+        val plan = own.plan(own.detail(own.library("l", TitleFilter(), null).single().id).id)
+        val session = own.report(plan, plan.resumePositionMs)
+        own.report(plan, 15100, session)
+        own.report(plan, 16900, session, true)
         assertEquals(listOf("playback/start" to 5100L, "playback/progress" to 15100L, "playback/stopped" to 16900L), events)
     }
 
@@ -142,6 +145,30 @@ class PhoneTest {
         assertEquals(listOf("playback/start" to 5100L, "playback/progress" to 15100L, "playback/stopped" to 16900L), events)
     }
 
+    @Test fun aFilmThatStandsStillSaysSo() = runTest {
+        val events = mutableListOf<String>()
+        var refuse = false
+        val phone = Phone { _, path, body, _ ->
+            when (path) {
+                "profiles" -> "[]"
+                "items/v/playback-info?client=ios" -> """{"item_id":"v","file_id":"f","stream_kind":"hls","stream_url":"/api/v1/movie","resume_position_ms":0,"subtitles":[]}"""
+                else -> {
+                    if (refuse) throw Unreachable()
+                    val report = Json.parseToJsonElement(body!!).jsonObject
+                    events.add("$path ${report["position_ms"]}" + if (report["moved"] == JsonPrimitive(false)) " still" else "")
+                    """{"session_id":"s"}"""
+                }
+            }
+        }
+        phone.restore("""{"token":"fixture"}""")
+        val reports = PlaybackReports(phone, phone.plan("v"))
+        reports.event(0, false)
+        refuse = true; assertFails { reports.event(9000, false) }; refuse = false
+        // Paused, and closed hours later: another device may have moved on.
+        reports.event(9000, false); reports.event(9000, false); reports.event(9000, true)
+        assertEquals(listOf("playback/start 0", "playback/progress 9000", "playback/progress 9000 still", "playback/stopped 9000 still"), events)
+    }
+
     @Test fun changingAudioKeepsTheSessionAndTheNextEpisodeStartsItsOwn() = runTest {
         val events = mutableListOf<String>()
         var refuse = false
@@ -175,6 +202,56 @@ class PhoneTest {
         reports.event(0, stopped = false)
         assertEquals(listOf("start v t1 0 null", "progress v t1 7000 sv", "plan audio 2", "progress v t2 9000 sv",
             "stopped v t2 12000 sv", "plan w", "start w t3 0 null"), events)
+    }
+
+    @Test fun aStreamThatBrokeOffIsAskedForAgain() = runTest {
+        val events = mutableListOf<String>()
+        var stopped = false
+        var now = 0L
+        val phone = Phone { _, path, body, _ ->
+            when {
+                path == "profiles" -> "[]"
+                "playback-info" in path -> {
+                    events.add(path.removePrefix("items/").replace("/playback-info?client=ios", "") + if (body == PLAIN_CAPS) " plain" else "")
+                    val episode = path.substringAfter("items/").substringBefore("/")
+                    """{"item_id":"$episode","file_id":"f","stream_kind":"hls","stream_url":"/api/v1/s","resume_position_ms":0,"subtitles":[],"audio_stream_index":2,
+                        "next_episode":{"id":"w","title":"Next","kind":"episode"}}"""
+                }
+                else -> {
+                    events.add("${path.removePrefix("playback/")} ${Json.parseToJsonElement(body!!).jsonObject["position_ms"]}")
+                    if (stopped) throw StoppedByAdmin()
+                    """{"session_id":"s"}"""
+                }
+            }
+        }
+        phone.restore("""{"token":"fixture"}""")
+        suspend fun open() = PlaybackReports(phone, phone.plan("v", caps = "all"), caps = "all") { now }.also { events.clear() }
+        fun since() = events.toList().also { events.clear() }
+
+        // A conversion that ended during a pause, twice in one film.
+        var reports = open()
+        reports.event(0, false)
+        assertNotNull(reports.again(60_000)); reports.event(75_000, false); assertNotNull(reports.again(75_000))
+        assertEquals(listOf("start 0", "progress 60000", "v&audio=2", "progress 75000", "progress 75000", "v&audio=2"), since())
+        // And once more before it got anywhere.
+        now = 120_000
+        assertNotNull(reports.again(80_000))
+        assertEquals(listOf("progress 80000", "v&audio=2"), since())
+        // No further on, at once: what every phone plays, also for the next episode, and then no more.
+        assertNotNull(reports.again(80_000)); assertNull(reports.again(80_000))
+        assertEquals("w", reports.next(90_000).itemId)
+        assertEquals(listOf("progress 80000", "v&audio=2 plain", "progress 80000", "stopped 90000", "w plain"), since())
+
+        // One that the phone refuses at once.
+        reports = open()
+        assertNotNull(reports.again(5_000)); assertNull(reports.again(5_000))
+        assertEquals(listOf("v&audio=2 plain"), since())
+
+        // An admin's stop looks the same.
+        reports = open()
+        reports.event(0, false); stopped = true
+        assertFailsWith<StoppedByAdmin> { reports.again(60_000) }
+        assertEquals(listOf("start 0", "progress 60000"), since())
     }
 
     /** D158, D159: "Final Cut" is the film's second edition, in two parts. */

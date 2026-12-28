@@ -14,7 +14,7 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
@@ -100,9 +100,8 @@ fn check(mut r: Report, now: DateTime<Utc>) -> Result<Report, &'static str> {
     if (r.paid == 0) != (r.sats == 0) {
         return Err("sats is the sum the paid recipients got");
     }
-    if r.sent_at > now + Duration::minutes(5) {
-        return Err("sent_at is in the future");
-    }
+    // A phone's clock can run fast (D179).
+    r.sent_at = r.sent_at.min(now);
     r.message = tidy(r.message);
     if r.message
         .as_ref()

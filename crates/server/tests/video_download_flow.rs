@@ -11,6 +11,10 @@
 //! - the bytes served match the manifest's size and SHA-256, with Range,
 //!   under a token alone, and stop when the device is signed out;
 //! - the text subtitles come along, picture ones are counted;
+//! - captions inside a film that takes minutes to read (D175): one run for
+//!   all its tracks, which goes on when a phone gives up; an answer that is
+//!   never silent for 8 seconds; a manifest that waits for them, but not for
+//!   those that can't be read;
 //! - a place reached offline wins only when it is newer than the stored
 //!   position, whatever else changed since (D142);
 //! - nothing is counted as played, and no grant is a 404.
@@ -31,8 +35,8 @@ use sha2::{Digest, Sha256};
 const ADMIN: &str = "jordan";
 const PASSWORD: &str = "admin-pass-123";
 
-/// Four seconds of picture with two sounds, a caption and two chapters;
-/// `args` says what goes in and how.
+/// Four seconds of picture with two sounds, a caption, two chapters and a
+/// caption that isn't UTF-8; `args` says what goes in and how.
 fn film(media: &Path, title: &str, ext: &str, args: &[&str]) {
     let dir = media.join(format!("{title} (2020)"));
     std::fs::create_dir_all(&dir).unwrap();
@@ -48,6 +52,8 @@ fn film(media: &Path, title: &str, ext: &str, args: &[&str]) {
          [CHAPTER]\nTIMEBASE=1/1000\nSTART=2000\nEND=4000\ntitle=B\n",
     )
     .unwrap();
+    let latin: &[u8] = b"1\n00:00:01,000 --> 00:00:02,000\nOl\xe9\n\n";
+    std::fs::write(extras.join("l.srt"), latin).unwrap();
     let status = Command::new("ffmpeg")
         .args(["-y", "-v", "error", "-f", "lavfi", "-i"])
         .arg("testsrc2=s=320x240:r=25:d=4,noise=alls=60:allf=t,format=yuv420p")
@@ -57,6 +63,8 @@ fn film(media: &Path, title: &str, ext: &str, args: &[&str]) {
         .arg(extras.join("c.srt"))
         .arg("-i")
         .arg(extras.join("ch.txt"))
+        .arg("-i")
+        .arg(extras.join("l.srt"))
         .args(["-map", "0:v", "-map", "1:a", "-g", "25"])
         .args(args)
         .arg(dir.join(format!("{title} (2020).{ext}")))
@@ -206,7 +214,10 @@ async fn video_download_flow() {
         format!(
             "#!/bin/sh\ncase \"$*\" in\n*Broken*video.part.mp4*) exit 1 ;;\n\
              *video.part.mp4*) echo \"$*\" >> {0}/runs\n\
-             while [ -e {0}/hold ]; do sleep 0.1; done ;;\nesac\nexec ffmpeg \"$@\"\n",
+             while [ -e {0}/hold ]; do sleep 0.1; done ;;\n\
+             *webvtt*) echo \"$*\" >> {0}/captions\n\
+             while [ -e {0}/silent ]; do sleep 0.1; done\n\
+             case \"$*\" in *Old*) exit 1 ;; esac ;;\nesac\nexec ffmpeg \"$@\"\n",
             root.display()
         ),
     )
@@ -226,6 +237,10 @@ async fn video_download_flow() {
             "2:a",
             "-map",
             "3:s",
+            "-map",
+            "3:s",
+            "-map",
+            "5:s",
             "-map_chapters",
             "4",
             "-c:v",
@@ -237,7 +252,7 @@ async fn video_download_flow() {
             "-c:a",
             "aac",
             "-c:s",
-            "srt",
+            "copy",
             "-metadata:s:a:0",
             "language=eng",
             "-metadata:s:a:1",
@@ -248,6 +263,8 @@ async fn video_download_flow() {
     );
     film(&media, "Opus", "mkv", &with(&["-c:a", "libopus"]));
     film(&media, "Broken", "mkv", &with(&["-c:a", "aac"]));
+    let spoken = ["-map", "3:s", "-c:a", "aac", "-c:s", "mov_text"];
+    film(&media, "Spoken", "mp4", &with(&spoken));
     film(
         &media,
         "Large",
@@ -269,7 +286,18 @@ async fn video_download_flow() {
         &media,
         "Old",
         "mkv",
-        &["-c:v", "mpeg2video", "-b:v", "1M", "-c:a", "aac"],
+        &[
+            "-map",
+            "3:s",
+            "-c:v",
+            "mpeg2video",
+            "-b:v",
+            "1M",
+            "-c:a",
+            "aac",
+            "-c:s",
+            "srt",
+        ],
     );
     film(
         &media,
@@ -438,6 +466,48 @@ async fn video_download_flow() {
         bearer: Some(signed["token"].as_str().unwrap().to_string()),
     };
 
+    // ------------------------------------------------ captions (D175)
+    let silent = root.join("silent");
+    std::fs::write(&silent, "").unwrap();
+    let taken = |title: &str| {
+        let all = std::fs::read_to_string(root.join("captions")).unwrap_or_default();
+        all.lines().filter(|l| l.contains(title)).count()
+    };
+    let watching = format!("/api/v1/items/{}/playback-info?client=android", id("Boxed"));
+    let (s, info) = web.json(Method::GET, &watching, None).await;
+    assert_eq!(s, 200, "{info}");
+    let track = |i: usize| {
+        let url = info["subtitles"][i]["url"].as_str().unwrap();
+        web.http.get(format!("{}{url}", web.base)).send()
+    };
+    let within = |answer| tokio::time::timeout(Duration::from_secs(8), answer);
+    // A phone gives up once it hears nothing for 8 seconds.
+    let mut first = within(track(0)).await.expect("silence").unwrap();
+    assert_eq!(first.status(), 200);
+    assert_eq!(first.chunk().await.unwrap().unwrap(), "WEBVTT\n\n");
+    let next = tokio::time::timeout(Duration::from_secs(8), first.chunk()).await;
+    assert_eq!(next.expect("silence").unwrap().unwrap(), "\n");
+    // It asks again, or for another track: the film isn't read again.
+    drop(first);
+    let again = [track(0), track(1), track(2)].map(tokio::spawn);
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let spoken = phone.ask(&id("Spoken"), "").await.1;
+    assert_eq!(spoken["reason"], "converting", "{spoken}");
+    std::fs::remove_file(&silent).unwrap();
+    // One track that can't be read doesn't cost the others.
+    for (answer, readable) in again.into_iter().zip([true, true, false]) {
+        let text = answer.await.unwrap().unwrap().text().await.unwrap();
+        assert!(text.starts_with("WEBVTT\n\n"), "{text}");
+        assert_eq!(text.contains("Hello"), readable, "{text}");
+    }
+    assert_eq!(taken("Boxed"), 1);
+    // A download's go on while the phone is away, and are ready with it.
+    let spoken = phone.manifest(&id("Spoken"), "").await;
+    let url = spoken["video"]["subtitles"][0]["url"].as_str().unwrap();
+    let text = phone.http.get(format!("{}{url}", phone.base)).send().await;
+    assert!(text.unwrap().text().await.unwrap().contains("Hello"));
+    assert_eq!(taken("Spoken"), 1);
+
     // ------------------------------------------------ the original
     let plain = phone.manifest(&id("Plain"), "").await;
     assert_eq!(plain["kind"], "video");
@@ -467,7 +537,7 @@ async fn video_download_flow() {
     assert!((800..960).contains(&first), "the 440 Hz sound: {first}");
     let video = &boxed["video"];
     let subtitles = video["subtitles"].as_array().unwrap();
-    assert_eq!(subtitles.len(), 1, "{video}");
+    assert_eq!(subtitles.len(), 3, "{video}");
     let url = format!("{}{}", phone.base, subtitles[0]["url"].as_str().unwrap());
     let text = phone.http.get(url).send().await.unwrap();
     assert!(text.text().await.unwrap().contains("Hello"));
@@ -566,6 +636,13 @@ async fn video_download_flow() {
     let bytes = phone.fetch(&old).await;
     assert_eq!(streams(&root, &bytes)[0], "video h264 avc1");
     assert_eq!(sizes(), "320,240", "never made larger");
+    // Its captions can't be read. The film comes without them, and isn't
+    // read for them again.
+    let url = old["video"]["subtitles"][0]["url"].as_str().unwrap();
+    let text = phone.http.get(format!("{}{url}", phone.base)).send().await;
+    assert_eq!(text.unwrap().status(), 500);
+    phone.manifest(&id("Old"), "").await;
+    assert_eq!(taken("Old"), 1);
     let tried = runs("Old");
     assert_eq!(tried.len(), 2, "{tried:?}");
     assert!(tried[0].contains("h264_nvenc") && tried[1].contains("libx264"));

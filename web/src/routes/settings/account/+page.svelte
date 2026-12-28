@@ -3,7 +3,6 @@
   // the profile — username (UI10), password, signed-in devices,
   // switch / sign out.
   import { onMount } from 'svelte';
-  import { goto } from '$app/navigation';
   import { api } from '$lib/api';
   import { formatDateTime } from '$lib/types';
   import { loadSession, session, signOut } from '$lib/session.svelte';
@@ -14,6 +13,7 @@
     expires_at: string;
   }
 
+  let outError = $state<string | null>(null);
   let sessions = $state<SessionRow[]>([]);
   let notice = $state<string | null>(null);
   let pwForm = $state({ current: '', next: '', confirm: '' });
@@ -106,8 +106,7 @@
   }
 
   async function logout() {
-    await signOut();
-    await goto('/login');
+    outError = await signOut();
   }
 </script>
 
@@ -117,6 +116,7 @@
   <a class="btn" href="/profiles">Switch profile</a>
   <button class="btn" onclick={logout}>Sign out</button>
 </p>
+{#if outError}<p class="error" role="alert">{outError}</p>{/if}
 
 <h3 id="username">Change username</h3>
 <form onsubmit={changeUsername} class="form">

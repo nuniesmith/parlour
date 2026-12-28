@@ -122,7 +122,7 @@
             icon: kindLook(lib.kind).icon,
             active: path === `/library/${lib.id}`,
           })),
-        empty: 'No libraries yet.',
+        empty: session.loaded ? 'No libraries yet.' : undefined,
       },
     ];
     if (liveLibraries.length > 0) {

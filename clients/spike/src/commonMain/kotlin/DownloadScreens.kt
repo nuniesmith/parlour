@@ -21,6 +21,7 @@ internal fun Quiet(text: String) = Text(text, style = MaterialTheme.typography.b
 private fun Progress(keep: Keep, item: Kept) {
     Quiet(keep.line(item))
     if (item.copy != null && item.copy.pictures > 0) Quiet("Some of its subtitles are pictures, which can’t be kept.")
+    if (keep.lacksCaptions(item)) Quiet("Some of its subtitles could not be downloaded.")
     if (item.wanted && keep.waitsForWifi(item.id)) TextButton({ keep.anyway(item.id) }) { Text("Download now anyway") }
     else keep.part(item)?.let { part -> LinearProgressIndicator({ part }, Modifier.fillMaxWidth().height(3.dp)) }
 }
@@ -70,6 +71,7 @@ internal fun NextDownloads(keep: Keep, series: Video) = Column(verticalArrangeme
 /** [offline]: opened without the server, from the sign-in screen. */
 internal fun LazyListScope.downloads(keep: Keep, offline: Boolean, enabled: Boolean, open: (Kept) -> Unit, remove: (String) -> Unit) {
     if (offline) item { Quiet("You are using Parlour without the server. Your place is kept on this device and sent when you next sign in.") }
+    if (keep.damaged) item { Quiet("The list of downloads on this device was damaged, so the downloads were removed. Download them again.") }
     if (keep.kept.isEmpty()) item { Text("Nothing downloaded. Open a title and choose Download.") }
     items(keep.kept, key = { it.id }) { item ->
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

@@ -257,6 +257,10 @@ the audio track or captions during playback. Done or the system ✕ closes the
 player. Check progress on another client after ten seconds and again after Done.
 Captions display plain text without positioning or styling.
 
+On an iPhone, play a 4K HDR film on Wi-Fi: its picture should go out as it is, and
+converted on a mobile network (D176). Pause a converted film for three minutes. Play
+should go on within seconds, and a jump in the time bar should land where you let go.
+
 The profile's skip and autoplay preferences apply as on the web (D22 to D24):
 Skip buttons or automatic skips, a 10-second next-episode card, and "Still
 watching?" after three episodes nobody touched. The rules are in
@@ -304,8 +308,9 @@ with the phone locked, and see one payment of 10 sats in the wallet.
 
 **Download to this device** on a book's or an episode's page keeps it for
 listening without the server; **Downloads** lists them (D135). iOS
-fetches the files itself, also while the app is closed, though swiping the app
-away in the app switcher stops it. An episode the server only streams is
+fetches the files itself, also while the app is closed. Swiping the app away in
+the app switcher stops it; open the app again and it goes on where it stopped, as
+it does after a lost connection (D177). An episode the server only streams is
 downloaded there first (D140); keep the app open until the percentage shows. Each file must match the server's SHA-256.
 Without a server, the sign-in screen opens a profile's downloads, after its PIN
 if it has one. Your place and listening time are kept and sent when the server

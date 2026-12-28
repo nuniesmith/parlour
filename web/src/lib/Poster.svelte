@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { episodeLabel, itemHref, posterUrl, watchedLabel, type RailItem } from './types';
+  import { artworkUrl, episodeLabel, itemHref, posterUrl, watchedLabel, type RailItem } from './types';
   import Feedback from './Feedback.svelte';
   import WatchedMark from './WatchedMark.svelte';
   import { api } from './api';
@@ -32,7 +32,7 @@
     item.poster_item_id !== undefined ? item.poster_item_id : item.has_poster ? item.id : null,
   );
   const art = $derived(
-    wide && item.wide_artwork ? `/api/v1/${item.wide_artwork}` : artId ? posterUrl(artId, wide) : null,
+    wide && item.wide_artwork ? artworkUrl(item.wide_artwork) : artId ? posterUrl(artId, wide) : null,
   );
   // Or what it is, as in the apps.
   const facts = $derived(
@@ -45,7 +45,7 @@
 <div class="card">
 <a class="poster" href={itemHref(item)} aria-label={label} onclick={() => {
   if (item.impression) void api(`/api/v1/recommendations/${item.impression}/open`,
-    { method: 'POST', keepalive: true }).catch(() => {});
+    { method: 'POST', keepalive: true });
 }}>
   <span class="frame" class:wide>
     {#if art}

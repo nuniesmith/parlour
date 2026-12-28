@@ -15,31 +15,33 @@ for one developer with AI assistance, not promises.
 - [x] R25-03 P1 Android: keep the screen when a remote connects or the theme changes.
 - [x] R25-04 P1 Android: start without the saved sign-ins when their key is gone.
 - [x] R25-05 P2 Android: tell the server what the decoder does at 10 bits.
-- [ ] R25-56 P2 iPhone: HEVC films and surround sound play as they are.
-- [ ] R25-06 P1 Apps: closing a paused player doesn't send an old place.
-- [ ] R25-07 P1 iPhone: a profile switch that fails leaves no one's pages behind.
-- [ ] R25-08 P1 A report is saved for the profile that is playing.
-- [ ] R25-09 P2 Apps: an unsent newer place counts.
-- [ ] R25-10 P2 Apps: downloads open while the server answers with errors.
-- [ ] R25-11 P2 Apps: a damaged list of downloads doesn't lock the profile.
-- [ ] R25-12 P2 Downloads resume.
-- [ ] R25-13 P3 Apps: updating a download while it plays.
-- [ ] R25-57 P1 Apps: a place is on the phone before it is sent.
-- [ ] R25-58 P1 Apps: a profile switch without an answer mixes nothing.
-- [ ] R25-59 P1 Apps: a payment stays with who paid it.
-- [ ] R25-60 P2 iPhone: a long pause doesn't end a converted film.
-- [ ] R25-61 P2 Apps: a finished book stays finished.
-- [ ] R25-62 P3 Apps: one viewing counts once on a slow connection.
-- [ ] R25-63 P3 A fast clock doesn't lose places.
-- [ ] R25-64 P3 Apps: the monthly podcast limit outlives a changed date.
-- [ ] R25-14 P1 A cleaned-up copy is made again.
-- [ ] R25-15 P2 Converted films play to their end.
-- [ ] R25-16 P2 4K HDR channels keep up.
-- [ ] R25-17 P3 A channel's dead conversion says so.
-- [ ] R25-51 P2 A channel that can't be converted doesn't stop films.
-- [ ] R25-52 P2 Leaving a channel frees its tuner.
-- [ ] R25-53 P2 Captions inside a large film reach the apps.
-- [ ] R25-54 P2 4K HDR films keep up without a graphics card.
+- [x] R25-56 P2 iPhone: HEVC films and surround sound play as they are (D176).
+- [x] R25-06 P1 Apps: closing a paused player doesn't send an old place (D173).
+- [x] R25-07 P1 iPhone: a profile switch that fails leaves no one's pages behind.
+- [x] R25-08 P1 A report is saved for the profile that is playing.
+- [x] R25-09 P2 Apps: an unsent newer place counts.
+- [x] R25-10 P2 Apps: downloads open while the server answers with errors (D177).
+- [x] R25-11 P2 Apps: a damaged list of downloads doesn't lock the profile.
+- [x] R25-12 P2 Downloads resume.
+- [x] R25-13 P3 Apps: updating a download while it plays.
+- [x] R25-57 P1 Apps: a place is on the phone before it is sent.
+- [x] R25-58 P1 Apps: a profile switch without an answer mixes nothing.
+- [x] R25-59 P1 Apps: a payment stays with who paid it.
+- [x] R25-60 P2 Apps: a long pause doesn't end a converted film (D176).
+- [x] R25-86 P2 iPhone: a film shows its length the first time too.
+- [x] R25-61 P2 Apps: a finished book stays finished.
+- [x] R25-62 P3 Apps: one viewing counts once on a slow connection.
+- [x] R25-63 P3 A fast clock doesn't lose places (D179).
+- [x] R25-64 P3 Apps: the monthly podcast limit outlives a changed date.
+- [x] R25-88 P2 Apps: live TV and radio come back with the server (D179).
+- [x] R25-14 P1 A cleaned-up copy is made again.
+- [x] R25-15 P2 Converted films play to their end (D74).
+- [x] R25-16 P2 4K HDR channels keep up (D88).
+- [x] R25-17 P3 A channel's dead conversion says so.
+- [x] R25-51 P2 A channel that can't be converted doesn't stop films (D78).
+- [x] R25-52 P2 Leaving a channel frees its tuner (D174).
+- [x] R25-53 P2 Captions inside a large film reach the apps, and don't hold it up on the web.
+- [x] R25-54 P2 4K HDR films keep up without a graphics card (D88).
 - [ ] R25-55 P3 A second viewing resumes.
 - [x] R25-18 P1 Likes and playlists survive a corrected tag.
 - [x] R25-19 P1 Marks survive a renamed folder.
@@ -55,7 +57,7 @@ for one developer with AI assistance, not promises.
 - [x] R25-40 P2 An id in a show's folder is used.
 - [x] R25-41 P2 No provider can hold up the scans.
 - [x] R25-42 P2 Posters come back by themselves.
-- [ ] R25-84 P2 Web: a wrong match is set right from the title's page.
+- [x] R25-84 P2 Web: a wrong match is set right from the title's page.
 - [ ] R25-43 P2 Podcasts with one address for every episode.
 - [x] R25-44 P2 A book in two folders plays once.
 - [x] R25-45 P2 Film scans don't read every file for every film.
@@ -64,26 +66,28 @@ for one developer with AI assistance, not promises.
 - [ ] R25-48 P3 One bad podcast episode doesn't stop the other shows.
 - [ ] R25-49 P3 A podcast's address can be changed.
 - [x] R25-50 P3 Corrected capitals in a series' name show.
-- [ ] R25-25 P2 Web: a lost connection is an answer.
-- [ ] R25-26 P2 Web: a library shows the titles its filter asks for.
-- [ ] R25-27 P2 Web: media keys follow the film.
-- [ ] R25-28 P3 Web: search says when it fails, and asks once.
-- [ ] R25-65 P1 Web: deleting a library says what goes with it.
-- [ ] R25-66 P2 Web: a place counts as saved once it is.
-- [ ] R25-67 P2 Web: an invited person can be given a library.
-- [ ] R25-68 P2 Web: the Emby import shows its own report.
-- [ ] R25-69 P2 Web: an ended session leads to sign-in.
-- [ ] R25-70 P2 Web: every Live TV button fits a phone.
-- [ ] R25-71 P2 Web: Back keeps the filters and the place.
-- [ ] R25-72 P2 Exports are listed for as long as they exist.
-- [ ] R25-73 P2 Web: a letter opens a large library at once.
+- [x] R25-25 P2 Web: a lost connection is an answer (D178).
+- [x] R25-26 P2 Web: a library shows the titles its filter asks for.
+- [x] R25-27 P2 Web: media keys follow the film.
+- [x] R25-28 P3 Web: search says when it fails, and asks once.
+- [x] R25-65 P1 Web: deleting a library says what goes with it.
+- [x] R25-66 P2 Web: a place counts as saved once it is.
+- [x] R25-67 P2 Web: an invited person can be given a library.
+- [x] R25-68 P2 Web: the Emby import shows its own report.
+- [x] R25-69 P2 Web: an ended session leads to sign-in (D178).
+- [x] R25-70 P2 Web: every Live TV button fits a phone.
+- [x] R25-71 P2 Web: Back keeps the filters and the place (D180).
+- [x] R25-72 P2 Exports are listed for as long as they exist.
+- [x] R25-73 P2 Web: a letter opens a large library at once (D180).
 - [ ] R25-74 P3 Web: the player's keys leave buttons and the browser alone.
-- [ ] R25-75 P3 Web: editing a library brings its form into view.
-- [ ] R25-76 P3 Web: signing out says when it failed.
+- [x] R25-75 P3 Web: editing a library brings its form into view.
+- [x] R25-76 P3 Web: signing out says when it failed.
 - [ ] R25-77 P3 Web: sessions say where and when.
 - [ ] R25-78 P3 Web: older listening stays on the page.
-- [ ] R25-79 P3 Web: an invitation says when it has run out.
-- [ ] R25-80 P3 Web: a mark that wasn't saved says so.
+- [x] R25-79 P3 Web: an invitation says when it has run out.
+- [x] R25-80 P3 Web: a mark that wasn't saved says so.
+- [ ] R25-85 P3 Web: chosen captions stay on after a lost connection.
+- [ ] R25-87 P3 Web: a film whose reload got stuck tries again.
 - [ ] R25-81 P3 Web: an empty list of favourites says what it is.
 - [ ] R25-82 P3 Web: long names fit a phone.
 - [ ] R25-83 P3 Web: renaming a playlist works by keyboard.

@@ -45,6 +45,7 @@
     formatDurationMs,
     formatLength,
     locateInBook,
+    picturesChanged,
     posterUrl,
     usesFallback,
     type BookDetail,
@@ -68,8 +69,6 @@
   let playing = $state(false);
   let started = $state(false);
   let saveError = $state<string | null>(null);
-  /** Bumped after a match, so the cover image is fetched again. */
-  let coverKey = $state(0);
 
   // POD8: this profile's bookmarks in the book, and the sheet's state.
   let bookmarks = $state<Bookmark[]>([]);
@@ -82,6 +81,8 @@
   let pendingOffsetMs: number | null = null;
   let lastSavedAt = 0;
   let lastSavedPos = -1;
+  /** What the server has yet to confirm, with the time it was reached. */
+  let unsaved: { position_ms: number; finished?: boolean; client_updated_at: string } | null = null;
 
   // AB8: the listening session this page has open, and the listening
   // time measured since its last report (pauses excluded).
@@ -278,7 +279,11 @@
     const end = chapterEnd;
     position = book.tracks[track].start_ms + Math.round(audio.currentTime * 1000);
     if (controls?.heard(position, end)) audio.pause();
-    if (playing && Date.now() - lastSavedAt >= SAVE_EVERY_MS) void save();
+    if (playing && Date.now() - lastSavedAt >= SAVE_EVERY_MS) {
+      void save();
+      // It isn't open yet when the server was away at Play.
+      void openSession();
+    }
   }
 
   function onEnded() {
@@ -375,17 +380,7 @@
     if (!book || !id || !tell) return;
     const body = JSON.stringify(reportBody({ session_id: id, listened_ms: takeListened() }));
     playingSince = null;
-    if (keepalive) {
-      void fetch('/api/v1/playback/stopped', {
-        method: 'POST',
-        credentials: 'same-origin',
-        keepalive: true,
-        headers: { 'content-type': 'application/json' },
-        body,
-      }).catch(() => {});
-    } else {
-      void api('/api/v1/playback/stopped', { method: 'POST', body });
-    }
+    void api('/api/v1/playback/stopped', { method: 'POST', keepalive, body });
   }
 
   async function showAgain() {
@@ -402,20 +397,19 @@
     const pos = Math.round(position);
     if (pos === lastSavedPos && extra.finished === undefined) return;
     lastSavedAt = Date.now();
-    lastSavedPos = pos;
+    const place = { position_ms: pos, ...extra, client_updated_at: new Date().toISOString() };
+    unsaved = place;
     const { data, error: err } = await api<BookProgress>(`/api/v1/audiobooks/${book.id}/progress`, {
       method: 'PUT',
-      body: JSON.stringify({
-        position_ms: pos,
-        ...extra,
-        client_updated_at: new Date().toISOString(),
-      }),
+      body: JSON.stringify(place),
     });
     if (data && book) {
       book = { ...book, progress: data };
       saveError = null;
+      lastSavedPos = pos;
+      if (unsaved === place) unsaved = null;
     } else {
-      saveError = err ?? 'Could not save your place.';
+      saveError = `Your place isn't saved yet. ${err ?? ''}`;
     }
   }
 
@@ -424,14 +418,15 @@
     if (!book || !started) return;
     const pos = Math.round(position);
     if (pos === lastSavedPos) return;
-    lastSavedPos = pos;
-    void fetch(`/api/v1/audiobooks/${book.id}/progress`, {
+    const place =
+      unsaved?.position_ms === pos
+        ? unsaved
+        : { position_ms: pos, client_updated_at: new Date().toISOString() };
+    void api(`/api/v1/audiobooks/${book.id}/progress`, {
       method: 'PUT',
-      credentials: 'same-origin',
       keepalive: true,
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ position_ms: pos, client_updated_at: new Date().toISOString() }),
-    }).catch(() => {});
+      body: JSON.stringify(place),
+    });
   }
 
   function toggle() {
@@ -459,8 +454,8 @@
     if (!book) return;
     const { data } = await api<BookDetail>(`/api/v1/audiobooks/${book.id}?client=${PROFILE}`);
     if (data && book) {
+      picturesChanged();
       book = { ...data, progress: book.progress };
-      coverKey = Date.now();
     }
   }
 
@@ -514,7 +509,7 @@
   <div class="title-head">
     <div class="cover">
       <ShowArt
-        url={book.has_cover ? posterUrl(book.id, true) + (coverKey ? `&r=${coverKey}` : '') : null}
+        url={book.has_cover ? posterUrl(book.id, true) : null}
         title={book.title}
         size="lg"
       />
