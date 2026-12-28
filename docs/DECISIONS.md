@@ -3946,3 +3946,15 @@ with a word.
     where a file is inside its library. Only an admin sees why a file couldn't be read.
   - An app plays a channel without an admin's rights, also on an admin's account
     (D57).
+- **D182. What makes an episode or a channel the same one as before.** Decided
+  2026-12-28, in the full review.
+  - A podcast episode with a new guid is one the show has when its date and its audio
+    address agree, or its date and its title. Without a date, both the address and the
+    title must. The address alone did before, as in Audiobookshelf, but news bulletins
+    keep one for every episode.
+  - An admin can give a show the address its feed has moved to. The feed there must
+    list at least one of the show's episodes. Those it lists keep their places and
+    files.
+  - A channel whose name and address are both new is known by its guide id only when
+    no other channel of that playlist has the id. Some lists give one id to every
+    channel they have no guide for (D43 (b)).

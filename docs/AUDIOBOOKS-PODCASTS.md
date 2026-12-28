@@ -1488,7 +1488,7 @@ That reading was for behaviour only, and nothing was copied.
 | Column | What |
 |---|---|
 | `podcast_id` | The show. Deleting the show deletes its episodes. |
-| `guid` | The feed's identity for the episode, or the enclosure URL when the item has no guid. Unique within the show. |
+| `guid` | The feed's identity for the episode, or the enclosure URL when the item has no guid. A SHA-256 hash stands in for one longer than 2,048 bytes. Unique within the show. |
 | `title`, `subtitle`, `description`, `published_at`, `season`, `episode_number`, `episode_type` | As the feed gives them. `episode_type` is `full`, `trailer` or `bonus`. |
 | `duration_ms` | The length the feed gives (`itunes:duration`). |
 | `enclosure_url`, `enclosure_type`, `enclosure_length` | The audio the feed points at. The URL is required: a feed item without an enclosure isn't an episode. |
@@ -1576,8 +1576,8 @@ flow test makes exactly these writes.
 - **POD2.** *Done in POD2, as written here ("Feed fetch and parse
   (POD2)").*
   - **New episodes.** A feed item is the same episode as a stored row
-    when its guid matches, or (as ABS checks) when its enclosure URL
-    matches.
+    when its guid matches, or when its date and its enclosure URL, or
+    its date and its title, match (D182).
   - **Schedule.** The scheduled check runs only while
     `auto_download` is on (reading 5).
   - **Failures.** Every check stamps `last_checked_at`. A failure
@@ -1775,7 +1775,7 @@ under another prefix and an HTML page.
 
   | Field | Where it comes from |
   |---|---|
-  | `guid` | `<guid>`, or the enclosure URL when the guid is missing or blank |
+  | `guid` | `<guid>`, or the enclosure URL when the guid is missing or blank. A SHA-256 hash of either when it is longer than 2,048 bytes, which the database's index wouldn't take |
   | `title` | `<title>`, else `itunes:title`, else empty |
   | `subtitle` | `itunes:subtitle` |
   | `description` | `<description>`, else `content:encoded`, else `itunes:summary`, kept as the feed's HTML |
@@ -1832,8 +1832,9 @@ under another prefix and an HTML page.
    - `updated_at` moves only when a show field really changed.
 4. **Episodes.** Each feed episode is matched to a stored row:
    - first by guid, across the whole feed;
-   - then, as ABS checks, by enclosure URL, among rows no feed item
-     claimed by guid;
+   - then by date and enclosure URL, and after that by date and title,
+     among rows no feed item has claimed. An item without a date needs
+     the same address and the same title (D182);
    - a row is matched once.
    
    An unmatched feed episode gets a new row, with the file columns
@@ -1846,7 +1847,8 @@ under another prefix and an HTML page.
    (at most 500 characters), and `consecutive_failures` goes up by
    one. The failure that brings the count to **24** (D32) turns
    `auto_download` off, and that moves `updated_at`. `check_schedule`
-   is kept.
+   is kept. What the database refuses is a failure of that show too,
+   with "the feed couldn't be stored: …".
 
 **The feed URL is kept out of sight.** A paid feed's URL carries a
 private token. So the URL is not written to the log, to a job's error
@@ -1873,7 +1875,8 @@ Failures are listed by the show's title.
   up a scan. When it runs, it checks the shows due at that moment,
   one after another. The job's progress counts shows, and each feed
   failure is listed on the job under the show's title. A feed's
-  failure doesn't fail the job; only a database error does. The
+  failure doesn't fail the job, and doesn't keep the other shows from
+  their checks. The
   result is a summary: checked, not modified, updated, failed, new
   and changed episodes, and schedules turned off.
 - **One show by name.** A job queued as `{"podcast_id": …}` checks
@@ -1955,7 +1958,8 @@ change is the job's name on the Jobs page ("Podcast feed check").
    - *ABS:* it shows undownloaded episodes from the feed as it is
      now (POD1 reading 3), and this keeps the list the same.
 8. **Matching order: guid first across the whole feed, then
-   enclosure URL among the rows left.**
+   enclosure URL among the rows left.** *Since D182 the date must agree
+   too, and a title does in place of the URL.*
    - That order means a re-issued guid never steals a row another
      item holds by guid.
    - Each row is matched once, and a feed's repeated guid keeps its
@@ -2318,7 +2322,7 @@ grant path is POD5/POD6's.
 | `POST /api/v1/admin/libraries/{id}/podcasts/opml` | Import: the OPML file is the request body. 200 with a report. |
 | `GET /api/v1/admin/libraries/{id}/podcasts/opml` | Export: the library's shows as an OPML file download. |
 | `GET /api/v1/admin/podcasts/{id}` | A show, as on its page. It holds the details, the feed address, the folder and the check state. It also holds `settings` and ABS's `default`, whether a check is waiting, and the episode list. |
-| `PUT /api/v1/admin/podcasts/{id}/settings` | D32's four settings, all four required. |
+| `PUT /api/v1/admin/podcasts/{id}/settings` | D32's four settings, all four required, and `feed_url` when the feed has moved. |
 | `POST /api/v1/admin/podcasts/{id}/refresh` | "Refresh now". 202 with the job. |
 | `POST /api/v1/admin/podcast-episodes/{id}/download` | "Download". 202 with the job. |
 
@@ -2423,6 +2427,13 @@ checked before anything is stored:
     check schedule never fires."
 - **`max_new_episodes_per_check`** and **`max_episodes_to_keep`** must
   each be 0 to 100 000. 0 means no cap and keep all, as before.
+- **`feed_url`** is the address the feed has moved to (D182). It is
+  checked and read at once, as an add's is, and stored with a first
+  check. The episodes the feed there lists are matched to the show's
+  own, so they keep their places and files.
+  - **Refused with a 400:** what an add refuses, and a feed that lists
+    none of the show's episodes, because it is another show's.
+  - **Refused with a 409:** an address another show in the library has.
 - **Refused edits.** An unknown field is refused (422), and a refused
   edit changes nothing.
 - **What the edit changes.** `updated_at` moves only when a value
@@ -2447,11 +2458,11 @@ checked before anything is stored:
   - **Feed checks.** Last checked, failing (count and last error),
     scheduled checks on/off, and "Refresh now". The button reads
     "Check queued…" while one waits.
-  - **Settings.** The four settings with their meanings, "Save
-    settings" and "Back to the defaults".
-  - **Details.** Feed address (admins only), folder (or "named at the
-    first download"), type, language, genres, explicit, and when it
-    was added.
+  - **Settings.** The four settings with their meanings, the feed's
+    address (admins only), "Save settings" and "Back to the defaults",
+    which leaves the address.
+  - **Details.** Folder (or "named at the first download"), type,
+    language, genres, explicit, and when it was added.
   - **Episodes.** The episode list:
     - **Order.** A serial show's list runs oldest first, and an
       episodic one's newest first. Undated episodes come last.
@@ -2481,7 +2492,7 @@ checked before anything is stored:
 - **Removing a show**, and what removing does to its downloaded files
   (ABS asks).
 - **Rewriting a feed's address** after a permanent redirect (POD2
-  reading 10).
+  reading 10). *An admin can give the new one since D182.*
 - **Editing a show's title.**
 - **Showing artwork or descriptions.**
 - **Directory search.** That is POD7. *Built in POD7 ("Directory
@@ -2571,7 +2582,7 @@ checked before anything is stored:
       writing progress. POD5 widens the settings route, or adds a
       podcasts twin, with the API that uses it.
 11. **Left out of POD4:** removing a show, rewriting an address after a
-    permanent redirect, artwork and descriptions.
+    permanent redirect (by hand since D182), artwork and descriptions.
     - *Removing a show:* it isn't in POD4's line. ABS asks whether to
       delete the files too, and that is the owner's call when the
       feature is wanted.

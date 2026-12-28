@@ -225,11 +225,30 @@ fn differs(a: &FeedEpisode, b: &FeedEpisode) -> bool {
         || a.tags != b.tags
 }
 
+/// What tells an episode whose guid is new from the others: its date with
+/// its audio address, or with its title. A bulletin can keep one address, or
+/// one title, for every episode (R25-43), so without a date it takes both.
+fn likeness(e: &FeedEpisode, by_title: bool) -> (Option<DateTime<Utc>>, &str, &str) {
+    let undated = e.published_at.is_none();
+    let address = if undated || !by_title {
+        e.enclosure_url.as_str()
+    } else {
+        ""
+    };
+    let title = if undated || by_title {
+        e.title.as_str()
+    } else {
+        ""
+    };
+    (e.published_at, address, title)
+}
+
 /// Match a feed against the stored episodes. A feed episode is a
-/// stored one when its guid matches; failing that (as Audiobookshelf
-/// checks) when its enclosure URL matches a stored episode no other
-/// feed episode claimed by guid. Everything else is new. Stored
-/// episodes the feed no longer lists are not touched.
+/// stored one when its guid matches; failing that, when its date and
+/// its enclosure URL, or its date and its title, match a stored episode
+/// no other feed episode claimed ([`likeness`]): a host can give its
+/// episodes new guids, and a show that moves can change both. Everything
+/// else is new. Stored episodes the feed no longer lists are not touched.
 pub fn plan_episodes(stored: &[StoredEpisode], feed: &[FeedEpisode]) -> EpisodePlan {
     let by_guid: HashMap<&str, usize> = stored
         .iter()
@@ -246,22 +265,23 @@ pub fn plan_episodes(stored: &[StoredEpisode], feed: &[FeedEpisode]) -> EpisodeP
             }
         }
     }
-    // Pass 2: enclosure URLs, among the stored rows still unclaimed.
-    let mut by_enclosure: HashMap<&str, usize> = HashMap::new();
-    for (si, s) in stored.iter().enumerate() {
-        if !claimed.contains(&si) {
-            by_enclosure
-                .entry(s.feed.enclosure_url.as_str())
-                .or_insert(si);
+    // Passes 2 and 3: enclosure URLs, then titles, among the stored rows
+    // still unclaimed.
+    for by_title in [false, true] {
+        let mut alike = HashMap::new();
+        for (si, s) in stored.iter().enumerate() {
+            if !claimed.contains(&si) {
+                alike.entry(likeness(&s.feed, by_title)).or_insert(si);
+            }
         }
-    }
-    for (fi, ep) in feed.iter().enumerate() {
-        if matched[fi].is_some() || by_guid.contains_key(ep.guid.as_str()) {
-            continue;
-        }
-        if let Some(&si) = by_enclosure.get(ep.enclosure_url.as_str()) {
-            if claimed.insert(si) {
-                matched[fi] = Some(si);
+        for (fi, ep) in feed.iter().enumerate() {
+            if matched[fi].is_some() || by_guid.contains_key(ep.guid.as_str()) {
+                continue;
+            }
+            if let Some(&si) = alike.get(&likeness(ep, by_title)) {
+                if claimed.insert(si) {
+                    matched[fi] = Some(si);
+                }
             }
         }
     }
@@ -816,11 +836,45 @@ pub async fn download_one(
     Ok(report)
 }
 
+/// Check one show, counting on the report what came of it. After a
+/// successful check (200 or 304) of a show with `auto_download` on, its
+/// new episodes are downloaded and its retention applied once (POD3).
+async fn refresh_one(
+    pool: &parlour_db::PgPool,
+    http: &reqwest::Client,
+    podcast_id: Uuid,
+    job_id: Option<Uuid>,
+    report: &mut RefreshReport,
+) -> Result<Option<CheckOutcome>, sqlx::Error> {
+    // The check before this one: the new-episode cutoff when nothing
+    // is downloaded yet (POD3).
+    let previous: Option<(Option<DateTime<Utc>>,)> =
+        sqlx::query_as("SELECT last_checked_at FROM podcasts WHERE id = $1")
+            .bind(podcast_id)
+            .fetch_optional(pool)
+            .await?;
+    let previous_check = previous.and_then(|(at,)| at);
+    let outcome = check_podcast(pool, http, podcast_id).await?;
+    match &outcome {
+        None | Some(CheckOutcome::Failed { .. }) => return Ok(outcome),
+        Some(CheckOutcome::NotModified) => report.not_modified += 1,
+        Some(CheckOutcome::Updated {
+            new_episodes,
+            changed_episodes,
+        }) => {
+            report.updated += 1;
+            report.new_episodes += new_episodes;
+            report.changed_episodes += changed_episodes;
+        }
+    }
+    download_and_retain(pool, http, podcast_id, previous_check, job_id, report).await?;
+    Ok(outcome)
+}
+
 /// Check each show in turn, recording progress and each failure (by
-/// the show's title) on the job when there is one. After a successful
-/// check (200 or 304) of a show with `auto_download` on, its new
-/// episodes are downloaded and its retention applied once (POD3); each
-/// download failure is listed by show and episode title.
+/// the show's title) on the job when there is one; each download
+/// failure is listed by show and episode title. What the database
+/// refuses is that show's failure too, and the others go on (R25-48).
 pub async fn refresh_podcasts(
     pool: &parlour_db::PgPool,
     http: &reqwest::Client,
@@ -833,50 +887,26 @@ pub async fn refresh_podcasts(
         parlour_jobs::set_progress(pool, job, 0, total).await?;
     }
     for (i, (id, title)) in shows.iter().enumerate() {
-        // The check before this one: the new-episode cutoff when nothing
-        // is downloaded yet (POD3).
-        let previous: Option<(Option<DateTime<Utc>>,)> =
-            sqlx::query_as("SELECT last_checked_at FROM podcasts WHERE id = $1")
-                .bind(id)
-                .fetch_optional(pool)
-                .await?;
-        let previous_check = previous.and_then(|(at,)| at);
-        match check_podcast(pool, http, *id).await? {
-            None => {}
-            Some(outcome) => {
-                report.checked += 1;
-                match outcome {
-                    CheckOutcome::NotModified => {
-                        report.not_modified += 1;
-                        download_and_retain(pool, http, *id, previous_check, job_id, &mut report)
-                            .await?;
-                    }
-                    CheckOutcome::Updated {
-                        new_episodes,
-                        changed_episodes,
-                    } => {
-                        report.updated += 1;
-                        report.new_episodes += new_episodes;
-                        report.changed_episodes += changed_episodes;
-                        download_and_retain(pool, http, *id, previous_check, job_id, &mut report)
-                            .await?;
-                    }
-                    CheckOutcome::Failed {
-                        error,
-                        consecutive_failures,
-                        schedule_turned_off,
-                    } => {
-                        report.failed += 1;
-                        if schedule_turned_off {
-                            report.schedules_turned_off += 1;
-                        }
-                        tracing::warn!(podcast_id = %id, failures = consecutive_failures,
-                            schedule_turned_off, error = %error, "podcast feed check failed");
-                        if let Some(job) = job_id {
-                            parlour_jobs::add_error(pool, job, Some(title), &error).await?;
-                        }
-                    }
-                }
+        let outcome = match refresh_one(pool, http, *id, job_id, &mut report).await {
+            Ok(outcome) => outcome,
+            Err(e) => {
+                let error = format!("the feed couldn't be stored: {e}");
+                record_failure(pool, *id, &error).await?
+            }
+        };
+        report.checked += usize::from(outcome.is_some());
+        if let Some(CheckOutcome::Failed {
+            error,
+            consecutive_failures,
+            schedule_turned_off,
+        }) = outcome
+        {
+            report.failed += 1;
+            report.schedules_turned_off += usize::from(schedule_turned_off);
+            tracing::warn!(podcast_id = %id, failures = consecutive_failures,
+                schedule_turned_off, error = %error, "podcast feed check failed");
+            if let Some(job) = job_id {
+                parlour_jobs::add_error(pool, job, Some(title), &error).await?;
             }
         }
         if let Some(job) = job_id {
@@ -1095,6 +1125,68 @@ pub async fn add_podcast(
     })
 }
 
+/// Give a show the address its feed has moved to (R25-49): checked and
+/// read as a new show's is, and stored with a first check, which matches
+/// the episodes it lists to the show's own, so they keep their places. A
+/// feed that lists none of them is another show's, and is refused. `None`
+/// when there is no such show.
+pub async fn move_podcast(
+    pool: &parlour_db::PgPool,
+    http: &reqwest::Client,
+    podcast_id: Uuid,
+    feed_url: &str,
+) -> Result<Option<AddOutcome>, sqlx::Error> {
+    let show: Option<(Uuid, String, bool)> = sqlx::query_as(
+        "SELECT library_id, title,
+                EXISTS (SELECT 1 FROM podcast_episodes e WHERE e.podcast_id = p.id)
+         FROM podcasts p WHERE id = $1",
+    )
+    .bind(podcast_id)
+    .fetch_optional(pool)
+    .await?;
+    let Some((library_id, title, has_episodes)) = show else {
+        return Ok(None);
+    };
+    let refused = |error: String| Ok(Some(AddOutcome::Refused { error }));
+    let url = match check_feed_url(feed_url) {
+        Ok(url) => url,
+        Err(error) => return refused(error),
+    };
+    if let Some((id, title)) = show_with_url(pool, library_id, &url).await? {
+        return Ok(Some(AddOutcome::Duplicate { id, title }));
+    }
+    let (feed, etag, last_modified) = match read_new_feed(http, &url).await {
+        Ok(read) => read,
+        Err(error) => return refused(clip(&error)),
+    };
+    let mut tx = pool.begin().await?;
+    sqlx::query("UPDATE podcasts SET feed_url = $2, updated_at = now() WHERE id = $1")
+        .bind(podcast_id)
+        .bind(&url)
+        .execute(&mut *tx)
+        .await?;
+    let outcome = store_feed_in(
+        &mut tx,
+        podcast_id,
+        &feed,
+        etag.as_deref(),
+        last_modified.as_deref(),
+    )
+    .await?;
+    let Some(CheckOutcome::Updated { new_episodes, .. }) = outcome else {
+        return Ok(None);
+    };
+    if has_episodes && new_episodes == feed.episodes.len() {
+        return refused("the feed there lists none of this show's episodes".into());
+    }
+    tx.commit().await?;
+    Ok(Some(AddOutcome::Added {
+        id: podcast_id,
+        title,
+        new_episodes,
+    }))
+}
+
 /// A show's D32 settings, as an admin edits them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct ShowSettings {
@@ -1197,6 +1289,57 @@ mod tests {
         let rows = [stored(1, "u1", "u1", "One")];
         let feed = [ep("real-guid", "u1", "One")];
         assert_eq!(plan_episodes(&rows, &feed), EpisodePlan::default());
+    }
+
+    #[test]
+    fn a_date_tells_one_bulletin_from_the_next() {
+        let on = |day: u32, e: FeedEpisode| FeedEpisode {
+            published_at: format!("2026-12-{day}T07:00:00Z").parse().ok(),
+            ..e
+        };
+        let row = |n, day, e| StoredEpisode {
+            id: Uuid::from_u128(n),
+            feed: on(day, e),
+        };
+        // One address and one title for every day's news (R25-43).
+        let rows = [row(1, 27, ep("sun", "news.mp3", "News"))];
+        let feed = [on(28, ep("mon", "news.mp3", "News"))];
+        let new = EpisodePlan {
+            inserts: vec![0],
+            updates: vec![],
+        };
+        assert_eq!(plan_episodes(&rows, &feed), new);
+        // Without dates, one title says nothing.
+        let undated = [stored(1, "sun", "sun.mp3", "News")];
+        let feed = [ep("mon", "mon.mp3", "News")];
+        assert_eq!(plan_episodes(&undated, &feed), new);
+        // New guids for both days: the date says which is which.
+        let rows = [
+            row(1, 27, ep("sun", "news.mp3", "News")),
+            row(2, 28, ep("mon", "news.mp3", "News")),
+        ];
+        let feed = [
+            on(28, ep("b", "news.mp3", "News")),
+            on(27, ep("a", "news.mp3", "Sunday's news")),
+        ];
+        let plan = plan_episodes(&rows, &feed);
+        assert_eq!(plan.inserts, [0usize; 0]);
+        assert_eq!(plan.updates, [(Uuid::from_u128(1), 1)]);
+        // A move that changed guids and addresses: the titles are left.
+        let rows = [
+            row(1, 27, ep("g1", "old/1", "One")),
+            row(2, 28, ep("g2", "old/2", "Two")),
+        ];
+        let feed = [
+            on(28, ep("h2", "new/2", "Two")),
+            on(27, ep("h1", "new/1", "One")),
+        ];
+        let plan = plan_episodes(&rows, &feed);
+        assert_eq!(plan.inserts, [0usize; 0]);
+        assert_eq!(
+            plan.updates,
+            [(Uuid::from_u128(2), 0), (Uuid::from_u128(1), 1)]
+        );
     }
 
     #[test]

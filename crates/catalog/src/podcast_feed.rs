@@ -32,9 +32,9 @@ const PODCAST_NAMESPACES: [&[u8]; 2] = [
 
 /// The most transcripts kept per episode.
 const MAX_TRANSCRIPTS: usize = 50;
-/// The longest transcript address kept, in bytes: a database index
-/// holds it, and refuses the whole feed over a longer one.
-const MAX_TRANSCRIPT_URL: usize = 2048;
+/// The longest guid and transcript address kept as they are, in bytes: a
+/// database index holds them, and refuses the whole feed over a longer one.
+const MAX_INDEXED_BYTES: usize = 2048;
 /// The most people named for one episode or show.
 const MAX_CREDITS: usize = 50;
 /// The most funding links kept per show.
@@ -65,7 +65,8 @@ pub struct FeedShow {
 /// One feed item that is an episode (it has an enclosure URL).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FeedEpisode {
-    /// The item's `<guid>`, or its enclosure URL when it has none.
+    /// The item's `<guid>`, or its enclosure URL when it has none. A hash
+    /// stands in for one longer than [`MAX_INDEXED_BYTES`].
     pub guid: String,
     /// `<title>`, else `itunes:title`, else empty.
     pub title: String,
@@ -535,7 +536,7 @@ fn on_open(
                     return;
                 };
                 if it.transcripts.len() < MAX_TRANSCRIPTS
-                    && url.len() <= MAX_TRANSCRIPT_URL
+                    && url.len() <= MAX_INDEXED_BYTES
                     && it.transcripts.iter().all(|t| t.url != url)
                 {
                     it.transcripts.push(FeedTranscript {
@@ -794,6 +795,12 @@ fn finish_item(d: ItemDraft) -> Option<FeedEpisode> {
         .map(|g| g.trim().to_string())
         .filter(|g| !g.is_empty())
         .unwrap_or_else(|| enclosure_url.clone());
+    // The address standing in can be a signed one, longer than that.
+    let guid = if guid.len() > MAX_INDEXED_BYTES {
+        crate::artwork::sha256_hex(guid.as_bytes())
+    } else {
+        guid
+    };
     Some(FeedEpisode {
         guid,
         title: line(d.title)
@@ -1260,8 +1267,21 @@ mod tests {
     }
 
     #[test]
+    fn a_guid_no_index_holds_is_hashed() {
+        let long = "x".repeat(MAX_INDEXED_BYTES);
+        let items = ["", "y", "z"]
+            .map(|end| format!("<item><guid>{long}{end}</guid><enclosure url='u'/></item>"))
+            .concat();
+        let feed = parse_feed(&format!("<rss><channel>{items}</channel></rss>")).unwrap();
+        let guids: Vec<&str> = feed.episodes.iter().map(|e| e.guid.as_str()).collect();
+        assert_eq!(guids[0], long);
+        assert_eq!((guids[1].len(), guids[2].len()), (64, 64));
+        assert_ne!(guids[1], guids[2]);
+    }
+
+    #[test]
     fn what_postgres_cannot_hold_is_left_out() {
-        let long = "x".repeat(MAX_TRANSCRIPT_URL);
+        let long = "x".repeat(MAX_INDEXED_BYTES);
         let feed = parse_feed_bytes(
             format!(
                 "<rss><channel><item><enclosure url='u'/><podcast:person role='a\0b'>A\0da</podcast:person><podcast:transcript url='{long}y'/><podcast:transcript url='{long}'/></item></channel></rss>"

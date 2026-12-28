@@ -691,6 +691,7 @@ async fn podcast_refresh_flow() {
 
     podcasting_2(&app, &pool, &http, &stub, &feeds, library).await;
     transcripts_and_search(&app, &pool, &http, &stub, &feeds, library).await;
+    awkward_feeds(&pool, &http, &stub, &feeds, library).await;
 
     // ----------------------------------------- 6. failures and the notice
     // Two failures: below the notice's threshold.
@@ -883,6 +884,66 @@ async fn podcast_refresh_flow() {
     .await
     .unwrap();
     assert_eq!(failed_jobs, 0);
+}
+
+/// Bulletins that all have one address, and a feed the database refuses.
+async fn awkward_feeds(
+    pool: &PgPool,
+    http: &reqwest::Client,
+    stub: &Stub,
+    feeds: &str,
+    library: Uuid,
+) {
+    let feed = |title: &str, items: &[(&str, u32)]| {
+        let items: String = items
+            .iter()
+            .map(|(guid, day)| {
+                format!(
+                    "<item><guid>{guid}</guid><title>News</title>\
+                     <pubDate>{day} Nov 2026 07:00:00 +0000</pubDate>\
+                     <enclosure url=\"https://media.example.com/news.mp3\"/></item>"
+                )
+            })
+            .collect();
+        let channel = format!("<channel><title>{title}</title>{items}</channel>");
+        ok(&format!("<rss version=\"2.0\">{channel}</rss>"), None, None)
+    };
+    let news = add_show(pool, library, &format!("{feeds}/news"), "News").await;
+    // Each day's is an episode of its own (R25-43). New guids aren't.
+    for (items, new_episodes) in [
+        (&[("mon", 23)][..], 1),
+        (&[("tue", 24)][..], 1),
+        (&[("t", 24), ("m", 23)][..], 0),
+    ] {
+        stub.serve("news", feed("News", items));
+        assert_eq!(
+            check(pool, http, news).await,
+            CheckOutcome::Updated {
+                new_episodes,
+                changed_episodes: 0
+            }
+        );
+    }
+
+    // A title too long for an index fails its own show only, and a guid
+    // that long is stored (R25-48).
+    let long: String = (0..200)
+        .map(|_| Uuid::new_v4().simple().to_string())
+        .collect();
+    let odd = add_show(pool, library, &format!("{feeds}/odd"), "Odd").await;
+    stub.serve("odd", feed(&long, &[("one", 23)]));
+    stub.serve("news", feed("News", &[(&long, 25)]));
+    let shows = [(odd, "Odd".to_string()), (news, "News".to_string())];
+    let report = parlour_catalog::podcasts::refresh_podcasts(pool, http, &shows, None)
+        .await
+        .unwrap();
+    assert_eq!((report.checked, report.failed), (2, 1), "{report:?}");
+    assert_eq!((report.updated, report.new_episodes), (1, 1), "{report:?}");
+    let error = show(pool, odd).await.last_error.unwrap();
+    assert!(
+        error.starts_with("the feed couldn't be stored: "),
+        "{error}"
+    );
 }
 
 /// P2.0-1: a feed's Podcasting 2.0 data is stored, kept in step with the

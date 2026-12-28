@@ -26,7 +26,9 @@
 //! - `GET  /api/v1/admin/podcasts/{id}` — a show, its settings and its
 //!   episode list (downloaded or not).
 //! - `PUT  /api/v1/admin/podcasts/{id}/settings` — D32's four settings;
-//!   an unreadable cron schedule is refused (400).
+//!   an unreadable cron schedule is refused (400). `feed_url` too, when the
+//!   feed has moved: it is read as in the add, and one that lists none of
+//!   the show's episodes is refused (400).
 //! - `POST /api/v1/admin/podcasts/{id}/refresh` — "refresh now": queues
 //!   POD2's `{"podcast_id"}` job (202). It counts toward the failures.
 //! - `POST /api/v1/admin/podcast-episodes/{id}/download` — "download":
@@ -632,6 +634,37 @@ struct SettingsBody {
     check_schedule: String,
     max_episodes_to_keep: i32,
     max_new_episodes_per_check: i32,
+    /// Left out, it stays as it is.
+    feed_url: Option<String>,
+}
+
+/// Give a show its feed's new address (R25-49).
+async fn move_feed(state: &AppState, id: Uuid, feed_url: &str) -> Result<(), AppError> {
+    let http = &state.podcast_http;
+    match parlour_catalog::podcasts::move_podcast(&state.pool, http, id, feed_url)
+        .await
+        .map_err(AppError::from)?
+    {
+        None => Err(AppError::NotFound("no such podcast".into())),
+        Some(AddOutcome::Added { .. }) => {
+            tracing::info!(podcast_id = %id, "podcast feed moved");
+            crate::podcasts::cache_artwork_soon(
+                state.pool.clone(),
+                http.clone(),
+                state.metadata.artwork_dir.clone(),
+                id,
+            );
+            Ok(())
+        }
+        // The address it has already.
+        Some(AddOutcome::Duplicate { id: same, .. }) if same == id => Ok(()),
+        Some(AddOutcome::Duplicate { title, .. }) => Err(AppError::Conflict(format!(
+            "This library already has a show at that address (\u{201c}{title}\u{201d})."
+        ))),
+        Some(AddOutcome::Refused { error }) => Err(AppError::BadRequest(format!(
+            "That address can't be used: {error}."
+        ))),
+    }
 }
 
 async fn put_settings(
@@ -649,6 +682,9 @@ async fn put_settings(
     }
     .checked(Utc::now())
     .map_err(AppError::BadRequest)?;
+    if let Some(feed_url) = &body.feed_url {
+        move_feed(&state, id, feed_url).await?;
+    }
     let done = sqlx::query(
         "UPDATE podcasts SET
              auto_download = $2, check_schedule = $3, max_episodes_to_keep = $4,

@@ -485,16 +485,6 @@
   .link {
     color: var(--accent);
   }
-  /* The page is longer than a screen: what a button answered stays in
-     sight, under the top bar (R25-75). */
-  .answer {
-    position: sticky;
-    top: 3.5rem;
-    z-index: 1;
-    margin: 0 0 0.8rem;
-    padding: 0.6rem 0;
-    background: var(--bg);
-  }
   .sidecar-list {
     display: grid;
     gap: 0.75rem;

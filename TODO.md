@@ -58,13 +58,13 @@ for one developer with AI assistance, not promises.
 - [x] R25-41 P2 No provider can hold up the scans.
 - [x] R25-42 P2 Posters come back by themselves.
 - [x] R25-84 P2 Web: a wrong match is set right from the title's page.
-- [ ] R25-43 P2 Podcasts with one address for every episode.
+- [x] R25-43 P2 Podcasts with one address for every episode (D182).
 - [x] R25-44 P2 A book in two folders plays once.
 - [x] R25-45 P2 Film scans don't read every file for every film.
 - [x] R25-46 P2 Common names are read right.
-- [ ] R25-47 P2 Channels that share a guide id keep their places.
-- [ ] R25-48 P3 One bad podcast episode doesn't stop the other shows.
-- [ ] R25-49 P3 A podcast's address can be changed.
+- [x] R25-47 P2 Channels that share a guide id keep their places (D182).
+- [x] R25-48 P3 One bad podcast episode doesn't stop the other shows.
+- [x] R25-49 P3 A podcast's address can be changed (D182).
 - [x] R25-50 P3 Corrected capitals in a series' name show.
 - [x] R25-25 P2 Web: a lost connection is an answer (D178).
 - [x] R25-26 P2 Web: a library shows the titles its filter asks for.
@@ -4138,7 +4138,8 @@ at d1c33c9:
     3. *Matching within a shared key.* Among the streams with an
        entry's identity key, the one with the same URL is taken first,
        then the same name, then the first in stored order (available
-       before unavailable, then position). The URL match comes after
+       before unavailable, then position). *Since D182 a key that others
+       have too no longer does by itself.* The URL match comes after
        every key match, and only takes streams no entry has claimed.
        An entry's key wins over another stream's URL.
     4. *A channel follows the provider until an admin changes it.* When
