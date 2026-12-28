@@ -185,6 +185,16 @@ async fn shrink(picture: &Path, dir: &Path, name: &str, width: u32) -> Result<Pa
     Ok(copy)
 }
 
+/// The client titles' pictures are fetched with. It reaches public
+/// addresses only, because an import can name any address (R25-35).
+pub fn http_client() -> reqwest::Client {
+    parlour_metadata::books::client_builder()
+        .connector_layer(crate::fetch_guard::GuardLayer)
+        .build()
+        // Never fall back to an unguarded client.
+        .expect("the guarded HTTP client builds")
+}
+
 /// Download (or generate) artwork for one item.
 pub async fn download_item_artwork(
     pool: &parlour_db::PgPool,

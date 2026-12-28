@@ -234,6 +234,41 @@ async fn search_flow() {
         .unwrap();
     }
 
+    // R25-32: a name shows only with something it is in that this profile
+    // may open.
+    let films = library("Films", "movies", true).await;
+    let open = item(films, None, "movie", "Open Water").await;
+    let rated = item(films, None, "movie", "Late Shift").await;
+    for (film, rating) in [(open, "G"), (rated, "R")] {
+        sqlx::query("UPDATE media_items SET content_rating = $2 WHERE id = $1")
+            .bind(film)
+            .bind(rating)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    sqlx::query("UPDATE library_access SET max_rating = 'PG' WHERE library_id = $1")
+        .bind(films)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (name, role, title) in [
+        ("Mara Keeper", "actor", open),
+        ("Ivo Keeper", "actor", rated),
+        ("Nora Keeper", "actor", other),
+    ] {
+        sqlx::query(
+            "WITH p AS (INSERT INTO people (name) VALUES ($1) RETURNING id)
+             INSERT INTO item_people (item_id, person_id, role) SELECT $3, id, $2 FROM p",
+        )
+        .bind(name)
+        .bind(role)
+        .bind(title)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
     let names = |v: &Value, key: &str, field: &str| -> Vec<String> {
         v[key]
             .as_array()
@@ -283,6 +318,12 @@ async fn search_flow() {
     let (status, list, _) = client.req(Method::GET, RECENT, c, None).await;
     assert_eq!(status, 200, "{list}");
     assert_eq!(list, json!([]));
+
+    let (_, found, _) = client
+        .req(Method::GET, "/api/v1/search?q=keeper", c, None)
+        .await;
+    assert_eq!(names(&found, "people", "name"), ["Mara Keeper"]);
+    assert_eq!(names(&found["people"][0], "items", "title"), ["Open Water"]);
 
     // Recording returns the updated list, newest first, trimmed.
     let (status, list, _) = client

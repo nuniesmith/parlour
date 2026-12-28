@@ -1,6 +1,7 @@
 //! T9 (review L3): the private-address guard for server-side fetches
-//! of publisher-chosen URLs (podcast feeds, episode downloads,
-//! chapters and artwork).
+//! of URLs someone else chooses (podcast feeds, episode downloads,
+//! chapters and artwork; titles' pictures; the radio directory's
+//! stations).
 //!
 //! The guard is a connector layer on the HTTP client: once a
 //! connection is open, it reads the address the socket actually
@@ -10,8 +11,8 @@
 //! redirect hop and a name that resolves differently on a second
 //! lookup.
 //!
-//! Live TV sources and guides are not guarded: an admin points them
-//! at a tuner on the LAN on purpose.
+//! Live TV sources and guides, and a station given by its address, are
+//! not guarded: an admin points them at a tuner on the LAN on purpose.
 
 use std::future::Future;
 use std::net::IpAddr;

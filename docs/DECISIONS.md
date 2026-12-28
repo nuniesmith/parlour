@@ -411,7 +411,8 @@ reviews everything afterwards and can amend it.
   report for the next episode is sent. A partly watched next
   episode resumes from where the viewer left off, with no
   resume prompt — a prompt would stall the roll; played
-  episodes restart from the beginning. Cancel turns autoplay
+  episodes restart from the beginning (*or where a second
+  viewing stopped, D183*). Cancel turns autoplay
   off for the rest of that viewing: the card does not come
   back at the end of the file or when going back into the
   credits. The countdown waits while the video is paused, but
@@ -2812,7 +2813,8 @@ with a word.
     ranges, and IPv4 inside IPv6. It checks the address actually
     connected, so it covers redirects and DNS rebinding. Live TV
     sources and guides stay unguarded, because an admin points them
-    at a tuner on the LAN on purpose.
+    at a tuner on the LAN on purpose. D181 adds titles' pictures and
+    the radio directory's stations to what is guarded.
 - **D87 — Drawing picture subtitles into the video (T5).** The viewer
   chooses an embedded PGS, VobSub or DVB track (`?subtitle=<id>` on
   playback-info). The server draws it in when the client can't show
@@ -3927,3 +3929,42 @@ with a word.
   - A library of films or shows draws only the rows near the screen, which keeps
     10,000 titles quick. The browser's own Find sees only what is drawn. Parlour's
     Search finds the rest.
+- **D181. Guesses are limited, addresses checked and paths kept back everywhere.**
+  Decided 2026-12-28, in the full review.
+  - A wrong password counts against the account and, at sign-in, the address it comes
+    from. A wrong PIN counts against the profile and the address. The web and the apps
+    share these counts, and so do changing a name or password and adding a device. A
+    try counts before it is checked, so many at once get no further than one after the
+    other. A right one starts the count again.
+  - Titles' pictures and the radio directory's stations must be at public addresses
+    (D86). An import can name any address for a picture, and anyone can put a station
+    in the directory. So a station from there is read once when it is added, as one
+    given by its address is.
+  - What an admin gives for Live TV and radio may be at home: a tuner, a playlist, a
+    guide, a station's address. So may what a playlist or guide names, because a
+    server at home names its logos there.
+  - A title's page no longer says where its files and pictures lie on the server, only
+    where a file is inside its library. Only an admin sees why a file couldn't be read.
+  - An app plays a channel without an admin's rights, also on an admin's account
+    (D57).
+- **D182. What makes an episode or a channel the same one as before.** Decided
+  2026-12-28, in the full review.
+  - A podcast episode with a new guid is one the show has when its date and its audio
+    address agree, or its date and its title. Without a date, both the address and the
+    title must. The address alone did before, as in Audiobookshelf, but news bulletins
+    keep one for every episode.
+  - An admin can give a show the address its feed has moved to. The feed there must
+    list at least one of the show's episodes. Those it lists keep their places and
+    files.
+  - A channel whose name and address are both new is known by its guide id only when
+    no other channel of that playlist has the id. Some lists give one id to every
+    channel they have no guide for (D43 (b)).
+- **D183. A second viewing goes on where it stopped.** Decided 2026-12-28, in the full
+  review.
+  - A film or an episode seen before resumes where its last viewing stopped, and stays
+    in Continue Watching until that viewing ends. It keeps its tick. After a viewing
+    that got to the last tenth, it starts from the beginning, as before.
+  - Marking a title watched puts its place back at the beginning, so it still takes the
+    title off Continue Watching. Such a place was kept until now, and never used. A
+    migration clears the old ones, or they would all come back. An export made before
+    this still holds them.

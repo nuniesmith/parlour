@@ -42,7 +42,7 @@ for one developer with AI assistance, not promises.
 - [x] R25-52 P2 Leaving a channel frees its tuner (D174).
 - [x] R25-53 P2 Captions inside a large film reach the apps, and don't hold it up on the web.
 - [x] R25-54 P2 4K HDR films keep up without a graphics card (D88).
-- [ ] R25-55 P3 A second viewing resumes.
+- [x] R25-55 P3 A second viewing resumes (D183).
 - [x] R25-18 P1 Likes and playlists survive a corrected tag.
 - [x] R25-19 P1 Marks survive a renamed folder.
 - [x] R25-20 P2 A replaced file keeps its episode's title.
@@ -58,13 +58,13 @@ for one developer with AI assistance, not promises.
 - [x] R25-41 P2 No provider can hold up the scans.
 - [x] R25-42 P2 Posters come back by themselves.
 - [x] R25-84 P2 Web: a wrong match is set right from the title's page.
-- [ ] R25-43 P2 Podcasts with one address for every episode.
+- [x] R25-43 P2 Podcasts with one address for every episode (D182).
 - [x] R25-44 P2 A book in two folders plays once.
 - [x] R25-45 P2 Film scans don't read every file for every film.
 - [x] R25-46 P2 Common names are read right.
-- [ ] R25-47 P2 Channels that share a guide id keep their places.
-- [ ] R25-48 P3 One bad podcast episode doesn't stop the other shows.
-- [ ] R25-49 P3 A podcast's address can be changed.
+- [x] R25-47 P2 Channels that share a guide id keep their places (D182).
+- [x] R25-48 P3 One bad podcast episode doesn't stop the other shows.
+- [x] R25-49 P3 A podcast's address can be changed (D182).
 - [x] R25-50 P3 Corrected capitals in a series' name show.
 - [x] R25-25 P2 Web: a lost connection is an answer (D178).
 - [x] R25-26 P2 Web: a library shows the titles its filter asks for.
@@ -79,25 +79,26 @@ for one developer with AI assistance, not promises.
 - [x] R25-71 P2 Web: Back keeps the filters and the place (D180).
 - [x] R25-72 P2 Exports are listed for as long as they exist.
 - [x] R25-73 P2 Web: a letter opens a large library at once (D180).
-- [ ] R25-74 P3 Web: the player's keys leave buttons and the browser alone.
+- [x] R25-74 P3 Web: the player's keys leave buttons and the browser alone.
 - [x] R25-75 P3 Web: editing a library brings its form into view.
 - [x] R25-76 P3 Web: signing out says when it failed.
-- [ ] R25-77 P3 Web: sessions say where and when.
-- [ ] R25-78 P3 Web: older listening stays on the page.
+- [x] R25-77 P3 Web: sessions say where and when.
+- [x] R25-78 P3 Web: older listening stays on the page.
 - [x] R25-79 P3 Web: an invitation says when it has run out.
 - [x] R25-80 P3 Web: a mark that wasn't saved says so.
-- [ ] R25-85 P3 Web: chosen captions stay on after a lost connection.
-- [ ] R25-87 P3 Web: a film whose reload got stuck tries again.
-- [ ] R25-81 P3 Web: an empty list of favourites says what it is.
-- [ ] R25-82 P3 Web: long names fit a phone.
-- [ ] R25-83 P3 Web: renaming a playlist works by keyboard.
-- [ ] R25-29 P2 An app's channel address ends with its access.
-- [ ] R25-30 P2 Guessing PINs and passwords is limited everywhere.
-- [ ] R25-31 P3 A made-up invitation costs nothing.
-- [ ] R25-32 P3 Profiles see no hidden names or server paths.
-- [ ] R25-33 P2 An admin's Stop ends every stream.
-- [ ] R25-34 P2 A picture can't run a script.
-- [ ] R25-35 P3 Every address from outside is checked before it is asked.
+- [x] R25-85 P3 Web: chosen captions stay on after a lost connection.
+- [x] R25-87 P3 Web: a film whose reload got stuck tries again.
+- [x] R25-81 P3 Web: an empty list of favourites says what it is.
+- [x] R25-82 P3 Web: long names fit a phone.
+- [x] R25-83 P3 Web: renaming a playlist works by keyboard.
+- [x] R25-29 P2 An app's channel address ends with its access.
+- [x] R25-30 P2 Guessing PINs and passwords is limited everywhere (D181).
+- [x] R25-31 P3 A made-up invitation costs nothing.
+- [x] R25-32 P3 Profiles see no hidden names or server paths (D181).
+- [x] R25-33 P2 An admin's Stop ends every stream.
+- [x] R25-34 P2 A picture can't run a script.
+- [x] R25-35 P3 Addresses from an import or the radio directory are checked before they are asked (D181).
+- [x] R25-89 P2 A tuner or radio station at home can be added (D181).
 
 ## 2026-12-21 review queue (PRs #63–145)
 
@@ -114,20 +115,22 @@ define when to check each item. Device checks stay open after code merges.
 - [x] R21-08 P2 Document and verify [UI/API coverage](docs/UI-API.md).
 - [x] R21-09 Add read-only [MCP checks](docs/MCP.md) for a test profile.
 - [x] R21-10 Add confirmed MCP playback and scan trials.
-- [ ] R21-11 Record private environment and hardware checks. Sullivan's run is [recorded](docs/HARDWARE-CHECKS.md); hardware rows and the two phone checks deferred (D109). Owed: off-peak cache reuse, which needs `PARLOUR_PRETRANSCODE_UTC` on Sullivan, or its deferral.
+- [ ] R21-11 Record private environment and hardware checks. Sullivan's run is [recorded](docs/HARDWARE-CHECKS.md); hardware rows and the two phone checks deferred (D109). Owed: off-peak cache reuse, which needs `PARLOUR_PRETRANSCODE_UTC` on Oryx, or its deferral.
 - [ ] R21-12 Record household device results separately by platform.
 
-**Current position (2026-12-23):** Parlour runs daily on the owner's
-server, and since D131 it is open to testers and contributors.
-- **Built:** the server and web UI, software transcoding, recommendations,
-  requests, import and export, segments, audiobooks, podcasts, Live TV and
-  radio, and the iOS, Android and Fire TV apps.
-- **Built, but never run on the real thing:** GPU transcoding (T26, D109),
-  and the Android and Fire TV apps (N5, S5).
-- **Next to build:** polish of the phone apps (S5, D162).
+**Current position (2026-12-28):** Parlour runs daily on the owner's
+server, which is Oryx since D139, and since D131 it is open to testers and
+contributors.
+- **Built:** the server and web UI, transcoding, recommendations, requests,
+  import and export, segments, music, audiobooks, podcasts, Live TV and
+  radio, and the iOS, Android and Fire TV apps with downloads on the phones.
+  Everything the full review found is fixed.
+- **Built, but never seen to work on the real thing:** a film converted on
+  Oryx's card (T26), and the Android and Fire TV apps (N5, S5).
+- **Next to build:** what the cutover week and the device checks turn up. No
+  open task can start before them or a decision of the owner's.
 - **Waiting for the owner:** the cutover week (E4), the device checks
-  (R21-11, R21-12), a trial payment from a real wallet (P2.0-4), and the
-  questions in `docs/OFFLINE-VIDEO.md`.
+  (R21-11, R21-12), and a trial payment from a real wallet (P2.0-4).
 
 Unchecked boxes below are the open work. The dated notes under each task
 are its history.
@@ -4137,7 +4140,8 @@ at d1c33c9:
     3. *Matching within a shared key.* Among the streams with an
        entry's identity key, the one with the same URL is taken first,
        then the same name, then the first in stored order (available
-       before unavailable, then position). The URL match comes after
+       before unavailable, then position). *Since D182 a key that others
+       have too no longer does by itself.* The URL match comes after
        every key match, and only takes streams no entry has claimed.
        An entry's key wins over another stream's URL.
     4. *A channel follows the provider until an admin changes it.* When
@@ -5535,7 +5539,7 @@ at d1c33c9:
        not followed: radio-browser's `url_resolved` already follows
        them for directory stations. Directory stations aren't read on
        add, since the directory checks them daily and the search hides
-       broken ones.
+       broken ones. *(They are since D181, 2026-12-28.)*
     5. *Finding radio-browser's servers.* Parlour uses `/json/servers`
        through `all.api.radio-browser.info`, keeps the list for an
        hour, and tries three servers at random. The docs prefer DNS

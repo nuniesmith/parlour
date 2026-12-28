@@ -431,7 +431,7 @@ internal fun ChildRow(video: Video, pictured: Boolean, modifier: Modifier, enabl
         if (pictured) Box(Modifier.width(128.dp).aspectRatio(16f / 9).clip(RoundedCornerShape(8.dp)).background(Brush.verticalGradient(listOf(Color(0xff2a3350), Color(0xff171c2a)))).clearAndSetSemantics {}) {
             picture(Modifier.fillMaxSize())
             WatchedMark(video)
-            video.copy(positionMs = video.userState?.positionMs).watched?.takeIf { it > 0 && !watched }?.let { PlaceBar(it) }
+            video.copy(positionMs = video.userState?.positionMs).watched?.takeIf { it > 0 }?.let { PlaceBar(it) }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(video.listed, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)

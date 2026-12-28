@@ -9,6 +9,7 @@
   import { page } from '$app/state';
   import { api } from '$lib/api';
   import BookGrid from '$lib/BookGrid.svelte';
+  import { focusFrom } from '$lib/focus';
   import { session } from '$lib/session.svelte';
   import { formatLength, type Book, type CollectionDetail } from '$lib/types';
 
@@ -17,6 +18,7 @@
   let error = $state<string | null>(null);
   let busy = $state(false);
   let editing = $state(false);
+  let rename = $state<HTMLButtonElement | null>(null);
   let arranging = $state(false);
   let name = $state('');
   let description = $state('');
@@ -117,7 +119,7 @@
     {#if editing}
       <form class="edit" onsubmit={saveEdit}>
         <label class="field"
-          >Name <input type="text" maxlength="200" bind:value={name} aria-label="Collection name" /></label
+          >Name <input type="text" maxlength="200" bind:value={name} aria-label="Collection name" {@attach focusFrom(() => rename)} /></label
         >
         <label class="field"
           >Description <textarea rows="2" maxlength="4000" bind:value={description}></textarea></label
@@ -136,7 +138,7 @@
       </p>
       {#if isAdmin}
         <div class="buttons">
-          <button class="btn" type="button" onclick={startEdit}>Rename</button>
+          <button class="btn" type="button" onclick={startEdit} bind:this={rename}>Rename</button>
           <button
             class="btn"
             type="button"

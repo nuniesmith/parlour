@@ -743,7 +743,7 @@
               }}
               aria-current={i === chapterIndex ? 'true' : undefined}
             >
-              <span>{c.title}</span>
+              <span class="name">{c.title}</span>
               <span class="dim">{formatDurationMs(c.start_ms) || '0:00'}</span>
             </button>
           </li>

@@ -12,6 +12,7 @@
   import { page } from '$app/state';
   import { api } from '$lib/api';
   import EpisodeMark from '$lib/EpisodeMark.svelte';
+  import { focusFrom } from '$lib/focus';
   import More from '$lib/More.svelte';
   import type { Track } from '$lib/music';
   import { music, playerQuery } from '$lib/musicPlayer.svelte';
@@ -33,6 +34,7 @@
   let error = $state<string | null>(null);
   let busy = $state(false);
   let editing = $state(false);
+  let rename = $state<HTMLButtonElement | null>(null);
   let name = $state('');
   let description = $state('');
 
@@ -204,7 +206,7 @@
     {#if editing}
       <form class="edit" onsubmit={saveEdit}>
         <label class="field"
-          >Name <input type="text" maxlength="200" bind:value={name} aria-label="Playlist name" /></label
+          >Name <input type="text" maxlength="200" bind:value={name} aria-label="Playlist name" {@attach focusFrom(() => rename)} /></label
         >
         <label class="field"
           >Description <textarea rows="2" maxlength="4000" bind:value={description}></textarea></label
@@ -228,7 +230,7 @@
           <button class="btn primary" type="button" onclick={() => music.play(songs)}>Play</button>
           <button class="btn" type="button" onclick={() => music.play(songs, null, true)}>Shuffle</button>
         {/if}
-        <button class="btn" type="button" onclick={startEdit}>Rename</button>
+        <button class="btn" type="button" onclick={startEdit} bind:this={rename}>Rename</button>
         <button class="btn danger" type="button" onclick={deletePlaylist}>Delete</button>
       </div>
     {/if}

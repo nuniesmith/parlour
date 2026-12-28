@@ -60,8 +60,12 @@ pub struct AppState {
     /// force with `backup::effective`.
     pub backup: Option<crate::backup::BackupSettings>,
     /// POD4: the client an admin's add-by-URL and OPML import fetch
-    /// feeds with (the same settings as the feed checks).
+    /// feeds with (the same settings as the feed checks). It refuses a
+    /// private address (D86); tests put in one that takes their stub's.
     pub podcast_http: reqwest::Client,
+    /// Live TV's and radio's: a tuner, a playlist, its guide and what they
+    /// name may be on the home network (D86, D181).
+    pub livetv_http: reqwest::Client,
     /// POD7: Apple's podcast directory (the iTunes Search API) that an
     /// admin's directory search asks; `main` sets an override from
     /// `PARLOUR_APPLE_SEARCH_BASE`, and tests point it at a stub.
@@ -94,7 +98,8 @@ impl AppState {
             export_dir: crate::export::export_dir(std::path::Path::new("cache")),
             import_dir: crate::import::import_dir(std::path::Path::new("cache")),
             backup: None,
-            podcast_http: parlour_catalog::podcasts::http_client(),
+            podcast_http: parlour_catalog::podcasts::public_http_client(),
+            livetv_http: parlour_catalog::podcasts::http_client(),
             apple_search_base: parlour_catalog::podcast_directory::APPLE_SEARCH_BASE.to_string(),
             radio_browser: parlour_catalog::radio::RadioBrowser::new(None),
             transcoding: std::sync::Arc::new(crate::transcoding::TranscodeState::new()),

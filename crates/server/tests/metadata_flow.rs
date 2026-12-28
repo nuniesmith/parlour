@@ -298,6 +298,7 @@ async fn metadata_flow_end_to_end() {
         tmdb_api_key: Some("test-key".to_string()),
         tmdb_base: Some(stub_base),
         artwork_dir: artwork_dir.clone(),
+        picture_http: parlour_metadata::books::http_client(),
         ..Default::default()
     };
     let tmdb = state.metadata.tmdb().unwrap();
@@ -680,6 +681,32 @@ async fn metadata_flow_end_to_end() {
         .iter()
         .any(|i| i["kind"] == json!("poster")
             && i["path"].as_str().map(|p| !p.is_empty()) == Some(true)));
+    // Nobody is told where files and pictures lie, and only an admin why a
+    // file couldn't be read, which names its place (R25-32).
+    let broken = "UPDATE media_files SET probe_error = path WHERE item_id = $1::uuid";
+    sqlx::query(broken)
+        .bind(&ambig_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (admin, places) in [(false, 0), (true, 1)] {
+        sqlx::query("UPDATE users SET is_admin = $1")
+            .bind(admin)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (_, detail) = client
+            .req(
+                reqwest::Method::GET,
+                &format!("/api/v1/items/{ambig_id}"),
+                Some(&cookie),
+                None,
+            )
+            .await;
+        let told = detail.to_string();
+        let named = told.matches(root.to_str().unwrap()).count();
+        assert_eq!(named, places, "{told}");
+    }
 
     // Artwork job for the movie: original + w300 cached, served.
     let (s, job) = client
@@ -738,6 +765,12 @@ async fn metadata_flow_end_to_end() {
         .unwrap_or("")
         .to_string();
     assert!(ct.contains("svg"), "generated tile served as svg, got {ct}");
+    // An SVG opened by itself runs no script (R25-34).
+    let policy = res.headers()["content-security-policy"].to_str().unwrap();
+    assert!(
+        policy.contains("default-src 'none'") && policy.contains("sandbox"),
+        "{policy}"
+    );
 
     // Another match replaces a show's episodes' pictures. The second
     // download used to fail, because the first one's row had the path.

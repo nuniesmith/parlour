@@ -1,6 +1,6 @@
 // T24 (D65): what the video player does when playback breaks, and the
-// hls.js config it plays with (STREAMING §5 item 10). No imports, so
-// `npm test` runs it under plain Node.
+// hls.js config it plays with (STREAMING §5 item 10). It imports types
+// only, so `npm test` runs it under plain Node.
 //
 // hls.js 1.7.4 retries a failed load by itself and resets the media
 // source by itself after a decode error. On a stream with one rung (all
@@ -24,6 +24,14 @@
 // minute, so a file that breaks at the same place each time ends with
 // the message rather than in a loop. Without hls.js (a direct-play file,
 // or the browser's own HLS) only a reload can help.
+//
+// A film the server still prepares has a playlist that grows, as live
+// TV's does. There hls.js leaves out a segment it can't load and goes on
+// with the next: a short cut in the connection skipped part of the film,
+// and a long one was never fatal (R25-87). `wholeFilm` has it ask for the
+// same segment again, and `outOfTries` says when that has failed as often
+// as on any other film.
+import type { ErrorData, LoadPolicy, RetryConfig } from 'hls.js';
 
 /** What broke. */
 export type Fault = 'network' | 'media' | 'other';
@@ -71,6 +79,24 @@ export function videoFault(code: number | null | undefined): Fault | null {
   if (code === 2) return 'network';
   if (code === 3) return 'media';
   return null;
+}
+
+/** `policy` for a film that is still being prepared: no segment is left out. */
+export function wholeFilm({ default: load }: LoadPolicy): LoadPolicy {
+  const always = (retry: RetryConfig | null) => retry && { ...retry, shouldRetry: () => true };
+  return {
+    default: {
+      ...load,
+      timeoutRetry: always(load.timeoutRetry),
+      errorRetry: always(load.errorRetry),
+    },
+  };
+}
+
+/** An error hls.js gave up on, or would have without `wholeFilm`. */
+export function outOfTries({ fatal, errorAction }: Pick<ErrorData, 'fatal' | 'errorAction'>): boolean {
+  const { retryConfig, retryCount = 0 } = errorAction ?? {};
+  return fatal || (!!retryConfig?.shouldRetry && retryCount >= retryConfig.maxNumRetry);
 }
 
 /** The ladder for one playback. */

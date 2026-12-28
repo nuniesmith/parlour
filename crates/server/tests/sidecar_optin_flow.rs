@@ -393,6 +393,7 @@ async fn sidecar_optin_flow_end_to_end() {
         tmdb_api_key: Some("test-key".to_string()),
         tmdb_base: Some(format!("http://{stub_addr}")),
         artwork_dir: root.join("artwork"),
+        picture_http: parlour_metadata::books::http_client(),
         ..Default::default()
     };
     let app = parlour_server::http::router(state);

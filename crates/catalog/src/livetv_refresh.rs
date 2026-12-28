@@ -322,9 +322,11 @@ fn differs(a: &M3uEntry, b: &M3uEntry) -> bool {
 /// The identity key comes first. It isn't unique (an HD and an SD
 /// entry often share a `tvg-id`), so among the streams with an
 /// entry's key, the one with the same URL is taken first, then the one
-/// with the same name, then the first in stored order (available ones
-/// before unavailable ones, then by position). Each pass runs over the
-/// entries in playlist order, and a stream is claimed once.
+/// with the same name (available ones before unavailable ones, then by
+/// position). When both are new, the key alone does only if no other entry
+/// or stream has it: some lists give unrelated channels one filler id
+/// (R25-47). Each pass runs over the entries in playlist order, and a
+/// stream is claimed once.
 ///
 /// The URL is the second match: an entry no key matched takes an
 /// unclaimed stream with the same URL, written as listed (LTV2 reading
@@ -350,11 +352,17 @@ pub fn plan_refresh(stored: &[StoredStream], entries: &[M3uEntry]) -> RefreshPla
         by_url_index.entry(s.url.as_str()).or_default().push(si);
     }
 
+    let mut listed: HashMap<&str, usize> = HashMap::new();
+    for entry in entries {
+        *listed.entry(entry.identity_key.as_str()).or_default() += 1;
+    }
+    let alone = |key: &str| listed[key] == 1 && by_key.get(key).is_some_and(|s| s.len() == 1);
+
     let mut claimed: HashSet<usize> = HashSet::new();
     let mut matched: Vec<Option<usize>> = vec![None; entries.len()];
     // One pass: each entry not yet matched takes the first unclaimed
     // candidate under its lookup that `accept` allows.
-    let mut pass = |by_url: bool, accept: fn(&M3uEntry, &M3uEntry) -> bool| {
+    let mut pass = |by_url: bool, accept: &dyn Fn(&M3uEntry, &M3uEntry) -> bool| {
         for (ei, entry) in entries.iter().enumerate() {
             if matched[ei].is_some() {
                 continue;
@@ -376,12 +384,12 @@ pub fn plan_refresh(stored: &[StoredStream], entries: &[M3uEntry]) -> RefreshPla
             }
         }
     };
-    // 1. The key, with the same URL; then the same name; then any.
-    pass(false, |e, s| e.url == s.url);
-    pass(false, |e, s| e.name == s.name);
-    pass(false, |_, _| true);
+    // 1. The key, with the same URL; then the same name; then by itself.
+    pass(false, &|e, s| e.url == s.url);
+    pass(false, &|e, s| e.name == s.name);
+    pass(false, &|e, _| alone(&e.identity_key));
     // 2. The URL, among the streams still unclaimed.
-    pass(true, |_, _| true);
+    pass(true, &|_, _| true);
 
     let mut plan = RefreshPlan::default();
     for (ei, entry) in entries.iter().enumerate() {
@@ -1208,6 +1216,31 @@ mod tests {
         let plan = plan_refresh(&stored(&old), &list);
         assert_eq!(pairs(&plan)[..2], [(id(2), 0), (id(1), 1)]);
         assert!(plan.matched[0].changed && plan.matched[1].changed);
+    }
+
+    #[test]
+    fn a_new_channel_takes_no_unrelated_one_over() {
+        // One filler id for channels that have nothing else in common.
+        let live = |name: &str| {
+            let url = format!("https://iptv.example.test/{name}");
+            entry(Some("24.7.Dummy.us"), Some("24/7"), name, &url)
+        };
+        let old = listed(vec![live("Friends"), live("Late Night"), live("SpongeBob")]);
+        for new in [vec!["Horror"], vec!["Horror", "Paw Patrol"]] {
+            let mut list = vec![live("Friends")];
+            list.extend(new.iter().map(|name| live(name)));
+            let plan = plan_refresh(&stored(&old), &listed(list));
+            assert_eq!(pairs(&plan), [(id(1), 0)]);
+            assert_eq!(plan.inserts.len(), new.len());
+            assert_eq!(plan.gone, [id(2), id(3)]);
+        }
+        // An id of its own keeps a channel that has a new name and address.
+        let mut list = base();
+        list[2].name = "Sports 1".into();
+        list[2].url = "https://iptv.example.test/v2/sports.m3u8".into();
+        let plan = plan_refresh(&stored(&base()), &list);
+        assert_eq!(pairs(&plan)[2], (id(3), 2));
+        assert!(plan.inserts.is_empty() && plan.gone.is_empty());
     }
 
     #[test]

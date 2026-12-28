@@ -11,10 +11,10 @@
 //!   `StreamTitle` ([`stream_title`]): UTF-8, else Latin-1; trimmed; at
 //!   most [`MAX_TITLE_CHARS`] characters. A block of length 0 says
 //!   "nothing new"; a block with an empty title clears it.
-//! - **A station's address** ([`probe_station`]). A station added by
-//!   address is read once, at once, so a typo is said on the form: a
-//!   2xx answer that is a stream (any body that isn't text) or an HLS
-//!   playlist is taken; no answer, an error status, an HTML page and a
+//! - **A station's address** ([`probe_station`]). A station is read once
+//!   when it is added, so a typo is said on the form: a 2xx answer that
+//!   is a stream (any body that isn't text) or an HLS playlist is taken;
+//!   no answer, an error status, an HTML page and a
 //!   station playlist file (`.pls`, or an M3U that isn't HLS) are
 //!   refused, each with a fixed sentence ([`ProbeError`]) that never
 //!   quotes the address.

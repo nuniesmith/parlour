@@ -70,6 +70,9 @@ pub struct MetadataSettings {
     /// stay inside the providers' anonymous rate limits.
     pub quick_match_pace: std::time::Duration,
     pub artwork_dir: PathBuf,
+    /// Fetches the pictures. It refuses a private address; tests put in one
+    /// that takes their stub's.
+    pub picture_http: reqwest::Client,
 }
 
 impl Default for MetadataSettings {
@@ -85,6 +88,7 @@ impl Default for MetadataSettings {
             open_library_covers_base: None,
             quick_match_pace: std::time::Duration::from_secs(1),
             artwork_dir: PathBuf::from("artwork"),
+            picture_http: artwork::http_client(),
         }
     }
 }
@@ -195,7 +199,7 @@ pub async fn run_metadata_job_claimed(
             (Some(library_id), Some(provider)) => parlour_catalog::book_sync::quick_match_library(
                 &pool,
                 &provider,
-                &parlour_metadata::books::http_client(),
+                &settings.picture_http,
                 &settings.artwork_dir,
                 library_id,
                 Some(job.id),
@@ -374,14 +378,14 @@ pub async fn run_artwork_job_claimed(
     job: parlour_jobs::Job,
     settings: &MetadataSettings,
 ) {
-    let http = parlour_metadata::books::http_client();
+    let http = &settings.picture_http;
     let item_id = job
         .payload
         .get("item_id")
         .and_then(|v| v.as_str())
         .and_then(|s| Uuid::parse_str(s).ok());
     let result = if let Some(item_id) = item_id {
-        match parlour_catalog::download_item_artwork(&pool, &http, &settings.artwork_dir, item_id)
+        match parlour_catalog::download_item_artwork(&pool, http, &settings.artwork_dir, item_id)
             .await
         {
             Ok(r) => {
@@ -398,7 +402,7 @@ pub async fn run_artwork_job_claimed(
     } else if let Some(library_id) = job.library_id {
         parlour_catalog::download_library_artwork(
             &pool,
-            &http,
+            http,
             &settings.artwork_dir,
             library_id,
             Some(job.id),
@@ -708,10 +712,9 @@ async fn apply_endpoint(
     // Cache the new artwork right away so the fix is visible; where
     // the library writes sidecars this also refreshes Parlour's own
     // poster.jpg / backdrop.jpg beside the media (XFER5).
-    let http = parlour_metadata::books::http_client();
     let artwork = parlour_catalog::download_item_artwork(
         &state.pool,
-        &http,
+        &state.metadata.picture_http,
         &state.metadata.artwork_dir,
         item_id,
     )
@@ -738,6 +741,9 @@ async fn apply_endpoint(
 struct ArtworkQuery {
     v: Option<String>,
 }
+
+/// What a picture opened as a page of its own may do: draw itself.
+const PICTURE_ONLY: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 
 async fn serve_artwork(
     State(state): State<AppState>,
@@ -793,6 +799,9 @@ async fn serve_artwork(
         (header::ETAG, tag),
         // Asked about each time: another match changes it at this address.
         (header::CACHE_CONTROL, "private, no-cache".to_string()),
+        // An SVG can carry a script, and opened by itself it would run as
+        // whoever is signed in (R25-34).
+        (header::CONTENT_SECURITY_POLICY, PICTURE_ONLY.to_string()),
     ];
     if held {
         return Ok((StatusCode::NOT_MODIFIED, kept).into_response());

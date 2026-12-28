@@ -299,7 +299,9 @@ async fn podcast_manage_flow() {
     stub.feed("tones.xml", &audio_feed(false));
 
     // ------------------------------------------------------------ server
-    let state = AppState::new(pool.clone(), None, false);
+    let mut state = AppState::new(pool.clone(), None, false);
+    // The stub is on this machine, which the server's own client refuses (D86).
+    state.podcast_http = parlour_catalog::podcasts::http_client();
     let app = parlour_server::http::router(state);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr: SocketAddr = listener.local_addr().unwrap();
@@ -693,6 +695,49 @@ async fn podcast_manage_flow() {
         )
         .await;
     assert_eq!(s, 404);
+
+    // ------------------------------- 5b. the feed has moved (R25-49)
+    let page = format!("/api/v1/admin/podcasts/{tones_id}");
+    let move_to = |url: String| {
+        let body = json!({"auto_download": false, "check_schedule": "0 4 * * *",
+                          "max_episodes_to_keep": 5, "max_new_episodes_per_check": 0,
+                          "feed_url": url});
+        admin.req(Method::PUT, &settings_path, Some(body))
+    };
+    let before = admin.get(&page).await;
+    // Another show's feed can hold the same audio.
+    let strangers = [("other-1", "Elsewhere", 3, at("one.mp3"))];
+    stub.feed("stranger.xml", &feed("Stranger", &strangers));
+    for (name, status, expect) in [
+        ("page.html", 400, "not an RSS feed"),
+        ("lantern.xml", 409, "The Lantern Hour"),
+        ("stranger.xml", 400, "none of this show's episodes"),
+    ] {
+        let (s, err) = move_to(at(name)).await;
+        assert_eq!(s, status, "{name}: {err}");
+        assert!(err.to_string().contains(expect), "{name}: {err}");
+        no_token("a refused move", &err.to_string());
+    }
+    assert_eq!(admin.get(&page).await, before, "nothing was changed");
+    // The new host kept one episode's guid and gave the other's a new one.
+    // Both have new addresses, and the third isn't listed any more.
+    let moved = [
+        ("tone-1", "Tone one", 10, at("new/one.mp3")),
+        ("new-2", "Tone two", 12, at("new/two.mp3")),
+        ("tone-4", "Tone four", 16, at("two.mp3")),
+    ];
+    stub.feed("moved.xml", &feed("Tone Radio", &moved));
+    let (s, after) = move_to(format!(" {} ", at("moved.xml"))).await;
+    assert_eq!(s, 200, "{after}");
+    assert_eq!(after["feed_url"], at("moved.xml"));
+    assert_eq!(after["settings"]["check_schedule"], "0 4 * * *");
+    let episodes = |show: &Value| -> Vec<Value> { show["episodes"].as_array().unwrap().clone() };
+    assert_eq!(after["episodes"][0]["title"], "Tone four");
+    assert_eq!(episodes(&after)[1..], episodes(&before), "the same rows");
+    // Back again, for the rest.
+    let (s, back) = move_to(at("tones.xml")).await;
+    assert_eq!(s, 200, "{back}");
+    assert_eq!(episodes(&back), episodes(&after));
 
     // ------------------------------------------- 6. OPML import
     let opml = format!(

@@ -175,7 +175,8 @@ async fn list_items(
                 i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider, EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id AND im.kind = 'poster' AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_poster, i.created_at, i.updated_at,
                 COALESCE(w.unwatched = 0, u.played, false) AS played,
                 COALESCE(u.is_favorite, false) AS is_favorite,
-                COALESCE(u.position_ms, 0) AS position_ms, COALESCE(u.play_count, 0) AS play_count,
+                COALESCE(parlour_resume(u.played, u.position_ms, u.duration_ms), 0) AS position_ms,
+                COALESCE(u.play_count, 0) AS play_count,
                 w.unwatched AS unwatched_episodes, NULL::bigint AS duration_ms, NULL::text AS wide_artwork
          FROM keyed i
          JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $2
@@ -277,7 +278,6 @@ struct StreamDto {
 struct SubtitleDto {
     stream_index: Option<i32>,
     source: String,
-    path: Option<String>,
     format: Option<String>,
     language: Option<String>,
     title: Option<String>,
@@ -291,11 +291,13 @@ struct FileDto {
     id: Uuid,
     /// "Final Cut"; null for the plain film (D158).
     edition: Option<String>,
-    path: String,
+    /// Inside the library's folder. Where that lies on the server is nobody's
+    /// business here (R25-32).
     relative_path: String,
     size_bytes: i64,
     container: Option<String>,
     duration_ms: Option<i64>,
+    /// Only for an admin: FFprobe names the whole path.
     probe_error: Option<String>,
     available: bool,
     #[sqlx(skip)]
@@ -372,8 +374,8 @@ struct CastDto {
 struct ImageDto {
     kind: String,
     variant: String,
+    /// The stored file's name; empty or `pending:` until there is one.
     path: String,
-    source_url: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -426,7 +428,8 @@ async fn get_item(
                 i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider, EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id AND im.kind = 'poster' AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_poster, i.created_at, i.updated_at,
                 COALESCE(w.unwatched = 0, u.played, false) AS played,
                 COALESCE(u.is_favorite, false) AS is_favorite,
-                COALESCE(u.position_ms, 0) AS position_ms, COALESCE(u.play_count, 0) AS play_count,
+                COALESCE(parlour_resume(u.played, u.position_ms, u.duration_ms), 0) AS position_ms,
+                COALESCE(u.play_count, 0) AS play_count,
                 w.unwatched AS unwatched_episodes,
                 (SELECT f.duration_ms FROM media_files f
                   WHERE f.id = parlour_main_file(i.id)) AS duration_ms,
@@ -447,11 +450,12 @@ async fn get_item(
     .map_err(AppError::from)?;
 
     let mut files = sqlx::query_as::<_, FileDto>(
-        "SELECT id, edition, path, relative_path, size_bytes, container, duration_ms,
-                probe_error, available
+        "SELECT id, edition, relative_path, size_bytes, container, duration_ms,
+                CASE WHEN $2 THEN probe_error END AS probe_error, available
          FROM media_files WHERE item_id = $1 ORDER BY path",
     )
     .bind(item_id)
+    .bind(user.is_admin)
     .fetch_all(&state.pool)
     .await
     .map_err(AppError::from)?;
@@ -466,7 +470,7 @@ async fn get_item(
         .await
         .map_err(AppError::from)?;
         file.subtitles = sqlx::query_as::<_, SubtitleDto>(
-            "SELECT stream_index, source, path, format, language, title,
+            "SELECT stream_index, source, format, language, title,
                     is_forced, is_default, is_sdh
              FROM subtitle_tracks WHERE file_id = $1
              ORDER BY source, stream_index NULLS LAST, path",
@@ -478,7 +482,7 @@ async fn get_item(
     }
 
     let images = sqlx::query_as::<_, ImageDto>(
-        "SELECT kind, variant, path, source_url FROM images
+        "SELECT kind, variant, regexp_replace(path, '^.*/', '') AS path FROM images
          WHERE item_id = $1 ORDER BY kind, variant",
     )
     .bind(item_id)

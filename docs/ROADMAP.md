@@ -188,7 +188,7 @@ radio: FM stations as audio-only live sources, added 2026-12-02) is a
 address, from radio-browser.info or from M3U playlists, each
 profile's own favourites, and "now playing" from the stream's ICY
 title (`docs/LIVE-TV.md` Part 3). What remains is the review/fix loop
-and private testing on Sullivan through Princess over Tailscale. Steps: TODO.md,
+and private testing on Oryx through Princess over Tailscale. Steps: TODO.md,
 Phase 13.
 
 ## Growth after that

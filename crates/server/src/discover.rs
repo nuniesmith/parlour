@@ -272,7 +272,7 @@ async fn home(State(state): State<AppState>, user: AuthUser) -> Result<Json<Home
            AND parlour_rating_allows(a.max_rating, i.id)
          LEFT JOIN media_items se ON se.id = i.parent_id AND i.kind = 'episode'
          LEFT JOIN media_items sr ON sr.id = se.parent_id
-         WHERE u.profile_id = $1 AND NOT u.played AND u.position_ms > 0
+         WHERE u.profile_id = $1 AND parlour_resume(u.played, u.position_ms, u.duration_ms) > 0
          ORDER BY u.last_played_at DESC NULLS LAST, u.updated_at DESC
          LIMIT 24",
     )
@@ -524,16 +524,20 @@ async fn search(
     .await
     .map_err(AppError::from)?;
 
+    // Only who is in something this profile may open (R25-32); the lists
+    // below say in what.
     let mut people = sqlx::query_as::<_, PersonHit>(
         "SELECT p.id, p.name FROM people p
          WHERE p.name ILIKE $1
-           AND (NOT EXISTS (SELECT 1 FROM item_people ip WHERE ip.person_id = p.id
-                            AND ip.role IN ('album_artist', 'artist'))
-                OR EXISTS (SELECT 1 FROM item_people ip WHERE ip.person_id = p.id
-                           AND ip.role NOT IN ('album_artist', 'artist')))
+           AND EXISTS (SELECT 1 FROM item_people ip
+                       JOIN media_items i ON i.id = ip.item_id
+                       JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $2
+                         AND parlour_rating_allows(a.max_rating, i.id)
+                       WHERE ip.person_id = p.id AND i.parent_id IS NULL AND i.kind <> 'album')
          ORDER BY p.name LIMIT 20",
     )
     .bind(&like)
+    .bind(profile_id)
     .fetch_all(&state.pool)
     .await
     .map_err(AppError::from)?;

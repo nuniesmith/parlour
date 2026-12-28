@@ -247,9 +247,9 @@
 
 <h2>Podcasts</h2>
 
-{#if error}<p class="error" role="alert">{error}</p>{/if}
+{#if error}<p class="answer error" role="alert">{error}</p>{/if}
 {#if notice}
-  <p class="notice" role="status">{notice} <a class="link" href="/admin/jobs">Open Jobs</a></p>
+  <p class="answer notice" role="status">{notice} <a class="link" href="/admin/jobs">Open Jobs</a></p>
 {/if}
 
 {#if !loaded}

@@ -173,7 +173,7 @@ async fn apply(
         })?;
     let report = apply_book_match(
         &state.pool,
-        &parlour_metadata::books::http_client(),
+        &state.metadata.picture_http,
         &state.metadata.artwork_dir,
         item_id,
         &candidate,

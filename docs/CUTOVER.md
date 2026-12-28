@@ -7,7 +7,7 @@ for X" moments. This checklist is the run.
 
 ## Before the week
 
-1. **Verify the existing deployment on Sullivan** (D4). Connect over
+1. **Verify the existing deployment on Oryx** (D139). Connect over
    Tailscale to https://parlour.7gram.xyz through Princess. Keep it private;
    the separate demo is retired. Confirm the configuration without
    displaying secret values
@@ -15,14 +15,14 @@ for X" moments. This checklist is the run.
    `PARLOUR_TMDB_API_KEY` if set separately,
    `PARLOUR_EMBY_URL` + `PARLOUR_EMBY_API_KEY` for the import,
    `PARLOUR_STREAM_SECRET` so stream tokens survive restarts,
-   `PARLOUR_COOKIE_SECURE=true` behind Caddy, and
-   `PARLOUR_TRUSTED_PROXIES` set to Caddy's address as Parlour sees
+   `PARLOUR_COOKIE_SECURE=true` behind Princess, and
+   `PARLOUR_TRUSTED_PROXIES` set to Princess's address as Parlour sees
    it, T19). Without that list every remote client looks like
-   Caddy: one client's bad sign-ins lock everyone out, sign-in logs
-   show Caddy, and everyone counts as on the LAN. To check it,
+   Princess: one client's bad sign-ins lock everyone out, sign-in logs
+   show Princess, and everyone counts as on the LAN. To check it,
    play something from outside, then find its card under Server →
    Sessions ("Now playing"). It should show your own address, not
-   Caddy's, with no "as reported by proxy" note.
+   Princess's, with no "as reported by proxy" note.
    Stopping or recreating the container is clean (T18): Parlour
    stops within about 5 s of `docker stop`. A job that a restart cut
    short shows as failed, "interrupted by a server restart". The
@@ -41,8 +41,9 @@ for X" moments. This checklist is the run.
    - Import for real. Repeat for Kayla's Emby user → her profile.
    - Spot-check: Parlour's Continue Watching should look like
      Emby's did.
-5. **Clients**: point the TV/laptop browsers at Parlour
-   (tailnet name on :8585); keep Emby installed but unused.
+5. **Clients**: put the apps on the phones and the TV
+   ([how](../clients/README.md)), and open https://parlour.7gram.xyz
+   in the browsers; keep Emby installed but unused.
 
 ## The week
 
@@ -54,7 +55,7 @@ for X" moments. This checklist is the run.
 ## After the week
 
 - Fix the top pains (new milestone or Phase 2 pull-forwards).
-- Port swap (D1): Caddy/public routing moves to Parlour as the
+- Port swap (D1): the public route moves to Parlour as the
   household default; Emby's port closes.
 - Emby stays installed, data untouched, for one more month as
   the rollback — then it's retired.
@@ -64,7 +65,7 @@ for X" moments. This checklist is the run.
 Before any port faces the internet (the port swap above, or anything
 else):
 
-- **HTTPS only.** Caddy terminates TLS; Parlour's own port stays
+- **HTTPS only.** The proxy terminates TLS; Parlour's own port stays
   bound to the LAN and tailnet. Set `PARLOUR_COOKIE_SECURE=true` and
   `PARLOUR_TRUSTED_PROXIES` (step 1).
 - **Check the headers from outside:** `curl -sI https://<public
@@ -81,7 +82,9 @@ else):
   checks that non-admins get 404 on every admin route.
 - **Podcast fetches can't reach the LAN.** A feed, enclosure,
   chapters file or image on a private address fails with "could not
-  connect". Live TV sources still may.
+  connect". So do a title's pictures and a station from the radio
+  directory (D181). Live TV sources, and a station given by its
+  address, still may.
 
 ## Rollback
 

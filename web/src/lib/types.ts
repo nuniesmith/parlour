@@ -118,7 +118,6 @@ export interface StreamInfo {
 export interface SubtitleInfo {
   stream_index: number | null;
   source: string;
-  path: string | null;
   format: string | null;
   language: string | null;
   title: string | null;
@@ -129,11 +128,11 @@ export interface SubtitleInfo {
 
 export interface FileInfo {
   id: string;
-  path: string;
   relative_path: string;
   size_bytes: number;
   container: string | null;
   duration_ms: number | null;
+  /** Null for all but an admin. */
   probe_error: string | null;
   available: boolean;
   streams: StreamInfo[];
@@ -143,8 +142,8 @@ export interface FileInfo {
 export interface ImageInfo {
   kind: string;
   variant: string;
+  /** Empty or `pending:` until the picture is stored. */
   path: string;
-  source_url: string | null;
 }
 
 export interface CastMember {
@@ -2171,4 +2170,6 @@ export interface RadioDirectoryResult {
   last_check_ok: boolean;
   playable: boolean;
   added: boolean;
+  /** The page's own: why it couldn't be added. */
+  refused?: string | null;
 }

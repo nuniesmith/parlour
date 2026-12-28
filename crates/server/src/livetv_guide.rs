@@ -706,7 +706,7 @@ async fn add_source(
             // never travels through the page.
             let found = guide::guide_suggestions(
                 &state.pool,
-                &state.podcast_http,
+                &state.livetv_http,
                 library_id,
                 Some(s.source_id),
             )
@@ -1114,7 +1114,7 @@ async fn suggestions(
     Path(id): Path<String>,
 ) -> Result<Json<Suggestions>, AppError> {
     let (library_id, _) = livetv_library(&state, &id).await?;
-    let found = guide::guide_suggestions(&state.pool, &state.podcast_http, library_id, None)
+    let found = guide::guide_suggestions(&state.pool, &state.livetv_http, library_id, None)
         .await
         .map_err(db)?;
     Ok(Json(found))

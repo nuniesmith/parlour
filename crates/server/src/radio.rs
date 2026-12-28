@@ -10,10 +10,11 @@
 //!   library's station list: each station's name, group, host (never its
 //!   address), whether it came from radio-browser, and its channel.
 //! - `POST /api/v1/admin/livetv/libraries/{id}/stations` — add a
-//!   station (201): `{"name", "url", "group"?}` by its address, which is
-//!   read once at once (`parlour_catalog::radio::probe_station`), or
+//!   station (201): `{"name", "url", "group"?}` by its address, or
 //!   `{"stationuuid"}` from radio-browser, whose address the server reads
-//!   from the directory itself. The library's station list (a source of
+//!   from the directory itself. Either is read once at once
+//!   (`parlour_catalog::radio::probe_station`), and one from the directory
+//!   must be at a public address. The library's station list (a source of
 //!   kind `stations`, one per library, no address) is made by the first
 //!   add. A station already in the list (the same `stationuuid`, or the
 //!   same address) is a 409.
@@ -194,14 +195,23 @@ fn clean_group(raw: Option<&str>) -> Result<Option<String>, AppError> {
     Ok(Some(group.to_string()))
 }
 
-/// A station from radio-browser, read again by its uuid.
+/// Read a station once, so that one that doesn't play is said at once.
+async fn check_station(http: &reqwest::Client, url: &str) -> Result<(), AppError> {
+    radio::probe_station(http, url, &parlour_metadata::books::user_agent())
+        .await
+        .map(|_| ())
+        .map_err(|e| AppError::BadRequest(e.to_string()))
+}
+
+/// A station from radio-browser, read again by its uuid. Anyone can put one
+/// there, so it must be at a public address (D181).
 async fn plan_from_directory(state: &AppState, raw: &str) -> Result<Planned, AppError> {
     let uuid = radio::check_uuid(raw).ok_or_else(|| {
         AppError::BadRequest("That isn't a radio-browser.info station id.".into())
     })?;
     let station: DirectoryStation = state
         .radio_browser
-        .station(&state.podcast_http, &uuid)
+        .station(&state.livetv_http, &uuid)
         .await
         .map_err(|e| AppError::Upstream(format!("{e}.")))?
         .ok_or_else(|| {
@@ -212,6 +222,7 @@ async fn plan_from_directory(state: &AppState, raw: &str) -> Result<Planned, App
             "radio-browser.info lists no http or https stream for that station.".into(),
         )
     })?;
+    check_station(&state.podcast_http, &url).await?;
     Ok(Planned {
         identity_key: station.identity_key(),
         name: station.name.clone(),
@@ -222,20 +233,14 @@ async fn plan_from_directory(state: &AppState, raw: &str) -> Result<Planned, App
     })
 }
 
-/// A station by its address, read once now so a typo is said at once.
+/// A station by its address, which may be on the home network.
 async fn plan_from_address(state: &AppState, body: &NewStation) -> Result<Planned, AppError> {
     let name = clean_name(body.name.as_deref().unwrap_or(""), "station")?;
     let url = body.url.as_deref().unwrap_or("").trim().to_string();
     if !channels::is_fetchable(&url) {
         return Err(AppError::BadRequest(ProbeError::NotHttp.to_string()));
     }
-    radio::probe_station(
-        &state.podcast_http,
-        &url,
-        &parlour_metadata::books::user_agent(),
-    )
-    .await
-    .map_err(|e| AppError::BadRequest(e.to_string()))?;
+    check_station(&state.livetv_http, &url).await?;
     Ok(Planned {
         identity_key: format!("name:\n{name}"),
         name,
@@ -465,7 +470,7 @@ async fn search_stations(
     let found = state
         .radio_browser
         .search(
-            &state.podcast_http,
+            &state.livetv_http,
             &query,
             country.as_deref(),
             tag.as_deref(),
@@ -777,7 +782,7 @@ pub(crate) fn count_click(state: &AppState, stream_id: Uuid) {
         else {
             return;
         };
-        state.radio_browser.click(&state.podcast_http, &uuid).await;
+        state.radio_browser.click(&state.livetv_http, &uuid).await;
     });
 }
 

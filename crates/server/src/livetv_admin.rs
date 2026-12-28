@@ -243,7 +243,7 @@ async fn probe_tuner(
     address: &str,
     user_agent: Option<&str>,
 ) -> Result<parlour_catalog::livetv_hdhomerun::Discover, AppError> {
-    parlour_catalog::livetv_hdhomerun::probe(&state.podcast_http, address, user_agent)
+    parlour_catalog::livetv_hdhomerun::probe(&state.livetv_http, address, user_agent)
         .await
         .map_err(|e| AppError::BadRequest(format!("That tuner can't be added: {e}.")))
 }

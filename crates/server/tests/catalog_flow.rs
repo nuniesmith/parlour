@@ -399,26 +399,13 @@ async fn full_catalog_flow() {
         .await
         .unwrap();
     scan_and_wait(&client, &admin, &movies_id).await;
-    let (_, detail) = client
-        .req(
-            Method::GET,
-            &format!("/api/v1/items/{movie_id}"),
-            Some(&admin),
-            None,
-        )
-        .await;
-    let mut sidecars: Vec<(String, String)> = detail["files"][0]["subtitles"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|s| s["source"] == "sidecar")
-        .map(|s| {
-            let path = s["path"].as_str().unwrap();
-            let name = path.rsplit('/').next().unwrap().to_string();
-            (name, s["format"].as_str().unwrap().to_string())
-        })
-        .collect();
-    sidecars.sort();
+    let sidecars: Vec<(String, String)> = sqlx::query_as(
+        "SELECT regexp_replace(path, '^.*/', '') AS name, format FROM subtitle_tracks
+         WHERE source = 'sidecar' ORDER BY name",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
     let expect = |n: &str, f: &str| (format!("Test Movie (2021).{n}"), f.to_string());
     assert_eq!(
         sidecars,

@@ -56,8 +56,12 @@
     ]);
     if (s.data) stats = s.data;
     if (h.data) {
-      sessions = h.data.sessions;
-      nextBefore = h.data.next_before;
+      // The older ones that Load older added stay (R25-78).
+      const newest = h.data.sessions;
+      const joins = (sessions ?? []).findIndex((s) => s.id === newest.at(-1)?.id);
+      const older = joins < 0 ? [] : (sessions ?? []).slice(joins + 1);
+      sessions = [...newest, ...older];
+      if (!older.length) nextBefore = h.data.next_before;
     }
     error = s.data && h.data ? null : (s.error ?? h.error ?? 'Could not load your listening.');
   }

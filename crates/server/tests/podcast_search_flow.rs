@@ -359,6 +359,8 @@ async fn podcast_search_flow() {
 
     // ------------------------------------------------------------ server
     let mut state = AppState::new(pool.clone(), None, false);
+    // The stub is on this machine, which the server's own client refuses (D86).
+    state.podcast_http = parlour_catalog::podcasts::http_client();
     state.apple_search_base = host.clone();
     state.metadata.artwork_dir = artwork.clone();
     let app = parlour_server::http::router(state);

@@ -41,6 +41,9 @@
   .prefs :global(.form p) {
     margin: 0 0 0.5rem;
   }
+  .prefs :global(.form > .btn) {
+    justify-self: start;
+  }
   .prefs :global(.toggle) {
     display: flex;
     justify-content: space-between;

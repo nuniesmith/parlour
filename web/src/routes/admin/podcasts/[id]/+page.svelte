@@ -1,8 +1,9 @@
 <script lang="ts">
   // Server → Podcasts → a show (POD4, D32): its check state, "refresh
-  // now", its four per-show settings, and its episode list — downloaded
-  // or not, with a per-episode "download". The Dashboard's failing-feed
-  // notice links here. This is the management view: listening is POD6's.
+  // now", its four per-show settings and its feed's address, and its
+  // episode list — downloaded or not, with a per-episode "download". The
+  // Dashboard's failing-feed notice links here. This is the management
+  // view: listening is POD6's.
   import { onDestroy } from 'svelte';
   import { page } from '$app/state';
   import { api } from '$lib/api';
@@ -21,6 +22,7 @@
   let error = $state<string | null>(null);
   let notice = $state<string | null>(null);
   let form = $state<ShowSettings | null>(null);
+  let feedUrl = $state('');
   let saving = $state(false);
   let timer: ReturnType<typeof setTimeout> | null = null;
   let polls = 0;
@@ -41,8 +43,13 @@
     if (err) error = err;
     if (!data) return;
     show = data;
-    if (resetForm || !form) form = { ...data.settings };
+    if (resetForm || !form) fill(data);
     schedulePoll();
+  }
+
+  function fill(s: PodcastShow) {
+    form = { ...s.settings };
+    feedUrl = s.feed_url;
   }
 
   /** While a check or a download is waiting, look again every 2 s (for
@@ -110,13 +117,14 @@
           check_schedule: form.check_schedule,
           max_episodes_to_keep: Number(form.max_episodes_to_keep),
           max_new_episodes_per_check: Number(form.max_new_episodes_per_check),
+          feed_url: feedUrl,
         }),
       },
     );
     saving = false;
     if (data) {
       show = data;
-      form = { ...data.settings };
+      fill(data);
       notice = 'Settings saved.';
     } else error = err ?? 'Could not save the settings.';
   }
@@ -140,9 +148,9 @@
   <h2>{show.title}</h2>
   {#if show.author}<p class="dim">{show.author}</p>{/if}
 
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if error}<p class="answer error" role="alert">{error}</p>{/if}
   {#if notice}
-    <p class="notice" role="status">{notice} <a class="link" href="/admin/jobs">Open Jobs</a></p>
+    <p class="answer notice" role="status">{notice} <a class="link" href="/admin/jobs">Open Jobs</a></p>
   {/if}
 
   <section class="card" aria-label="Feed checks">
@@ -212,8 +220,18 @@
           anyone has heard it. The episode stays in the list and can be downloaded again.
         </p>
       </div>
+      <div class="field">
+        <label for="feed-url">Feed address</label>
+        <input id="feed-url" class="mono" type="url" required bind:value={feedUrl} spellcheck="false" />
+        <p class="dim small">
+          If the show has moved, give its new address: the episodes keep their places. An address
+          can hold a private token, so only admins see it.
+        </p>
+      </div>
       <div class="actions">
-        <button class="btn small primary" type="submit" disabled={saving}>Save settings</button>
+        <button class="btn small primary" type="submit" disabled={saving}
+          >{saving && feedUrl !== show.feed_url ? 'Reading the feed…' : 'Save settings'}</button
+        >
         <button
           class="btn small"
           type="button"
@@ -226,8 +244,6 @@
   <section class="card" aria-label="Show details">
     <h3>Details</h3>
     <dl>
-      <dt>Feed address</dt>
-      <dd class="mono">{show.feed_url}</dd>
       <dt>Folder</dt>
       <dd class:mono={!!show.folder_path}>
         {show.folder_path ?? 'Named in the podcast folder at the first download'}
@@ -242,7 +258,6 @@
           <span class="dim">(id {show.itunes_id})</span>{/if}
       </dd>
     </dl>
-    <p class="dim small">The feed address can hold a private token; it is shown only to admins.</p>
   </section>
 
   <h3>Episodes</h3>
@@ -251,7 +266,7 @@
   {:else}
     <p class="dim">
       {show.episodes.filter((e) => e.downloaded_at).length} of {show.episodes.length} downloaded.
-      Only downloaded episodes can be played.
+      The others play from their publisher.
     </p>
     <div class="table-wrap">
       <table>

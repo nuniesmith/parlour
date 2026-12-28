@@ -183,4 +183,31 @@ async fn change_password_flow() {
     let (status, body, cookie_c) = client.login("jordan", "new-admin-pass-456").await;
     assert_eq!(status, 200, "{body}");
     assert!(cookie_c.is_some(), "new password mints a session");
+
+    // R25-30: a session left open is no place to guess the password. Both
+    // routes count with the sign-in: after five, even the right one waits.
+    let rename = |phrase: &'static str| {
+        client.req(
+            Method::POST,
+            "/api/v1/auth/change-username",
+            Some(&session_a),
+            Some(json!({"current_password": phrase, "new_username": "jo"})),
+        )
+    };
+    for _ in 0..3 {
+        let (status, _) = client
+            .change_password(Some(&session_a), "a-guess", "another-pass-789")
+            .await;
+        assert_eq!(status, 401);
+    }
+    for _ in 0..2 {
+        assert_eq!(rename("a-guess").await.0, 401);
+    }
+    assert_eq!(rename("new-admin-pass-456").await.0, 429);
+    let (status, _) = client
+        .change_password(Some(&session_a), "new-admin-pass-456", "another-pass-789")
+        .await;
+    assert_eq!(status, 429);
+    let (status, _, _) = client.login("jordan", "new-admin-pass-456").await;
+    assert_eq!(status, 429);
 }

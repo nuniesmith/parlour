@@ -583,6 +583,21 @@ async fn login(http: &reqwest::Client, base: &str, user: &str) -> (Client, Value
     (client, me)
 }
 
+async fn serve(state: parlour_server::http::AppState) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let app = parlour_server::http::router(state);
+    tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    base
+}
+
 fn id_of(v: &Value) -> String {
     v["id"].as_str().expect("an id").to_string()
 }
@@ -740,18 +755,18 @@ async fn radio_flow() {
         playback.configure(cache.clone(), None);
         playback.live.set_idle(Duration::from_secs(8));
     }
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    tokio::spawn(async move {
-        axum::serve(
-            listener,
-            parlour_server::http::router(state).into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .await
-        .unwrap();
-    });
+    // The server, and one that takes a station from the directory at the
+    // stub's private address.
+    let mut lenient = state.clone();
+    lenient.podcast_http = parlour_catalog::podcasts::http_client();
+    let base = serve(state).await;
+    let lenient = serve(lenient).await;
     let http = reqwest::Client::new();
     let (admin, _) = login(&http, &base, "jordan").await;
+    let lenient = Client {
+        base: lenient,
+        ..admin.clone()
+    };
     let feed_http = parlour_catalog::podcasts::http_client();
     let run_jobs = || async {
         while let Some(job) = parlour_jobs::claim_next(&pool, parlour_jobs::JobKind::RefreshLiveTv)
@@ -1038,7 +1053,14 @@ async fn radio_flow() {
         )
         .await;
     assert_eq!(s, 404, "{v}");
-    let added = admin
+    // Anyone can put a station there, so one at a private address isn't
+    // even asked (R25-35). The one above was the admin's own to give.
+    let (s, v) = admin
+        .post(&stations_path, json!({"stationuuid": HARBOUR_UUID}))
+        .await;
+    assert_eq!(s, 400, "{v}");
+    assert_eq!(stub.hits("plain/cover.mp3"), 0);
+    let added = lenient
         .ok(
             Method::POST,
             &stations_path,
@@ -1052,11 +1074,11 @@ async fn radio_flow() {
     assert_eq!(added["has_logo"], true);
     assert_eq!(added["source_id"].as_str(), Some(station_list.as_str()));
     let lighthouse_ch = added["channel_id"].as_str().unwrap().to_string();
-    let (s, _) = admin
+    let (s, _) = lenient
         .post(&stations_path, json!({"stationuuid": HARBOUR_UUID}))
         .await;
     assert_eq!(s, 409, "added once");
-    let valley = admin
+    let valley = lenient
         .ok(
             Method::POST,
             &stations_path,

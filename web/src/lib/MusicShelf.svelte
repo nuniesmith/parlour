@@ -9,6 +9,7 @@
   import ListTile from './ListTile.svelte';
   import Pick from './Pick.svelte';
   import PlaylistsRow from './PlaylistsRow.svelte';
+  import { session } from './session.svelte';
   import TrackList from './TrackList.svelte';
   import type { Album, Artist, Track } from './music';
   import { music, playerQuery } from './musicPlayer.svelte';
@@ -141,7 +142,7 @@
           ? 'Nothing played yet.'
           : view === 'albums' && chosen.sort === 'played'
             ? 'Nothing played yet.'
-            : 'No music yet. Scan the library from Server → Library.',
+            : `No music yet.${session.me?.user.is_admin ? ' Scan the library from Server → Library.' : ''}`,
   );
 </script>
 

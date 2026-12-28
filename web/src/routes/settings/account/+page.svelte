@@ -4,17 +4,22 @@
   // switch / sign out.
   import { onMount } from 'svelte';
   import { api } from '$lib/api';
-  import { formatDateTime } from '$lib/types';
+  import { deviceLabel, formatDateTime } from '$lib/types';
   import { loadSession, session, signOut } from '$lib/session.svelte';
 
   interface SessionRow {
     id: string;
+    /** This browser's own. */
+    current: boolean;
     created_at: string;
-    expires_at: string;
+    last_seen_at: string;
+    user_agent: string | null;
+    ip: string | null;
   }
 
   let outError = $state<string | null>(null);
-  let sessions = $state<SessionRow[]>([]);
+  let sessions = $state<SessionRow[] | null>(null);
+  let sessionsError = $state<string | null>(null);
   let notice = $state<string | null>(null);
   let pwForm = $state({ current: '', next: '', confirm: '' });
   let pwError = $state<string | null>(null);
@@ -26,8 +31,9 @@
   let unSaving = $state(false);
 
   async function loadSessions() {
-    const { data } = await api<SessionRow[]>('/api/v1/auth/sessions');
-    sessions = data ?? [];
+    const { data, error } = await api<SessionRow[]>('/api/v1/auth/sessions');
+    if (data) sessions = data;
+    sessionsError = data ? null : (error ?? 'Could not load your sessions.');
   }
 
   onMount(loadSessions);
@@ -97,11 +103,19 @@
     }
   }
 
-  async function revoke(id: string) {
-    const { status } = await api(`/api/v1/auth/sessions/${id}`, { method: 'DELETE' });
-    if (status === 204) {
-      sessions = sessions.filter((s) => s.id !== id);
-      notice = 'Session revoked.';
+  function browser(s: SessionRow): string {
+    return s.user_agent ? deviceLabel(s.user_agent) : 'Unknown browser';
+  }
+
+  async function revoke(s: SessionRow) {
+    notice = null;
+    const { status, error } = await api(`/api/v1/auth/sessions/${s.id}`, { method: 'DELETE' });
+    if (status === 204 || status === 404) {
+      sessions = (sessions ?? []).filter((other) => other.id !== s.id);
+      notice = `${browser(s)} is signed out.`;
+      sessionsError = null;
+    } else {
+      sessionsError = error ?? 'Could not revoke that session.';
     }
   }
 
@@ -196,16 +210,30 @@
 </form>
 
 <h3 id="sessions">Sessions</h3>
-<p class="dim">Devices signed in as {session.me?.user.username}.</p>
+<p class="dim">Browsers signed in as {session.me?.user.username}.</p>
 {#if notice}<p class="notice" role="status">{notice}</p>{/if}
-{#if sessions.length === 0}
-  <p class="dim">No other sessions.</p>
-{:else}
+{#if sessionsError}
+  <p class="error" role="alert">{sessionsError}</p>
+{:else if sessions === null}
+  <p class="dim">Loading…</p>
+{/if}
+{#if sessions}
   <ul class="sessions">
     {#each sessions as s (s.id)}
       <li>
-        <span class="dim">since {formatDateTime(s.created_at)}</span>
-        <button class="btn small danger" onclick={() => revoke(s.id)}>Revoke</button>
+        <div>
+          <strong>{browser(s)}</strong>
+          <div class="dim small">
+            Signed in {formatDateTime(s.created_at)} · last used {formatDateTime(s.last_seen_at)}{s.ip
+              ? ` · ${s.ip}`
+              : ''}
+          </div>
+        </div>
+        {#if s.current}
+          <span class="chip">This browser</span>
+        {:else}
+          <button class="btn small danger" onclick={() => revoke(s)}>Revoke</button>
+        {/if}
       </li>
     {/each}
   </ul>
@@ -223,9 +251,16 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 0.8rem;
     background: var(--bg-raise);
     border: 1px solid var(--line);
     border-radius: 0.6rem;
     padding: 0.5rem 0.8rem;
+  }
+  .sessions .chip {
+    flex: none;
+  }
+  .small {
+    font-size: 0.85rem;
   }
 </style>

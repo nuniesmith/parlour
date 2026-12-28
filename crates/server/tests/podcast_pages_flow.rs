@@ -415,6 +415,8 @@ async fn podcast_pages_flow() {
 
     // ------------------------------------------------------------ server
     let mut state = AppState::new(pool.clone(), None, false);
+    // The stub is on this machine, which the server's own client refuses (D86).
+    state.podcast_http = parlour_catalog::podcasts::http_client();
     state.metadata.artwork_dir = artwork.clone();
     std::sync::Arc::get_mut(&mut state.playback)
         .unwrap()
