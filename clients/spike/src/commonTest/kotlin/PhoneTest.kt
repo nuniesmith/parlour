@@ -204,6 +204,56 @@ class PhoneTest {
             "stopped v t2 12000 sv", "plan w", "start w t3 0 null"), events)
     }
 
+    @Test fun aStreamThatBrokeOffIsAskedForAgain() = runTest {
+        val events = mutableListOf<String>()
+        var stopped = false
+        var now = 0L
+        val phone = Phone { _, path, body, _ ->
+            when {
+                path == "profiles" -> "[]"
+                "playback-info" in path -> {
+                    events.add(path.removePrefix("items/").replace("/playback-info?client=ios", "") + if (body == PLAIN_CAPS) " plain" else "")
+                    val episode = path.substringAfter("items/").substringBefore("/")
+                    """{"item_id":"$episode","file_id":"f","stream_kind":"hls","stream_url":"/api/v1/s","resume_position_ms":0,"subtitles":[],"audio_stream_index":2,
+                        "next_episode":{"id":"w","title":"Next","kind":"episode"}}"""
+                }
+                else -> {
+                    events.add("${path.removePrefix("playback/")} ${Json.parseToJsonElement(body!!).jsonObject["position_ms"]}")
+                    if (stopped) throw StoppedByAdmin()
+                    """{"session_id":"s"}"""
+                }
+            }
+        }
+        phone.restore("""{"token":"fixture"}""")
+        suspend fun open() = PlaybackReports(phone, phone.plan("v", caps = "all"), caps = "all") { now }.also { events.clear() }
+        fun since() = events.toList().also { events.clear() }
+
+        // A conversion that ended during a pause, twice in one film.
+        var reports = open()
+        reports.event(0, false)
+        assertNotNull(reports.again(60_000)); reports.event(75_000, false); assertNotNull(reports.again(75_000))
+        assertEquals(listOf("start 0", "progress 60000", "v&audio=2", "progress 75000", "progress 75000", "v&audio=2"), since())
+        // And once more before it got anywhere.
+        now = 120_000
+        assertNotNull(reports.again(80_000))
+        assertEquals(listOf("progress 80000", "v&audio=2"), since())
+        // No further on, at once: what every phone plays, also for the next episode, and then no more.
+        assertNotNull(reports.again(80_000)); assertNull(reports.again(80_000))
+        assertEquals("w", reports.next(90_000).itemId)
+        assertEquals(listOf("progress 80000", "v&audio=2 plain", "progress 80000", "stopped 90000", "w plain"), since())
+
+        // One that the phone refuses at once.
+        reports = open()
+        assertNotNull(reports.again(5_000)); assertNull(reports.again(5_000))
+        assertEquals(listOf("v&audio=2 plain"), since())
+
+        // An admin's stop looks the same.
+        reports = open()
+        reports.event(0, false); stopped = true
+        assertFailsWith<StoppedByAdmin> { reports.again(60_000) }
+        assertEquals(listOf("start 0", "progress 60000"), since())
+    }
+
     /** D158, D159: "Final Cut" is the film's second edition, in two parts. */
     @Test fun aFilmsPartsFollowOneAnotherInTheChosenEdition() = runTest {
         val events = mutableListOf<String>()

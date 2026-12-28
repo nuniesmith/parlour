@@ -3867,3 +3867,18 @@ with a word.
   - The web turns captions on once the film plays, and asks for no other track.
   - A download is ready when its captions are. If the server can't read them, the
     phone gets the film without, and its page says so.
+- **D176. A film that breaks off is asked for again, and the iPhone says what it
+  plays.** Decided 2026-12-28, in the full review.
+  - The server ends a conversion that nobody has watched for two minutes. After such a
+    pause the apps ask for the film again and go on from the same place, or from the
+    place the viewer jumped to.
+  - A film that breaks off twice within 100 seconds and gets no further isn't asked for
+    a third time in the same way. The iPhone then asks for H.264 and AAC, which every
+    phone plays. Android and Fire TV try the server's other address. After that the
+    player says that it can't go on.
+  - The iPhone gets HEVC, 10-bit and HDR pictures and Dolby sound as they are, where it
+    decodes them. On a mobile network or a hotspot it has HEVC films converted as
+    before, because only those come in several sizes and follow the connection.
+  - While the server still prepares a film, the iPhone shows the length from the
+    library. A jump past the part that is ready stops at its end, and the player says
+    that the rest is still being prepared.

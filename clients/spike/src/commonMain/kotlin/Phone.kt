@@ -186,10 +186,10 @@ class Phone(private val client: String = "ios", private var token: String? = nul
         send("items/$series/next-episodes", null, checkNotNull(token)))
 
     /** [audio]: the `stream_index` of the track to play (D121). [file]: one of the edition's (D158).
-     *  [part]: which of its parts (D159). */
-    suspend fun plan(id: String, audio: Int? = null, file: String? = null, part: Int? = null): Plan {
+     *  [part]: which of its parts (D159). [caps]: what this device plays as it is. */
+    suspend fun plan(id: String, audio: Int? = null, file: String? = null, part: Int? = null, caps: String = PLAIN_CAPS): Plan {
         val plan = phoneWire.decodeFromString<Plan>(send("items/$id/playback-info?client=$client" + audio?.let { "&audio=$it" }.orEmpty() +
-            file?.let { "&file_id=$it" }.orEmpty() + part?.let { "&part=$it" }.orEmpty(), PLAIN_CAPS, checkNotNull(token)))
+            file?.let { "&file_id=$it" }.orEmpty() + part?.let { "&part=$it" }.orEmpty(), caps, checkNotNull(token)))
         require(plan.itemId == id && plan.streamKind == "hls" && plan.streamUrl.startsWith("/api/v1/"))
         return plan
     }
@@ -484,8 +484,10 @@ class Phone(private val client: String = "ios", private var token: String? = nul
  *  player's first report that isn't a stop, so leaving before playback
  *  (the caption picker's Cancel, a failed open) reports nothing and
  *  counts no play. What [keep] has plays from the device, also without
- *  the server. [edition]: a file of the one that was chosen (D158). */
-class PlaybackReports(private val phone: Phone, plan: Plan, private val keep: Keep? = null, private var edition: String? = null) {
+ *  the server. [edition]: a file of the one that was chosen (D158).
+ *  [caps]: what this device plays as it is. */
+class PlaybackReports(private val phone: Phone, plan: Plan, private val keep: Keep? = null, private var edition: String? = null, private var caps: String = PLAIN_CAPS,
+                      private val clock: () -> Long = ::wallClock) {
     var plan = plan
         private set
     private var session: String? = null
@@ -494,6 +496,8 @@ class PlaybackReports(private val phone: Phone, plan: Plan, private val keep: Ke
     /** The file and the place in it that were last saved. A player that stands still, or is closed
      *  hours later, doesn't save it again: another device may have moved on since. */
     private var saved: Pair<String, Long>? = null
+    /** Where the stream last broke off, and when. */
+    private var broke: Pair<Long, Long>? = null
 
     /** Reports one player event. Returns true once an admin has stopped
      *  the session (R21-04): the player closes, offers no retry, and
@@ -547,8 +551,27 @@ class PlaybackReports(private val phone: Phone, plan: Plan, private val keep: Ke
      *  stream still plays. */
     suspend fun audio(streamIndex: Int, position: Long): Plan {
         if (session != null && event(position, stopped = false)) throw StoppedByAdmin()
-        // Of a film in parts, this part again, wherever the saved place is.
-        return phone.plan(plan.itemId, streamIndex, if (plan.part != null) plan.fileId else edition, plan.part?.index).also { plan = it }
+        return same(streamIndex)
+    }
+
+    /** Of a film in parts, this part again, wherever the saved place is. */
+    private suspend fun same(audio: Int?) =
+        phone.plan(plan.itemId, audio, if (plan.part != null) plan.fileId else edition, plan.part?.index, caps).also { plan = it }
+
+    /** The stream broke off at [position]. The server ends a conversion that nobody asks for, as
+     *  during a long pause, so it is asked for again. One that never began to play, or that breaks
+     *  off at the same place at once, comes as what every phone plays from then on (D176). Null once
+     *  that has failed too. */
+    suspend fun again(position: Long): Plan? {
+        if (plan.kept) return null
+        if (session != null && event(position, stopped = false)) throw StoppedByAdmin()
+        val now = clock()
+        if (session == null || broke?.let { (place, at) -> position - place in 0..10_000 && now - at < 100_000 } == true) {
+            if (caps == PLAIN_CAPS) return null
+            caps = PLAIN_CAPS
+        }
+        broke = position to now
+        return same(plan.audioStreamIndex)
     }
 
     /** Ends this episode, or this part of a film, at [position] and opens the next. A lost stop
@@ -561,9 +584,9 @@ class PlaybackReports(private val phone: Phone, plan: Plan, private val keep: Ke
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (_: Exception) {}
         session = null; begun = false
-        if (next == null) return phone.plan(plan.itemId, plan.audioStreamIndex, part!!.fileId, part.index).also { plan = it }
+        if (next == null) return phone.plan(plan.itemId, plan.audioStreamIndex, part!!.fileId, part.index, caps).also { plan = it }
         edition = null
-        return (keep?.plan(next.id) ?: phone.plan(next.id)).also { plan = it }
+        return (keep?.plan(next.id) ?: phone.plan(next.id, caps = caps)).also { plan = it }
     }
 }
 

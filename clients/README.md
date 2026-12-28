@@ -257,6 +257,10 @@ the audio track or captions during playback. Done or the system ✕ closes the
 player. Check progress on another client after ten seconds and again after Done.
 Captions display plain text without positioning or styling.
 
+On an iPhone, play a 4K HDR film on Wi-Fi: its picture should go out as it is, and
+converted on a mobile network (D176). Pause a converted film for three minutes. Play
+should go on within seconds, and a jump in the time bar should land where you let go.
+
 The profile's skip and autoplay preferences apply as on the web (D22 to D24):
 Skip buttons or automatic skips, a 10-second next-episode card, and "Still
 watching?" after three episodes nobody touched. The rules are in

@@ -794,6 +794,31 @@ private func parseVTT(_ text: String) -> [Cue] {
     }
 }
 
+/// A film as a stream. It has no end while the server is still making it, and the system's player would
+/// show it as a broadcast, without a time bar also once it is whole. So its length comes from the plan.
+private final class Film: AVURLAsset, @unchecked Sendable {
+    let length: CMTime
+    init(url: URL, length: CMTime) { self.length = length; super.init(url: url, options: nil) }
+    override var duration: CMTime { length }
+}
+
+private final class FilmItem: AVPlayerItem {
+    var length = CMTime.indefinite
+    /// Where it was last told to go, until it plays there. For the main thread; the time bar seeks on others.
+    var wanted: CMTime?
+    /// Told when someone goes to a place that isn't made yet. The player stops at the last one that is.
+    var beyond: () -> Void = {}
+    var growing: Bool { super.duration.isIndefinite }
+    /// How far it is made. The player leaves a growing stream's last parts out of what it can seek in, at first all of them.
+    var made: CMTime { (seekableTimeRanges + loadedTimeRanges).map(\.timeRangeValue.end).max() ?? .zero }
+    override var duration: CMTime { growing ? length : super.duration }
+    override func seek(to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime, completionHandler: ((Bool) -> Void)?) {
+        if growing && time > made { DispatchQueue.main.async(execute: beyond) }
+        DispatchQueue.main.async { self.wanted = time }
+        super.seek(to: time, toleranceBefore: toleranceBefore, toleranceAfter: toleranceAfter, completionHandler: completionHandler)
+    }
+}
+
 /// The open player. `PlayerGuide` (shared Kotlin) decides when to skip, offer
 /// the next episode and ask "Still watching?"; this draws it and drives AVPlayer.
 private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIGestureRecognizerDelegate {
@@ -813,6 +838,11 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
     private var closed = false
     /// A stream is being replaced or a seek is running, so the playhead means nothing.
     private var changing = true
+    /// The server doesn't have a part of the stream any more.
+    private var gone = false
+    /// It is asked for the stream again.
+    private var asking = false
+    private var holding = false
     private var caption: String?
     private var cues = [Cue]()
     private var reading: Task<Void, Never>?
@@ -940,9 +970,17 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
 
     // MARK: Streams
 
+    /// What becomes of the last stream doesn't matter once another is on its way.
+    private func forget() {
+        NotificationCenter.default.removeObserver(self)
+        status = nil
+        gone = false
+    }
+
     /// Replaces what plays, keeping this screen (and picture-in-picture) open.
     private func load(_ plan: Plan, at start: Int64, play: Bool) {
         self.plan = plan
+        forget()
         changing = true
         ended = false
         position = start
@@ -953,13 +991,20 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
         guard let url = local ? Downloads.shared.root.appendingPathComponent(plan.streamUrl) : URL(string: origin + plan.streamUrl) else { finish(true); return }
         let open = { [weak self] in
             guard let self, !self.closed, self.plan === plan else { return }
-            let item = AVPlayerItem(url: url)
+            let item: AVPlayerItem
+            if local { item = AVPlayerItem(url: url) } else {
+                let length = plan.durationMs.map { CMTime(value: $0.int64Value, timescale: 1000) } ?? .indefinite
+                let film = FilmItem(asset: Film(url: url, length: length))
+                film.length = length
+                film.beyond = { [weak self] in self?.say("The rest is still being prepared.") }
+                item = film
+            }
             // AVPlayer follows network changes, including metered Wi-Fi hotspots.
             item.preferredPeakBitRate = 0
             item.preferredPeakBitRateForExpensiveNetworks = 1_500_000
-            NotificationCenter.default.removeObserver(self)
             NotificationCenter.default.addObserver(self, selector: #selector(self.reachedEnd), name: AVPlayerItem.didPlayToEndTimeNotification, object: item)
             NotificationCenter.default.addObserver(self, selector: #selector(self.fail), name: AVPlayerItem.failedToPlayToEndTimeNotification, object: item)
+            NotificationCenter.default.addObserver(self, selector: #selector(self.refused), name: AVPlayerItem.newErrorLogEntryNotification, object: item)
             self.status = item.observe(\.status) { [weak self] item, _ in
                 DispatchQueue.main.async {
                     guard let self, !self.closed, self.player.currentItem === item else { return }
@@ -1003,8 +1048,7 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
     /// Starts at `start`, once a stream that is still being made reaches it.
     private func begin(_ item: AVPlayerItem, at start: Int64, play: Bool) {
         guard !closed, player.currentItem === item else { return }
-        let made = item.seekableTimeRanges.last?.timeRangeValue.end.seconds ?? 0
-        if item.duration.isIndefinite && made * 1000 < Double(start) {
+        if let film = item as? FilmItem, film.growing, film.made < CMTime(value: start, timescale: 1000) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.begin(item, at: start, play: play) }
             return
         }
@@ -1111,6 +1155,8 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
     // MARK: The playhead
 
     private func tick() {
+        // Not while a finger is on the time bar: where to isn't known yet.
+        if gone && !holding { gone = false; fail() }
         guard !closed, !changing else { return }
         let time = player.currentTime().seconds
         if time.isFinite {
@@ -1118,6 +1164,7 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
             if ended && now < position - 1000 { ended = false } // Moved back from the end.
             position = now
         }
+        if player.timeControlStatus == .playing { (player.currentItem as? FilmItem)?.wanted = nil }
         captions.text = cues.first { $0.start <= time && time < $0.end }?.text
         let playing = player.timeControlStatus != .paused
         if playing && Date().timeIntervalSince(reported) >= 10 { report() }
@@ -1155,6 +1202,7 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
 
     /// Plays the film's next part, or the next episode, in this same player.
     private func roll() {
+        forget()
         changing = true
         let last = guide.lastPosition(position: position, ended: ended)
         player.pause()
@@ -1188,6 +1236,7 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
     // MARK: Touches, picture-in-picture and closing
 
     @objc private func touchedPlayer(_ touch: UIGestureRecognizer) {
+        holding = touch.state == .began || touch.state == .changed
         guard touch.state == .began else { return }
         touched = Date()
         guide.interaction()
@@ -1205,7 +1254,34 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
     }
 
     @objc private func reachedEnd() { DispatchQueue.main.async { self.ended = true; self.tick() } }
-    @objc private func fail() { DispatchQueue.main.async { self.finish(true) } }
+    /// The player fails by itself at most refusals, but goes on asking for half a minute after a 404 (-12938).
+    @objc private func refused(_ note: Notification) {
+        guard (note.object as? AVPlayerItem)?.errorLog()?.events.last?.errorStatusCode == -12938 else { return }
+        DispatchQueue.main.async { self.gone = true }
+    }
+    /// The stream broke off, as a converted one does after a long pause. It is asked for again (D176).
+    @objc private func fail() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.closed, !self.asking else { return }
+            self.asking = true
+            self.changing = true
+            // The player may have stopped by itself just now. Somebody else did if it stood still before.
+            let play = self.player.timeControlStatus != .paused || self.pausedTicks < 2
+            self.player.pause()
+            self.spinner.startAnimating()
+            // The time bar goes on to where it was let go once this ends its last jump.
+            self.player.currentItem?.cancelPendingSeeks()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+                guard let self, !self.closed else { return }
+                let start = (self.player.currentItem as? FilmItem)?.wanted.map { Int64($0.seconds * 1000) } ?? self.position
+                self.viewing.again(position: start) { [weak self] plan in
+                    guard let self, !self.closed else { return }
+                    self.asking = false
+                    if let plan { self.load(plan, at: start, play: play) } else { self.finish(true) }
+                }
+            }
+        }
+    }
     func close() { finish(false) }
 
     private func finish(_ failed: Bool, at last: Int64? = nil) {
@@ -1213,8 +1289,7 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
         closed = true
         timer?.invalidate()
         reading?.cancel()
-        status = nil
-        NotificationCenter.default.removeObserver(self)
+        forget()
         player.pause()
         let time = player.currentTime().seconds
         if !changing && time.isFinite && time > 0 { position = Int64(time * 1000) }

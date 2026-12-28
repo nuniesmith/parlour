@@ -333,6 +333,31 @@ class WatchTest {
         assertEquals("one play", 1, calls.count { " start " in it })
     }
 
+    @Test fun aStreamTheServerEndedDuringAPauseGoesOn() {
+        watch()
+        called("home start 6000")
+        fun refuse(opened: Int) {
+            ui.mainClock.advanceTimeBy(400)
+            ui.runOnIdle { player.fail(PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) }
+            until("not reopened") { player.opened.size == opened }
+        }
+        fun host() = player.opened.last().localConfiguration!!.uri.host
+        move(42_000)
+        refuse(2)
+        assertEquals("home.example.com" to 42_000L, host() to position())
+        // A second pause before it got anywhere.
+        ui.mainClock.advanceTimeBy(120_000)
+        refuse(3)
+        assertEquals("home.example.com" to 42_000L, host() to position())
+        move(60_000)
+        refuse(4)
+        assertEquals("home.example.com" to 60_000L, host() to position())
+        // No further on, at once: that address doesn't have it.
+        refuse(5)
+        assertEquals("away.example.com" to 60_000L, host() to position())
+        assertEquals("one play", 1, calls.count { " start " in it })
+    }
+
     @Test fun anAdminStopEndsItWithoutTryingAnotherAddress() {
         watch()
         called("home start 6000")

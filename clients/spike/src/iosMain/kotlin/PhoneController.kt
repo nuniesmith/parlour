@@ -117,10 +117,11 @@ internal class WebAdmin(private val show: (String, () -> Unit) -> Unit) {
 }
 
 /** What the open player tells the app, and asks of it. A null plan means
- *  the change failed. */
+ *  the change failed. [again]: the stream broke off. */
 interface Viewing {
     fun report(position: Long, stopped: Boolean, failed: Boolean)
     fun audio(streamIndex: Int, position: Long, done: (Plan?) -> Unit)
+    fun again(position: Long, done: (Plan?) -> Unit)
     fun next(position: Long, done: (Plan?) -> Unit)
 }
 
@@ -143,12 +144,13 @@ private suspend fun Transport.picture(address: String) = suspendCancellableCorou
     picture(address) { data -> if (continuation.isActive) continuation.resumeWith(data?.let { Result.success(it) } ?: Result.failure(TransportError("No picture."))) }
 }
 
-/** What this device plays from a file, for downloads. Streams have their own report ([Phone.plan]).
+/** What this device plays: from [files], for downloads, or only streams.
  *  HEVC isn't under `direct`: iOS refuses a file that tags it `hev1`, and the server's copy says `hvc1`. */
 @OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
-private fun plays(): String {
+private fun plays(files: Boolean): String {
     val hevc = VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)
-    return """{"caps":{"direct":[{"container":"mp4","video":["h264"],"audio":["aac","ac3","eac3","alac","mp3"]}],
+    val direct = if (files) """{"container":"mp4","video":["h264"],"audio":["aac","ac3","eac3","alac","mp3"]}""" else ""
+    return """{"caps":{"direct":[$direct],
         "hls":{"video":["h264"${if (hevc) ",\"hevc\"" else ""}],"audio":["aac","ac3","eac3"]},
         "ten_bit":[${if (hevc) "\"hevc\"" else ""}],"hdr":[${if (hevc && AVPlayer.eligibleForHDRPlayback) "\"hdr10\",\"hlg\"" else ""}]}}"""
 }
@@ -288,7 +290,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     }
     fun openKeep(api: Phone, viewer: Viewer) {
         val server = api.server ?: return
-        keep = Keep(api, transport.files(), Owner(server, viewer.id, viewer.name, viewer.hasPin, saved), origin, scope, plays = { plays() })
+        keep = Keep(api, transport.files(), Owner(server, viewer.id, viewer.name, viewer.hasPin, saved), origin, scope, plays = { plays(files = true) })
     }
     // Sends what was heard without the server once it is back, and looks for newer versions once.
     LaunchedEffect(keep) {
@@ -449,15 +451,17 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     /** [edition]: a file of the one to play (D158). */
     fun watch(video: Video, edition: String?) = run {
         val api = phone!!
-        val plan = keep?.plan(video.id, edition) ?: api.plan(video.id, file = edition)
-        val reports = PlaybackReports(api, plan, keep, edition)
+        // On a metered network HEVC goes on coming in several sizes, so that the film follows the connection.
+        val caps = if (transport.files().metered()) PLAIN_CAPS else plays(files = false)
+        val plan = keep?.plan(video.id, edition) ?: api.plan(video.id, file = edition, caps = caps)
+        val reports = PlaybackReports(api, plan, keep, edition, caps)
         val order = Mutex()
         suspendCancellableCoroutine<Unit> { finished ->
             fun inOrder(block: suspend () -> Unit) {
                 scope.launch { order.withLock { if (finished.isActive) block() } }
             }
             fun stoppedByAdmin() { error = "Playback was stopped by an administrator." }
-            fun change(done: (Plan?) -> Unit, block: suspend () -> Plan) = inOrder {
+            fun change(done: (Plan?) -> Unit, block: suspend () -> Plan?) = inOrder {
                 try { done(block()) }
                 catch (e: CancellationException) { throw e }
                 catch (_: StoppedByAdmin) { stoppedByAdmin(); transport.close() }
@@ -480,6 +484,8 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                 }
                 override fun audio(streamIndex: Int, position: Long, done: (Plan?) -> Unit) =
                     change(done) { reports.audio(streamIndex, position) }
+                override fun again(position: Long, done: (Plan?) -> Unit) =
+                    change(done) { reports.again(position) }
                 override fun next(position: Long, done: (Plan?) -> Unit) =
                     change(done) { reports.next(position) }
             })
@@ -564,7 +570,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         val api = Phone(token = "offline") { method, path, _, _ -> keep?.answer(method, path, null) ?: throw Unreachable() }
         offline = true; origin = owner.address; locked = null; pin = ""; error = ""
         phone = api; likes = Likes(api)
-        keep = Keep(api, transport.files(), owner, origin, scope, plays = { plays() })
+        keep = Keep(api, transport.files(), owner, origin, scope, plays = { plays(files = true) })
         pages.add(Page("Downloads", downloads = true))
     }
     fun leaveOffline() {

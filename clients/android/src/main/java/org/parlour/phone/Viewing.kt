@@ -91,6 +91,8 @@ internal class Viewing(
     private var failed = emptySet<String>()
     /** The device failed at a stream it said it decodes, so the server converts from there on. */
     private var plain = false
+    /** Where the server last refused to go on with a stream, and when. */
+    private var broke: Pair<Long, Long>? = null
     private var session: String? = null
     /** Reports for a title that plays from the device. */
     private var kept: PlaybackReports? = null
@@ -317,6 +319,12 @@ internal class Viewing(
         when {
             !network && !plain && kept == null -> { plain = true; load(position, player.playWhenReady) }
             !network -> giveUp("Cannot play this stream (${failure.errorCodeName}).")
+            // It ends a conversion that nobody asks for, as during a long pause (D176).
+            failure.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS &&
+                broke?.let { (place, at) -> (position ?: 0) - place in 0..10_000 && clock() - at < 100_000 } != true -> {
+                broke = (position ?: 0) to clock()
+                load(position, player.playWhenReady)
+            }
             elsewhere() -> load(position, player.playWhenReady)
             else -> giveUp("Playback stopped. Check your connection or choose another title.")
         }
