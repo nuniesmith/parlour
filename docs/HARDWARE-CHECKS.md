@@ -36,6 +36,7 @@ digest) and what you did.
 | Saved request connections answer | Sullivan | Not applicable | 2026-12-21: none are saved. Check when one is added. |
 | NVENC (GeForce) | Sullivan | Deferred (D109) | 2026-12-21: the card is a GeForce GT 710 (GK208B, Kepler) on `nouveau`. NVIDIA's last Kepler driver is 470; the offered 580–595 drivers don't support it, and the image's FFmpeg 7.1 needs a newer NVENC API than 470 provides. Needs a newer card. |
 | NVENC (GeForce) | Oryx | Partly passed | 2026-12-24: RTX 3080 Laptop, driver 595.112.07. FFmpeg in Parlour's container decoded, scaled and encoded six real files on the card at 16.2 to 25.8 times playing speed ([table](OFFLINE-VIDEO.md)). Still owed: Parlour's own test encode under Server → Streaming, and a real session. |
+| HEVC from the card, in five sizes (D191) | Oryx | Untested | Built with a stand-in for the card: the CPU did what the card is asked to. Server → Streaming must say "Works, also in HEVC" beside NVIDIA NVENC. |
 | VA-API (Intel) | Sullivan | Deferred (D109) | 2026-12-21: no Intel GPU; `/dev/dri` belongs to the GT 710 and is not passed to the container. |
 | QSV (Intel, Tiger Lake or newer) | Sullivan | Deferred (D109) | 2026-12-21: no Intel GPU. |
 | VA-API (AMD) | Sullivan | Deferred (D109) | 2026-12-21: no AMD GPU. |
@@ -73,6 +74,9 @@ Intel, then VA-API on AMD. For each host, record:
   (`nvidia-smi`, `intel_gpu_top` or `radeontop`), not only that video
   played. Repeat with an HDR source and check highlights, colour and
   subtitle placement.
+- **HEVC (D191):** on an iPhone, play a film that needs converting. Now
+  Playing must list five sizes "in HEVC", at a speed well above 1.00×.
+  Then play one on a mobile network: 720p should hold on 3 Mb/s.
 - **Fallback:** on an isolated test host, make the preferred backend fail
   (for NVENC, exceed `PARLOUR_NVENC_SESSIONS`). The sample's Fallback
   column must name the reason and the next backend must convert.

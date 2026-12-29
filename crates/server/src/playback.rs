@@ -1771,13 +1771,10 @@ async fn plan_playback(
     // T13: a file changed in place gets a new ladder.
     let stamp = format!("{}:{}", file.size_bytes, file.mtime.timestamp_micros());
     // T2, T26: the preferred encoder whose test encode passed (T1).
+    // D191: `hardware_hevc` alone asks for HEVC. `hls_video` says how a
+    // film that is HEVC already may arrive.
     let backend = app.transcoding.preferred();
-    let encoder = backend.map(|k| match k {
-        parlour_transcode::BackendKind::Nvenc => parlour_playback::NVENC,
-        parlour_transcode::BackendKind::QuickSync => parlour_playback::QSV,
-        parlour_transcode::BackendKind::Vaapi => parlour_playback::VAAPI,
-        _ => parlour_playback::SOFTWARE,
-    });
+    let encoder = backend.map(|k| app.transcoding.encoder(k, hardware_hevc));
     // T5 (D87): the picture subtitle the viewer chose, if it is inside
     // the file and this client can't show it itself. A sidecar picture
     // track isn't drawn in yet.
@@ -1836,6 +1833,7 @@ async fn plan_playback(
     let plan = decision.plan;
     let mut video_sentence = None;
     let mut output = None;
+    let mut spare = None;
     // T22: the remux, if any, and what it does with the sound.
     let remux = match (plan.action, plan.reason) {
         (parlour_core::PlaybackAction::DirectPlay, _) => None,
@@ -1852,7 +1850,7 @@ async fn plan_playback(
                 &caps,
                 plan.reason,
                 client,
-                video.as_ref().err().copied(),
+                video.as_ref().map(|v| v.ladder.codec).map_err(|b| *b),
             );
             let Ok(video) = video else {
                 return Err(AppError::Unplayable(sentence));
@@ -1866,10 +1864,10 @@ async fn plan_playback(
                 Some(90 | -90) => (h, w),
                 _ => (w, h),
             };
-            let mut out = hls::Output {
-                rungs: hls::rungs_out(&video.ladder, facts.frame_rate),
-                start: video.ladder.start,
-                audio: audio_place.map(|i| (video.ladder.audio, i)),
+            let made = |ladder: &parlour_core::ladder::LadderPlan| hls::Output {
+                rungs: hls::rungs_out(ladder, facts.frame_rate),
+                start: ladder.start,
+                audio: audio_place.map(|i| (ladder.audio, i)),
                 duration_ms: file.duration_ms.expect("planned length") as u64,
                 burn: burn.map(|(_, stream)| hls::Burn {
                     stream: stream as u32,
@@ -1881,22 +1879,23 @@ async fn plan_playback(
                     .zip(tonemapper)
                     .map(|(transfer, mapper)| hls::ToneMap { transfer, mapper }),
             };
+            let mut out = made(&video.ladder);
             if share.is_some_and(|k| hls::within_share(&out, k).is_none()) {
                 return Err(crate::uplink::no_share());
             }
             // T11 (D81): within the backend's budget, beside the runs
             // converting now: fewer rungs, or none.
             let kind = backend.expect("a planned transcode has an encoder");
-            let avc_sizes = out.rungs.len();
+            let planned = out.rungs.len();
             let mut sentence = sentence;
             if let Some(budget) = app.transcoding.budget(kind) {
-                use parlour_transcode::budget::Admission;
+                use parlour_transcode::budget::{Admission, Budget};
                 if hardware_hevc
                     && kind == parlour_transcode::BackendKind::Software
                     && ["hevc", "h264"]
                         .iter()
                         .all(|c| caps.hls_video.iter().any(|v| v == c))
-                    && app.transcoding.last().is_some_and(|p| p.report.hevc)
+                    && app.transcoding.hevc(kind)
                 {
                     hls::add_hevc(&mut out);
                 }
@@ -1911,9 +1910,18 @@ async fn plan_playback(
                 ) {
                     Admission::Whole => {}
                     Admission::Fewer(n) => {
-                        out.rungs.truncate(n);
-                        out.start = out.start.min(n - 1);
-                        if n < avc_sizes {
+                        match budget {
+                            // Every size costs a card the same: keep the
+                            // one to start on and the biggest.
+                            Budget::Sessions(_) => {
+                                out = made(&parlour_playback::cut_ladder(video.ladder, n))
+                            }
+                            Budget::Pixels(_) => {
+                                out.rungs.truncate(n);
+                                out.start = out.start.min(n - 1);
+                            }
+                        }
+                        if n < planned {
                             sentence.push_str(
                                 " The server is busy converting other videos, so this one is \
                              sent at fewer sizes than usual.",
@@ -1929,8 +1937,24 @@ async fn plan_playback(
                     }
                 }
             }
-            if out.rungs.len() > avc_sizes {
+            if out.rungs.len() > planned {
                 sentence.push_str(" HEVC is also available.");
+            }
+            // T27: what the CPU, or another card, makes if this one fails.
+            if kind == parlour_transcode::BackendKind::Nvenc {
+                let encoder = Some(parlour_playback::SOFTWARE);
+                let burns = burn.is_some();
+                spare = parlour_playback::plan(
+                    &facts,
+                    &caps,
+                    encoder,
+                    share,
+                    burns,
+                    out.tonemap.is_some(),
+                )
+                .video
+                .and_then(Result::ok)
+                .map(|v| made(&v.ladder));
             }
             video_sentence = Some(sentence);
             output = Some(out);
@@ -2056,6 +2080,7 @@ async fn plan_playback(
             backend.expect("a planned transcode has an encoder"),
             source,
             out,
+            spare,
             resume_position_ms,
             route,
         )
@@ -2830,6 +2855,7 @@ impl VideoSource {
                 &DeviceCaps::table(ClientKind::Web),
                 Some(parlour_playback::Encoder {
                     name: kind.name(),
+                    ladder: &parlour_core::ladder::H264_V1,
                     rungs: usize::MAX,
                 }),
                 None,

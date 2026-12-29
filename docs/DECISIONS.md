@@ -4068,3 +4068,29 @@ with a word.
   - Two phones can hold one TV. It does what they ask in turn.
   - Not in it: the volume, the captions and the language, which the TV's own remote
     changes, and waking a TV that sleeps.
+- **D191. A card makes HEVC for a device whose chip plays it.** Decided 2026-12-29, for a
+  sharper picture away from home (V6). Until now a card made two sizes, in H.264 (D77).
+  - Such a device gets all five sizes in HEVC, each at three fifths of the bits. A
+    connection of 3 Mb/s then carries 720p instead of 540p. Any other device gets the
+    five sizes in H.264.
+  - D91 had HEVC beside H.264 and never alone, and still does on the CPU. A card's film
+    comes in one codec. Apple's rules for HLS ask that a player never has to change
+    codec, hls.js stays with the one it starts on, and making both would take a card
+    twice the encoders. A player that can't show the HEVC after all asks once more, and
+    gets H.264.
+  - A viewer gets at most half of the encoders that are free, but two while there are
+    two. On a GeForce's twelve, four people who start at the same moment get five sizes,
+    three, two and one, and a fifth is told to try again. At two sizes each that was the
+    seventh. With fewer than five, the film keeps the size it starts on and its biggest
+    (D72).
+  - A conversion stops when it is two minutes ahead, and goes on later (D76). It then
+    waits for its encoders when others have them, as the CPU's wait for a slot. The
+    driver refuses one too many, and that would end somebody's film.
+  - When the card fails, the CPU makes its own two sizes in H.264 (D78).
+  - Off-peak copies (D89) are made in HEVC too, since most devices play it. Five sizes of
+    it take the room that two in H.264 did. For a device that doesn't play it, the film
+    is converted while it watches.
+  - On a mobile network the iPhone now takes up to 3 Mb/s instead of 1.5, or it would
+    stay at 540p. Android's limit was 4 already (D95).
+  - Only films that need converting gain. One that is H.264 already goes out as it is, in
+    one size, on a mobile network too. HEVC from an Intel or AMD GPU isn't built.

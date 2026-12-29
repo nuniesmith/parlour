@@ -39,14 +39,19 @@
 //!   run is already making costs nothing.
 //! - **At most [`MAX_RUNS`] software runs FFmpeg at once.** A run started
 //!   while both are taken waits, and its viewers' master playlist says
-//!   so (`transcode_queued`), as a queued remux's does.
+//!   so (`transcode_queued`), as a queued remux's does. An NVIDIA card's
+//!   run waits the same way for an encoder session a size (D191): the
+//!   driver refuses one too many, and admission doesn't see a run that
+//!   goes on after a pause or a seek.
 //! - **A session ends** with the stopped report, a newer playback-info
 //!   for the same device and file, or [`IDLE`] without a request.
 //! - **Failover (T27, D78)** ([`fail_over`]): a run that ends in an
 //!   error before it writes its first segment, its FFmpeg failing to
 //!   start included, moves its viewers who haven't been served a byte of
 //!   the ladder to the next backend whose test passed: that backend's
-//!   ladder, at the same segment, under the same session address. Why
+//!   ladder, at the same segment, under the same session address. A
+//!   card's ladder has more sizes than the others make, and may be in
+//!   HEVC, so the ladder keeps what they would make (D191). Why
 //!   stays on the session, and Now Playing shows it. A backend failing
 //!   [`STRIKES`](crate::transcoding::STRIKES) sessions in a row is put
 //!   aside until the next test (`transcoding.rs`).
@@ -83,7 +88,7 @@ use crate::playback::MaybeUser;
 /// Provisional CPU limit (D74): software FFmpeg runs at once. T11's
 /// admission ([`admission`]) decides which sessions convert; this stays
 /// as the CPU's backstop until T3's timing check on the owner's host.
-/// Hardware runs take no slot: their budget is T11's alone.
+/// VA-API and QSV runs take no slot: their budget is T11's alone.
 pub const MAX_RUNS: usize = 2;
 
 /// How long a request for a segment just ahead of FFmpeg waits for it:
@@ -213,6 +218,8 @@ struct Ladder {
     /// The source's stamp, for another backend's key (T27).
     stamp: String,
     out: Output,
+    /// What the next backend makes instead (T27), where that differs.
+    spare: Option<Output>,
     /// The backend that makes it (T26), and what it decodes from.
     backend: BackendKind,
     source: SourceFacts,
@@ -264,6 +271,8 @@ struct Registry {
 pub struct Sessions {
     registry: Mutex<Registry>,
     slots: Arc<tokio::sync::Semaphore>,
+    /// An NVIDIA card's encoder sessions, less the headroom (D191).
+    card: Arc<tokio::sync::Semaphore>,
     next_run: std::sync::atomic::AtomicU64,
     /// D151: live channels being converted.
     pub(crate) live: crate::live_convert::Conversions,
@@ -285,6 +294,9 @@ impl Sessions {
         Self {
             registry: Mutex::new(Registry::default()),
             slots: Arc::new(tokio::sync::Semaphore::new(MAX_RUNS)),
+            card: Arc::new(tokio::sync::Semaphore::new(
+                parlour_transcode::budget::usable(crate::transcoding::card_budget()) as usize,
+            )),
             next_run: std::sync::atomic::AtomicU64::new(1),
             live: Default::default(),
             timings: Mutex::new(Timings {
@@ -392,6 +404,7 @@ pub(crate) fn start(
     backend: BackendKind,
     source: SourceFacts,
     out: Output,
+    spare: Option<Output>,
     start_ms: i64,
     route: crate::uplink::Route,
 ) -> Uuid {
@@ -411,6 +424,7 @@ pub(crate) fn start(
             src,
             stamp: stamp.to_string(),
             out,
+            spare,
             backend,
             source,
             runs: Vec::new(),
@@ -583,8 +597,8 @@ fn live_usage(
 }
 
 /// D151: room for converting one more live channel through `backend`, by
-/// the rules films follow: the budget, and on the CPU a slot, which can't
-/// be waited for. `None` when there is none.
+/// the rules films follow: the budget, and a slot or an encoder session,
+/// which can't be waited for. `None` when there is none.
 pub(crate) fn live_room(
     app: &AppState,
     backend: BackendKind,
@@ -609,15 +623,25 @@ pub(crate) fn live_room(
             return None;
         }
     }
-    if backend != BackendKind::Software {
+    let Some((slots, one)) = slots_for(app, backend, 1) else {
         return Some(None);
+    };
+    slots.try_acquire_many_owned(one).ok().map(Some)
+}
+
+/// What a run of `sizes` sizes through `backend` holds while it goes, and
+/// how many: one of the CPU's slots (T3), or an NVIDIA card's encoder
+/// session for each size (D191). The other cards' runs hold nothing.
+fn slots_for(
+    app: &AppState,
+    backend: BackendKind,
+    sizes: usize,
+) -> Option<(Arc<tokio::sync::Semaphore>, u32)> {
+    match backend {
+        BackendKind::Software => Some((app.transcodes.slots.clone(), 1)),
+        BackendKind::Nvenc => Some((app.transcodes.card.clone(), sizes as u32)),
+        _ => None,
     }
-    app.transcodes
-        .slots
-        .clone()
-        .try_acquire_owned()
-        .ok()
-        .map(Some)
 }
 
 /// End the sessions `matches` picks. Their runs stop unless another
@@ -706,12 +730,11 @@ fn spawn_run(app: &AppState, dir: &Path, ladder: &mut Ladder, at: u32) -> u64 {
         .transcodes
         .next_run
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    // Only the CPU's runs take a slot (T11).
-    let permit = match ladder.backend {
-        BackendKind::Software => Some(app.transcodes.slots.clone().try_acquire_owned().ok()),
-        _ => None,
-    };
-    let running = !matches!(permit, Some(None));
+    let slots = slots_for(app, ladder.backend, ladder.out.rungs.len());
+    let permit = slots
+        .as_ref()
+        .and_then(|(slots, n)| slots.clone().try_acquire_many_owned(*n).ok());
+    let running = slots.is_none() || permit.is_some();
     let task = tokio::spawn(run_task(
         app.clone(),
         dir.to_path_buf(),
@@ -721,6 +744,7 @@ fn spawn_run(app: &AppState, dir: &Path, ladder: &mut Ladder, at: u32) -> u64 {
         ladder.source.clone(),
         run_id,
         at,
+        slots,
         permit,
     ));
     ladder.runs.push(Run {
@@ -770,15 +794,14 @@ async fn run_task(
     source: SourceFacts,
     run_id: u64,
     start: u32,
-    // `None`: no slot needed (a hardware run); `Some(None)`: wait for one.
-    permit: Option<Option<tokio::sync::OwnedSemaphorePermit>>,
+    // What it needs of which slots, and those it holds if it got them.
+    slots: Option<(Arc<tokio::sync::Semaphore>, u32)>,
+    permit: Option<tokio::sync::OwnedSemaphorePermit>,
 ) {
     // Held until FFmpeg is done; dropped too when the run is stopped.
-    let _slot = match permit {
-        None => None,
-        Some(Some(permit)) => Some(permit),
-        Some(None) => {
-            let Ok(permit) = app.transcodes.slots.clone().acquire_owned().await else {
+    let _slot = match (permit, slots) {
+        (None, Some((slots, n))) => {
+            let Ok(permit) = slots.acquire_many_owned(n).await else {
                 return;
             };
             let mut reg = app.transcodes.registry.lock().unwrap();
@@ -792,6 +815,7 @@ async fn run_task(
             }
             Some(permit)
         }
+        (permit, _) => permit,
     };
     // T21: room for the rest of the film from here. What the ladder
     // already holds stays.
@@ -967,6 +991,7 @@ fn restart_run(app: &AppState, dir: &Path, run: u64, at: u32, reduce: bool) -> b
         let to = dir.with_file_name(ladder_key(&ladder.stamp, &out, ladder.backend));
         let smaller = Ladder {
             out,
+            spare: ladder.spare.clone(),
             stamp: ladder.stamp.clone(),
             src: ladder.src.clone(),
             backend: ladder.backend,
@@ -1035,7 +1060,7 @@ fn fail_over(app: &AppState, dir: &Path, run_id: u64, start: u32, why: &str) {
     let (src, stamp, mut out, source) = (
         ladder.src.clone(),
         ladder.stamp.clone(),
-        ladder.out.clone(),
+        ladder.spare.as_ref().unwrap_or(&ladder.out).clone(),
         ladder.source.clone(),
     );
     if let Some(map) = &mut out.tonemap {
@@ -1057,6 +1082,7 @@ fn fail_over(app: &AppState, dir: &Path, run_id: u64, start: u32, why: &str) {
         src,
         stamp,
         out,
+        spare: None,
         backend: next,
         source,
         runs: Vec::new(),
@@ -1646,6 +1672,25 @@ mod tests {
             shell_command(Path::new("/cache/a b"), "ffmpeg", &args),
             r#"cd '/cache/a b' && ffmpeg -i 'Movie (2020).mkv' 'it'\''s' -map 0:v ''"#
         );
+    }
+
+    /// D151, D191: a channel holds one of a card's encoders while it is
+    /// converted, so that a film that goes on meanwhile waits for another.
+    #[tokio::test]
+    async fn a_converted_channel_holds_an_encoder() {
+        let pool = parlour_db::connect_lazy("postgres://parlour:parlour@127.0.0.1:1/parlour");
+        let app = AppState::new(pool.unwrap(), None, false);
+        let free = || app.transcodes.card.available_permits();
+        let before = free();
+        let cost = parlour_transcode::budget::RungCost {
+            width: 1280,
+            height: 720,
+            fps: None,
+        };
+        let channel = live_room(&app, BackendKind::Nvenc, cost).expect("room for one");
+        assert_eq!(free(), before - 1);
+        drop(channel);
+        assert_eq!(free(), before);
     }
 
     #[test]

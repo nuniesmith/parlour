@@ -95,6 +95,8 @@
   let meter = new QoeMeter();
   let reloadingAt: number | null = null;
   let recovering = $state<string | null>(null);
+  /** Whether the browser's word that its chip plays HEVC has held (D191). */
+  let hevcPlays = true;
   // The page's own seek to where playback starts (a resume, a preview, a
   // reload) is no viewer's seek: a stall it lands in goes on counting.
   let ownSeek = false;
@@ -712,6 +714,8 @@
         if (wasPlaying) resumeWhenReady();
         return;
       case 'reload':
+        // A conversion in HEVC that doesn't play after all comes in H.264.
+        if (fault === 'media') hevcPlays = false;
         recovering = 'Reloading the stream…';
         void reload(wasPlaying);
         return;
@@ -1065,7 +1069,8 @@
     const edition =
       (file ? `&file_id=${encodeURIComponent(file)}` : '') + (part ? `&part=${part.index}` : '');
     const path = `/api/v1/items/${id}/playback-info?client=web${burn}${edition}`;
-    const caps = await deviceCaps();
+    let caps = await deviceCaps();
+    if (caps && !hevcPlays) caps = { ...caps, hardware_hevc: false };
     const answer = await (caps
       ? api<PlaybackInfo>(path, { method: 'POST', body: JSON.stringify({ caps }) })
       : api<PlaybackInfo>(path));

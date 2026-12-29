@@ -97,4 +97,6 @@ test("Now Playing reads a conversion's speed and sizes (T8)", () => {
   assert.equal(sizesLine(['540p']), '540p');
   assert.equal(sizesLine(['540p', '1080p']), '540p and 1080p');
   assert.equal(sizesLine(['540p', '720p', '1080p']), '540p, 720p and 1080p');
+  assert.equal(sizesLine(['hevc-540p', 'hevc-720p', 'hevc-1080p']), '540p, 720p and 1080p in HEVC');
+  assert.equal(sizesLine(['540p', '1080p', 'hevc-540p']), '540p and 1080p, 540p in HEVC');
 });

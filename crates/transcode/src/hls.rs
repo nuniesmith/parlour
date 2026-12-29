@@ -255,11 +255,13 @@ pub fn peak_kbps(out: &Output, rung: &RungOut) -> u32 {
 }
 
 /// T6 (D82): `out` cut to the rungs whose peak fits `share_kbps`, a
-/// remote session's share of the uplink budget, highest first.
+/// remote session's share of the uplink budget, highest first. HEVC
+/// beside H.264 is never where a player starts (D91).
 pub fn within_share(out: &Output, share_kbps: u32) -> Option<Output> {
     let mut cut = out.clone();
     cut.rungs.retain(|r| peak_kbps(out, r) <= share_kbps);
-    cut.start = cut.rungs.iter().rposition(|r| !r.hevc())?;
+    let all = out.rungs.iter().all(RungOut::hevc);
+    cut.start = cut.rungs.iter().rposition(|r| all || !r.hevc())?;
     Some(cut)
 }
 
@@ -506,6 +508,41 @@ mod tests {
         assert!(!cut.rungs[cut.start].hevc());
         assert_eq!(cut.rungs[1].name, "hevc-540p");
         assert!(within_share(&out, limit - 1).is_none());
+    }
+
+    /// D191: a ladder that is all HEVC is cut as an H.264 one is.
+    #[test]
+    fn a_share_of_an_hevc_ladder_starts_on_its_best() {
+        let plan = parlour_core::ladder::HEVC_V1
+            .plan(&SourceVideo {
+                width: 1920,
+                height: 1080,
+                kbps: None,
+            })
+            .unwrap();
+        let whole = Output {
+            rungs: rungs_out(&plan, Some(24.0)),
+            start: plan.start,
+            ..output()
+        };
+        // Peaks: 360p 608, 480p 1028, 540p 1328, 720p 2828, 1080p 4928.
+        let cut = within_share(&whole, 2828).unwrap();
+        assert_eq!(
+            (cut.rungs.len(), cut.rungs[cut.start].name),
+            (4, "hevc-720p")
+        );
+        assert_eq!(within_share(&whole, 608).unwrap().rungs.len(), 1);
+        assert!(within_share(&whole, 607).is_none());
+        let first = master_playlist(&cut);
+        let first = first.lines().find(|l| l.starts_with("#EXT-X-STREAM-INF"));
+        assert_eq!(
+            first,
+            Some(
+                "#EXT-X-STREAM-INF:BANDWIDTH=2828000,AVERAGE-BANDWIDTH=2153000,\
+                 RESOLUTION=1280x720,FRAME-RATE=24.000,\
+                 CODECS=\"hvc1.1.6.L123.90,mp4a.40.2\",AUDIO=\"aud\""
+            )
+        );
     }
 
     /// T6: a remote share keeps the rungs whose peak (cap + sound) fits,

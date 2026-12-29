@@ -144,13 +144,15 @@ private suspend fun Transport.picture(address: String) = suspendCancellableCorou
     picture(address) { data -> if (continuation.isActive) continuation.resumeWith(data?.let { Result.success(it) } ?: Result.failure(TransportError("No picture."))) }
 }
 
+@OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+private val hevcChip get() = VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)
+
 /** What this device plays: from [files], for downloads, or only streams.
  *  HEVC isn't under `direct`: iOS refuses a file that tags it `hev1`, and the server's copy says `hvc1`. */
-@OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
 private fun plays(files: Boolean): String {
-    val hevc = VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)
+    val hevc = hevcChip
     val direct = if (files) """{"container":"mp4","video":["h264"],"audio":["aac","ac3","eac3","alac","mp3"]}""" else ""
-    return """{"caps":{"direct":[$direct],
+    return """{"caps":{"hardware_hevc":$hevc,"direct":[$direct],
         "hls":{"video":["h264"${if (hevc) ",\"hevc\"" else ""}],"audio":["aac","ac3","eac3"]},
         "ten_bit":[${if (hevc) "\"hevc\"" else ""}],"hdr":[${if (hevc && AVPlayer.eligibleForHDRPlayback) "\"hdr10\",\"hlg\"" else ""}]}}"""
 }
@@ -474,8 +476,8 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     /** [edition]: a file of the one to play (D158). [list]: the playlist it plays from (D189). */
     fun watchHere(video: Video, edition: String?, list: List<Video>) = run {
         val api = phone!!
-        // On a metered network HEVC goes on coming in several sizes, so that the film follows the connection.
-        val caps = if (transport.files().metered()) PLAIN_CAPS else plays(files = false)
+        // On a metered network an HEVC film is converted too, so that it comes in several sizes and follows the connection.
+        val caps = if (!transport.files().metered()) plays(files = false) else if (hevcChip) PLAIN_HEVC_CAPS else PLAIN_CAPS
         val plan = keep?.plan(video.id, edition) ?: api.plan(video.id, file = edition, caps = caps)
         val reports = PlaybackReports(api, plan, keep, edition, caps, list)
         val order = Mutex()

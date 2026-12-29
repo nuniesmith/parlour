@@ -30,6 +30,7 @@ use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
+use parlour_playback::Encoder;
 use parlour_transcode::budget::{self, Budget};
 use parlour_transcode::probe::{ProbeReport, Status, Timeouts};
 use parlour_transcode::BackendKind;
@@ -40,6 +41,16 @@ use crate::http::AppState;
 /// T27: how many sessions in a row a backend fails before it counts
 /// as failed until the next test.
 pub const STRIKES: u32 = 3;
+
+/// NVENC's encoder sessions: `PARLOUR_NVENC_SESSIONS`, else the
+/// GeForce's 12.
+pub fn card_budget() -> Budget {
+    let sessions = std::env::var("PARLOUR_NVENC_SESSIONS")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(budget::NVENC_SESSIONS);
+    Budget::Sessions(sessions)
+}
 
 /// The last test's result, and one test at a time.
 pub struct TranscodeState {
@@ -87,6 +98,27 @@ impl TranscodeState {
                 < STRIKES
     }
 
+    /// D91, D191: whether `kind` makes HEVC too, as the last test found.
+    pub fn hevc(&self, kind: BackendKind) -> bool {
+        self.last
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|v| v.report.hevc(kind))
+    }
+
+    /// What `kind` makes for one viewer (T26). A card that can makes HEVC
+    /// for a device whose `chip` plays it (D191).
+    pub fn encoder(&self, kind: BackendKind, chip: bool) -> Encoder {
+        match kind {
+            BackendKind::Nvenc if chip && self.hevc(kind) => parlour_playback::NVENC_HEVC,
+            BackendKind::Nvenc => parlour_playback::NVENC,
+            BackendKind::QuickSync => parlour_playback::QSV,
+            BackendKind::Vaapi => parlour_playback::VAAPI,
+            _ => parlour_playback::SOFTWARE,
+        }
+    }
+
     /// T27: a session `kind` failed was converted by the next backend.
     pub fn strike(&self, kind: BackendKind) {
         let mut strikes = self.strikes.lock().unwrap();
@@ -105,17 +137,12 @@ impl TranscodeState {
         self.strikes.lock().unwrap().remove(&kind);
     }
 
-    /// T11 (D81): what `kind` can convert at once. NVENC's encoder
-    /// sessions (`PARLOUR_NVENC_SESSIONS`, else the GeForce's 12); the
-    /// others' measured pixels a second. `None` when not measured: no
-    /// limit but T3's run slots.
+    /// T11 (D81): what `kind` can convert at once: NVENC's
+    /// [`card_budget`]; the others' measured pixels a second. `None`
+    /// when not measured: no limit but T3's run slots.
     pub fn budget(&self, kind: BackendKind) -> Option<Budget> {
         if kind == BackendKind::Nvenc {
-            let sessions = std::env::var("PARLOUR_NVENC_SESSIONS")
-                .ok()
-                .and_then(|v| v.trim().parse().ok())
-                .unwrap_or(budget::NVENC_SESSIONS);
-            return Some(Budget::Sessions(sessions));
+            return Some(card_budget());
         }
         self.last
             .lock()
@@ -146,6 +173,16 @@ impl TranscodeState {
             match backends.iter_mut().find(|b| b.kind == kind) {
                 Some(b) => b.status = Status::Works,
                 None => tracing::warn!(backend = kind.name(), "no test to fake"),
+            }
+        }
+    }
+
+    /// Tests: set how `kind`'s HEVC test went.
+    pub fn fake_hevc(&self, kind: BackendKind, works: bool) {
+        if let Some(view) = self.last.lock().unwrap().as_mut() {
+            let backends = &mut view.report.backends;
+            if let Some(b) = backends.iter_mut().find(|b| b.kind == kind) {
+                b.hevc = works;
             }
         }
     }
@@ -347,7 +384,6 @@ mod tests {
             at: Utc::now(),
             reason: "start",
             report: ProbeReport {
-                hevc: false,
                 ffmpeg: FfmpegReport {
                     command: "ffmpeg".into(),
                     version: Some("7.1.6-0+deb13u1".into()),
@@ -363,6 +399,7 @@ mod tests {
                     error: None,
                     device: None,
                     pixels_per_sec: None,
+                    hevc: false,
                 }],
                 tonemappers: Vec::new(),
             },

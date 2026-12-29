@@ -1005,9 +1005,9 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
                 film.beyond = { [weak self] in self?.say("The rest is still being prepared.") }
                 item = film
             }
-            // AVPlayer follows network changes, including metered Wi-Fi hotspots.
+            // AVPlayer follows network changes, including metered Wi-Fi hotspots. There 720p in HEVC fits, or 540p in H.264.
             item.preferredPeakBitRate = 0
-            item.preferredPeakBitRateForExpensiveNetworks = 1_500_000
+            item.preferredPeakBitRateForExpensiveNetworks = 3_000_000
             NotificationCenter.default.addObserver(self, selector: #selector(self.reachedEnd), name: AVPlayerItem.didPlayToEndTimeNotification, object: item)
             NotificationCenter.default.addObserver(self, selector: #selector(self.fail), name: AVPlayerItem.failedToPlayToEndTimeNotification, object: item)
             NotificationCenter.default.addObserver(self, selector: #selector(self.refused), name: AVPlayerItem.newErrorLogEntryNotification, object: item)

@@ -170,10 +170,11 @@
   <h3 id="transcoding-h">Transcoding</h3>
   <p class="dim note">
     Each time the server starts, it encodes one second of 1080p video with each encoder it knows, and
-    throws the result away. Parlour converts SDR video to H.264 for players that need it, with the
-    first encoder that passes: NVIDIA NVENC, Intel Quick Sync, VA-API, then the CPU. Encoders without
-    a session limit are then timed on five seconds, and a new video is converted only at the sizes
-    that speed leaves room for.
+    throws the result away. Parlour converts video to H.264 for players that need it, with the first
+    encoder that passes: NVIDIA NVENC, Intel Quick Sync, VA-API, then the CPU. An NVIDIA card makes
+    HEVC instead for a device whose chip plays it, which is sharper on a slow connection. Encoders
+    without a session limit are then timed on five seconds, and a new video is converted only at the
+    sizes that speed leaves room for.
   </p>
 
   {#if transcoding}
@@ -196,7 +197,7 @@
             {#each last.backends as b (b.kind)}
               <tr>
                 <td>{backendName(b.kind)}</td>
-                <td class={b.status}>{statusLabel(b.status)}</td>
+                <td class={b.status}>{statusLabel(b.status)}{b.hevc ? ', also in HEVC' : ''}</td>
                 <td>{b.encoders.join(', ')}{#if b.device}<br /><span class="dim">{b.device}</span>{/if}</td>
                 <td>
                   {b.elapsed_ms === null ? '—' : seconds(b.elapsed_ms)}

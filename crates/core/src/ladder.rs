@@ -115,6 +115,53 @@ pub const H264_V1: Ladder = Ladder {
     },
 };
 
+/// The same sizes in HEVC (D191), for a device whose chip plays it. Its
+/// bit rates are three fifths of [`H264_V1`]'s, close to what Apple's
+/// HLS specification gives HEVC at 24 frames a second.
+pub const HEVC_V1: Ladder = Ladder {
+    codec: "hevc",
+    profile: "main",
+    rungs: &[
+        RungSpec {
+            name: "hevc-360p",
+            width: 640,
+            height: 360,
+            min_kbps: 240,
+            max_kbps: 480,
+        },
+        RungSpec {
+            name: "hevc-480p",
+            width: 854,
+            height: 480,
+            min_kbps: 720,
+            max_kbps: 900,
+        },
+        RungSpec {
+            name: "hevc-540p",
+            width: 960,
+            height: 540,
+            min_kbps: 1200,
+            max_kbps: 1200,
+        },
+        RungSpec {
+            name: "hevc-720p",
+            width: 1280,
+            height: 720,
+            min_kbps: 1800,
+            max_kbps: 2700,
+        },
+        RungSpec {
+            name: "hevc-1080p",
+            width: 1920,
+            height: 1080,
+            min_kbps: 3600,
+            max_kbps: 4800,
+        },
+    ],
+    start: "hevc-540p",
+    audio: H264_V1.audio,
+};
+
 /// What a plan needs to know about a file's video.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SourceVideo {
@@ -399,6 +446,24 @@ mod tests {
         );
         // D8: no 2160p rung in a live ladder.
         assert_eq!(H264_V1.rungs.last().map(|r| r.height), Some(1080));
+    }
+
+    #[test]
+    fn hevc_has_the_same_sizes_at_three_fifths_of_the_bits() {
+        assert_eq!(HEVC_V1.check(), Ok(()));
+        assert_eq!(HEVC_V1.audio, H264_V1.audio);
+        assert_eq!(HEVC_V1.rungs.len(), H264_V1.rungs.len());
+        for (hevc, avc) in HEVC_V1.rungs.iter().zip(H264_V1.rungs) {
+            assert_eq!(hevc.name.strip_prefix("hevc-"), Some(avc.name));
+            assert_eq!((hevc.width, hevc.height), (avc.width, avc.height));
+            assert_eq!(hevc.min_kbps * 5, avc.min_kbps * 3, "{}", avc.name);
+            assert_eq!(hevc.max_kbps * 5, avc.max_kbps * 3, "{}", avc.name);
+        }
+        // A film of 2.5 Mb/s, as HEVC films often are, keeps its 720p.
+        let thin = source(1920, 1080, Some(2500));
+        let plan = HEVC_V1.plan(&thin).unwrap();
+        assert_eq!(caps(&plan), [480, 900, 1200, 2500]);
+        assert_eq!(plan.start_rung().name, "hevc-540p");
     }
 
     #[test]

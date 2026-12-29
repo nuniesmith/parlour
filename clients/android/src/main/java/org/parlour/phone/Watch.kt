@@ -102,7 +102,7 @@ internal fun capabilities(context: Context): Pair<JsonObject, Pair<Int, Int>?> {
     return buildJsonObject {
         putJsonObject("caps") {
             putJsonArray("direct") { add(codecs("mp4")); add(codecs("matroska")) }
-            put("hls", codecs())
+            put("hls", codecs()); put("hardware_hevc", "hevc" in video)
             put("ten_bit", wire.encodeToJsonElement(tenBit)); put("hdr", wire.encodeToJsonElement(hdr))
             size?.let { put("max_width", it.first); put("max_height", it.second) }
         }

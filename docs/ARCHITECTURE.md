@@ -294,7 +294,9 @@ session's uplink share, D46).
   - no encoder whose test encode passed (T1): refused, saying so;
   - no picture size or positive duration in the catalog: refused;
   - otherwise T10's ladder for the file, cut to the encoder's rungs:
-    two for the CPU, the start rung and the file's best.
+    all five for an NVIDIA card (D191); two for the others, the start
+    rung and the file's best. A card makes them in HEVC for a report
+    with `hardware_hevc`.
   - T3 returns `stream_kind: hls`, `video_sentence` and a master at
     `/api/v1/transcode/{transcode_id}/master.m3u8`. The player sends
     `transcode_id` back on stop so a late report from another tab
@@ -475,7 +477,10 @@ trait HwBackend: Send + Sync {
   decodes and the frames are uploaded once, before the split. The sound
   stays on the CPU. A ladder's key names its backend, so the card's
   segments never mix with the CPU's. Used when its test encode passes,
-  before software.
+  before software. `hevc_nvenc` has a test of its own (D191): when it
+  passes, a device whose chip plays HEVC gets every size in it. A run
+  holds an encoder session for each size, and waits for them when other
+  runs have them.
 - **VA-API (T26, D79).** The same runs, ladders and window, for Intel
   and AMD GPUs, on the render node `PARLOUR_VAAPI_DEVICE` (default
   `/dev/dri/renderD128`): `h264_vaapi` at a variable bitrate under
@@ -516,8 +521,9 @@ trait HwBackend: Send + Sync {
   result is kept in memory (`transcoding::TranscodeState`). Stage B
   has the software backend; T26 adds the hardware ones.
 - The ABR ladder is data in `core` (`parlour_core::ladder`; T10,
-  D68): H.264 High in five rungs from 360p to 1080p, and one AAC
-  stereo track at 128 kb/s that all of them share. `Ladder::plan`
+  D68): H.264 High in five rungs from 360p to 1080p, the same five in
+  HEVC at three fifths of the bits (D191), and one AAC stereo track at
+  128 kb/s that all of them share. `Ladder::plan`
   gives a file the rungs that suit it: none bigger than the source
   or needing more bits than it has, each a real step up. There is no
   2160p rung. T3 encodes the plan; T11 counts its rungs.

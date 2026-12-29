@@ -13,7 +13,7 @@ for one developer with AI assistance, not promises.
 - [x] V3 (M) Trailers and extras from the film's own folder (D188).
 - [x] V4 (M) Playlists for films and episodes (D189).
 - [x] V5 (L) The phone as a remote for what plays on the TV (D190).
-- [ ] V6 (M) HEVC from Oryx's card, for a sharper picture away from home.
+- [x] V6 (M) HEVC from Oryx's card, for a sharper picture away from home (D191).
 - [ ] V7 (S) The first numbered release, with a README that knows about music.
 
 ## 2026-12-25 review queue (the whole repository, at PR #257)
@@ -1682,7 +1682,7 @@ enough to start from, and their PRs add the rest. A value marked
     plays at 2 rungs. It starts in under 5 s cold (S-6 point 5),
     seeks in about 3 s, and two sessions stay ahead of real time.
     Lower the two-job limit if they don't.
-  - [ ] **Stage D:** the full ladder on a card.
+  - [x] **Stage D:** the full ladder on a card (D191, 2026-12-29).
   - **Depends on:** T1, T2, T10, T29, and T30's progress reader.
 - [x] T4 (M) HDR→SDR tone mapping order: libplacebo → vendor
   filters → CPU last resort; logged per session
@@ -2082,6 +2082,8 @@ enough to start from, and their PRs add the rest. A value marked
   *Done 2026-12-17 (D91).* Software encodes add tested x265 variants
   after H.264 when the client reports efficient HEVC playback and
   the budget allows it. Hardware encoders still produce H.264 only.
+  *2026-12-29 (D191):* an NVIDIA card makes the whole ladder in HEVC for
+  such a client, and in H.264 for any other.
 - **Done when (2.1):** on a throttled connection the web player
   starts at a low rung in ~1 s, ramps to the best rung the
   connection sustains, drops a rung instead of rebuffering when

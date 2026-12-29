@@ -697,6 +697,8 @@ export interface TranscodeBackend {
   /** T11: the pixels a second its timed encode converted: its budget.
    *  Null for NVENC (its budget is its sessions) and when not timed. */
   pixels_per_sec: number | null;
+  /** Whether it makes HEVC too, for a device whose chip plays it (D191). */
+  hevc: boolean;
   /** Why it failed or is missing. */
   error: string | null;
 }

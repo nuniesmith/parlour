@@ -10,6 +10,9 @@ private val phoneWire = Json { ignoreUnknownKeys = true }
 /** What every phone, tablet and Fire TV plays. The server converts the rest. */
 internal const val PLAIN_CAPS = """{"caps":{"direct":[],"hls":{"video":["h264"],"audio":["aac"]}}}"""
 
+/** The same, for a device whose chip plays HEVC: what the server converts may come in that (D191). */
+internal const val PLAIN_HEVC_CAPS = """{"caps":{"hardware_hevc":true,"direct":[],"hls":{"video":["h264"],"audio":["aac"]}}}"""
+
 internal fun phoneOrigin(input: String): String {
     val address = input.trim().trimEnd('/')
     return if ("://" in address) address else "https://$address"

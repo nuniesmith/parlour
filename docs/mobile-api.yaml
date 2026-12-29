@@ -205,7 +205,7 @@ paths:
                     hls: {$ref: '#/components/schemas/CodecSet'}
                     max_width: {type: integer}
                     max_height: {type: integer}
-                    hardware_hevc: {type: boolean}
+                    hardware_hevc: {type: boolean, description: 'A chip in the device plays HEVC. What the server converts may then come in HEVC only (D191). hls says how a film that is HEVC already may arrive.'}
                     ten_bit: {type: array, items: {type: string}}
                     hdr: {type: array, items: {type: string}}
       responses:

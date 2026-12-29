@@ -25,7 +25,7 @@
 //! precedence rule (SEG1), pure so the server and future clients
 //! agree on them.
 
-use parlour_core::ladder::{LadderPlan, SourceVideo, H264_V1};
+use parlour_core::ladder::{Ladder, LadderPlan, SourceVideo, H264_V1, HEVC_V1};
 use parlour_core::{
     ClientKind, MediaSegment, PlaybackAction, PlaybackPlan, PlaybackReason, SegmentKind,
 };
@@ -389,10 +389,12 @@ pub fn decide(facts: &FileFacts, caps: &DeviceCaps) -> PlaybackPlan {
 // T2: the video transcode, and what stops one
 
 /// An encoder that passed its test encode (T1), as the plan sees it:
-/// its name, and how many rungs it may run for one viewer.
+/// its name, the ladder it makes, and how many rungs of it it may run
+/// for one viewer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Encoder {
     pub name: &'static str,
+    pub ladder: &'static Ladder,
     pub rungs: usize,
 }
 
@@ -400,25 +402,34 @@ pub struct Encoder {
 /// until T11 measures what it runs.
 pub const SOFTWARE: Encoder = Encoder {
     name: "software",
+    ladder: &H264_V1,
     rungs: 2,
 };
 
-/// NVIDIA's encoder (T26, D77): two rungs too, until T11 measures the
-/// card's budget and Stage D runs the full ladder.
+/// NVIDIA's encoder (T26, D77): the whole ladder (Stage D, D191).
 pub const NVENC: Encoder = Encoder {
     name: "nvenc",
-    rungs: 2,
+    ladder: &H264_V1,
+    rungs: 5,
 };
 
-/// Intel Quick Sync (T26, D80): two rungs, as NVENC.
+/// The same, for a device whose chip plays HEVC (D191).
+pub const NVENC_HEVC: Encoder = Encoder {
+    ladder: &HEVC_V1,
+    ..NVENC
+};
+
+/// Intel Quick Sync (T26, D80): two rungs, as software.
 pub const QSV: Encoder = Encoder {
     name: "qsv",
+    ladder: &H264_V1,
     rungs: 2,
 };
 
-/// VA-API on an Intel or AMD GPU (T26, D79): two rungs, as NVENC.
+/// VA-API on an Intel or AMD GPU (T26, D79): two rungs, as software.
 pub const VAAPI: Encoder = Encoder {
     name: "vaapi",
+    ladder: &H264_V1,
     rungs: 2,
 };
 
@@ -526,7 +537,7 @@ pub fn plan(
                     kbps: facts.bitrate_kbps.and_then(|k| u32::try_from(k).ok()),
                 });
         source
-            .and_then(|s| H264_V1.plan(&s))
+            .and_then(|s| encoder.ladder.plan(&s))
             .and_then(|mut ladder| {
                 ladder.rungs.retain(|r| caps.fits(r.width, r.height));
                 ladder.start = ladder.start.min(ladder.rungs.len().saturating_sub(1));
@@ -688,13 +699,13 @@ pub fn picture_subtitle_note(
 ///
 /// An HDR video names its format (T23). `None` for the codec (one the
 /// probe didn't name) can't come from [`decide`], but reads plainly
-/// too.
+/// too. `made` is the codec it is converted to, or what stops that.
 pub fn video_sentence(
     facts: &FileFacts,
     caps: &DeviceCaps,
     reason: PlaybackReason,
     client: ClientKind,
-    blocker: impl Into<Option<Blocker>>,
+    made: Result<&str, Blocker>,
 ) -> String {
     let player = match client {
         ClientKind::Web => "the web player",
@@ -738,13 +749,19 @@ pub fn video_sentence(
         }
         (_, None) => format!("isn't in a format {player} can decode"),
     };
-    let Some(blocker) = blocker.into() else {
-        let mapped = if facts.hdr_format.is_some() {
-            " and mapping its HDR to SDR"
-        } else {
-            ""
-        };
-        return format!("This file's video {video}. Parlour is converting it to H.264{mapped}.");
+    let blocker = match made {
+        Ok(codec) => {
+            let mapped = if facts.hdr_format.is_some() {
+                " and mapping its HDR to SDR"
+            } else {
+                ""
+            };
+            return format!(
+                "This file's video {video}. Parlour is converting it to {}{mapped}.",
+                codec_label(codec)
+            );
+        }
+        Err(blocker) => blocker,
     };
     let why = match blocker {
         Blocker::ToneMapping if hdr_transfer(facts).is_none() => {
@@ -1258,7 +1275,7 @@ mod tests {
                 &web,
                 codec,
                 ClientKind::Web,
-                None,
+                Ok("h264"),
             ),
             "This file's video is VC-1, which the web player can't decode. Parlour is converting it to H.264."
         );
@@ -1267,7 +1284,7 @@ mod tests {
             &web,
             codec,
             ClientKind::Web,
-            None,
+            Ok("h264"),
         );
         assert!(why.starts_with("This file's video is MPEG-2,"), "{why}");
         let app = table(ClientKind::Ios);
@@ -1276,7 +1293,7 @@ mod tests {
             &app,
             codec,
             ClientKind::Ios,
-            None,
+            Ok("h264"),
         );
         assert!(why.contains("WMV3, which this app can't decode"), "{why}");
         // T23: an HDR video names its format.
@@ -1288,7 +1305,7 @@ mod tests {
                 &chromium_linux(),
                 codec,
                 ClientKind::Web,
-                Blocker::ToneMapping
+                Err(Blocker::ToneMapping)
             ),
             "This file's video is HEVC (H.265) in HDR10, which the web player can't decode. \
              Converting it means mapping its HDR to SDR, and no tone mapper here passed its test (Server → Streaming says why)."
@@ -1300,7 +1317,7 @@ mod tests {
             &chromium_linux(),
             codec,
             ClientKind::AndroidTv,
-            Blocker::ToneMapping,
+            Err(Blocker::ToneMapping),
         );
         assert!(
             why.contains("HEVC (H.265) in Dolby Vision, which this app"),
@@ -1316,7 +1333,7 @@ mod tests {
                 &web,
                 codec,
                 ClientKind::Web,
-                None
+                Ok("h264")
             ),
             "This file's video isn't in a format the web player can decode. Parlour is converting it to H.264."
         );
@@ -1333,7 +1350,7 @@ mod tests {
         let plan = decide(&anime, &firefox());
         assert_eq!(plan.reason, PlaybackReason::VideoCodecUnsupported);
         assert_eq!(
-            video_sentence(&anime, &firefox(), plan.reason, ClientKind::Web, None),
+            video_sentence(&anime, &firefox(), plan.reason, ClientKind::Web, Ok("h264")),
             "This file's video is 10-bit H.264, which the web player decodes only at 8 bits. \
              Parlour is converting it to H.264."
         );
@@ -1349,7 +1366,7 @@ mod tests {
                 &caps,
                 plan.reason,
                 ClientKind::Web,
-                Blocker::ToneMapping
+                Err(Blocker::ToneMapping)
             ),
             "This file's video is 10-bit HEVC (H.265) in HDR10, which the web player decodes \
              only at 8 bits. Converting it means mapping its HDR to SDR, and no tone mapper \
@@ -1362,7 +1379,7 @@ mod tests {
             &caps,
             plan.reason,
             ClientKind::Web,
-            Blocker::ToneMapping,
+            Err(Blocker::ToneMapping),
         );
         assert!(why.starts_with("This file's video is 12-bit HEVC"), "{why}");
         // A codec it doesn't decode at all is named as before, whatever
@@ -1373,7 +1390,7 @@ mod tests {
             &chromium_linux(),
             plan.reason,
             ClientKind::Web,
-            Blocker::ToneMapping,
+            Err(Blocker::ToneMapping),
         );
         assert!(
             why.contains("in HDR10, which the web player can't decode"),
@@ -1390,7 +1407,7 @@ mod tests {
                 &chrome_windows(),
                 plan.reason,
                 ClientKind::Web,
-                Blocker::ToneMapping
+                Err(Blocker::ToneMapping)
             ),
             "This file's video is Dolby Vision profile 5, which only a Dolby Vision screen \
              shows in its true colours, and the web player didn't report one. Its colours \
@@ -1402,7 +1419,7 @@ mod tests {
             &app,
             decide(&p5, &app).reason,
             ClientKind::AndroidTv,
-            Blocker::ToneMapping,
+            Err(Blocker::ToneMapping),
         );
         assert!(
             why.ends_with(
@@ -2520,8 +2537,8 @@ mod tests {
         // The sentence for each refusal.
         let say = |file: &FileFacts, caps: &DeviceCaps, encoder| {
             let d = plan(file, caps, encoder, None, false, false);
-            let blocker = d.video.unwrap().err();
-            video_sentence(file, caps, d.plan.reason, ClientKind::Web, blocker)
+            let made = d.video.unwrap().map(|t| t.ladder.codec);
+            video_sentence(file, caps, d.plan.reason, ClientKind::Web, made)
         };
         let vc1 = video("vc1", Some(8), None, "aac", hd, None);
         assert_eq!(
@@ -2540,6 +2557,10 @@ mod tests {
             "This file's video is VC-1, which the web player can't decode. Parlour is converting it to H.264."
         );
         assert_eq!(
+            say(&vc1, &web, Some(NVENC_HEVC)),
+            "This file's video is VC-1, which the web player can't decode. Parlour is converting it to HEVC (H.265)."
+        );
+        assert_eq!(
             say(
                 &video("hevc", Some(10), Some("HDR10"), "aac", hd, None),
                 &chromium_linux(),
@@ -2548,6 +2569,23 @@ mod tests {
             "This file's video is HEVC (H.265) in HDR10, which the web player can't decode. \
              Converting it means mapping its HDR to SDR, and no tone mapper here passed its test (Server → Streaming says why)."
         );
+    }
+
+    /// D191: a card makes the whole ladder, all of it in the one codec.
+    #[test]
+    fn a_card_makes_every_size() {
+        let film = video("vc1", Some(8), None, "aac", Some((1920, 1080)), None);
+        for (encoder, codec, prefix) in [(NVENC, "h264", ""), (NVENC_HEVC, "hevc", "hevc-")] {
+            let planned = plan(&film, &firefox(), Some(encoder), None, false, false);
+            let Some(Ok(t)) = planned.video else {
+                panic!("{planned:?}")
+            };
+            assert_eq!((t.encoder, t.ladder.codec), ("nvenc", codec));
+            let names: Vec<&str> = t.ladder.rungs.iter().map(|r| r.name).collect();
+            let sizes = ["360p", "480p", "540p", "720p", "1080p"];
+            assert_eq!(names, sizes.map(|s| format!("{prefix}{s}")));
+            assert_eq!(t.ladder.start, 2);
+        }
     }
 
     #[test]
@@ -2713,7 +2751,7 @@ mod tests {
                 &web,
                 PlaybackReason::SubtitleBurnIn,
                 ClientKind::Web,
-                None
+                Ok("h264")
             ),
             "This file's video has to carry the picture subtitle you chose, which the web \
              player can't show on its own. Parlour is converting it to H.264."
@@ -2773,7 +2811,7 @@ mod tests {
                 &caps,
                 PlaybackReason::VideoCodecUnsupported,
                 ClientKind::Web,
-                None
+                Ok("h264")
             ),
             "This file's video is HEVC (H.265) in HDR10, which the web player can't decode. \
              Parlour is converting it to H.264 and mapping its HDR to SDR."

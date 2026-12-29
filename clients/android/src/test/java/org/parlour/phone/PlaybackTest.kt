@@ -51,6 +51,7 @@ class PlaybackTest {
         val caps = report["caps"]!!.jsonObject
         fun names(key: String, of: JsonObject = caps) = of[key]!!.jsonArray.map { it.jsonPrimitive.content }
         assertEquals("AV1 without a chip is too slow for a film", listOf("h264", "hevc"), names("video", caps["hls"]!!.jsonObject))
+        assertEquals("conversions may come in HEVC", "true", "${caps["hardware_hevc"]}")
         assertEquals(listOf("hevc"), names("ten_bit"))
         assertEquals(listOf("hdr10"), names("hdr"))
         assertEquals("the largest any of them takes", 3840 to 2160, size)
