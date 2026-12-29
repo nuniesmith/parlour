@@ -10,6 +10,7 @@ import owners
 import RadioPlayer
 import Speaker
 import SpeakerEvents
+import posterPath
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -36,11 +37,13 @@ import kotlinx.coroutines.*
 import parlour.api.Book
 import parlour.api.Episode
 import parlour.api.Station
+import parlour.api.TvOrder
+import parlour.api.TvPlaying
 
 /** What is being listened to. It belongs to the app, not to a screen: Android
  *  may take the screen away while a book plays. One book, station or queue of songs at a time. */
 @Stable
-internal class Listening(private val context: Context, private val files: KeptFiles? = if (isTv) null else Downloads.of(context), open: () -> Player = { narrator(context) }) {
+internal class Listening(private val context: Context, private val files: KeptFiles? = if (isTv) null else Downloads.of(context), open: () -> Player = { narrator(context) }) : OnTv {
     private val narration = Narration(context, { (files as Downloads).file(it) }, open)
     private val speeds = context.getSharedPreferences("speeds", Context.MODE_PRIVATE)
     private val habits = context.getSharedPreferences("music", Context.MODE_PRIVATE)
@@ -114,6 +117,25 @@ internal class Listening(private val context: Context, private val files: KeptFi
         radio?.remotePause()
         music?.pause()
         narration.rest()
+    }
+
+    override fun now(): TvPlaying? = player?.run {
+        TvPlaying(title = book.title, line = if (episode == null) chapter?.title else episode.showTitle, artwork = if (episode == null) posterPath(book.id) else episode.artworkUrl?.removePrefix("/api/v1/"),
+            positionMs = position, durationMs = book.durationMs.takeIf { it > 0 }, paused = !playing && !preparing, loading = preparing, problem = error, next = false)
+    } ?: radio?.run {
+        TvPlaying(title = station.name, line = title, artwork = station.logoUrl?.removePrefix("/api/v1/"), positionMs = 0, paused = !playing && !tuning, loading = tuning, problem = problem, next = false)
+    } ?: music?.run { song?.let {
+        TvPlaying(title = it.title, line = it.artists.joinToString(", ") { artist -> artist.name }, artwork = posterPath(it.albumId).takeIf { _ -> it.hasCover },
+            positionMs = position, durationMs = length.takeIf { it > 0 }, paused = !on, loading = preparing, problem = error, next = queue.after(repeat, ended = false) != null)
+    } }
+
+    override fun take(order: TvOrder) {
+        when (order.action) {
+            "pause" -> { player?.pause(); radio?.remotePause(); music?.pause() }
+            "resume" -> { player?.play(); radio?.remotePlay(); music?.let { if (!it.on) it.toggle() } }
+            "seek" -> order.positionMs?.let { player?.seek(it); music?.seek(it) }
+            "next" -> music?.next()
+        }
     }
 
     fun close() {

@@ -102,7 +102,7 @@ class DownloadsTest {
     private var status = 200
     private val client by lazy {
         val picture = java.io.ByteArrayOutputStream().also { Bitmap.createBitmap(300, 300, Bitmap.Config.ARGB_8888).apply { eraseColor(0xff2e5a7a.toInt()) }.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
-        OkHttpClient.Builder().addInterceptor { chain ->
+        OkHttpClient.Builder().addInterceptor(noPhone).addInterceptor { chain ->
             if (!reachable) throw IOException()
             val asked = chain.request()
             Response.Builder().request(asked).protocol(Protocol.HTTP_1_1).code(status).message("")

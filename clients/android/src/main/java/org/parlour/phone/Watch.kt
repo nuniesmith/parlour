@@ -143,7 +143,7 @@ internal class WaitForStream : DefaultLoadErrorHandlingPolicy() {
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-internal fun Watch(accounts: Accounts, server: String, video: Video, edition: String?, here: Connection?, list: List<Video>, exit: () -> Unit) {
+internal fun Watch(accounts: Accounts, server: String, video: Video, edition: String?, here: Connection?, list: List<Video>, shown: (OnTv) -> Unit, exit: () -> Unit) {
     val context = LocalContext.current
     val player = remember {
         val buffer = if (isTv) DefaultLoadControl.Builder()
@@ -182,6 +182,7 @@ internal fun Watch(accounts: Accounts, server: String, video: Video, edition: St
             }
         }
     }
+    LaunchedEffect(viewing) { shown(viewing) }
     Screen(viewing, player, exit)
 }
 

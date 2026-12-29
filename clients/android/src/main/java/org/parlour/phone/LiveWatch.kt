@@ -34,7 +34,9 @@ import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.*
 import SideButton
 import label
+import onTv
 import parlour.api.Channel
+import parlour.api.TvOrder
 
 /** A live stream's address, for a player. */
 internal fun liveItem(url: String) = MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8).build()
@@ -83,7 +85,7 @@ private fun Tracks.undecodable(): String? = listOf(C.TRACK_TYPE_VIDEO to "video"
 /** The open TV screen. [LiveTv] (shared) picks and tunes the channel; this
  *  plays what it finds, and says when this device can't. */
 @Stable
-internal class Broadcast(api: Connection, first: Channel, private val player: Player, private val clock: () -> Long = SystemClock::elapsedRealtime) : LiveScreen, Player.Listener {
+internal class Broadcast(api: Connection, first: Channel, private val player: Player, private val clock: () -> Long = SystemClock::elapsedRealtime) : LiveScreen, Player.Listener, OnTv {
     private val work = SupervisorJob()
     private val live = LiveTv(api.phone, api.base, first, CoroutineScope(Dispatchers.Main + work))
     private val stall = Stall { live.lost() }
@@ -111,6 +113,14 @@ internal class Broadcast(api: Connection, first: Channel, private val player: Pl
 
     fun step(up: Boolean) = live.step(up)
     fun retry() = live.retry()
+
+    override fun now() = (state.channel ?: Channel(id = "", name = state.label)).onTv(paused, loading = problem == null && !paused && !moving, problem)
+
+    override fun take(order: TvOrder) = when (order.action) {
+        "pause" -> if (!paused) toggle() else Unit
+        "resume" -> if (problem != null) retry() else if (paused) toggle() else Unit
+        else -> Unit
+    }
 
     fun toggle() {
         if (problem != null || state.tuning) return
@@ -160,14 +170,16 @@ internal class Broadcast(api: Connection, first: Channel, private val player: Pl
 }
 
 @Composable
-internal fun LiveWatch(api: Connection, first: Channel, exit: () -> Unit) {
+internal fun LiveWatch(api: Connection, first: Channel, shown: (OnTv) -> Unit, exit: () -> Unit) {
     val context = LocalContext.current
     val player = remember {
         ExoPlayer.Builder(context).setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true).setHandleAudioBecomingNoisy(true).build()
     }
     DisposableEffect(player) { onDispose { player.release() } }
-    Television(remember { Broadcast(api, first, player) }, player, exit)
+    val cast = remember { Broadcast(api, first, player) }
+    LaunchedEffect(cast) { shown(cast) }
+    Television(cast, player, exit)
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)

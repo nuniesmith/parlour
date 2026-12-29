@@ -201,7 +201,7 @@ class ListeningTest {
 
     private fun start(admin: Boolean = false) {
         androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(!isTv)
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
+        val client = OkHttpClient.Builder().addInterceptor(noPhone).addInterceptor { chain ->
             val asked = chain.request().run { "$method ${url.encodedPath.substringAfter("/api/v1/")}" }
             val profile = chain.request().header("X-Parlour-Profile")
             val open = listOf("server/", "profiles", "auth/").any { it in asked }

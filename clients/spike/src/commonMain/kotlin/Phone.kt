@@ -381,6 +381,20 @@ class Phone(private val client: String = "ios", private var token: String? = nul
         request(if (favourite) "PUT" else "DELETE", "radio/stations/$station/favourite", null, checkNotNull(token))
     }
 
+    /** This profile's TVs that are on, and what they play (D190). */
+    suspend fun televisions() = phoneWire.decodeFromString<List<Tv>>(send("televisions", null, checkNotNull(token)))
+
+    /** Has a TV do something. Answers once it did, or fails after five seconds. */
+    suspend fun order(tv: String, order: TvOrder) = phoneWire.decodeFromString<Tv>(
+        send("televisions/$tv/orders", phoneWire.encodeToString(order), checkNotNull(token)))
+
+    /** As a TV: says what plays, and waits up to 15 seconds for something to do. [done]: the last order it did. */
+    suspend fun listen(name: String, playing: TvPlaying?, done: String?) = phoneWire.decodeFromString<TvTold>(send("televisions/listen", buildJsonObject {
+        put("name", name)
+        playing?.let { put("playing", phoneWire.encodeToJsonElement(it)) }
+        put("done", done)
+    }.toString(), checkNotNull(token))).order
+
     /** A picture by the address the server gave for it. */
     suspend fun picture(url: String): String {
         require(url.startsWith("/api/v1/"))

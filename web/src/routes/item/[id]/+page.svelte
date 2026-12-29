@@ -12,6 +12,7 @@
   import WatchedMark from '$lib/WatchedMark.svelte';
   import SegmentEditor from '$lib/SegmentEditor.svelte';
   import Shelf from '$lib/Shelf.svelte';
+  import { onTvChange, remote } from '$lib/remote.svelte';
   import { session } from '$lib/session.svelte';
   import {
     artworkUrl,
@@ -75,6 +76,7 @@
     seasons = open && season?.data ? { [open]: season.data.children } : {};
   }
   let openSeason = $state<string | null>(null);
+  onTvChange(() => detail && void recount(detail.id));
 
   async function load(id: string) {
     detail = null;
@@ -118,6 +120,7 @@
     return [number, ep.title].filter(Boolean).join('. ');
   }
 
+  const there = $derived(remote.tv ? ' on TV' : '');
   const wide = $derived(detail && wideUrl(detail));
   const length = $derived(detail?.files.find((f) => f.duration_ms)?.duration_ms);
 
@@ -202,7 +205,7 @@
             <a
               class="btn primary big"
               href={`/watch/${detail.id}${edition ? `?file=${edition}` : ''}`}
-              >{detail.user_state?.position_ms ? 'Resume' : 'Play'}</a
+              >{detail.user_state?.position_ms ? 'Resume' : 'Play'}{there}</a
             >
             {#if detail.editions.length}
               <select class="pick" aria-label="Edition" bind:value={edition}>
@@ -218,7 +221,7 @@
           {#if next}
             <p class="actions">
               <a class="btn primary big" href={`/watch/${next.id}`}
-                >Play {episodeLabel(next.season_number, next.episode_number, null, next.episode_number_end, next.aired_on)}</a
+                >Play {episodeLabel(next.season_number, next.episode_number, null, next.episode_number_end, next.aired_on)}{there}</a
               >
             </p>
           {:else}

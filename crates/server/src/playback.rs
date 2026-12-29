@@ -4677,12 +4677,12 @@ fn session_dto(session_id: Uuid, s: SessionInfo, row: SessionRow) -> SessionDto 
     }
 }
 
-/// UI3 admin stop. There is no channel to a client in v1, so
-/// "stop" is the honest server-side version: revoke the stream
-/// tokens this profile holds for the file (the next segment or
-/// range request is refused) and mark the session stopped (its
-/// next progress report is answered 409 so the player can say
-/// why). A real remote pause needs client support.
+/// UI3 admin stop. The server can't call a player, so "stop" is
+/// its own half of it: revoke the stream tokens this profile holds
+/// for the file (the next segment or range request is refused) and
+/// mark the session stopped (its next progress report is answered
+/// 409 so the player can say why). Only a TV asks what to do, and
+/// only on behalf of its own profile (`televisions`, D190).
 async fn stop_session(
     State(app): State<AppState>,
     admin: AdminUser,

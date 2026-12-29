@@ -7,7 +7,10 @@
   import { navigateRemote, tv } from '$lib/tv';
   import Sidebar from '$lib/Sidebar.svelte';
   import RequestAlerts from '$lib/RequestAlerts.svelte';
+  import Icon from '$lib/Icon.svelte';
   import MusicBar from '$lib/MusicBar.svelte';
+  import TvBar from '$lib/TvBar.svelte';
+  import { remote } from '$lib/remote.svelte';
   import { music } from '$lib/musicPlayer.svelte';
   import { loadSession, session, signOut } from '$lib/session.svelte';
   import { viewKey } from '$lib/viewKey.svelte';
@@ -60,6 +63,7 @@
       return SETTINGS_TITLES[path] ?? 'Preferences';
     }
     if (path === '/web-settings') return 'Web Settings';
+    if (path === '/remote') return remote.tv?.name ?? 'Play on a TV';
     if (path === '/admin' || path.startsWith('/admin/')) {
       // A sub-page (`/admin/livetv/guide`, `/admin/podcasts/{id}`) is
       // titled by its section.
@@ -135,7 +139,20 @@
       grown.observe(document.body);
     },
   };
-  beforeNavigate(() => stopReturning());
+  beforeNavigate((nav) => {
+    stopReturning();
+    // What is played goes to the TV that was chosen (D190), but not what
+    // follows in a player that is open here.
+    const pressed = nav.type === 'link' || nav.type === 'goto';
+    if (!pressed || page.url.pathname.startsWith('/watch/')) return;
+    const { to } = nav;
+    if (to && remote.opens(to.route.id, to.params?.id, to.url.searchParams)) nav.cancel();
+  });
+
+  const following = $derived(page.url.pathname === '/remote' || remote.tv !== null);
+  $effect(() => {
+    if (following) return remote.follow();
+  });
 
   function onKey(event: KeyboardEvent) {
     stopReturning();
@@ -166,11 +183,14 @@
     if (nav.from) canGoBack = true;
   });
 
-  // Music plays on from page to page, but not into another profile.
+  // Music plays on from page to page, and a TV stays chosen, but not into another profile.
   let listener: string | null = null;
   $effect(() => {
     const now = session.me?.active_profile?.id ?? null;
-    if (listener && listener !== now) music.forget();
+    if (listener && listener !== now) {
+      music.forget();
+      remote.forget();
+    }
     listener = now;
   });
 
@@ -242,6 +262,12 @@
         {#if title}<h1 class="title">{title}</h1>{/if}
         <div class="who">
           {#if session.me?.active_profile}
+            {#if !tv}
+              {@const label = remote.tv ? `Remote for ${remote.tv.name}` : 'Play on a TV'}
+              <a class="icon-btn screen" class:on={remote.tv} href="/remote" aria-label={label} title={label}>
+                <Icon name="screen" />
+              </a>
+            {/if}
             <a class="chip-profile" href="/settings" title="Preferences">
               <span
                 class="avatar"
@@ -276,7 +302,10 @@
           {/if}
         {/key}
       </main>
-      {#if !page.url.pathname.startsWith('/watch/')}<MusicBar />{/if}
+      {#if !page.url.pathname.startsWith('/watch/')}
+        {#if page.url.pathname !== '/remote'}<TvBar />{/if}
+        <MusicBar />
+      {/if}
     </div>
   </div>
 {/if}
@@ -341,6 +370,9 @@
   .icon-btn:hover {
     color: var(--text);
     border-color: var(--line);
+  }
+  .icon-btn.on {
+    color: var(--accent);
   }
   .menu {
     display: none;

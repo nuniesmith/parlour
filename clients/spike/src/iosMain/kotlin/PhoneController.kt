@@ -165,7 +165,7 @@ private class Page(val title: String, detail: Video? = null,
                    val discover: Boolean = false, val requests: Boolean = false, val wish: Wish? = null,
                    val live: LivePage? = null, val programme: ProgrammePage? = null, val radio: RadioPage? = null, val downloads: Boolean = false,
                    val music: MusicLibrary? = null, val album: AlbumPage? = null, val artist: ArtistPage? = null, val nowPlaying: Boolean = false, val lyrics: LyricsPage? = null,
-                   val boost: BoostPage? = null, val payments: PaymentsPage? = null) {
+                   val boost: BoostPage? = null, val payments: PaymentsPage? = null, val tvs: Boolean = false) {
     var detail by mutableStateOf(detail)
     /** The edition chosen here (D158), by its file. */
     var edition by mutableStateOf<String?>(null)
@@ -209,6 +209,8 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     var recent by remember { mutableStateOf<RecentSearches?>(null) }
     var personal by remember { mutableStateOf<Personal?>(null) }
     var asking by remember { mutableStateOf<Asking?>(null) }
+    /** The TV this phone is the remote of (D190). */
+    var remote by remember { mutableStateOf<Remote?>(null) }
     val purse = remember { PhonePurse(transport) }
     var boosts by remember { mutableStateOf<Boosts?>(null) }
     var keep by remember { mutableStateOf<Keep?>(null) }
@@ -247,6 +249,16 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     LaunchedEffect(pages.lastOrNull()) {
         val page = pages.lastOrNull() ?: return@LaunchedEffect
         page.detail?.let { if (page.related == null && !offline) { page.next = upNext(phone!!, it); page.related = related(phone!!, it) } }
+    }
+    Following(remote, pages.lastOrNull()?.tvs == true)
+    // What was watched on the TV, on the pages of this phone.
+    LaunchedEffect(remote?.changes) {
+        if ((remote?.changes ?: 0) == 0) return@LaunchedEffect
+        personal?.changed()
+        val page = pages.lastOrNull() ?: return@LaunchedEffect
+        try { page.detail?.let { page.detail = phone!!.detail(it.id) } }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* What it showed before still stands. */ }
     }
     // Watched ticks and counts, once a page is back in view after something changed them.
     LaunchedEffect(pages.lastOrNull(), personal?.changes) {
@@ -318,7 +330,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
     }
     /** Leaves nothing of the profile on screen, or to send from. */
     fun leave() {
-        pages.clear(); shelves = null; home = null; personal = null; likes = null; recent = null; asking = null; boosts = null
+        pages.clear(); shelves = null; home = null; personal = null; likes = null; recent = null; asking = null; boosts = null; remote = null
         signed = false; strayed = false; keep?.close(); keep = null
     }
     /** Opens [viewer]'s Home: after signing in, or from another profile. */
@@ -354,6 +366,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
             likes = Likes(own)
             recent = RecentSearches(own)
             asking = Asking(own)
+            remote = Remote(own, scope)
             boosts = own.server?.let { Boosts.of(own, purse, it, viewer.id) }?.also { it.startSettling() }
             signed = true
         }
@@ -459,7 +472,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         pages.add(Page(films.name, films = FilmsPage(films)))
     }
     /** [edition]: a file of the one to play (D158). [list]: the playlist it plays from (D189). */
-    fun watch(video: Video, edition: String?, list: List<Video> = emptyList()) = run {
+    fun watchHere(video: Video, edition: String?, list: List<Video>) = run {
         val api = phone!!
         // On a metered network HEVC goes on coming in several sizes, so that the film follows the connection.
         val caps = if (transport.files().metered()) PLAIN_CAPS else plays(files = false)
@@ -503,7 +516,19 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         personal?.changed()
         pages.lastOrNull()?.takeIf { it.detail?.id == video.id }?.detail = api.detail(video.id)
     }
-    fun watch(channel: Channel) { chosen(); transport.watch(LiveTv(phone!!, origin, channel, scope)) }
+    fun watch(video: Video, edition: String?, list: List<Video> = emptyList()) {
+        val page = pages.lastOrNull()
+        // A TV plays the edition that was picked, not the one on this phone.
+        remote?.takeIf { it.tv != null }?.watch(video, page?.playlist?.playlist?.id?.takeIf { list.isNotEmpty() }, page?.edition?.takeIf { page.detail?.id == video.id })
+            ?: watchHere(video, edition, list)
+    }
+    fun watch(channel: Channel) { chosen(); remote?.takeIf { it.tv != null }?.tune(channel) ?: transport.watch(LiveTv(phone!!, origin, channel, scope)) }
+    fun openTvs() { pages.add(Page("TV", tvs = true)) }
+    /** What a TV shows, whole: a poster, a cover or a logo. */
+    val far: @Composable (String, Modifier) -> Unit = { path, modifier ->
+        val image by artwork("tv", path, load = phone!!::artwork)
+        image?.let { Image(it, null, modifier, contentScale = ContentScale.Fit) }
+    }
     fun listen(station: Station) {
         chosen()
         if (radio?.station?.id != station.id) { closePlayer(); radio = RadioPlayer(phone!!, station, origin, transport.speaker(), scope) }
@@ -631,7 +656,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
             Dragged(list)
             LazyColumn(Modifier.fillMaxSize(), list,
                 contentPadding = PaddingValues(side, if (pages.isEmpty() && !signed) 24.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(PAGE_GAP)) {
-                if (pages.isEmpty() || profiles != null) item { HomeHead(personal?.viewer.takeIf { profiles == null }, !busy) { show(Tab.SETTINGS) } }
+                if (pages.isEmpty() || profiles != null) item { HomeHead(personal?.viewer.takeIf { profiles == null }, !busy, remote.takeIf { profiles == null }, ::openTvs) { show(Tab.SETTINGS) } }
                 when {
                     profiles != null -> {
                         item { Profiles(profiles.orEmpty(), !busy) { viewer ->
@@ -655,11 +680,12 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                             val edition = video.edition(page.edition, keep, offline)
                             detail(api, video, above, edition, { page.edition = it }, page.next, page.related, personal?.feedback?.get(video.id), !busy, { one -> watch(one, edition?.fileId?.takeIf { one.id == video.id }) }, ::open, ::openPerson, ::openFilms,
                                 { played, favorite -> run { page.detail = video.copy(userState = api.mark(video.id, played, favorite)); personal?.changed() } },
-                                { signal -> run { personal?.rate(video.id, signal) } }, offline) {
+                                { signal -> run { personal?.rate(video.id, signal) } }, offline, remote, ::openTvs) {
                                     keep?.let { if (video.kind == "series") NextDownloads(it, video) else DownloadLine(it, video.id, false, video.keptTitle, video.keptBy, ::removeDownload, video = true, edition = edition) }
                                 }
                         }
-                            ?: page.book ?: page.show ?: page.episode ?: page.transcript ?: page.playlist ?: page.collection ?: page.series ?: page.author ?: page.wish ?: page.programme ?: page.person ?: page.films ?: page.album ?: page.artist ?: page.takeIf { it.nowPlaying } ?: page.lyrics ?: page.boost ?: item { Text(page.title, style = MaterialTheme.typography.headlineMedium) }
+                            ?: page.book ?: page.show ?: page.episode ?: page.transcript ?: page.playlist ?: page.collection ?: page.series ?: page.author ?: page.wish ?: page.programme ?: page.person ?: page.films ?: page.album ?: page.artist ?: page.takeIf { it.nowPlaying } ?: page.lyrics ?: page.boost ?: page.takeIf { it.tvs } ?: item { Text(page.title, style = MaterialTheme.typography.headlineMedium) }
+                        if (page.tvs) remote?.let { televisions(it, personal?.viewer?.name.orEmpty(), { chosen -> if (chosen.playing == null) pages.remove(page) }, far) }
                         page.library?.let { library(api, it, columns, !busy, ::openFilms, { lists(api, it.lists, !busy, ::openPlaylist, ::openCollection) { change -> run(change) } }, ::open) }
                         page.person?.let { person(api, it, columns, !busy, ::open) }
                         page.films?.let { films(api, it, columns, !busy, ::open) }
@@ -800,6 +826,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
             pages.lastOrNull()?.library?.takeIf { it.lettered }?.let { LetterIndex(it, Modifier.align(Alignment.CenterEnd)) }
             }
             Column(Modifier.padding(horizontal = side)) {
+            remote?.takeIf { pages.lastOrNull()?.tvs != true || profiles != null }?.let { TvBar(it, ::openTvs.takeIf { profiles == null }, far) }
             // Its own page has the full controls.
             player?.takeIf { it.book.id != pages.lastOrNull()?.heard }?.let { playing ->
                 fun open() { if (playing.episode == null) openBook(playing.book.id) else openEpisode(playing.book.id) }

@@ -1,5 +1,7 @@
 package org.parlour.phone
 
+import PlayRow
+import Remote
 import BookLibrary
 import BookPage
 import BoostPage
@@ -102,7 +104,7 @@ internal class Page(val title: String, browse: Browse? = null, detail: Video? = 
                     val discover: Boolean = false, val requests: Boolean = false, val wish: Wish? = null,
                     val live: LivePage? = null, val programme: ProgrammePage? = null, val radio: RadioPage? = null, val downloads: Boolean = false,
                     val music: MusicLibrary? = null, val album: Album? = null, val artist: MusicArtist? = null, val nowPlaying: Boolean = false, val lyrics: LyricsPage? = null,
-                    val boost: BoostPage? = null, val payments: PaymentsPage? = null) {
+                    val boost: BoostPage? = null, val payments: PaymentsPage? = null, val tvs: Boolean = false) {
     var browse by mutableStateOf(browse)
     var detail by mutableStateOf(detail)
     /** The edition chosen here (D158), by its file. */
@@ -391,19 +393,23 @@ internal fun Modifier.remoteStop() = if (isTv) remoteFocus().focusable() else th
 /** [above]: room for the picture behind the page. [signal]: how the profile rated it. */
 @OptIn(ExperimentalLayoutApi::class)
 internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, above: Dp, signal: String?, enabled: Boolean, watch: (Video) -> Unit, open: (Video) -> Unit, openPerson: (String) -> Unit, openFilms: (Long) -> Unit,
-                                  mark: (played: Boolean?, favorite: Boolean?) -> Unit, remove: (String) -> Unit, rate: (String?) -> Unit) {
+                                  mark: (played: Boolean?, favorite: Boolean?) -> Unit, remove: (String) -> Unit, rate: (String?) -> Unit, remote: Remote?, tvs: () -> Unit) {
     val plays = video.kind in listOf("movie", "episode", "video")
     val edition = video.edition(page.edition, api.keep, api.offline)
     // Under the title on a phone. A TV has them beside the poster, where the remote starts.
     val play: @Composable () -> Unit = {
-        val wide = if (isTv) Modifier else Modifier.fillMaxWidth()
         if (plays) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button({ page.left = null; watch(video) }, wide.remoteFocus(page.left == null), enabled = video.available != false) { Text(video.playLabel) }
+            if (isTv) Button({ page.left = null; watch(video) }, Modifier.remoteFocus(page.left == null), enabled = video.available != false) { Text(video.playLabel) }
+            else PlayRow(video.playLabel, video.available != false, remote, tvs) { watch(video) }
             if (edition != null) video.editions.orEmpty().let { all ->
                 Picker(edition.label, "Edition", all.map { it.label }, all.indexOf(edition)) { page.edition = all[it].fileId }
             }
         }
-        page.next?.let { Button({ page.left = "next"; watch(it) }, wide.remoteFocus(page.left == "next")) { Text(listOfNotNull("Play", it.episodeLabel).joinToString(" ")) } }
+        page.next?.let {
+            val label = listOfNotNull("Play", it.episodeLabel).joinToString(" ")
+            if (isTv) Button({ page.left = "next"; watch(it) }, Modifier.remoteFocus(page.left == "next")) { Text(label) }
+            else PlayRow(label, true, remote, tvs) { watch(it) }
+        }
     }
     item(key = "head") { Column(Modifier.padding(top = above), Arrangement.spacedBy(12.dp)) {
         TitleHead(video, open.takeUnless { api.offline }, Modifier.remoteFocus(), { Poster(api, video, it) }) { if (isTv) play() }

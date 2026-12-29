@@ -17,6 +17,7 @@
   import More from '$lib/More.svelte';
   import type { Track } from '$lib/music';
   import { music, playerQuery } from '$lib/musicPlayer.svelte';
+  import { onTvChange } from '$lib/remote.svelte';
   import ShowArt from '$lib/ShowArt.svelte';
   import TrackList from '$lib/TrackList.svelte';
   import WatchedMark from '$lib/WatchedMark.svelte';
@@ -57,6 +58,8 @@
       error = null;
     } else error = r.error ?? 'Could not load this playlist.';
   }
+
+  onTvChange(load);
 
   $effect(() => {
     void id;

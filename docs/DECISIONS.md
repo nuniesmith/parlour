@@ -4048,3 +4048,23 @@ with a word.
     place for when it is back, as in the other playlists.
   - The apps don't show these offline, though a downloaded title still plays from
     Downloads.
+- **D190. A phone, a tablet or a browser is the remote of a TV that has Parlour open.**
+  Decided 2026-12-29. The owner asked for what Emby's cast button does.
+  - The TV button lists the TVs that are on. Once one is chosen, Play on a film, an
+    episode, an extra or a channel starts it there, with the edition and the playlist it
+    was pressed with. A bar at the bottom, and a page of its own, pause it, move it, go to
+    what follows and stop it.
+  - Parlour's own app on the TV does the playing. Google's Cast was left out, because a
+    Fire TV doesn't receive it.
+  - Only the profile that is chosen on the TV sees it, or that it is on at all. The TV
+    loads the title itself, so what may play there is decided where it always is.
+  - A TV is on while Parlour is in view there. It keeps one request open, which the server
+    answers with the next order. An order the TV hasn't done within five seconds is
+    dropped, and the phone says so: nothing starts an hour later in an empty room.
+  - Nothing is stored. After a restart of the server a TV is back with its next request.
+    An app that is opened anew plays on the phone again.
+  - Music, books, podcasts and radio start on the TV itself, because the queue belongs to
+    the device that plays it. A phone can pause, move and stop them there.
+  - Two phones can hold one TV. It does what they ask in turn.
+  - Not in it: the volume, the captions and the language, which the TV's own remote
+    changes, and waking a TV that sleeps.

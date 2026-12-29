@@ -40,6 +40,7 @@ digest) and what you did.
 | QSV (Intel, Tiger Lake or newer) | Sullivan | Deferred (D109) | 2026-12-21: no Intel GPU. |
 | VA-API (AMD) | Sullivan | Deferred (D109) | 2026-12-21: no AMD GPU. |
 | Fallback to the next backend | | Deferred (D109) | Only software works on Sullivan, so there is nothing to fall back from. |
+| A phone as the remote of the TV (D190) | Fire TV | Untested | Tried between simulators, unit tests and a stand-in only. |
 | Off-peak conversion reused during playback | Sullivan | Untested | 2026-12-21: `PARLOUR_PRETRANSCODE_UTC` is unset; no off-peak jobs exist. |
 
 ## Private route and providers · R21-11
@@ -108,6 +109,17 @@ Intel, then VA-API on AMD. For each host, record:
   file alone does not establish MSE support. Record **usable**, **failed**
   or **unconfirmed** for MSE/hls.js separately from native playback. Use
   that result to decide whether to bring forward the native TV app.
+
+## A phone as the remote of a Fire TV · V5
+
+- [ ] Open Parlour on the TV and choose the same profile on a phone. The TV
+  button on the phone's Home must list the TV by the name it has in its own
+  settings. Choose it and press Play on a film: it should start on the TV
+  within a few seconds. From the phone pause, move, go to the next episode
+  and stop. Then use the TV's own remote: the phone follows within 2 s.
+- [ ] Press Home on the TV's remote: within about 10 s the phone says that the
+  TV is no longer on. Leave Parlour open until the screen saver starts, and
+  note whether the phone still lists the TV. Wake it: it must be back.
 
 ## Parked truck · T7
 

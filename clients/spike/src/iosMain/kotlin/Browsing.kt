@@ -269,13 +269,11 @@ internal fun LazyListScope.films(api: Phone, page: FilmsPage, columns: Int, enab
 
 /** [above]: room for the picture behind the page. */
 internal fun LazyListScope.detail(api: Phone, video: Video, above: Dp, edition: Edition?, pick: (String) -> Unit, next: Video?, related: List<Video>?, signal: String?, enabled: Boolean, watch: (Video) -> Unit, open: (Video) -> Unit, openPerson: (String) -> Unit, openFilms: (Long) -> Unit,
-                                  mark: (played: Boolean?, favorite: Boolean?) -> Unit, rate: (String?) -> Unit, offline: Boolean, download: @Composable () -> Unit) {
+                                  mark: (played: Boolean?, favorite: Boolean?) -> Unit, rate: (String?) -> Unit, offline: Boolean, remote: Remote?, tvs: () -> Unit, download: @Composable () -> Unit) {
     item(key = "head") { Column(Modifier.padding(top = above)) { TitleHead(video, open.takeUnless { offline }, poster = { Poster(api, video, it) }) } }
-    next?.let { item(key = "next") { Button({ watch(it) }, Modifier.fillMaxWidth(), enabled = enabled) { Text(listOfNotNull("Play", it.episodeLabel).joinToString(" ")) } } }
+    next?.let { item(key = "next") { PlayRow(listOfNotNull("Play", it.episodeLabel).joinToString(" "), enabled, remote, tvs) { watch(it) } } }
     if (video.kind in listOf("movie", "episode")) item {
-        Button({ watch(video) }, Modifier.fillMaxWidth(), enabled = enabled && video.available != false) {
-            Text(video.playLabel)
-        }
+        PlayRow(video.playLabel, enabled && video.available != false, remote, tvs) { watch(video) }
         if (edition != null) Picker(edition.label, video.editions.orEmpty().map { it.label to { pick(it.fileId) } }, "Edition: ${edition.label}", enabled)
     }
     if (!offline) item(key = "acts") { TitleActs(video, signal, enabled, mark, rate) { close ->

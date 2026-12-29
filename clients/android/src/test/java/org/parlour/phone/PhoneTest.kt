@@ -134,7 +134,7 @@ class PhoneTest {
         val movie = """{"id":"a","kind":"movie","title":"Breakwater","year":2025}"""
         val profiles = """[{"id":"b","name":"Alex","has_pin":false},{"id":"c","name":"Family","has_pin":true}]"""
         var signed = false
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
+        val client = OkHttpClient.Builder().addInterceptor(noPhone).addInterceptor { chain ->
             val request = chain.request()
             val result = when (request.url.encodedPath.substringAfter("/api/v1/")) {
                 "auth/devices/sign-in" -> if (signed) """{"token":"fixture","user":{"id":"u","username":"alex","is_admin":false}}""" else {

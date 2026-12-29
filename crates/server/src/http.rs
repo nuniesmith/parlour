@@ -77,6 +77,8 @@ pub struct AppState {
     /// T1 (D67): the last test of what can encode here.
     /// `transcoding::spawn` tests at start.
     pub transcoding: std::sync::Arc<crate::transcoding::TranscodeState>,
+    /// D190: the TVs that are on, for the phones that control them.
+    pub televisions: std::sync::Arc<crate::televisions::Televisions>,
 }
 
 impl AppState {
@@ -103,6 +105,7 @@ impl AppState {
             apple_search_base: parlour_catalog::podcast_directory::APPLE_SEARCH_BASE.to_string(),
             radio_browser: parlour_catalog::radio::RadioBrowser::new(None),
             transcoding: std::sync::Arc::new(crate::transcoding::TranscodeState::new()),
+            televisions: std::sync::Arc::default(),
         }
     }
 }
@@ -169,6 +172,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::bookmarks::routes())
         .merge(crate::sync::routes())
         .merge(crate::offline::routes())
+        .merge(crate::televisions::routes())
         .fallback(fallback)
         // CL6 reading 2: the framework's plain-text rejections answer
         // in the API's JSON error shape too.

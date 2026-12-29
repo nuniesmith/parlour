@@ -22,6 +22,7 @@ unit tests.** Android and Fire TV have not run on a real device yet
 | Player: resume, audio, captions, skip intro, next episode, "Still watching?" | Yes | Yes | Yes | Yes |
 | Thumbnails while scrubbing | Yes | The video itself moves (D148) | Yes | Yes |
 | Picture-in-picture | Yes | Yes | Yes | No, by design (D128) |
+| Playing on a TV, with this device as its remote (D190) | Yes | Yes | Yes | It is the TV |
 | Audiobooks: shelves, chapters, bookmarks, series, authors | Yes | Yes | Yes | Yes |
 | Podcasts: episodes, chapters, transcripts, people, support links | Yes | Yes | Yes | Yes |
 | Paying a podcast from your own wallet, once or while listening (D155, D156) | No, by design (D53) | Yes, untried with a real wallet | Yes, untried with a real wallet | No, by design |

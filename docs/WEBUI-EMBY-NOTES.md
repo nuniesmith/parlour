@@ -206,8 +206,10 @@ should show the same anatomy with *its* reasons
   for the S:E line. `POST /api/v1/admin/sessions/{id}/stop`
   revokes the stream tokens issued to that profile for that
   file and marks the session stopped; the player's next
-  heartbeat gets 409 and says why. There is no remote pause
-  — the card has one Stop control and says so. Cards live
+  heartbeat gets 409 and says why. An admin can't pause
+  someone's player: the card has one Stop control and says
+  so. Whoever watches can pause a TV from their own phone
+  or browser (D190). Cards live
   in `web/src/lib/NowPlaying.svelte` on the Dashboard
   (UI6 gives Sessions its own page). Session state is
   in-memory, as in P8: a server restart forgets live

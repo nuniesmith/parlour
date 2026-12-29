@@ -12,7 +12,7 @@ for one developer with AI assistance, not promises.
 - [x] V2 (M) A film series as a collection, filled in from TMDB (D187).
 - [x] V3 (M) Trailers and extras from the film's own folder (D188).
 - [x] V4 (M) Playlists for films and episodes (D189).
-- [ ] V5 (L) The phone as a remote for what plays on the TV.
+- [x] V5 (L) The phone as a remote for what plays on the TV (D190).
 - [ ] V6 (M) HEVC from Oryx's card, for a sharper picture away from home.
 - [ ] V7 (S) The first numbered release, with a README that knows about music.
 

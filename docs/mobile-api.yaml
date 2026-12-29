@@ -891,6 +891,41 @@ paths:
     delete:
       responses:
         '204': {description: Deleted}
+  /api/v1/televisions:
+    get:
+      responses:
+        '200':
+          description: This profile's TVs that are on, and what they play (D190)
+          content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Tv'}}}}
+  /api/v1/televisions/{id}/orders:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/TvOrder'}}}
+      responses:
+        '200':
+          description: The TV did it, and plays this now
+          content: {application/json: {schema: {$ref: '#/components/schemas/Tv'}}}
+        '404': {description: 'It isn''t on, or didn''t do it within 5 seconds. It won''t do it later either.'}
+  /api/v1/televisions/listen:
+    post:
+      description: A TV's own request, open for as long as the app is in view. It is answered with the next order, or with none after 15 seconds. Then the TV asks again, naming the order it did; until it does, it is given the same one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string}
+                playing: {$ref: '#/components/schemas/TvPlaying'}
+                done: {type: string, format: uuid, nullable: true}
+      responses:
+        '200':
+          description: What to do next, if anything
+          content: {application/json: {schema: {$ref: '#/components/schemas/TvTold'}}}
 components:
   parameters:
     Id: {name: id, in: path, required: true, schema: {type: string, format: uuid}}
@@ -1773,3 +1808,38 @@ components:
         id: {type: string}
         position_ms: {type: integer, format: int64}
         title: {type: string, description: May be empty.}
+    Tv:
+      type: object
+      required: [id, name]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        playing: {$ref: '#/components/schemas/TvPlaying'}
+    TvPlaying:
+      type: object
+      required: [title, position_ms, paused, loading, next]
+      properties:
+        title: {type: string}
+        line: {type: string, nullable: true, description: 'The show and episode, the programme or the artist.'}
+        artwork: {type: string, nullable: true, description: 'Its picture, as a path under /api/v1/.'}
+        position_ms: {type: integer, format: int64}
+        duration_ms: {type: integer, format: int64, nullable: true, description: 'None for what has no end, such as a channel.'}
+        paused: {type: boolean}
+        loading: {type: boolean, description: 'Opening, or waiting for the stream.'}
+        problem: {type: string, nullable: true, description: 'Why it doesn''t play, as the TV''s screen says it.'}
+        next: {type: boolean, description: Whether something follows.}
+    TvOrder:
+      type: object
+      required: [action]
+      properties:
+        id: {type: string, description: 'The server''s, for the TV to name once it did it.'}
+        action: {type: string, description: 'watch, tune, pause, resume, seek, next or stop.'}
+        item_id: {type: string, description: 'For watch: a film, episode or extra, from where the profile left it.'}
+        file_id: {type: string, nullable: true, description: 'For watch: a file of the edition to play (D158).'}
+        playlist_id: {type: string, nullable: true, description: 'For watch: the playlist it plays from (D189).'}
+        channel_id: {type: string, description: For tune.}
+        position_ms: {type: integer, format: int64, description: For seek.}
+    TvTold:
+      type: object
+      properties:
+        order: {$ref: '#/components/schemas/TvOrder'}

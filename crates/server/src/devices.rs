@@ -184,6 +184,10 @@ pub const BEARER_ROUTES: &[(&str, &[&str])] = &[
     ("/api/v1/items/{id}/download", &["POST"]),
     ("/api/v1/items/{id}/next-episodes", &["GET"]),
     ("/api/v1/sync/progress", &["POST"]),
+    // A TV, and the phones that are its remote (D190).
+    ("/api/v1/televisions", &["GET"]),
+    ("/api/v1/televisions/listen", &["POST"]),
+    ("/api/v1/televisions/{id}/orders", &["POST"]),
 ];
 
 /// Whether a device token may be used for `method` on the route

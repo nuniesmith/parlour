@@ -536,7 +536,7 @@
     position: fixed;
     left: 0;
     right: 0;
-    bottom: var(--music-bar, 0);
+    bottom: calc(var(--music-bar, 0px) + var(--tv-bar, 0px));
     z-index: 20;
     display: flex;
     align-items: center;

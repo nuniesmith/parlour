@@ -82,6 +82,7 @@ internal object Icons {
     val home = icon("M4 11 L12 4 L20 11 V20 H14.5 V14 H9.5 V20 H4 Z")
     val search = icon("M4.5 10.5 A6 6 0 1 0 16.5 10.5 A6 6 0 1 0 4.5 10.5 M15 15 L20 20")
     val tv = icon("M3.5 7.5 H20.5 V19 H3.5 Z M8 3.5 L12 7.5 L16 3.5")
+    val screen = icon("M3 5 H21 V16.5 H3 Z M8.5 20 H15.5 M10.3 8 L14.8 10.75 L10.3 13.5 Z")
     val download = icon("M12 4 V15 M7.5 10.5 L12 15 L16.5 10.5 M4.5 19.5 H19.5")
     val settings = icon("M4 7 H11 M15 7 H20 M11 7 A2 2 0 1 0 15 7 A2 2 0 1 0 11 7 M4 17 H7 M11 17 H20 M7 17 A2 2 0 1 0 11 17 A2 2 0 1 0 7 17")
     val film = icon("M4 5 H20 V19 H4 Z M8 5 V19 M16 5 V19 M4 12 H20")
@@ -190,11 +191,12 @@ internal fun RowTitle(title: String, all: (() -> Unit)? = null, modifier: Modifi
         if (all != null) Text("  ›", Modifier.clearAndSetSemantics {}, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleLarge)
     }
 
-/** Home's first line on a phone: whose Home it is, too. */
+/** Home's first line on a phone: whose Home it is, too. [tvs]: opens the TVs it can play on (D190). */
 @Composable
-internal fun HomeHead(viewer: Viewer?, enabled: Boolean, settings: () -> Unit) =
-    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-        Text("Parlour", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.headlineMedium)
+internal fun HomeHead(viewer: Viewer?, enabled: Boolean, remote: Remote?, tvs: () -> Unit, settings: () -> Unit) =
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+        Text("Parlour", Modifier.weight(1f), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.headlineMedium)
+        if (remote != null) TvButton(remote, enabled, tvs)
         if (viewer != null) Avatar(viewer, Modifier.clip(CircleShape).clickable(enabled = enabled, role = Role.Button, onClick = settings)
             .clearAndSetSemantics { contentDescription = "Settings for ${viewer.name}"; role = Role.Button; onClick { settings(); true } })
     }

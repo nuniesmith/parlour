@@ -155,7 +155,7 @@ class BrowsingTest {
     private fun start() {
         // Dialogs too: each has a window of its own.
         androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(!isTv)
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
+        val client = OkHttpClient.Builder().addInterceptor(noPhone).addInterceptor { chain ->
             val url = chain.request().url
             val path = url.encodedPath.substringAfter("/api/v1/")
             val method = chain.request().method

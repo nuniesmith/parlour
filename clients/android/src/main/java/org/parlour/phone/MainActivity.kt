@@ -57,7 +57,12 @@ import withOthers
 import OnNowTile
 import Places
 import Pulled
+import Remote
 import Returning
+import TvBar
+import Following
+import onTv
+import televisions
 import opened
 import rememberOnNow
 import title
@@ -87,6 +92,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import parlour.api.*
@@ -151,6 +159,10 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
     var playing by remember { mutableStateOf<Video?>(null) }
     /** The playlist it plays from (D189). */
     var list by remember { mutableStateOf(emptyList<Video>()) }
+    /** A file of the edition it plays (D158). */
+    var file by remember { mutableStateOf<String?>(null) }
+    /** Counts what was started, so that one title takes the place of another (D190). */
+    var started by remember { mutableIntStateOf(0) }
     var saved by remember { mutableStateOf(accounts.names()) }
     var admin by remember { mutableStateOf(false) }
     var viewer by remember { mutableStateOf("") }
@@ -166,6 +178,9 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
     var locked by remember { mutableStateOf<Owner?>(null) }
     /** The channel that was opened, while the TV screen is. */
     var tuned by remember { mutableStateOf<Channel?>(null) }
+    /** On a phone, the TV it is the remote of; on a TV, what a phone finds on it (D190). */
+    var remote by remember { mutableStateOf<Remote?>(null) }
+    val tv = remember { TvSet() }
     /** The web admin page that is open. */
     var managing by remember { mutableStateOf<String?>(null) }
 
@@ -190,7 +205,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
             selected != null -> selected = null
             profiles != null -> { profiles = null; password = ""; if (pages.isEmpty()) api = null }
             pages.size > 1 -> pages.removeAt(pages.lastIndex)
-            else -> { pages.clear(); api = null; saved = accounts.names(); owners = listening.owners(); locked = null }
+            else -> { pages.clear(); api = null; remote = null; saved = accounts.names(); owners = listening.owners(); locked = null }
         }
     }
     fun leavePlayer() {
@@ -202,12 +217,44 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
                 catch (e: IOException) { if (held == null) throw e else api!! }
             if (active === api) { held?.let { seen!!.detail = active.phone.detail(it) }; return@request }
             // Another address may answer now.
-            if (active.base != api?.base) { personal = personal?.let { Personal(active.phone, it.viewer) }; asking = Asking(active.phone); likes = Likes(active.phone); recent = RecentSearches(active.phone) }
+            if (active.base != api?.base) { personal = personal?.let { Personal(active.phone, it.viewer) }; asking = Asking(active.phone); likes = Likes(active.phone); recent = RecentSearches(active.phone)
+                remote = remote?.let { old -> Remote(active.phone, scope).also { new -> old.tv?.let(new::take) } } }
             personal?.changed()
             listening.keep?.let { listening.hold(active, it.owner) }
             api = active
             seen?.detail?.let { seen.detail = active.phone.detail(it.id) }
         }
+    }
+    /** Plays it in place of whatever plays. */
+    fun start(video: Video, from: List<Video>, edition: String?) { listening.rest(); tuned = null; tv.shown = null; list = from; file = edition; started++; playing = video }
+    fun start(channel: Channel) { listening.rest(); playing = null; tv.shown = null; started++; tuned = channel }
+    suspend fun obey(order: TvOrder) {
+        val phone = api!!.phone
+        when (order.action) {
+            "watch" -> start(phone.detail(order.itemId!!), order.playlistId?.let { phone.playlist(it) }?.items.orEmpty().mapNotNull { it.video }, order.fileId)
+            "tune" -> start(phone.channel(order.channelId!!))
+            "stop" -> if (playing != null) leavePlayer() else if (tuned != null) tuned = null else listening.close()
+            else -> (tv.shown.takeIf { playing != null || tuned != null } ?: listening).take(order)
+        }
+    }
+    if (isTv) {
+        val context = LocalContext.current
+        val life = LocalLifecycleOwner.current.lifecycle
+        // Once somebody chose who is watching.
+        val own = api?.takeIf { pages.isNotEmpty() && profiles == null }
+        LaunchedEffect(own) { if (own != null) life.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            tv.obey(own.phone, tvName(context), { (playing?.onTv() ?: tuned?.onTv())?.let { tv.shown?.now() ?: it } ?: listening.now() }, ::obey)
+        } }
+    }
+    Following(remote, pages.lastOrNull()?.tvs == true)
+    // What was watched on the TV, on the pages of this phone.
+    LaunchedEffect(remote?.changes) {
+        if ((remote?.changes ?: 0) == 0) return@LaunchedEffect
+        personal?.changed()
+        val seen = pages.lastOrNull() ?: return@LaunchedEffect
+        try { seen.detail?.let { seen.detail = api!!.phone.detail(it.id) } }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* What it showed before still stands. */ }
     }
     // Home again after something that changes its rows, once it is back in view.
     LaunchedEffect(personal, personal?.stale, pages.size == 1, playing == null) {
@@ -283,13 +330,13 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
         if (playing != null) leavePlayer() else back()
     }
     playing?.let { video ->
-        Watch(accounts, address, video, video.edition(pages.lastOrNull()?.edition, api?.keep, api?.offline == true)?.fileId, api, list, ::leavePlayer)
+        key(started) { Watch(accounts, address, video, file, api, list, { tv.shown = it }, ::leavePlayer) }
         return
     }
 
     tuned?.let { channel ->
         BackHandler { tuned = null }
-        LiveWatch(api!!, channel) { tuned = null }
+        key(started) { LiveWatch(api!!, channel, { tv.shown = it }) { tuned = null } }
         return
     }
 
@@ -324,7 +371,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
         }).of(chosen.id)
         // Before anything else can fail: the server is on this one now, and nothing of
         // the profile before may stay on screen, or to send from.
-        pages.clear(); shelves = null; personal = null; likes = null; recent = null; asking = null; boosts = null
+        pages.clear(); shelves = null; personal = null; likes = null; recent = null; asking = null; boosts = null; remote = null
         api = active
         viewer = chosen.id
         accounts.server(address)?.let { listening.hold(active, Owner(it, chosen.id, chosen.name, chosen.hasPin, address)) }
@@ -336,6 +383,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
         likes = Likes(active.phone)
         recent = RecentSearches(active.phone)
         asking = Asking(active.phone)
+        if (!isTv) remote = Remote(active.phone, scope)
         boosts = purse?.let { with -> accounts.server(address)?.let { Boosts.of(active.phone, with, it, chosen.id) } }?.also { it.startSettling() }
         pages.add(Page("Home", first))
         profiles = null
@@ -348,7 +396,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
         val away = Connection(owner.address, offline = true)
         listening.hold(away, owner)
         address = owner.address; viewer = owner.viewer; admin = false; pin = ""; locked = null
-        personal = null; asking = null; boosts = null; shelves = null; likes = Likes(away.phone)
+        personal = null; asking = null; boosts = null; remote = null; shelves = null; likes = Likes(away.phone)
         api = away
         pages.add(Page("Downloads", downloads = true))
     }
@@ -529,8 +577,13 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
                 val films = active.phone.films(collection)
                 pages.add(Page(films.name, films = FilmsPage(films)).apply { left = films.items?.firstOrNull()?.id })
             }
-            fun watch(video: Video, from: List<Video> = emptyList()) { if (job == null) { listening.rest(); list = from; playing = video } }
-            fun watch(channel: Channel) { chosen(); if (job == null) { listening.rest(); tuned = channel } }
+            val taken = remote?.takeIf { it.tv != null }
+            fun watch(video: Video, from: List<Video> = emptyList()) {
+                if (taken != null) taken.watch(video, page.playlist?.playlist?.id?.takeIf { from.isNotEmpty() }, page.edition)
+                else if (job == null) start(video, from, video.edition(page.edition, active.keep, active.offline)?.fileId)
+            }
+            fun watch(channel: Channel) { chosen(); if (taken != null) taken.tune(channel) else if (job == null) start(channel) }
+            fun openTvs() { pages.add(Page("TV", tvs = true)) }
             fun listen(station: Station) = chosen().also { listening.tune(active, address, viewer, station) }
             fun songs() = listening.songs(active, address, viewer).also { chosen() }
             fun openAlbum(id: String) = request { chosen(); active.phone.album(id).let { pages.add(Page(it.title, album = it)) } }
@@ -573,9 +626,9 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
             val places = @Composable { Places(!busy, ::openDiscover, ::openRequests) }
             Dragged(page.scroll)
             Pulled({ request { pages.first().browse = active.read("home"); personal?.load(); asking?.news() } }.takeIf { !isTv && page.browse != null }, busy) { key(page) { LazyColumn(state = page.scroll, verticalArrangement = Arrangement.spacedBy(PAGE_GAP), contentPadding = PaddingValues(side, 0.dp, side, 32.dp)) {
-                if (page.detail == null && page.heard == null && page.show == null && page.playlist == null && page.collection == null && page.series == null && page.author == null && page.wish == null && page.programme == null && page.transcript == null && page.album == null && page.artist == null && page.person == null && page.films == null && !page.nowPlaying && page.lyrics == null && page.boost == null && (isTv || page.browse == null)) item { Heading(page.title) }
+                if (page.detail == null && page.heard == null && page.show == null && page.playlist == null && page.collection == null && page.series == null && page.author == null && page.wish == null && page.programme == null && page.transcript == null && page.album == null && page.artist == null && page.person == null && page.films == null && !page.nowPlaying && page.lyrics == null && page.boost == null && !page.tvs && (isTv || page.browse == null)) item { Heading(page.title) }
                 page.browse?.let { data ->
-                    if (!isTv) item(key = "head") { HomeHead(personal?.viewer, !busy) { show(Tab.SETTINGS) } }
+                    if (!isTv) item(key = "head") { HomeHead(personal?.viewer, !busy, remote, ::openTvs) { show(Tab.SETTINGS) } }
                     if (isTv) item(key = "search") { SideButton({ page.left = "search"; pages.add(Page("Search", finder = active.finder())) },
                         Modifier.fillMaxWidth().remoteFocus(page.left == "search" || page.left == null && libraries.isEmpty())) { Text("Search") } }
                     // Next to wide buttons: from the library tiles, the remote would pass it by.
@@ -650,7 +703,8 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
                 page.radio?.let { radio(active, page, it, listening.radio, ::listen) { change -> request { change() } } }
                 page.detail?.let { video -> detail(active, page, video, above, personal?.feedback?.get(video.id), !busy, { watch(it) }, ::open, ::openPerson, ::openFilms,
                     { played, favorite -> request { page.detail = video.copy(userState = active.phone.mark(video.id, played, favorite)); personal?.changed() } }, listening::remove,
-                    { signal -> request { personal?.rate(video.id, signal) } }) }
+                    { signal -> request { personal?.rate(video.id, signal) } }, remote, ::openTvs) }
+                if (page.tvs) remote?.let { televisions(it, personal?.viewer?.name.orEmpty(), { chosen -> if (chosen.playing == null) pages.remove(page) }) { path, modifier -> Shown(active, path, modifier) } }
                 asking?.let { asking ->
                     if (page.discover) discover(active, page, asking, ::openWish)
                     // The web's page needs a touch screen, as the admin ones do.
@@ -679,6 +733,9 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
             }
         } }
         Column(Modifier.padding(horizontal = side)) {
+        remote?.takeIf { page?.tvs != true || profiles != null }?.let { far ->
+            TvBar(far, { pages.add(Page("TV", tvs = true)); Unit }.takeIf { page != null && profiles == null }) { path, modifier -> Shown(api!!, path, modifier) }
+        }
         listening.radio?.let { MiniRadio(listening.api!!, it, listening::close) }
         listening.music?.takeIf { page?.nowPlaying != true || profiles != null }?.let { music ->
             fun open() {
@@ -709,5 +766,8 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
         }
     } } }
 }
+
+/** What a TV shows, whole: a poster, a cover or a logo. */
+@Composable private fun Shown(api: Connection, path: String, modifier: Modifier) { artwork(api, path)?.let { Image(it, null, modifier, contentScale = ContentScale.Fit) } }
 
 @Composable private fun Heading(text: String) = Text(text, style = MaterialTheme.typography.headlineSmall)
