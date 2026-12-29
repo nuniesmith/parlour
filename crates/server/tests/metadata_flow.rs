@@ -66,6 +66,7 @@ async fn stub_movie(AxumPath(id): AxumPath<i64>) -> Result<Json<Value>, axum::ht
             "keywords":{"keywords":[{"name":"coast"}]},"vote_count":78,
             "recommendations":{"results":[{"id":45},{"id":8}]},"similar":{"results":[{"id":9}]},
             "poster_path": "/poster101.jpg", "backdrop_path": "/backdrop101.jpg",
+            "belongs_to_collection": {"id": 70, "name": "Tale Collection", "poster_path": "/tales.png"},
             "genres": [{"name": "Drama"}],
             "external_ids": {"imdb_id": "tt0000101", "tvdb_id": null},
             "release_dates": {"results": [
@@ -77,6 +78,7 @@ async fn stub_movie(AxumPath(id): AxumPath<i64>) -> Result<Json<Value>, axum::ht
         }),
         201 | 202 => json!({
             "id": id, "title": "Ambiguous Tale", "release_date": "2020-01-01",
+            "belongs_to_collection": {"id": 70, "name": "Tale Collection", "poster_path": "/tales.png"},
             "overview": "One of them.", "runtime": 88, "vote_average": 6.0,
             "poster_path": "/poster201.jpg",
             "genres": [{"name": "Comedy"}],
@@ -124,7 +126,7 @@ const PHOTO: &[u8] = b"\x89PNG\r\n\x1a\nAda";
 
 async fn stub_image(AxumPath((size, file)): AxumPath<(String, String)>) -> Vec<u8> {
     match (size.as_str(), file.as_str()) {
-        ("w300", "ada.png") => PHOTO.to_vec(),
+        ("w300", "ada.png" | "tales.png") => PHOTO.to_vec(),
         _ => b"FAKEJPEGDATA".to_vec(),
     }
 }
@@ -421,6 +423,16 @@ async fn metadata_flow_end_to_end() {
     assert_eq!(ranked, [45, 8, 9]);
     // D186: the match says where Ada's picture is. A title matched before that
     // was kept learns it from the refresh, unless its Ada is someone else.
+    // D187: so it is with a film's collection.
+    let placed = async || -> Vec<(i64, String)> {
+        sqlx::query_as(
+            "SELECT collection_id, released_on::text FROM film_collection_items WHERE item_id=$1",
+        )
+        .bind(film)
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
     for (is, was, learns) in [(501, "matched", true), (777, "", false), (501, "", true)] {
         if was.is_empty() {
             sqlx::query("UPDATE people SET tmdb_id=$1,photo_url=NULL WHERE name='Ada Actor'")
@@ -428,13 +440,15 @@ async fn metadata_flow_end_to_end() {
                 .execute(&pool)
                 .await
                 .unwrap();
-            sqlx::query("DELETE FROM tmdb_recommendations WHERE item_id=$1")
-                .bind(film)
-                .execute(&pool)
-                .await
-                .unwrap();
+            for forget in [
+                "DELETE FROM tmdb_recommendations WHERE item_id=$1",
+                "DELETE FROM film_collection_items WHERE item_id=$1",
+            ] {
+                sqlx::query(forget).bind(film).execute(&pool).await.unwrap();
+            }
             refresh(&pool, &tmdb).await.unwrap();
         }
+        assert_eq!(placed().await, [(70, "2021-05-01".to_string())]);
         let known: bool = sqlx::query_scalar(
             "SELECT photo_url LIKE '%/images/w300/ada.png' IS TRUE FROM people WHERE name='Ada Actor'",
         )
@@ -747,6 +761,23 @@ async fn metadata_flow_end_to_end() {
         .iter()
         .any(|i| i["kind"] == json!("poster")
             && i["path"].as_str().map(|p| !p.is_empty()) == Some(true)));
+    // D187: its second film makes it a collection, with a poster of its own.
+    let tales = &detail["collection"];
+    assert_eq!(tales["film_count"], 2, "{tales}");
+    assert_eq!(tales["items"][0]["title"], "Test Movie");
+    let poster = client
+        .http
+        .get(format!(
+            "{}/api/v1/{}",
+            client.base,
+            tales["picture"].as_str().unwrap()
+        ))
+        .header("Cookie", format!("parlour_session={cookie}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(poster.status(), 200);
+    assert_eq!(poster.bytes().await.unwrap(), PHOTO);
     // Nobody is told where files and pictures lie, and only an admin why a
     // file couldn't be read, which names its place (R25-32).
     let broken = "UPDATE media_files SET probe_error = path WHERE item_id = $1::uuid";

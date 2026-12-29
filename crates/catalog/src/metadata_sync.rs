@@ -165,6 +165,10 @@ pub(crate) async fn forget_record(
         .bind(item_id)
         .execute(&mut *conn)
         .await?;
+    sqlx::query("DELETE FROM film_collection_items WHERE item_id = $1")
+        .bind(item_id)
+        .execute(&mut *conn)
+        .await?;
     sqlx::query(
         "UPDATE media_items SET tmdb_id = NULL, tvdb_id = NULL, imdb_id = NULL,
                 overview = NULL, content_rating = NULL, genres = '{}', vote_average = NULL,
@@ -305,6 +309,7 @@ pub async fn apply_details<P: MetadataProvider>(
         .await?;
     }
     save_photos(pool, &details.cast).await?;
+    save_collection(pool, item_id, details).await?;
 
     for (kind, variant, url) in [
         ("poster", "original", &details.poster_url),
@@ -322,7 +327,8 @@ pub async fn apply_details<P: MetadataProvider>(
     if item.kind == "series" {
         let seasons: Vec<(Uuid, i32)> = sqlx::query_as(
             "SELECT id, season_number FROM media_items
-             WHERE parent_id = $1 AND kind = 'season' AND season_number IS NOT NULL",
+             WHERE parent_id = $1 AND kind = 'season' AND season_number IS NOT NULL
+             ORDER BY season_number",
         )
         .bind(item_id)
         .fetch_all(pool)
@@ -377,6 +383,45 @@ pub(crate) async fn save_photos(
     .execute(pool)
     .await?;
     Ok(())
+}
+
+/// Remember which of TMDB's collections a film is in, if any (D187).
+pub(crate) async fn save_collection(
+    pool: &parlour_db::PgPool,
+    item_id: Uuid,
+    details: &Details,
+) -> Result<(), sqlx::Error> {
+    let Some(c) = &details.collection else {
+        sqlx::query("DELETE FROM film_collection_items WHERE item_id = $1")
+            .bind(item_id)
+            .execute(pool)
+            .await?;
+        return Ok(());
+    };
+    sqlx::query(
+        "WITH known AS (
+             INSERT INTO film_collections (tmdb_id, name, poster_url) VALUES ($2, $3, $4)
+             ON CONFLICT (tmdb_id) DO UPDATE
+                 SET name = EXCLUDED.name, poster_url = EXCLUDED.poster_url
+             RETURNING tmdb_id)
+         INSERT INTO film_collection_items (item_id, collection_id, released_on)
+         SELECT $1, tmdb_id, $5 FROM known
+         ON CONFLICT (item_id) DO UPDATE
+             SET collection_id = EXCLUDED.collection_id, released_on = EXCLUDED.released_on",
+    )
+    .bind(item_id)
+    .bind(c.id)
+    .bind(&c.name)
+    .bind(&c.poster_url)
+    .bind(c.released_on.as_deref().and_then(date))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// A provider's date, such as `1999-03-31`.
+fn date(text: &str) -> Option<chrono::NaiveDate> {
+    chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").ok()
 }
 
 /// Have the artwork job fetch a picture, unless the item has it. The one it
@@ -465,10 +510,7 @@ async fn save_episode(
     id: Uuid,
     ep: &EpisodeInfo,
 ) -> Result<(), sqlx::Error> {
-    let air_date = ep
-        .air_date
-        .as_deref()
-        .and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok());
+    let air_date = ep.air_date.as_deref().and_then(date);
     sqlx::query(
         "UPDATE media_items SET
              title = COALESCE($2, title), sort_title = COALESCE($3, sort_title),

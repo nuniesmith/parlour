@@ -4,7 +4,8 @@
 //! at all — from the profile, everywhere the grant is checked: library
 //! lists, the item page and its "similar" row, playback-info, the
 //! stream itself, artwork, Home (continue watching, recently added,
-//! the library tiles' counts, Latest) and search. A season or episode
+//! the library tiles' counts, Latest), search and film collections, which
+//! this flow is the test of (D187). A season or episode
 //! follows its series' rating. A hidden item answers 404, like one with
 //! no grant. Audiobooks aren't rated and stay. The cap is checked when
 //! set (the ladder's own names, any case), and lifting it brings
@@ -502,6 +503,106 @@ async fn max_rating_flow() {
     assert_eq!(titles_of(&page["similar"]), strs(&["Family Film"]));
     let page = adult.get(&format!("/api/v1/items/{kids_film}")).await;
     assert_eq!(page["similar"].as_array().unwrap().len(), 4);
+
+    // D187: a collection has the films a profile may open, in the order they
+    // came out. One film is none, and then nothing names it.
+    sqlx::query(
+        "INSERT INTO film_collections (tmdb_id, name, poster_url)
+         VALUES (71, 'Pier Collection', NULL), (70, 'harbour Collection', 'ftp://nowhere')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for (title, tmdb, collection, day) in [
+        ("Family Film", 1, 70, "2021-11-01"),
+        ("Kids Film", 2, 70, "2021-05-01"),
+        ("Adult Film", 3, 70, "2021-07-01"),
+        ("Mystery Film", 4, 71, "2017-01-01"),
+        ("Teen Film", 5, 71, "2019-01-01"),
+    ] {
+        sqlx::query(
+            "WITH film AS (UPDATE media_items SET tmdb_id = $2 WHERE title = $1 RETURNING id)
+             INSERT INTO film_collection_items (item_id, collection_id, released_on)
+             SELECT id, $3, $4::text::date FROM film",
+        )
+        .bind(title)
+        .bind(tmdb as i64)
+        .bind(collection as i64)
+        .bind(day)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    sqlx::query(
+        "INSERT INTO images (item_id, kind, variant, path)
+         SELECT id, 'poster', 'original', 'teen.jpg' FROM media_items WHERE title = 'Teen Film'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let in_order = |films: &Value| -> Vec<String> {
+        let films = films.as_array().unwrap().iter();
+        films.map(|f| f["title"].as_str().unwrap().into()).collect()
+    };
+    let page = |id: i64| format!("/api/v1/film-collections/{id}");
+    let kids_page = format!("/api/v1/items/{kids_film}");
+    let whole = ["Kids Film", "Adult Film", "Family Film"];
+    assert_eq!(
+        adult.get(&filters).await["collections"],
+        json!([
+            {"id": 70, "name": "harbour Collection", "film_count": 3,
+             "picture": "film-collections/70/artwork"},
+            {"id": 71, "name": "Pier Collection", "film_count": 2,
+             "picture": format!("items/{teen_film}/artwork/poster?v=w300")},
+        ])
+    );
+    let none = format!("/api/v1/libraries/{}/filters", libs["shows"]);
+    assert_eq!(adult.get(&none).await["collections"], json!([]));
+    assert_eq!(in_order(&adult.get(&page(70)).await["items"]), whole);
+    // A film's page has the others.
+    let its = &adult.get(&kids_page).await["collection"];
+    assert_eq!(its["name"], "harbour Collection");
+    assert_eq!(its["film_count"], 3);
+    assert_eq!(in_order(&its["items"]), whole[1..]);
+    // Its row stands above "More like this", which leaves its films out.
+    let more = adult
+        .get(&format!("/api/v1/recommendations?seed={kids_film}"))
+        .await;
+    assert_eq!(
+        titles_of(&more[0]["items"]),
+        strs(&["Mystery Film", "Teen Film"])
+    );
+
+    let theirs = kid.get(&page(70)).await;
+    assert_eq!(in_order(&theirs["items"]), ["Kids Film", "Family Film"]);
+    assert_eq!(theirs["film_count"], 2);
+    let list = kid.get(&filters).await;
+    assert_eq!(list["collections"].as_array().unwrap().len(), 1, "{list}");
+    assert_eq!(kid.status(&page(71)).await, 404);
+    // Its films by its name, though none has it in the title.
+    let found = kid.get("/api/v1/search?q=harbour").await;
+    assert_eq!(
+        titles_of(&found["items"]),
+        strs(&["Family Film", "Kids Film"])
+    );
+    let found = kid.get("/api/v1/search?q=collection").await;
+    assert_eq!(found["items"], json!([]));
+
+    // Two copies of one film are none either.
+    for alone in [
+        "UPDATE media_items SET tmdb_id = 2 WHERE title = 'Family Film'",
+        "DELETE FROM film_collection_items
+         WHERE item_id = (SELECT id FROM media_items WHERE title = 'Family Film')",
+    ] {
+        sqlx::query(alone).execute(&pool).await.unwrap();
+        assert_eq!(kid.get(&filters).await["collections"], json!([]));
+        assert_eq!(kid.get(&kids_page).await["collection"], Value::Null);
+        for id in [70, 71, 72] {
+            for path in [page(id), format!("{}/artwork", page(id))] {
+                assert_eq!(kid.status(&path).await, 404, "{path}");
+            }
+        }
+    }
 
     // Playback-info, the stream and the artwork.
     assert_eq!(

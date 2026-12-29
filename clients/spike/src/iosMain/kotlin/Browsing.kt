@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import parlour.api.Edition
+import parlour.api.FilmCollection
 import parlour.api.TranscriptHit
 import parlour.api.Video
 import kotlin.io.encoding.Base64
@@ -72,11 +73,13 @@ internal fun artwork(kind: String, id: String?, side: Int? = null, load: suspend
 @Composable
 private fun Poster(api: Phone, video: Video, modifier: Modifier) {
     val image by artwork("poster", video.posterId, load = api::poster)
-    Box(modifier.aspectRatio(2f / 3).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface)) {
-        val poster = image
-        if (poster != null) Image(poster, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else if (video.posterId == null) StandIn(video.seriesTitle ?: video.title, named = true)
-    }
+    PosterFrame(image, (video.seriesTitle ?: video.title).takeIf { video.posterId == null }, modifier)
+}
+
+@Composable
+private fun Poster(api: Phone, films: FilmCollection) {
+    val image by artwork("collection", films.picture, load = api::artwork)
+    PosterFrame(image, films.name.takeIf { films.picture == null }, Modifier.fillMaxWidth())
 }
 
 @Composable
@@ -140,24 +143,27 @@ private fun <T : Any> Choice(name: String, all: List<T>, chosen: T?, label: (T) 
         spoken = "$name: ${chosen?.let(label) ?: "all"}", filters = chosen != null)
 }
 
-internal fun LazyListScope.library(api: Phone, titles: LibraryTitles, columns: Int, enabled: Boolean, open: (Video) -> Unit) {
+internal fun LazyListScope.library(api: Phone, titles: LibraryTitles, columns: Int, enabled: Boolean, openFilms: (Long) -> Unit, open: (Video) -> Unit) {
     val filter = titles.filter
     item(key = "filters") { Column {
-        ChipRow {
-            listOf("title" to "Title", "added" to "Recently added", "year" to "Newest", "rating" to "Top rated").forEach { (sort, label) ->
-                Chip(filter.sort == sort, { titles.show(filter.copy(sort = sort)) }, label)
+        Views(titles)
+        if (!titles.collected) {
+            ChipRow {
+                listOf("title" to "Title", "added" to "Recently added", "year" to "Newest", "rating" to "Top rated").forEach { (sort, label) ->
+                    Chip(filter.sort == sort, { titles.show(filter.copy(sort = sort)) }, label)
+                }
             }
-        }
-        ChipRow {
-            // First, so it stays in sight.
-            if (filter.narrowed) TextButton({ titles.show(filter.cleared) }) { Text("Clear") }
-            Chip(filter.unwatched, { titles.show(filter.copy(unwatched = !filter.unwatched)) }, "Unwatched")
-            Chip(filter.favorite, { titles.show(filter.copy(favorite = !filter.favorite)) }, "Favourites")
-            titles.filters?.let { all ->
-                if (all.kinds.size > 1) Choice("Type", all.kinds, filter.kind, { if (it == "movie") "Movies" else "Series" }) { titles.show(filter.copy(kind = it)) }
-                Choice("Genre", all.genres, filter.genre) { titles.show(filter.copy(genre = it)) }
-                Choice("Rating", all.ratings, filter.rating) { titles.show(filter.copy(rating = it)) }
-                Choice("Year", all.years, filter.year) { titles.show(filter.copy(year = it)) }
+            ChipRow {
+                // First, so it stays in sight.
+                if (filter.narrowed) TextButton({ titles.show(filter.cleared) }) { Text("Clear") }
+                Chip(filter.unwatched, { titles.show(filter.copy(unwatched = !filter.unwatched)) }, "Unwatched")
+                Chip(filter.favorite, { titles.show(filter.copy(favorite = !filter.favorite)) }, "Favourites")
+                titles.filters?.let { all ->
+                    if (all.kinds.size > 1) Choice("Type", all.kinds, filter.kind, { if (it == "movie") "Movies" else "Series" }) { titles.show(filter.copy(kind = it)) }
+                    Choice("Genre", all.genres, filter.genre) { titles.show(filter.copy(genre = it)) }
+                    Choice("Rating", all.ratings, filter.rating) { titles.show(filter.copy(rating = it)) }
+                    Choice("Year", all.years, filter.year) { titles.show(filter.copy(year = it)) }
+                }
             }
         }
         var tries by remember { mutableStateOf(0) }
@@ -170,6 +176,9 @@ internal fun LazyListScope.library(api: Phone, titles: LibraryTitles, columns: I
         }
         if (failed) Retry("Could not load the filters.") { tries++ }
     } }
+    if (titles.collected) return tileGrid(titles.filters?.collections.orEmpty(), columns) { films, modifier ->
+        Tile(films.name, films.counts, enabled, modifier, { openFilms(films.id) }) { Poster(api, films) }
+    }
     grid(api, titles.videos, columns, enabled, open)
     if (titles.done) {
         if (titles.videos.isEmpty()) item { Text(filter.nothing) }
@@ -237,7 +246,7 @@ internal fun LazyListScope.person(api: Phone, page: PersonPage, columns: Int, en
     item(key = "person") {
         Refresh(page) { page.person = api.person(page.person.id) }
         val photo by artwork("person", page.person.photo, load = api::artwork)
-        PersonHead(page.person, photo)
+        PictureHead(page.person.name, page.person.counts) { Face(page.person.name, photo) }
     }
     page.person.shelves.forEach { (name, titles) ->
         item { RowTitle(name) }
@@ -245,8 +254,16 @@ internal fun LazyListScope.person(api: Phone, page: PersonPage, columns: Int, en
     }
 }
 
+internal fun LazyListScope.films(api: Phone, page: FilmsPage, columns: Int, enabled: Boolean, open: (Video) -> Unit) {
+    item(key = "films") {
+        Refresh(page) { page.films = api.films(page.films.id) }
+        PictureHead(page.films.name, page.films.counts) { Poster(api, page.films) }
+    }
+    grid(api, page.films.items.orEmpty(), columns, enabled, open)
+}
+
 /** [above]: room for the picture behind the page. */
-internal fun LazyListScope.detail(api: Phone, video: Video, above: Dp, edition: Edition?, pick: (String) -> Unit, next: Video?, related: List<Video>?, signal: String?, enabled: Boolean, watch: (Video) -> Unit, open: (Video) -> Unit, openPerson: (String) -> Unit,
+internal fun LazyListScope.detail(api: Phone, video: Video, above: Dp, edition: Edition?, pick: (String) -> Unit, next: Video?, related: List<Video>?, signal: String?, enabled: Boolean, watch: (Video) -> Unit, open: (Video) -> Unit, openPerson: (String) -> Unit, openFilms: (Long) -> Unit,
                                   mark: (played: Boolean?, favorite: Boolean?) -> Unit, rate: (String?) -> Unit, offline: Boolean, download: @Composable () -> Unit) {
     item(key = "head") { Column(Modifier.padding(top = above)) { TitleHead(video, open.takeUnless { offline }, poster = { Poster(api, video, it) }) } }
     next?.let { item(key = "next") { Button({ watch(it) }, Modifier.fillMaxWidth(), enabled = enabled) { Text(listOfNotNull("Play", it.episodeLabel).joinToString(" ")) } } }
@@ -268,5 +285,6 @@ internal fun LazyListScope.detail(api: Phone, video: Video, above: Dp, edition: 
         val photo by artwork("person", person.photo, load = api::artwork)
         Tile(person.name, person.characterName.orEmpty(), enabled && !offline && person.id != null, modifier, { person.id?.let(openPerson) }) { Face(person.name, photo) }
     }
+    if (!offline) video.collection?.let { films -> shelf(api, films.name, films.items, enabled, open) { openFilms(films.id) } }
     shelf(api, "More like this", related, enabled, open)
 }

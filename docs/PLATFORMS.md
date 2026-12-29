@@ -9,6 +9,7 @@ unit tests.** Android and Fire TV have not run on a real device yet
 |---|---|---|---|---|
 | Films and shows: browse, filter, search, details | Yes | Yes | Yes | Yes |
 | Cast with pictures, and what else someone is in (D186) | Yes | Yes | Yes | Yes |
+| A film's sequels as a collection, from TMDB (D187) | Yes | Yes | Yes | Yes |
 | Watched ticks, episodes left, jump to a letter (D163) | Yes | Yes | Yes | Yes, letter as a filter |
 | Marking a whole show or season, a favourites filter (D165) | Yes | Yes | Yes | Yes |
 | On now on Home (D164) | Yes | Yes | Yes | Yes |
@@ -25,7 +26,7 @@ unit tests.** Android and Fire TV have not run on a real device yet
 | Paying a podcast from your own wallet, once or while listening (D155, D156) | No, by design (D53) | Yes, untried with a real wallet | Yes, untried with a real wallet | No, by design |
 | Speed, sleep timer, media keys or lock screen | Yes (G1) | Yes | Yes | Yes |
 | Playlists | Yes | Yes | Yes | Yes |
-| Collections | Yes | Yes; changed on the web pages | Yes; changed on the web pages | Read only (D120) |
+| Collections of audiobooks | Yes | Yes; changed on the web pages | Yes; changed on the web pages | Read only (D120) |
 | Live TV with the XMLTV guide | Yes | Yes | Yes | Yes |
 | 4K HDR and other 10-bit films as they are (D170) | When the browser decodes them | When the iPhone decodes them; converted on a mobile network (D176) | When the phone decodes them | When the TV decodes them |
 | Channels the player can't decode, such as MPEG-2 from an antenna | Converted (D151) | Converted | Converted when the phone can't | Converted when the TV can't |

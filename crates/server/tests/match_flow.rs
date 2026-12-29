@@ -67,6 +67,7 @@ async fn tmdb(
     };
     let describe = |(id, title, year, rating): &Record| {
         let imdb = rating.map(|_| format!("tt{id:07}"));
+        let sequels = rating.filter(|_| name == "title");
         json!({
             "id": id, name: title, date: format!("{year}-05-01"),
             "overview": format!("Record {id}."), "poster_path": format!("/{id}.jpg"),
@@ -75,6 +76,7 @@ async fn tmdb(
             "release_dates": {"results": [
                 {"iso_3166_1": "US", "release_dates": [{"certification": rating}]}]},
             "content_ratings": {"results": [{"iso_3166_1": "US", "rating": rating}]},
+            "belongs_to_collection": sequels.map(|_| json!({"id": 7, "name": "Family Collection"})),
         })
     };
     match path[..] {
@@ -202,6 +204,8 @@ impl Lab {
         sqlx::query_scalar(
             "SELECT concat_ws(' | ', concat_ws(' ', i.title, i.year), NULLIF(i.overview, ''),
                     i.content_rating, i.imdb_id, NULLIF(array_to_string(i.genres, ','), ''),
+                    (SELECT c.name FROM film_collection_items f
+                     JOIN film_collections c ON c.tmdb_id = f.collection_id WHERE f.item_id = i.id),
                     CASE WHEN i.kind <> 'episode' THEN i.metadata_status END,
                     (SELECT string_agg(p.variant, '+' ORDER BY p.variant) FROM images p
                      WHERE p.item_id = i.id AND p.path NOT LIKE 'pending:%'
@@ -285,11 +289,12 @@ async fn films(lab: &Lab) {
     let (kinds, errors) = lab.run(JobKind::ScanLibrary, library).await;
     assert_eq!(kinds, [SCAN, MATCH, ARTWORK]);
     assert_eq!(errors.len(), 1, "{errors:?}");
-    let g = "G | tt0000700 | Family | matched | original+w300";
+    let g = "G | tt0000700 | Family | Family Collection | matched | original+w300";
     let mut want = [
         format!("Halloween Fun 2010 | Record 700. | {g}"),
         "Lost Film 2001 | needs_review".to_string(),
-        "Twins 1999 | Record 800. | G | tt0000800 | Family | matched | w300".to_string(),
+        "Twins 1999 | Record 800. | G | tt0000800 | Family | Family Collection | matched | w300"
+            .to_string(),
     ];
     assert_eq!(lab.titles(library).await, want);
 
@@ -313,6 +318,16 @@ async fn films(lab: &Lab) {
         .await
         .unwrap();
     assert!(!child);
+    // TMDB has a new name for the collection, and took this film out of it.
+    sqlx::raw_sql(
+        "UPDATE film_collections SET name = 'Old Name';
+         INSERT INTO film_collection_items (item_id, collection_id)
+         SELECT i.id, c.tmdb_id FROM media_items i, film_collections c
+         WHERE i.title = 'Halloween Fun'",
+    )
+    .execute(&lab.pool)
+    .await
+    .unwrap();
     let (kinds, _) = lab.run(JobKind::FetchMetadata, library).await;
     assert_eq!(kinds, [MATCH, ARTWORK]);
     want[0].push_str(" | original+w300");
@@ -344,10 +359,19 @@ async fn films(lab: &Lab) {
     );
     lab.run(JobKind::ScanLibrary, library).await;
     let now = lab.titles(library).await;
-    let pg = "PG | tt0000902 | Family | matched | original+w300";
+    let pg = "PG | tt0000902 | Family | Family Collection | matched | original+w300";
     assert_eq!(now[0], format!("Found Film 2001 | Record 902. | {pg}"));
-    let g = "G | tt0000900 | Family | matched | original+w300";
+    let g = "G | tt0000900 | Family | Family Collection | matched | original+w300";
     assert_eq!(now[2], format!("Lost Film 2001 | Record 900. | {g}"));
+
+    // One renamed to a film TMDB doesn't know has nothing of its record left.
+    lab.rename(
+        "films/Found Film (2001) {tmdb-404}.mkv",
+        "films/Our Film (2001) {tmdb-404}.mkv",
+    );
+    lab.run(JobKind::ScanLibrary, library).await;
+    let now = lab.titles(library).await;
+    assert_eq!(now[2], "Our Film 2001 | unmatched");
 }
 
 async fn shows(lab: &Lab) {
@@ -457,7 +481,8 @@ async fn private(lab: &Lab) {
     server.settings.picture_http = MetadataSettings::default().picture_http;
     let (_, errors) = server.run(JobKind::ScanLibrary, library).await;
     assert_eq!(errors.len(), 1, "{errors:?}");
-    let without = "Found Film 2001 | Record 902. | PG | tt0000902 | Family | matched";
+    let without =
+        "Found Film 2001 | Record 902. | PG | tt0000902 | Family | Family Collection | matched";
     assert_eq!(lab.titles(library).await, [without]);
     let (_, errors) = lab.run(JobKind::ScanLibrary, library).await;
     assert!(errors.is_empty(), "{errors:?}");

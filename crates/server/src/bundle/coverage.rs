@@ -65,6 +65,8 @@ pub const SCHEMA: &[Table] = &[
     Table::LeftOut { name: "recommendation_scores", why: "derived from local preferences and catalogue" },
     Table::LeftOut { name: "rec_impressions", why: "local recommendation measurements (D100)" },
     Table::LeftOut { name: "tmdb_recommendations", why: "rebuilt from TMDB details" },
+    Table::LeftOut { name: "film_collections", why: "rebuilt from TMDB details" },
+    Table::LeftOut { name: "film_collection_items", why: "rebuilt from TMDB details" },
     Table::LeftOut { name: "tmdb_trending", why: "global TMDB snapshots refresh daily" },
     Table::LeftOut { name: "profile_affinity", why: "derived from profile history" },
     Table::LeftOut { name: "affinity_pending", why: "local recomputation queue" },

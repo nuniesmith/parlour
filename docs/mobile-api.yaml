@@ -166,6 +166,22 @@ paths:
           description: Their picture
           content: {'image/*': {schema: {type: string, format: binary}}}
         '404': {description: There is none}
+  /api/v1/film-collections/{id}:
+    parameters: [{$ref: '#/components/parameters/Collection'}]
+    get:
+      responses:
+        '200':
+          description: Those of its films that this profile may open, in the order they came out (D187)
+          content: {application/json: {schema: {$ref: '#/components/schemas/FilmCollection'}}}
+        '404': {description: This profile may open one of them at most}
+  /api/v1/film-collections/{id}/artwork:
+    parameters: [{$ref: '#/components/parameters/Collection'}]
+    get:
+      responses:
+        '200':
+          description: Its poster
+          content: {'image/*': {schema: {type: string, format: binary}}}
+        '404': {description: There is none}
   /api/v1/items/{id}/playback-info:
     parameters: [{$ref: '#/components/parameters/Id'}]
     post:
@@ -878,6 +894,7 @@ paths:
 components:
   parameters:
     Id: {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+    Collection: {name: id, in: path, required: true, description: 'TMDB''s number.', schema: {type: integer, format: int64}}
   requestBodies:
     Report:
       required: true
@@ -1055,6 +1072,7 @@ components:
         files: {type: array, description: Item detail only, items: {$ref: '#/components/schemas/MediaFile'}}
         editions: {type: array, description: 'Item detail only: what to choose between (D158); empty for one edition.', items: {$ref: '#/components/schemas/Edition'}}
         images: {type: array, description: Item detail only, items: {$ref: '#/components/schemas/Artwork'}}
+        collection: {$ref: '#/components/schemas/FilmCollection'}
     Edition:
       type: object
       required: [file_id]
@@ -1089,10 +1107,21 @@ components:
         name: {type: string}
         photo: {type: string, nullable: true, description: 'Their own page only: their picture, as a path under /api/v1/.'}
         items: {type: array, items: {$ref: '#/components/schemas/Video'}}
+    FilmCollection:
+      type: object
+      description: 'A film and its sequels (D187).'
+      required: [id, name, film_count]
+      properties:
+        id: {type: integer, format: int64, description: 'TMDB''s number.'}
+        name: {type: string}
+        picture: {type: string, nullable: true, description: 'Its poster or one of its films'', as a path under /api/v1/.'}
+        film_count: {type: integer, format: int64}
+        items: {type: array, description: 'In the order they came out. On a film''s page, the others; not in a library''s filters.', items: {$ref: '#/components/schemas/Video'}}
     LibraryFilters:
       type: object
       required: [kinds, genres, ratings, years]
       properties:
+        collections: {type: array, items: {$ref: '#/components/schemas/FilmCollection'}}
         kinds: {type: array, items: {type: string}}
         genres: {type: array, items: {type: string}}
         ratings: {type: array, items: {type: string}}

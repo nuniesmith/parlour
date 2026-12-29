@@ -163,6 +163,17 @@ export interface Person {
   items: Item[];
 }
 
+/** A film and its sequels (D187), in the order they came out. */
+export interface FilmCollection {
+  /** TMDB's number. */
+  id: number;
+  name: string;
+  picture: string | null;
+  film_count: number;
+  /** Not in a library's list of them. */
+  items?: Item[];
+}
+
 /** One edition of a film; `name` is null for the plain one. */
 export interface Edition {
   file_id: string;
@@ -182,6 +193,8 @@ export interface ItemDetail extends Item {
   editions: Edition[];
   images: ImageInfo[];
   cast: CastMember[];
+  /** Films: the collection it is in, with the others in it (D187). */
+  collection: FilmCollection | null;
   similar: Item[];
   user_state: UserState | null;
 }

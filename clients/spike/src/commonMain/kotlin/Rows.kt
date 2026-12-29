@@ -1,3 +1,4 @@
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,8 +15,10 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -129,6 +132,14 @@ internal fun BoxScope.Unavailable() = Tag("Unavailable", Modifier.align(Alignmen
 @Composable
 internal fun Capitals(name: String) = Text(name.uppercase(), Modifier.says(name), color = MaterialTheme.colorScheme.onSurfaceVariant,
     style = MaterialTheme.typography.labelSmall, letterSpacing = .6.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+/** A film's or a show's [poster]. [without]: the name to put in its place, when there is none. */
+@Composable
+internal fun PosterFrame(poster: ImageBitmap?, without: String?, modifier: Modifier) =
+    Box(modifier.aspectRatio(2f / 3).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface)) {
+        if (poster != null) Image(poster, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else if (without != null) StandIn(without, named = true)
+    }
 
 /** What a tile says under its picture. */
 @Composable

@@ -9,7 +9,7 @@ for one developer with AI assistance, not promises.
 ## 2026-12-29: what the owner chose next
 
 - [x] V1 (M) Someone's page, from the cast and from search, with their picture (D186).
-- [ ] V2 (M) A film series as a collection, filled in from TMDB.
+- [x] V2 (M) A film series as a collection, filled in from TMDB (D187).
 - [ ] V3 (M) Trailers and extras from the film's own folder.
 - [ ] V4 (M) Playlists for films and episodes.
 - [ ] V5 (L) The phone as a remote for what plays on the TV.

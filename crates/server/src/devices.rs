@@ -77,6 +77,8 @@ pub const BEARER_ROUTES: &[(&str, &[&str])] = &[
     ("/api/v1/items/{id}/playback-info", &["POST"]),
     ("/api/v1/people/{id}", &["GET"]),
     ("/api/v1/people/{id}/artwork", &["GET"]),
+    ("/api/v1/film-collections/{id}", &["GET"]),
+    ("/api/v1/film-collections/{id}/artwork", &["GET"]),
     // The profile's own marks, tastes and preferences (D124). The
     // handler keeps a token to its active profile, and off its PIN.
     ("/api/v1/items/{id}/mark", &["POST"]),

@@ -4003,3 +4003,17 @@ with a word.
     first one's picture.
   - Titles matched before this learn their pictures from the refresh behind the
     recommendations, within the hour. It changes nothing else about a title.
+- **D187. A film and its sequels are a collection.** Decided 2026-12-29, as the second of
+  what Emby's film pages have that Parlour's lacked.
+  - TMDB says which films belong together, so nobody has to keep these up. The collections
+    of audiobooks that an admin makes (D35) are something else, and stay as they were.
+  - A collection has the films the profile may open, from all of its libraries, in the
+    order they came out. One film is no collection, nor are two copies of it, and then
+    nothing names it: a child's profile doesn't learn what else is here (R25-32).
+  - A library shows them beside its titles as soon as it has one. A film's page has a row
+    of the others, and "More like this" leaves those out. Search finds a film by its
+    collection's name, since few James Bond films say James Bond.
+  - The poster is TMDB's, fetched when someone first looks, as a person's picture is
+    (D186). Without one it is the first film's.
+  - Films matched before this learn theirs from the refresh behind the recommendations,
+    within the hour.

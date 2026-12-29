@@ -8,9 +8,11 @@ import PaymentsPage
 import DownloadLine
 import FACE
 import Face
+import FilmsPage
 import Named
-import PersonHead
 import PersonPage
+import PictureHead
+import PosterFrame
 import Unavailable
 import edition
 import LyricsPage
@@ -30,9 +32,9 @@ import Tab
 import ChipRow
 import POSTER
 import RowTitle
-import StandIn
 import TileRow
 import TitleFilter
+import Views
 import Wish
 import WideCard
 import ChildRow
@@ -63,6 +65,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import counts
 import playLabel
 import episodeLabel
 import foundNothing
@@ -90,7 +93,7 @@ internal fun Connection.finder() = Finder(phone::said) { read<Browse>("search?q=
 /** One screen on the back stack. It keeps its own scroll position. */
 @Stable
 internal class Page(val title: String, browse: Browse? = null, detail: Video? = null,
-                    val library: LibraryTitles? = null, val finder: Finder? = null, val person: PersonPage? = null,
+                    val library: LibraryTitles? = null, val finder: Finder? = null, val person: PersonPage? = null, val films: FilmsPage? = null,
                     val books: BookLibrary? = null, val book: BookPage? = null,
                     val shows: ShowLibrary? = null, val show: ShowPage? = null, val episode: EpisodePage? = null, val transcript: TranscriptPage? = null,
                     val playlist: PlaylistPage? = null, val collection: CollectionPage? = null,
@@ -141,13 +144,12 @@ internal fun artwork(path: String?, load: suspend (String) -> ByteArray): ImageB
 }
 
 @Composable
-private fun Poster(api: Connection, video: Video, modifier: Modifier) {
-    val image = artwork(api, video.posterId?.let(::posterPath))
-    Box(modifier.aspectRatio(2f / 3).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface)) {
-        if (image != null) Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else if (video.posterId == null) StandIn(video.seriesTitle ?: video.title, named = true)
-    }
-}
+private fun Poster(api: Connection, video: Video, modifier: Modifier) =
+    PosterFrame(artwork(api, video.posterId?.let(::posterPath)), (video.seriesTitle ?: video.title).takeIf { video.posterId == null }, modifier)
+
+@Composable
+private fun Poster(api: Connection, films: FilmCollection) =
+    PosterFrame(artwork(api, films.picture), films.name.takeIf { films.picture == null }, Modifier.fillMaxWidth())
 
 @Composable
 private fun Cover(api: Connection, video: Video, modifier: Modifier, open: () -> Unit) {
@@ -243,24 +245,27 @@ private fun Filters(titles: LibraryTitles, start: Boolean) = Column(Modifier.foc
     val filter = titles.filter
     val first = remember { FocusRequester() }
     fun show(next: TitleFilter) = titles.show(next)
-    ChipRow {
-        listOf("title" to "Title", "added" to "Recently added", "year" to "Newest", "rating" to "Top rated").forEachIndexed { i, (sort, label) ->
-            Chip(filter.sort == sort, { show(filter.copy(sort = sort)) }, label,
-                (if (i == 0) Modifier.focusRequester(first) else Modifier).remoteFocus(start && i == 0))
+    Views(titles) { Modifier.remoteFocus() }
+    if (!titles.collected) {
+        ChipRow {
+            listOf("title" to "Title", "added" to "Recently added", "year" to "Newest", "rating" to "Top rated").forEachIndexed { i, (sort, label) ->
+                Chip(filter.sort == sort, { show(filter.copy(sort = sort)) }, label,
+                    (if (i == 0) Modifier.focusRequester(first) else Modifier).remoteFocus(start && i == 0))
+            }
         }
-    }
-    ChipRow {
-        // First, so it stays in sight. It goes away when used, so the remote moves on.
-        if (filter.narrowed) TextButton({ if (isTv) first.requestFocus(); show(filter.cleared) }, Modifier.remoteFocus()) { Text("Clear") }
-        Chip(filter.unwatched, { show(filter.copy(unwatched = !filter.unwatched)) }, "Unwatched", Modifier.remoteFocus())
-        Chip(filter.favorite, { show(filter.copy(favorite = !filter.favorite)) }, "Favourites", Modifier.remoteFocus())
-        titles.filters?.let { all ->
-            if (all.kinds.size > 1) Choice("Type", all.kinds, filter.kind, { if (it == "movie") "Movies" else "Series" }) { show(filter.copy(kind = it)) }
-            Choice("Genre", all.genres, filter.genre) { show(filter.copy(genre = it)) }
-            Choice("Rating", all.ratings, filter.rating) { show(filter.copy(rating = it)) }
-            Choice("Year", all.years, filter.year) { show(filter.copy(year = it)) }
-            // Phones have the letters down the side.
-            if (isTv && filter.sort == "title") Choice("Letter", ('A'..'Z').toList(), filter.from) { show(filter.copy(from = it)) }
+        ChipRow {
+            // First, so it stays in sight. It goes away when used, so the remote moves on.
+            if (filter.narrowed) TextButton({ if (isTv) first.requestFocus(); show(filter.cleared) }, Modifier.remoteFocus()) { Text("Clear") }
+            Chip(filter.unwatched, { show(filter.copy(unwatched = !filter.unwatched)) }, "Unwatched", Modifier.remoteFocus())
+            Chip(filter.favorite, { show(filter.copy(favorite = !filter.favorite)) }, "Favourites", Modifier.remoteFocus())
+            titles.filters?.let { all ->
+                if (all.kinds.size > 1) Choice("Type", all.kinds, filter.kind, { if (it == "movie") "Movies" else "Series" }) { show(filter.copy(kind = it)) }
+                Choice("Genre", all.genres, filter.genre) { show(filter.copy(genre = it)) }
+                Choice("Rating", all.ratings, filter.rating) { show(filter.copy(rating = it)) }
+                Choice("Year", all.years, filter.year) { show(filter.copy(year = it)) }
+                // Phones have the letters down the side.
+                if (isTv && filter.sort == "title") Choice("Letter", ('A'..'Z').toList(), filter.from) { show(filter.copy(from = it)) }
+            }
         }
     }
     var tries by remember { mutableIntStateOf(0) }
@@ -293,8 +298,11 @@ internal fun loadAhead(list: Any, at: Any, done: () -> Boolean, scroll: LazyList
     return failed to { tries++ }
 }
 
-internal fun LazyListScope.library(api: Connection, page: Page, titles: LibraryTitles, columns: Int, loading: Pair<Boolean, () -> Unit>, open: (Video) -> Unit) {
+internal fun LazyListScope.library(api: Connection, page: Page, titles: LibraryTitles, columns: Int, loading: Pair<Boolean, () -> Unit>, openFilms: (Long) -> Unit, open: (Video) -> Unit) {
     item(key = "filters") { Filters(titles, page.left == null) }
+    if (titles.collected) return tileGrid(page, titles.filters?.collections.orEmpty(), columns, { "${it.id}" }, { openFilms(it.id) }) { films, modifier, click ->
+        Tile(films.name, films.counts, modifier, click) { Poster(api, films) }
+    }
     grid(api, page, titles.videos, columns, open)
     if (!titles.done) item(key = "more") {
         Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
@@ -362,12 +370,20 @@ internal fun LazyListScope.search(api: Connection, page: Page, finder: Finder, c
 internal fun LazyListScope.person(api: Connection, page: Page, shown: PersonPage, columns: Int, open: (Video) -> Unit) {
     item(key = "person") {
         Refresh(shown) { shown.person = api.phone.person(shown.person.id) }
-        PersonHead(shown.person, artwork(api, shown.person.photo))
+        PictureHead(shown.person.name, shown.person.counts) { Face(shown.person.name, artwork(api, shown.person.photo)) }
     }
     shown.person.shelves.forEach { (name, titles) ->
         item { RowTitle(name) }
         grid(api, page, titles, columns, open)
     }
+}
+
+internal fun LazyListScope.films(api: Connection, page: Page, shown: FilmsPage, columns: Int, open: (Video) -> Unit) {
+    item(key = "films") {
+        Refresh(shown) { shown.films = api.phone.films(shown.films.id) }
+        PictureHead(shown.films.name, shown.films.counts) { Poster(api, shown.films) }
+    }
+    grid(api, page, shown.films.items.orEmpty(), columns, open)
 }
 
 /** Text the remote can stop on, so a long page scrolls. */
@@ -376,7 +392,7 @@ internal fun Modifier.remoteStop() = if (isTv) remoteFocus().focusable() else th
 
 /** [above]: room for the picture behind the page. [signal]: how the profile rated it. */
 @OptIn(ExperimentalLayoutApi::class)
-internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, above: Dp, signal: String?, enabled: Boolean, watch: (Video) -> Unit, open: (Video) -> Unit, openPerson: (String) -> Unit,
+internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, above: Dp, signal: String?, enabled: Boolean, watch: (Video) -> Unit, open: (Video) -> Unit, openPerson: (String) -> Unit, openFilms: (Long) -> Unit,
                                   mark: (played: Boolean?, favorite: Boolean?) -> Unit, remove: (String) -> Unit, rate: (String?) -> Unit) {
     val plays = video.kind in listOf("movie", "episode", "video")
     val edition = video.edition(page.edition, api.keep, api.offline)
@@ -413,5 +429,6 @@ internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, abo
         val face = @Composable { Face(person.name, artwork(api, person.photo)); Named(person.name, person.characterName) }
         if (person.id == null || api.offline) Column(modifier) { face() } else ShelfCard(modifier, click, face)
     }
+    if (!api.offline) video.collection?.let { films -> shelf(api, page, films.name, films.items, open) { openFilms(films.id) } }
     shelf(api, page, "More like this", page.related, open)
 }

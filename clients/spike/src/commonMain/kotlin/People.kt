@@ -32,12 +32,12 @@ internal fun Face(name: String, photo: ImageBitmap?) = Box(Modifier.fillMaxWidth
     if (photo != null) Image(photo, null, Modifier.fillMaxSize(), BiasAlignment(0f, -.6f), ContentScale.Crop) else StandIn(name, initials(name))
 }
 
-/** The top of their page. */
+/** The top of a page that lists titles: someone's, or a film collection's. */
 @Composable
-internal fun PersonHead(person: Person, photo: ImageBitmap?) = Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-    Box(Modifier.width(110.dp)) { Face(person.name, photo) }
+internal fun PictureHead(name: String, counts: String, picture: @Composable () -> Unit) = Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+    Box(Modifier.width(110.dp)) { picture() }
     Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
-        Text(person.name, style = MaterialTheme.typography.headlineMedium)
-        Quiet(person.counts)
+        Text(name, style = MaterialTheme.typography.headlineMedium)
+        Quiet(counts)
     }
 }

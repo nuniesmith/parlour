@@ -34,6 +34,7 @@ use uuid::Uuid;
 
 use crate::auth::{AdminUser, AuthUser};
 use crate::error::AppError;
+use crate::film_collections::{self, FilmCollectionDto};
 use crate::http::AppState;
 
 fn parse_id(id: &str) -> Result<Uuid, AppError> {
@@ -84,6 +85,39 @@ pub(crate) struct ListedDto {
     duration_ms: Option<i64>,
     /// Episodes in a season's list: their still, as a path under `/api/v1/`.
     wide_artwork: Option<String>,
+}
+
+/// These titles, in this order, without those the profile may not open.
+pub(crate) async fn listed(
+    pool: &parlour_db::PgPool,
+    profile_id: Uuid,
+    ids: &[Uuid],
+) -> Result<Vec<ListedDto>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT i.id, i.library_id, i.parent_id, i.kind, i.title, i.sort_title,
+                i.year, i.season_number, i.episode_number, i.episode_number_end, i.aired_on, i.overview, i.content_rating,
+                i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider,
+                EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id AND im.kind = 'poster'
+                        AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_poster,
+                i.created_at, i.updated_at,
+                COALESCE(w.unwatched = 0, u.played, false) AS played,
+                COALESCE(u.is_favorite, false) AS is_favorite,
+                COALESCE(parlour_resume(u.played, u.position_ms, u.duration_ms), 0) AS position_ms,
+                COALESCE(u.play_count, 0) AS play_count,
+                w.unwatched AS unwatched_episodes, NULL::bigint AS duration_ms, NULL::text AS wide_artwork
+         FROM unnest($1::uuid[]) WITH ORDINALITY o(id, place)
+         JOIN media_items i ON i.id = o.id
+         JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $2
+           AND parlour_rating_allows(a.max_rating, i.id)
+         LEFT JOIN user_data u ON u.profile_id = $2 AND u.item_id = i.id
+         CROSS JOIN LATERAL (SELECT CASE WHEN i.kind = 'series'
+                                    THEN parlour_unwatched(i.id, $2) END AS unwatched) w
+         ORDER BY o.place",
+    )
+    .bind(ids)
+    .bind(profile_id)
+    .fetch_all(pool)
+    .await
 }
 
 #[derive(Deserialize)]
@@ -216,7 +250,7 @@ async fn list_items(
     Ok(Json(rows))
 }
 
-/// What a library can be filtered by.
+/// What a library can be filtered by, and what else it can show.
 #[derive(Debug, Serialize, FromRow)]
 struct FiltersDto {
     kinds: Vec<String>,
@@ -224,6 +258,9 @@ struct FiltersDto {
     ratings: Vec<String>,
     /// Newest first.
     years: Vec<i32>,
+    /// Its films' collections, by name (D187).
+    #[sqlx(skip)]
+    collections: Vec<FilmCollectionDto>,
 }
 
 /// The values [`list_items`]' filters can take, from the items it would
@@ -236,7 +273,8 @@ async fn list_filters(
     let Some(profile_id) = user.active_profile_id else {
         return Err(AppError::BadRequest("select a profile first".into()));
     };
-    let filters = sqlx::query_as::<_, FiltersDto>(
+    let library_id = parse_id(&id)?;
+    let mut filters = sqlx::query_as::<_, FiltersDto>(
         "WITH visible AS (
              SELECT i.kind, i.genres, i.content_rating, i.year
              FROM media_items i
@@ -252,11 +290,12 @@ async fn list_filters(
                 ARRAY(SELECT DISTINCT year FROM visible
                       WHERE year IS NOT NULL ORDER BY 1 DESC) AS years",
     )
-    .bind(parse_id(&id)?)
+    .bind(library_id)
     .bind(profile_id)
     .fetch_one(&state.pool)
     .await
     .map_err(AppError::from)?;
+    filters.collections = film_collections::of_library(&state.pool, profile_id, library_id).await?;
     Ok(Json(filters))
 }
 
@@ -394,6 +433,8 @@ struct ItemDetailDto {
     editions: Vec<EditionDto>,
     images: Vec<ImageDto>,
     cast: Vec<CastDto>,
+    /// Films: the collection it is in, with the others in it (D187).
+    collection: Option<FilmCollectionDto>,
     similar: Vec<ItemDto>,
     user_state: Option<crate::playback::UserStateDto>,
     /// Series and seasons: the episodes left (D163). Null for the rest.
@@ -546,6 +587,7 @@ async fn get_item(
     .unzip();
 
     let editions = editions(&state.pool, profile_id, item_id, &files).await?;
+    let collection = film_collections::of_film(&state.pool, profile_id, item_id).await?;
     Ok(Json(ItemDetailDto {
         item,
         series_id,
@@ -555,6 +597,7 @@ async fn get_item(
         editions,
         images,
         cast,
+        collection,
         similar,
         user_state,
         unwatched_episodes,

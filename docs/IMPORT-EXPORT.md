@@ -572,6 +572,7 @@ the Activity feed. The rest of the schema stays on the old host:
 | `cache_settings` | this host's streaming cache size (T21, D58): a server setting sized to its own disk. The new host keeps its own, 50 GB until an admin saves one |
 | `uplink_settings` | this host's upload budget and tailnet policy (T6, D82). The new host keeps its own connection settings |
 | `tmdb_recommendations`, `tmdb_trending` | provider caches rebuilt locally with a configured TMDB key (D97) |
+| `film_collections`, `film_collection_items` | the same (D187) |
 | `profile_affinity`, `affinity_pending`, `recommendation_scores` | derived from the receiving profile's watch state and library grants |
 | `genre_picks` | local onboarding choices based on the receiving catalogue's genres |
 | `profile_feedback` | local ranking and dismissal preferences, excluded from bundles (D99) |

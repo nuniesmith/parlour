@@ -194,6 +194,7 @@ pub fn parse_details(v: &Value, _kind: MediaKind) -> Result<Details, ProviderErr
         // TVDB character data rides a separate characters endpoint;
         // episode data (the reason TVDB is here) is in parse_episodes.
         cast: Vec::new(),
+        collection: None,
     })
 }
 

@@ -98,7 +98,9 @@ class BrowsingTest {
             path == "profiles" -> """[{"id":"p","name":"Alex","has_pin":false}]"""
             path == "home" -> """{"libraries":[{"name":"Movies","id":"m","kind":"movies"},{"name":"Books","id":"b","kind":"audiobooks"}],
                 "continue_watching":[{"id":"e3","kind":"episode","title":"Storm","series_title":"Harbour","season_number":1,"episode_number":3,"position_ms":600000,"duration_ms":2400000,"wide_artwork":"items/e3/artwork/still"}],"next_up":[$episode],"recently_added":[${film(1)},${film(2)}]$latest}"""
-            path == "libraries/m/filters" -> """{"kinds":["movie","series"],"genres":["Drama","Sci-Fi & Fantasy"],"ratings":["PG"],"years":[2024,1999]}"""
+            path == "libraries/m/filters" -> """{"kinds":["movie","series"],"genres":["Drama","Sci-Fi & Fantasy"],"ratings":["PG"],"years":[2024,1999],
+                "collections":[{"id":70,"name":"Quay Collection","picture":"film-collections/70/artwork","film_count":2}]}"""
+            path == "film-collections/70" -> """{"id":70,"name":"Quay Collection","picture":"film-collections/70/artwork","film_count":2,"items":[${film(4)},${film(5)}]}"""
             path == "libraries/m/items" -> {
                 val from = url.queryParameter("after")?.drop(1)?.toInt()?.plus(1) ?: 1
                 (from..minOf(from + 59, 130)).joinToString(",", "[", "]") { film(it) }
@@ -117,7 +119,8 @@ class BrowsingTest {
             path == "people/n" -> """{"id":"n","name":"Nora Quill","photo":"people/n/artwork","items":[{"id":"h","kind":"series","title":"Harbour"},${film(8)}]}"""
             path.startsWith("items/") -> film(path.substringAfter("items/f").toInt()).dropLast(1) + ""","overview":"A lighthouse keeper’s daughter finds letters that were never sent.",
                 "user_state":$state,"genres":["Drama","Mystery"],"content_rating":"PG-13","vote_average":7.96,"files":[{"id":"x","duration_ms":6120000}],
-                "images":[{"kind":"backdrop","path":"/a.jpg"}],"cast":[{"id":"n","name":"Nora Quill","photo":"people/n/artwork","character_name":"Amélie"},{"name":"Tom Reed"}],"similar":[${film(9)}]}"""
+                "images":[{"kind":"backdrop","path":"/a.jpg"}],"cast":[{"id":"n","name":"Nora Quill","photo":"people/n/artwork","character_name":"Amélie"},{"name":"Tom Reed"}],"similar":[${film(9)}],
+                "collection":${if (path == "items/f4") """{"id":70,"name":"Quay Collection","film_count":2,"items":[${film(5)}]}""" else "null"}}"""
             else -> "{}"
         }
     }
@@ -263,6 +266,73 @@ class BrowsingTest {
         ui.waitForIdle()
         shown("More like this")
         picture("find-detail-end")
+    }
+
+    /** D187 */
+    @Test fun aFilmLeadsToItsCollection() {
+        assumeFalse(isTv)
+        start()
+        click("Movies")
+        shown("Film 1")
+        click("Collections")
+        gone("Film 1")
+        gone("Newest")
+        ui.onNodeWithContentDescription("Go to H").assertDoesNotExist()
+        ui.mainClock.advanceTimeBy(2_000)
+        assertEquals("titles nobody sees", 1, pages().size)
+        picture("find-collections")
+        click("Quay Collection")
+        shown("Film 5")
+        ui.onNodeWithText("2 films").assertExists()
+        picture("find-collection")
+        click("Film 4")
+        shown("1904 · PG-13 · ★ 8.0 · 1 h 42 min")
+        ui.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(5)
+        picture("find-collection-row")
+        shown("Film 5")
+        click("Quay Collection")
+        shown("Film 4")
+        back(); back(); back()
+        click("All")
+        shown("Film 1")
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun theRemoteGoesThroughACollection() {
+        assumeTrue(isTv)
+        start()
+        focused("Movies")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        shown("Collections")
+        focused("Title")
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        focused("All")
+        press(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER)
+        gone("Film 1")
+        focused("Collections")
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("Quay Collection")
+        picture("find-collections")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Film 4")
+        picture("find-collection")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Play")
+        var presses = 0
+        while (ui.onAllNodes(isFocused() and hasText("Quay Collection")).fetchSemanticsNodes().isEmpty()) { press(KeyEvent.KEYCODE_DPAD_DOWN); ui.mainClock.advanceTimeBy(300); assertTrue("never got to the row", ++presses < 9) }
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("Film 5")
+        picture("find-collection-row")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Play")
+        back()
+        focused("Film 5")
+        press(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Film 4")
+        back()
+        focused("Quay Collection")
+        back(); back()
+        focused("Quay Collection")
     }
 
     /** D158: the choice is beside Play, on a phone and with the remote. */

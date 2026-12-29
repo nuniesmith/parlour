@@ -11,6 +11,7 @@ import PAGE_GAP
 import Payee
 import PaymentsPage
 import PersonPage
+import FilmsPage
 import Profiles
 import Purse
 import SideButton
@@ -246,7 +247,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
         val now = personal?.changes ?: return@LaunchedEffect
         if (playing != null) return@LaunchedEffect
         if (seen.shown != null && seen.shown != now) try {
-            seen.detail?.takeIf { !it.children.isNullOrEmpty() }?.let { seen.detail = api!!.phone.detail(it.id); seen.next = upNext(api!!.phone, it) }
+            seen.detail?.takeIf { !it.children.isNullOrEmpty() || it.collection != null }?.let { seen.detail = api!!.phone.detail(it.id); seen.next = upNext(api!!.phone, it) }
             seen.library?.let { titles -> seen.opened?.let { titles.learned(api!!.phone.detail(it)) } }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { return@LaunchedEffect /* Tried again next time. */ }
@@ -520,6 +521,10 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
                 val person = active.phone.person(id)
                 pages.add(Page(person.name, person = PersonPage(person)).apply { left = person.shelves.first().second.first().id })
             }
+            fun openFilms(collection: Long) = request {
+                val films = active.phone.films(collection)
+                pages.add(Page(films.name, films = FilmsPage(films)).apply { left = films.items?.firstOrNull()?.id })
+            }
             fun watch(channel: Channel) { chosen(); if (job == null) { listening.rest(); tuned = channel } }
             fun listen(station: Station) = chosen().also { listening.tune(active, address, viewer, station) }
             fun songs() = listening.songs(active, address, viewer).also { chosen() }
@@ -547,7 +552,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
             }) }
             fun openRequests() { if (page.browse != null) page.left = "requests"; pages.add(Page("Requests", requests = true)) }
             val columns = coverColumns(LocalConfiguration.current.screenWidthDp.dp - if (isTv) 88.dp else side * 2)
-            val loading = page.library?.let { loadAhead(it, it.filter to it.videos.size, it::done, page.scroll, it::more) }
+            val loading = page.library?.let { loadAhead(it, Triple(it.filter, it.videos.size, it.collected), { it.done || it.collected }, page.scroll, it::more) }
                 ?: page.music?.let { loadAhead(it, it.filter to it.pages, it::done, page.scroll, it::more) }
             val reading = page.transcript?.let { open -> listening.player?.takeIf { it.book.id == open.open.episode.id } }
             Column(Modifier.padding(horizontal = side)) {
@@ -563,7 +568,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
             val places = @Composable { Places(!busy, ::openDiscover, ::openRequests) }
             Dragged(page.scroll)
             Pulled({ request { pages.first().browse = active.read("home"); personal?.load(); asking?.news() } }.takeIf { !isTv && page.browse != null }, busy) { key(page) { LazyColumn(state = page.scroll, verticalArrangement = Arrangement.spacedBy(PAGE_GAP), contentPadding = PaddingValues(side, 0.dp, side, 32.dp)) {
-                if (page.detail == null && page.heard == null && page.show == null && page.playlist == null && page.collection == null && page.series == null && page.author == null && page.wish == null && page.programme == null && page.transcript == null && page.album == null && page.artist == null && page.person == null && !page.nowPlaying && page.lyrics == null && page.boost == null && (isTv || page.browse == null)) item { Heading(page.title) }
+                if (page.detail == null && page.heard == null && page.show == null && page.playlist == null && page.collection == null && page.series == null && page.author == null && page.wish == null && page.programme == null && page.transcript == null && page.album == null && page.artist == null && page.person == null && page.films == null && !page.nowPlaying && page.lyrics == null && page.boost == null && (isTv || page.browse == null)) item { Heading(page.title) }
                 page.browse?.let { data ->
                     if (!isTv) item(key = "head") { HomeHead(personal?.viewer, !busy) { show(Tab.SETTINGS) } }
                     if (isTv) item(key = "search") { SideButton({ page.left = "search"; pages.add(Page("Search", finder = active.finder())) },
@@ -600,8 +605,9 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
                     } }
                     if (libraries.isEmpty() && listOf(data.continueWatching, data.nextUp, data.recentlyAdded, personal?.rows).all { it.isNullOrEmpty() }) item { Text("No titles found.") }
                 }
-                page.library?.let { library(active, page, it, columns, loading!!, ::open) }
+                page.library?.let { library(active, page, it, columns, loading!!, ::openFilms, ::open) }
                 page.person?.let { person(active, page, it, columns, ::open) }
+                page.films?.let { films(active, page, it, columns, ::open) }
                 page.books?.let { bookLibrary(active, page, it, personal.rails, columns, { book -> openBook(book.id) }, ::openSeries, { author -> openAuthor(author, it.id) }, {
                     lists(active, page, it.lists, ::openPlaylist, ::openCollection, manage) { change -> request { change() } }
                 }) { change -> request { change() } } }
@@ -637,7 +643,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
                 page.live?.let { live(active, page, it, scope, ::watch) { channel, programme -> pages.add(Page(programme.title, programme = ProgrammePage(channel, programme))) } }
                 page.programme?.let { programme(active, it, ::watch) }
                 page.radio?.let { radio(active, page, it, listening.radio, ::listen) { change -> request { change() } } }
-                page.detail?.let { video -> detail(active, page, video, above, personal?.feedback?.get(video.id), !busy, { if (job == null) { listening.rest(); playing = it } }, ::open, ::openPerson,
+                page.detail?.let { video -> detail(active, page, video, above, personal?.feedback?.get(video.id), !busy, { if (job == null) { listening.rest(); playing = it } }, ::open, ::openPerson, ::openFilms,
                     { played, favorite -> request { page.detail = video.copy(userState = active.phone.mark(video.id, played, favorite)); personal?.changed() } }, listening::remove,
                     { signal -> request { personal?.rate(video.id, signal) } }) }
                 asking?.let { asking ->
@@ -664,7 +670,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
                         Modifier.fillMaxWidth().remoteFocus(page.left == "preferences")) { Text("Preferences") }
                 }
             } }
-            if (!isTv) page.library?.takeIf { it.filter.sort == "title" }?.let { LetterIndex(it, Modifier.align(Alignment.CenterEnd)) }
+            if (!isTv) page.library?.takeIf { it.filter.sort == "title" && !it.collected }?.let { LetterIndex(it, Modifier.align(Alignment.CenterEnd)) }
             }
         } }
         Column(Modifier.padding(horizontal = side)) {

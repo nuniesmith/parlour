@@ -1,4 +1,5 @@
-//! REC1: refresh only derived metadata, and where the cast's pictures are (D186).
+//! REC1: refresh only derived metadata, with where the cast's pictures are (D186)
+//! and which collection a film is in (D187).
 //! Never reapply a match or overwrite sidecars.
 use parlour_db::PgPool;
 use parlour_metadata::{tmdb::TmdbClient, Details, MediaKind, MetadataProvider};
@@ -171,6 +172,7 @@ pub async fn refresh(pool: &PgPool, client: &TmdbClient) -> Result<(), sqlx::Err
         match client.details(media, tmdb).await {
             Ok(details) if details.provider_id == tmdb => {
                 crate::metadata_sync::save_photos(pool, &details.cast).await?;
+                crate::metadata_sync::save_collection(pool, id, &details).await?;
                 cache_recommendations(pool, id, &details).await?
             }
             Err(parlour_metadata::ProviderError::Status(401 | 403 | 429)) => {

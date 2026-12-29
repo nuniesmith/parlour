@@ -517,7 +517,12 @@ async fn search(
            AND parlour_rating_allows(a.max_rating, i.id)
          WHERE i.parent_id IS NULL AND i.kind <> 'album'
            AND (to_tsvector('english', i.title) @@ plainto_tsquery('english', $2)
-                OR i.title ILIKE $3)
+                OR i.title ILIKE $3
+                -- \"James Bond\" is in few of its films' own titles (D187).
+                OR EXISTS (SELECT 1 FROM film_collection_items f
+                           JOIN film_collections c ON c.tmdb_id = f.collection_id
+                           WHERE f.item_id = i.id
+                             AND regexp_replace(c.name, ' Collection$', '') ILIKE $3))
          ORDER BY i.sort_title
          LIMIT 60",
     )

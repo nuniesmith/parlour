@@ -43,6 +43,8 @@ class LibraryTitles(private val choices: suspend () -> LibraryFilters, private v
     /** What there is to filter by, once known. */
     var filters by mutableStateOf<LibraryFilters?>(null)
         private set
+    /** Whether its films' collections are shown instead (D187). */
+    var collected by mutableStateOf(false)
     var done by mutableStateOf(false)
         private set
     val videos = mutableStateListOf<Video>()

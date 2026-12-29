@@ -21,6 +21,9 @@ WITH titles AS (
         (SELECT max(e.weight/e.rank) FROM tmdb_edges e WHERE e.item_id=s.id
           AND e.target_type=c.kind AND e.target_tmdb=c.tmdb_id) AS edge
     FROM sources s JOIN candidates c ON c.id<>s.id
+    -- A film's page has its collection in a row of its own (D187).
+    WHERE $2 IS NULL OR NOT EXISTS (SELECT FROM film_collection_items a
+        JOIN film_collection_items b USING(collection_id) WHERE a.item_id=s.id AND b.item_id=c.id)
 ), best AS (
     SELECT title,total FROM positive ORDER BY interest DESC,id LIMIT 1
 ), rows AS (

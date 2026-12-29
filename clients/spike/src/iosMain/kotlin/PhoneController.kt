@@ -157,7 +157,7 @@ private fun plays(files: Boolean): String {
 
 /** One screen on the back stack. It keeps its own scroll position. */
 private class Page(val title: String, detail: Video? = null,
-                   val library: LibraryTitles? = null, val finder: Finder? = null, val person: PersonPage? = null,
+                   val library: LibraryTitles? = null, val finder: Finder? = null, val person: PersonPage? = null, val films: FilmsPage? = null,
                    val books: BookLibrary? = null, val book: BookPage? = null,
                    val shows: ShowLibrary? = null, val show: ShowPage? = null, val episode: EpisodePage? = null, val transcript: TranscriptPage? = null,
                    val playlist: PlaylistPage? = null, val collection: CollectionPage? = null,
@@ -253,7 +253,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         val page = pages.lastOrNull() ?: return@LaunchedEffect
         val now = personal?.changes ?: return@LaunchedEffect
         if (page.shown != null && page.shown != now) try {
-            page.detail?.takeIf { !it.children.isNullOrEmpty() }?.let { page.detail = phone!!.detail(it.id); page.next = upNext(phone!!, it) }
+            page.detail?.takeIf { !it.children.isNullOrEmpty() || it.collection != null }?.let { page.detail = phone!!.detail(it.id); page.next = upNext(phone!!, it) }
             page.library?.let { titles -> page.opened?.let { titles.learned(phone!!.detail(it)) } }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { return@LaunchedEffect /* Tried again next time. */ }
@@ -453,6 +453,10 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         val person = phone!!.person(id)
         pages.add(Page(person.name, person = PersonPage(person)))
     }
+    fun openFilms(collection: Long) = run {
+        val films = phone!!.films(collection)
+        pages.add(Page(films.name, films = FilmsPage(films)))
+    }
     /** [edition]: a file of the one to play (D158). */
     fun watch(video: Video, edition: String?) = run {
         val api = phone!!
@@ -648,15 +652,16 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                             { songs, next -> songs().add(songs, next) }, ::openAlbum, ::openArtist, ::openGenre, { pages.add(Page("Lyrics", lyrics = LyricsPage())) }, keep, ::removeDownload) { change -> run(change) } }
                         page.detail?.let { video ->
                             val edition = video.edition(page.edition, keep, offline)
-                            detail(api, video, above, edition, { page.edition = it }, page.next, page.related, personal?.feedback?.get(video.id), !busy, { watch(it, edition?.fileId) }, ::open, ::openPerson,
+                            detail(api, video, above, edition, { page.edition = it }, page.next, page.related, personal?.feedback?.get(video.id), !busy, { watch(it, edition?.fileId) }, ::open, ::openPerson, ::openFilms,
                                 { played, favorite -> run { page.detail = video.copy(userState = api.mark(video.id, played, favorite)); personal?.changed() } },
                                 { signal -> run { personal?.rate(video.id, signal) } }, offline) {
                                     keep?.let { if (video.kind == "series") NextDownloads(it, video) else DownloadLine(it, video.id, false, video.keptTitle, video.keptBy, ::removeDownload, video = true, edition = edition) }
                                 }
                         }
-                            ?: page.book ?: page.show ?: page.episode ?: page.transcript ?: page.playlist ?: page.collection ?: page.series ?: page.author ?: page.wish ?: page.programme ?: page.person ?: page.album ?: page.artist ?: page.takeIf { it.nowPlaying } ?: page.lyrics ?: page.boost ?: item { Text(page.title, style = MaterialTheme.typography.headlineMedium) }
-                        page.library?.let { library(api, it, columns, !busy, ::open) }
+                            ?: page.book ?: page.show ?: page.episode ?: page.transcript ?: page.playlist ?: page.collection ?: page.series ?: page.author ?: page.wish ?: page.programme ?: page.person ?: page.films ?: page.album ?: page.artist ?: page.takeIf { it.nowPlaying } ?: page.lyrics ?: page.boost ?: item { Text(page.title, style = MaterialTheme.typography.headlineMedium) }
+                        page.library?.let { library(api, it, columns, !busy, ::openFilms, ::open) }
                         page.person?.let { person(api, it, columns, !busy, ::open) }
+                        page.films?.let { films(api, it, columns, !busy, ::open) }
                         page.books?.let { bookLibrary(api, it, personal.rails, columns, !busy, { book -> openBook(book.id) }, ::openSeries, { author -> openAuthor(author, it.id) }, { lists(api, it.lists, !busy, ::openPlaylist, ::openCollection, manage) { change -> run(change) } }) { change -> run(change) } }
                         page.book?.let { open -> book(api, open, player?.takeIf { it.book.id == open.book.id }, !busy, ::openSeries,
                             { openAuthor(it, open.book.libraryId) }, { listen(open.book, it) }, { book ->
@@ -791,7 +796,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                     }
                 }
             }
-            pages.lastOrNull()?.library?.takeIf { it.filter.sort == "title" }?.let { LetterIndex(it, Modifier.align(Alignment.CenterEnd)) }
+            pages.lastOrNull()?.library?.takeIf { it.filter.sort == "title" && !it.collected }?.let { LetterIndex(it, Modifier.align(Alignment.CenterEnd)) }
             }
             Column(Modifier.padding(horizontal = side)) {
             // Its own page has the full controls.

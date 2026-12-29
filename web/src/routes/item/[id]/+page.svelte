@@ -265,6 +265,10 @@
     </Shelf>
   {/if}
 
+  {#if detail.collection?.items}
+    <Rail title={detail.collection.name} href={`/film-collection/${detail.collection.id}`} items={detail.collection.items} />
+  {/if}
+
   {#if detail.kind === 'series' && detail.children.length}
     <h2>Episodes</h2>
     {#each detail.children as season (season.id)}

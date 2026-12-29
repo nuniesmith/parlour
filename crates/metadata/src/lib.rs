@@ -88,6 +88,8 @@ pub struct Details {
     pub backdrop_url: Option<String>,
     pub logo_url: Option<String>,
     pub cast: Vec<CastMember>,
+    #[serde(skip)]
+    pub collection: Option<tmdb::Collection>,
 }
 
 #[derive(Debug, thiserror::Error)]

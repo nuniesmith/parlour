@@ -21,6 +21,7 @@ pub mod discover;
 pub mod emby_admin;
 pub mod error;
 pub mod export;
+pub mod film_collections;
 pub mod http;
 pub mod import;
 mod integrations;

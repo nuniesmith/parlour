@@ -15,7 +15,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::auth::AuthUser;
-use crate::catalog::ListedDto;
+use crate::catalog::{listed, ListedDto};
 use crate::error::AppError;
 use crate::http::AppState;
 
@@ -45,32 +45,16 @@ async fn get_person(
     Path(id): Path<String>,
 ) -> Result<Json<PersonDto>, AppError> {
     let (id, profile_id) = asked(&user, &id)?;
-    let items = sqlx::query_as::<_, ListedDto>(
-        "SELECT i.id, i.library_id, i.parent_id, i.kind, i.title, i.sort_title,
-                i.year, i.season_number, i.episode_number, i.episode_number_end, i.aired_on, i.overview, i.content_rating,
-                i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider,
-                EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id AND im.kind = 'poster'
-                        AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_poster,
-                i.created_at, i.updated_at,
-                COALESCE(w.unwatched = 0, u.played, false) AS played,
-                COALESCE(u.is_favorite, false) AS is_favorite,
-                COALESCE(parlour_resume(u.played, u.position_ms, u.duration_ms), 0) AS position_ms,
-                COALESCE(u.play_count, 0) AS play_count,
-                w.unwatched AS unwatched_episodes, NULL::bigint AS duration_ms, NULL::text AS wide_artwork
-         FROM media_items i
-         JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $2
-           AND parlour_rating_allows(a.max_rating, i.id)
-         LEFT JOIN user_data u ON u.profile_id = $2 AND u.item_id = i.id
-         CROSS JOIN LATERAL (SELECT CASE WHEN i.kind = 'series'
-                                    THEN parlour_unwatched(i.id, $2) END AS unwatched) w
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT i.id FROM media_items i
          WHERE i.id IN (SELECT item_id FROM item_people WHERE person_id = $1)
            AND i.parent_id IS NULL AND i.kind <> 'album'
          ORDER BY i.year DESC NULLS LAST, i.sort_title, i.id",
     )
     .bind(id)
-    .bind(profile_id)
     .fetch_all(&state.pool)
     .await?;
+    let items = listed(&state.pool, profile_id, &ids).await?;
     if items.is_empty() {
         return Err(nobody());
     }
