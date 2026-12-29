@@ -3330,8 +3330,8 @@ with a word.
   server.** Decided 2026-12-23: the design stage is over, so the README
   invites test results, feature requests and code. The owner's server stays
   private, with no public demo, and iOS builds stay in the Household
-  TestFlight (D106). Testers use the image that `main` publishes; there are no
-  numbered releases yet. The README names what hasn't run on real hardware
+  TestFlight (D106). Testers used the image that `main` publishes until D192
+  gave them numbered releases. The README names what hasn't run on real hardware
   until someone reports that it has.
 - **D132. A payment block with a recipient Parlour can't read pays nobody.**
   P2.0-1 (2026-12-23). Shares are relative, so leaving one recipient out
@@ -4094,3 +4094,19 @@ with a word.
     stay at 540p. Android's limit was 4 already (D95).
   - Only films that need converting gain. One that is H.264 already goes out as it is, in
     one size, on a mobile network too. HEVC from an Intel or AMD GPU isn't built.
+- **D192. Testers get numbered releases of images that `main` already published.** V7,
+  2026-12-29. Until now everybody ran whatever `main` had last published (D131), so
+  nobody could say which version they had, or stay on one that worked.
+  - The number stands once, in the top `Cargo.toml`. The server shows it under Server →
+    Dashboard and in `/healthz`.
+  - Pushing the tag `v0.1.0` gives the image of that commit the names `0.1.0` and
+    `latest`, and publishes its section of `CHANGELOG.md`. Nothing is built again, so a
+    release has passed CI and has run on the owner's server.
+  - `docker-compose.yml` takes `latest`, or what `PARLOUR_VERSION` names. It now also
+    starts Parlour again after a crash or a reboot, so that a tester's server doesn't
+    stay off until they notice. The owner's server has its own compose file and goes on
+    following `main` (D118, D139).
+  - Below 1.0 anything may change between two releases. The database only ever upgrades,
+    so the notes ask for a backup first, and the README says how to restore it.
+  - The apps aren't in it. An Android build that updates in place needs a signing key
+    kept somewhere, which the owner hasn't decided on, and iOS stays in TestFlight (D106).

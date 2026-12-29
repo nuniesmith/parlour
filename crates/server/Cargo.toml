@@ -1,6 +1,6 @@
 [package]
 name = "parlour-server"
-version = "0.1.0"
+version.workspace = true
 description = "Parlour server binary: config, startup, backend probing, HTTP routers."
 edition.workspace = true
 rust-version.workspace = true

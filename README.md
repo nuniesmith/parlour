@@ -1,12 +1,12 @@
 # Parlour
 
-**A self-hosted media server in Rust for your movies, shows, audiobooks,
-podcasts, live TV and radio.**
+**A self-hosted media server in Rust for your movies, shows, music,
+audiobooks, podcasts, live TV and radio.**
 
 One server holds the library, the accounts and the transcoding. You watch
 and listen in the browser, or in the iOS, Android and Fire TV apps.
 
-![A movie library in the Parlour web UI, with filters above a grid of posters](docs/images/library.webp)
+![Home in the Parlour web UI: libraries for audiobooks, movies, music and shows, and films to continue](docs/images/home.webp)
 
 *Invented titles, for the screenshot.*
 
@@ -24,29 +24,39 @@ database before you update.
 |---|---|
 | Server and web UI | In daily use on one household's server |
 | Software (CPU) transcoding | Works |
-| NVIDIA, Intel and AMD transcoding | Built, **never run on a real GPU** |
+| NVIDIA transcoding | Built. Its H.264 settings passed a short test on one GeForce card |
+| Intel and AMD transcoding | Built, **never run on a real GPU** |
 | iOS app | In use through a private TestFlight, with no public build yet |
 | Android and Fire TV apps | Built and tested without a device; you build the APK yourself |
 
-There are no numbered releases yet. Every merge to `main` publishes a new
-image, for 64-bit Intel and AMD machines (`linux/amd64`) only.
+The steps below run the newest
+[release](https://github.com/nuniesmith/parlour/releases). Below 1.0, anything
+may still change between two releases. Images are for 64-bit Intel and AMD
+machines (`linux/amd64`) only.
 
 ## What it does
 
 - **Movies and shows.** Scans your folders, matches titles with TMDB and
   optionally TheTVDB, and reads NFO files. Keeps each profile's place, and
-  skips intros and credits.
+  skips intros and credits. Shows a film's sequels, trailers and extras, and
+  what else its cast is in.
+- **Music.** Albums, artists and songs from your files' own tags, at an even
+  volume and with lyrics from your files. The apps play an album without gaps.
 - **Playback that explains itself.** Plays the original file when the device
   can. When it can't, Parlour converts the stream and tells you why. Quality
   adapts to the connection, with no bitrate menu.
 - **Subtitles.** Embedded and separate files, forced tracks, and picture
   subtitles drawn into the video when a device can't show them.
 - **Audiobooks and podcasts.** Chapters, bookmarks, speed, a sleep timer,
-  series and authors, and playlists. Your place follows you between devices.
+  series and authors. Your place follows you between devices.
   Read a podcast's transcript as it plays, and search what was said. Phones can
   send sats to a show from your own Lightning wallet.
 - **Live TV and radio.** M3U playlists, XMLTV guides, HDHomeRun tuners and
   internet radio. Watch-live only: there is no recording.
+- **Playlists** of songs, books, podcast episodes, or films and episodes.
+- **Your phone and your TV.** A phone keeps films, episodes, books, podcasts and
+  albums for when you are offline. A phone or a browser can also choose what a
+  Fire TV plays, and be its remote.
 - **Requests.** People ask for a title in Parlour, and it goes to Radarr or
   Sonarr. Book requests use Prowlarr and qBittorrent. A Discord bot can take
   requests too, if you [build the image with it](docs/REQUESTS.md#discord).
@@ -95,12 +105,27 @@ You need Docker with Compose, on a 64-bit Intel or AMD machine.
 5. Under **Server → Users → Library access**, grant the library to your
    profile. **Until you do, Home shows no libraries**, even to an admin.
 
-**To update,** back up the database, then run
-`docker compose pull && docker compose up -d`. The database upgrades itself,
-and an older image can't open an upgraded one:
+**To update,** read the
+[release notes](https://github.com/nuniesmith/parlour/releases), back up the
+database, then get the new image:
 
 ```sh
 docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > parlour.sql
+docker compose pull && docker compose up -d
+```
+
+**To choose a version,** set `PARLOUR_VERSION` in `.env` to a release's number,
+such as `0.1.0`. With `main` you get every change as it is merged, which is newer
+and less tried.
+
+**To go back,** set `PARLOUR_VERSION` to the release you had, and restore the backup
+you made then. An older image can't open a database that a newer one upgraded. This
+replaces the whole database, so what you watched since the backup is forgotten:
+
+```sh
+docker compose stop parlour
+docker compose exec -T db sh -c 'dropdb -U "$POSTGRES_USER" "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB" && psql -q -U "$POSTGRES_USER" "$POSTGRES_DB"' < parlour.sql
+docker compose up -d
 ```
 
 **To use a GPU,** uncomment the `COMPOSE_FILE` line for your vendor in `.env`.
@@ -127,7 +152,8 @@ address before they can sign in.
 
 **Test it.** The most useful reports right now are:
 
-- **GPU transcoding** on NVIDIA, Intel or AMD. No real card has run it yet.
+- **GPU transcoding.** Nobody has tried an Intel or AMD card, and we have yet to
+  hear of a whole film converted on an NVIDIA one.
 - **Android phones and Fire TV**, following the checks in the
   [client guide](clients/README.md).
 - **Libraries that aren't like ours:** how your files are named, and what
@@ -146,8 +172,7 @@ first, because many designs are already settled.
 
 - GPU transcoding proven on real cards.
 - Android and Fire TV checked on real devices.
-- Editions and films split over several files
-  ([design](docs/EDITIONS-AND-PARTS.md)).
+- What testers run into.
 
 The [roadmap](docs/ROADMAP.md) has the order, and [TODO.md](TODO.md) every task.
 

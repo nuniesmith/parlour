@@ -14,7 +14,8 @@ for one developer with AI assistance, not promises.
 - [x] V4 (M) Playlists for films and episodes (D189).
 - [x] V5 (L) The phone as a remote for what plays on the TV (D190).
 - [x] V6 (M) HEVC from Oryx's card, for a sharper picture away from home (D191).
-- [ ] V7 (S) The first numbered release, with a README that knows about music.
+- [x] V7 (S) The first numbered release, with a README that knows about music (D192).
+  It is out once the tag `v0.1.0` is pushed.
 
 ## 2026-12-25 review queue (the whole repository, at PR #257)
 
@@ -133,7 +134,7 @@ define when to check each item. Device checks stay open after code merges.
 - [ ] R21-11 Record private environment and hardware checks. Sullivan's run is [recorded](docs/HARDWARE-CHECKS.md); hardware rows and the two phone checks deferred (D109). Owed: off-peak cache reuse, which needs `PARLOUR_PRETRANSCODE_UTC` on Oryx, or its deferral.
 - [ ] R21-12 Record household device results separately by platform.
 
-**Current position (2026-12-28):** Parlour runs daily on the owner's
+**Current position (2026-12-29):** Parlour runs daily on the owner's
 server, which is Oryx since D139, and since D131 it is open to testers and
 contributors.
 - **Built:** the server and web UI, transcoding, recommendations, requests,
@@ -142,8 +143,8 @@ contributors.
   Everything the full review found is fixed.
 - **Built, but never seen to work on the real thing:** a film converted on
   Oryx's card (T26), and the Android and Fire TV apps (N5, S5).
-- **Next to build:** what the owner chose on 2026-12-29 (V1 to V7, above). What
-  the device checks turn up goes first.
+- **Next to build:** what the device checks and testers turn up. What the owner
+  chose on 2026-12-29 (V1 to V7, above) is built.
 - **Waiting for the owner:** the cutover week (E4), the device checks
   (R21-11, R21-12), and a trial payment from a real wallet (P2.0-4).
 

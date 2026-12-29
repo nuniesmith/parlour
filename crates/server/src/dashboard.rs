@@ -7,9 +7,9 @@
 //! job-queue snapshot.
 //!
 //! Restart / power actions are deliberately absent: the process
-//! has no supervisor contract it can rely on (the compose file
-//! sets no restart policy), so an in-app "restart" would really
-//! be "stop". The payload says so via `actions`.
+//! can't tell whether anything would start it again (the compose
+//! file does, a bare binary has nobody), so an in-app "restart"
+//! could really be "stop". The payload says so via `actions`.
 
 use axum::extract::State;
 use axum::routing::get;

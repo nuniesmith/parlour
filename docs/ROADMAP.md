@@ -1,6 +1,6 @@
 # Parlour — roadmap
 
-## Where things stand (2026-12-23)
+## Where things stand (2026-12-29)
 
 Parlour runs daily on its owner's server. The phases below are the original
 plan, kept with the dated notes that changed it. Their numbers are labels,
@@ -9,22 +9,21 @@ not an order.
 | Phase | State |
 |---|---|
 | 0–1 Skeleton, direct play | Built. The owner's Emby-free week (E4) is still to be signed off |
-| 2 Transcoding | Built, and used on the CPU. No GPU has run it yet (D109) |
+| 2 Transcoding | Built. On a GPU, only a short test on one NVIDIA card has passed ([checks](HARDWARE-CHECKS.md)) |
 | 3 and 6 Android, Fire TV, iOS | Built. Android and Fire TV haven't run on a real device |
 | 4 Recommendations, requests | Built |
 | 5 Jellyfin-compatible API | Not started, and only if still wanted |
 | 7–9 Web UI, import and export, segments | Built |
-| 10–12 Audiobooks, podcasts, sync | Built, with podcast transcripts and support links |
+| 10–12 Audiobooks, podcasts, sync | Built, with podcast transcripts and payments |
 | 13 Live TV and radio | Built, watch-live only |
+| [Music](MUSIC.md) | Built, on the web and in every app |
 
 **Next, in order:**
 
 1. Prove GPU transcoding on real cards, one vendor at a time (T26). This
    needs testers with the hardware.
 2. Check the Android and Fire TV apps on real devices (N5).
-3. Editions and films in several parts
-   ([design](EDITIONS-AND-PARTS.md)), once its questions are answered.
-4. Podcast payments in the apps (P2.0-4, D51–D55).
+3. What testers of the [numbered releases](../CHANGELOG.md) run into (D192).
 
 [TODO.md](../TODO.md) has every task. To help, see
 [CONTRIBUTING](../CONTRIBUTING.md).

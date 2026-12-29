@@ -159,11 +159,11 @@ should show the same anatomy with *its* reasons
   `PARLOUR_SERVER_NAME` / `PARLOUR_URL_LAN` /
   `PARLOUR_URL_TAILNET` / `PARLOUR_URL_PUBLIC` (see
   `.env.example`); an unset URL shows "Not set". Restart /
-  shut down are **not** offered: the compose file sets no
-  restart policy, so the server cannot honestly promise to
-  come back — the payload's `actions` flags are both false
-  and the page points at the host instead. Notices banner +
-  Alerts rail are UI5.
+  shut down are **not** offered: the server can't tell
+  whether anything would start it again, so it cannot
+  honestly promise to come back. The payload's `actions`
+  flags are both false and the page points at the host
+  instead. Notices banner + Alerts rail are UI5.
   *Shipped (UI5):* `notices` + `notice_dismissals` tables
   (migration `20261112010000_notices.sql`).
   `crates/server/src/notices.rs` **reconciles** once a

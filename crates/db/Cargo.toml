@@ -1,6 +1,6 @@
 [package]
 name = "parlour-db"
-version = "0.1.0"
+version.workspace = true
 description = "Parlour database layer: sqlx queries and embedded migrations."
 edition.workspace = true
 rust-version.workspace = true

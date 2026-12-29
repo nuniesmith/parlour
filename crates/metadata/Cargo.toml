@@ -1,6 +1,6 @@
 [package]
 name = "parlour-metadata"
-version = "0.1.0"
+version.workspace = true
 description = "Parlour metadata providers: TMDB, TheTVDB, and Google Books / Open Library for audiobooks."
 edition.workspace = true
 rust-version.workspace = true
