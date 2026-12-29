@@ -375,7 +375,8 @@ class DownloadsTest {
         arrive("stream/0", sounds[0])
         while (next.arrived("srv-p/t/$sha.mp3") >= 0) Thread.sleep(10)
         assertTrue(next.has("srv-p/t/$sha.mp3"))
-        assertEquals(setOf("0", "$sha.mp3"), File(next.root, "srv-p/t").list()!!.toSet())
+        // The first one is still at it here, and copies the file too.
+        until("something is left") { File(next.root, "srv-p/t").list()!!.toSet() == setOf("0", "$sha.mp3") }
         // Removed before it arrived: it doesn't come back.
         next.fetch("srv-p/u/$sha.mp3", "https://home.example.com/stream/0", sha, false)
         next.cancel("srv-p/u")
