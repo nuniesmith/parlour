@@ -52,6 +52,7 @@ import related
 import underPicture
 import upNext
 import widePicture
+import withOthers
 import OnNowTile
 import Places
 import Pulled
@@ -247,7 +248,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
         val now = personal?.changes ?: return@LaunchedEffect
         if (playing != null) return@LaunchedEffect
         if (seen.shown != null && seen.shown != now) try {
-            seen.detail?.takeIf { !it.children.isNullOrEmpty() || it.collection != null }?.let { seen.detail = api!!.phone.detail(it.id); seen.next = upNext(api!!.phone, it) }
+            seen.detail?.takeIf { it.withOthers }?.let { seen.detail = api!!.phone.detail(it.id); seen.next = upNext(api!!.phone, it) }
             seen.library?.let { titles -> seen.opened?.let { titles.learned(api!!.phone.detail(it)) } }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { return@LaunchedEffect /* Tried again next time. */ }
@@ -586,7 +587,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
                     val heard = shelves?.takeIf { libraries.any { it.kind == "audiobooks" } }
                     personal.rails.forEach { rail -> when (rail) {
                         "libraries" -> if (!isTv && libraries.isNotEmpty()) item(key = rail) { tiles(); Spacer(Modifier.height(8.dp)); places() }
-                        "continue_watching" -> if (!isTv) wideShelf(active, RAIL_LABELS.getValue(rail), data.continueWatching, ::open) else shelf(active, page, RAIL_LABELS.getValue(rail), data.continueWatching, ::open, rail)
+                        "continue_watching" -> if (!isTv) wideShelf(active, page, RAIL_LABELS.getValue(rail), data.continueWatching, ::open, rail) else shelf(active, page, RAIL_LABELS.getValue(rail), data.continueWatching, ::open, rail)
                         "next_up" -> shelf(active, page, RAIL_LABELS.getValue(rail), data.nextUp, ::open, rail)
                         "on_now" -> tileShelf(page, RAIL_LABELS.getValue(rail), onNow, Channel::id, ::watch, rail, width = 180.dp, whole = { show(Tab.LIVE) }.takeUnless { isTv }) { channel, modifier, click ->
                             ShelfCard(modifier, click) { OnNowTile(channel) { Logo(active, channel.logoUrl, channel.name, it, Color.Transparent) } }

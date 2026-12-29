@@ -4017,3 +4017,19 @@ with a word.
     (D186). Without one it is the first film's.
   - Films matched before this learn theirs from the refresh behind the recommendations,
     within the hour.
+- **D188. Trailers and extras are on their film's or show's page.** Decided 2026-12-29, as
+  the third of what Emby's film pages have that Parlour's lacked. Before, the scan
+  skipped them.
+  - An extra is a video in a folder such as `Extras`, `Trailers`, `Featurettes` or
+    `Deleted Scenes`, or a file named `…-trailer`. The folder says what it is, and the
+    file's name what it is called, without the film's own name.
+  - A trailer belongs to the film it is named after. Any other extra belongs to the one
+    film or show in its folder. Where several films share the folder nobody can tell
+    whose it is, so the scan skips it and counts it, as it did all of them.
+  - It plays at once from the row, the trailers first, and keeps its place and its tick.
+    It is on no other list: not in search, Continue Watching, Latest or a library's
+    count. It has its film's age limit.
+  - Its picture is a frame from a fifth of the way in, made when someone first sees the
+    row. Nobody publishes pictures of extras.
+  - Parlour doesn't fetch trailers from YouTube. What plays is in the owner's own files.
+  - An extra isn't offered as a download.

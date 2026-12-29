@@ -4590,8 +4590,9 @@ async fn list_sessions(
             }
             continue;
         }
-        // Episode -> season -> series; a movie has neither parent. A song
-        // shows its artists where the series goes, and its album's cover.
+        // Episode -> season -> series; a movie has neither parent, and an
+        // extra has its film or show. A song shows its artists where the
+        // series goes, and its album's cover.
         let row = sqlx::query_as::<_, SessionRow>(
             "SELECT u.username, p.name AS profile_name, i.title AS item_title,
                     i.kind AS item_kind,
@@ -4617,7 +4618,8 @@ async fn list_sessions(
              JOIN users u ON u.id = p.user_id
              JOIN media_items i ON i.id = $2
              LEFT JOIN media_items se ON se.id = i.parent_id AND i.kind = 'episode'
-             LEFT JOIN media_items sr ON sr.id = se.parent_id
+             LEFT JOIN media_items sr
+               ON sr.id = CASE i.kind WHEN 'extra' THEN i.parent_id ELSE se.parent_id END
              LEFT JOIN media_items al ON al.id = i.parent_id AND i.kind = 'track'
              WHERE p.id = $1",
         )

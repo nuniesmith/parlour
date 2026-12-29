@@ -97,9 +97,11 @@ export interface Item {
   user_state?: UserState | null;
   /** Series and seasons: the episodes left. */
   unwatched_episodes?: number | null;
-  /** Episodes in a season's list: the length, and the still's path under `/api/v1/`. */
+  /** Episodes in a season's list, and extras: the length, and a still's path under `/api/v1/`. */
   duration_ms?: number | null;
   wide_artwork?: string | null;
+  /** Extras: "Trailer", "Deleted scene" (D188). */
+  what?: string;
 }
 
 export interface StreamInfo {
@@ -184,10 +186,12 @@ export interface Edition {
 }
 
 export interface ItemDetail extends Item {
-  /** Seasons and episodes: their show. */
+  /** Seasons and episodes: their show. Extras: their film or show. */
   series_id: string | null;
   series_title: string | null;
   children: Item[];
+  /** Films and shows: the trailers first (D188). */
+  extras: Item[];
   files: FileInfo[];
   /** What the viewer chooses between (D158); empty for one edition. */
   editions: Edition[];

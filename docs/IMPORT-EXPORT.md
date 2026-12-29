@@ -46,8 +46,8 @@ them beside the sidecars, is XFER6 (§13.13–§13.14).
 - **D36(a) (decided 2026-12-07, owner): format version 3.** Each
   profile's audiobook and podcast-episode progress (`book_progress`,
   AB11's `hidden` and `client_updated_at` included) travels in
-  `user_data.json` (§3, §5.6, §9). The server writes version 6 and
-  reads 1 to 6. Listening sessions, chapters and the Live TV / radio
+  `user_data.json` (§3, §5.6, §9). The server writes version 7 and
+  reads 1 to 7. Listening sessions, chapters and the Live TV / radio
   tables (§17) are still not carried.
 - **D36(b) (decided 2026-12-07, owner; built 2026-12-24):** a sign-in's
   client IP stays on the server that recorded it. Exports and nightly
@@ -108,7 +108,7 @@ Rules for the zip itself:
   - library `kind`: `movies` `shows` `audiobooks` `ebooks` `music`
     `podcasts` `livetv` (`livetv` added by LTV1, §17)
   - item `kind`: `movie` `series` `season` `episode` `audiobook`
-    `album` `track` (the last two from version 5, D147)
+    `album` `track` (from version 5, D147) `extra` (from version 7, D188)
   - `metadata_status`: `unmatched` `matched` `needs_review` `failed`
   - segment `kind`: `intro` `credits` `recap`
   - segment `source`: `chapters` `fingerprint` `manual` `heuristic`
@@ -150,6 +150,7 @@ treats it as an opaque string. Today's forms are:
 - a season: `<series key>:sNN`
 - an episode: `<season key>:eNNN`
 - `movie:<folder>:<title>:<year or 0>`
+- `extra:<path below the library root, without its ending>`
 - `audiobook:<book folder, relative to the library root>`
 
 Titles and folders are normalised: lowercase letters and digits,
@@ -158,8 +159,11 @@ with `-` between words.
 ## 3. Versioning
 
 - **Identity:** `manifest.json` says `"format": "parlour-export"` and
-  `"format_version": 6`. That is the version this server writes.
-- **Versions read: 1 to 6** (D40, D36(a), D82, D147, D54).
+  `"format_version": 7`. That is the version this server writes.
+- **Versions read: 1 to 7** (D40, D36(a), D82, D147, D54, D188).
+  - **Version 7** adds the item kind `extra`, a trailer or another extra, nothing
+    else. Its parent is its film or show. An older bundle that holds one is
+    inconsistent (§4).
   - **Version 6** adds `payments[]` to each profile in `user_data.json`, what
     it paid to podcasts (D54, D154), nothing else. Each entry has the phone's
     own `id`, its show as `{library, feed_url}` and episode `guid` while they
@@ -192,7 +196,7 @@ with `-` between words.
     even empty, is inconsistent (§4), as for D40's fields.
 - **Version check first:** the reader checks those two before it
   parses anything else. So a newer bundle gets "the bundle is format
-  version 6; this server reads versions 1 to 5", not an error about
+  version 8; this server reads versions 1 to 7", not an error about
   some field.
 - **Strict:** an unknown field in any document is an error. This
   version never drops data it doesn't understand: an older server
@@ -270,7 +274,7 @@ text that no password produces.
 ```json
 {
   "format": "parlour-export",
-  "format_version": 4,
+  "format_version": 7,
   "server_version": "0.1.0",
   "exported_at": "2026-11-24T16:05:42.318406Z",
   "hashes_included": true,
@@ -280,7 +284,7 @@ text that no password produces.
 
 | field | meaning |
 |---|---|
-| `format`, `format_version` | always `parlour-export`; the version (§3), `4` from this server |
+| `format`, `format_version` | always `parlour-export`; the version (§3), `7` from this server |
 | `server_version` | the exporting server's version, as `/api/v1/version` reports it |
 | `exported_at` | when the export ran |
 | `hashes_included` | whether `users.json` carries password and PIN hashes (§6) |

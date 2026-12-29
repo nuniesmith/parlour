@@ -227,6 +227,7 @@ steps 2–4, or drop one.
 
 ## Not included
 
-A manual merge or split button, extras and trailers, DVD and Blu-ray
-folder structures, audiobook editions (settled separately), and
-converting running numbers to seasons through an outside mapping list.
+A manual merge or split button, DVD and Blu-ray folder structures,
+audiobook editions (settled separately), and converting running numbers
+to seasons through an outside mapping list. Trailers and extras came
+later (D188).

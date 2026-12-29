@@ -314,23 +314,23 @@ internal fun StandIn(title: String, letters: String = title.take(1).uppercase(),
     if (named) Text(title, Modifier.padding(horizontal = 10.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
 }
 
-/** How much of it was watched, from 0 to 1; null when its length isn't known. */
-internal val Video.watched get() = durationMs?.takeIf { it > 0 }?.let { ((positionMs ?: 0).toFloat() / it).coerceIn(0f, 1f) }
+/** How much of it was watched, up to 1; null for none of it, or when its length isn't known. */
+internal val Video.watched get() = durationMs?.takeIf { it > 0 }?.let { ((positionMs ?: userState?.positionMs ?: 0).toFloat() / it).coerceAtMost(1f) }?.takeIf { it > 0 }
 
-/** One of Continue watching: a wide picture with its place along the bottom. */
+/** One of Continue watching, or an extra: a wide picture with its place along the bottom. */
 @Composable
-internal fun WideCard(video: Video, modifier: Modifier, enabled: Boolean, open: (Video) -> Unit, picture: @Composable (Modifier) -> Unit) =
-    Column(modifier.clickable(enabled = enabled) { open(video) }) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface)) {
-            if (video.wideArtwork == null && video.posterId == null) StandIn(video.seriesTitle ?: video.title, named = true) else picture(Modifier.fillMaxSize())
-            video.watched?.let { PlaceBar(it, "${(it * 100).toInt()}% watched") }
-            if (video.available == false) Unavailable()
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(video.seriesTitle ?: video.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(video.tileLine,
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+internal fun WideFace(video: Video, picture: @Composable (Modifier) -> Unit) {
+    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface)) {
+        if (video.wideArtwork == null && video.posterId == null) StandIn(video.seriesTitle ?: video.title, named = true) else picture(Modifier.fillMaxSize())
+        video.watched?.let { PlaceBar(it, "${(it * 100).toInt()}% watched") }
+        WatchedMark(video)
+        if (video.available == false) Unavailable()
     }
+    Spacer(Modifier.height(8.dp))
+    Text(video.seriesTitle ?: video.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(video.tileLine,
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
 
 @Composable
 internal fun Avatar(viewer: Viewer, modifier: Modifier = Modifier, letter: TextStyle = MaterialTheme.typography.titleMedium) = Box(modifier.size(36.dp).clip(CircleShape)
@@ -431,7 +431,7 @@ internal fun ChildRow(video: Video, pictured: Boolean, modifier: Modifier, enabl
         if (pictured) Box(Modifier.width(128.dp).aspectRatio(16f / 9).clip(RoundedCornerShape(8.dp)).background(Brush.verticalGradient(listOf(Color(0xff2a3350), Color(0xff171c2a)))).clearAndSetSemantics {}) {
             picture(Modifier.fillMaxSize())
             WatchedMark(video)
-            video.copy(positionMs = video.userState?.positionMs).watched?.takeIf { it > 0 }?.let { PlaceBar(it) }
+            video.watched?.let { PlaceBar(it) }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(video.listed, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)

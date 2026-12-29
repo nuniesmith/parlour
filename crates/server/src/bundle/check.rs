@@ -56,7 +56,7 @@ pub(super) fn problems(bundle: &Bundle) -> Vec<Problem> {
     version_two(bundle, &mut p);
     version_three(bundle, &items, &mut p);
     version_four(bundle, &mut p);
-    version_five(bundle, &mut p);
+    item_kinds(bundle, &mut p);
     version_six(bundle, &mut p);
     p.0
 }
@@ -101,18 +101,21 @@ fn version_six(bundle: &Bundle, p: &mut Problems) {
     }
 }
 
-/// D147: albums and tracks came with version 5.
-fn version_five(bundle: &Bundle, p: &mut Problems) {
+/// Albums and tracks came with version 5 (D147), and extras with version 7
+/// (D188).
+fn item_kinds(bundle: &Bundle, p: &mut Problems) {
     let version = bundle.manifest.format_version;
-    if version >= 5 {
-        return;
-    }
     for item in &bundle.catalog.items {
-        if matches!(item.kind, ItemKind::Album | ItemKind::Track) {
+        let since = match item.kind {
+            ItemKind::Album | ItemKind::Track => 5,
+            ItemKind::Extra => 7,
+            _ => continue,
+        };
+        if version < since {
             p.add(
                 CATALOG_JSON,
                 format!(
-                    "item '{}' in '{}': the kind {} is from format version 5, but the \
+                    "item '{}' in '{}': the kind {} is from format version {since}, but the \
                      manifest says version {version}",
                     item.stable_key,
                     item.library,

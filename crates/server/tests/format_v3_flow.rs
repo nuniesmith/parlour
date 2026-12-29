@@ -4,7 +4,7 @@
 //!
 //! 1. **Export on v3.** A source server with a book's progress (hidden
 //!    from Continue Listening, with a client clock) and two episodes'
-//!    progress: the bundle says `format_version: 6` (D82,
+//!    progress: the bundle says `format_version: 7` (D82,
 //!    D147 and D54 keep version 3's lists), and Jordan's group
 //!    in `user_data.json` names the book by (library, `stable_key`) and
 //!    each episode by its show's (library, feed URL) and its `guid`.
@@ -24,7 +24,7 @@
 //! 4. **Older bundles.** The v1 fixtures still import (no progress, a
 //!    note says so); the same export turned into a v2 bundle still
 //!    imports; a v2 bundle carrying the progress lists is refused as
-//!    inconsistent; a version-7 bundle is refused, naming 1 to 6.
+//!    inconsistent; a version-8 bundle is refused, naming 1 to 7.
 //!
 //! Ignored by default; needs PARLOUR_TEST_DATABASE_URL (a fresh
 //! database whose role may create databases) and ffmpeg on the PATH.
@@ -546,7 +546,7 @@ async fn format_v3_flow() {
     // ------------------------------------------------ 1. export on v3
     let bytes = source.export().await;
     let (_, bundle) = BundleReader::open(Cursor::new(bytes.clone())).expect("reads back");
-    assert_eq!(bundle.manifest.format_version, 6);
+    assert_eq!(bundle.manifest.format_version, 7);
     let group = bundle
         .user_data
         .profiles
@@ -792,15 +792,15 @@ async fn format_v3_flow() {
             .contains("books is a format-version-3 field, but the manifest says version 2"),
         "{refused}"
     );
-    // Version 7: refused, naming what this server reads.
+    // Version 8: refused, naming what this server reads.
     let mut newer = bundle.clone();
-    newer.manifest.format_version = 7;
+    newer.manifest.format_version = 8;
     let (s, refused) = target.upload(raw_zip(&newer)).await;
     assert_eq!(s, 400, "{refused}");
     assert!(
         refused
             .to_string()
-            .contains("the bundle is format version 7; this server reads versions 1 to 6"),
+            .contains("the bundle is format version 8; this server reads versions 1 to 7"),
         "{refused}"
     );
     assert_eq!(progress_rows(&target_pool).await, 2);

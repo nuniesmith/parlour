@@ -81,10 +81,18 @@ pub(crate) struct ListedDto {
     user_state: crate::playback::UserStateDto,
     /// Series and seasons: the episodes left. Null for the rest.
     unwatched_episodes: Option<i64>,
-    /// Episodes in a season's list: the length, when known.
+    /// Episodes in a season's list, and extras: the length, when known.
     duration_ms: Option<i64>,
-    /// Episodes in a season's list: their still, as a path under `/api/v1/`.
+    /// Episodes in a season's list, and extras: a still, as a path under
+    /// `/api/v1/`.
     wide_artwork: Option<String>,
+    /// Extras: "Trailer", "Deleted scene" (D188). Its path says so.
+    #[sqlx(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    what: Option<&'static str>,
+    #[sqlx(default)]
+    #[serde(skip)]
+    relative_path: Option<String>,
 }
 
 /// These titles, in this order, without those the profile may not open.
@@ -424,10 +432,12 @@ struct ImageDto {
 struct ItemDetailDto {
     #[serde(flatten)]
     item: ItemDto,
-    /// Seasons and episodes: their show.
+    /// Seasons and episodes: their show. Extras: their film or show.
     series_id: Option<Uuid>,
     series_title: Option<String>,
     children: Vec<ListedDto>,
+    /// Films and shows: the trailers first.
+    extras: Vec<ListedDto>,
     files: Vec<FileDto>,
     /// What the viewer chooses between (D158). Empty for one edition.
     editions: Vec<EditionDto>,
@@ -466,7 +476,7 @@ async fn get_item(
     .map_err(AppError::from)?
     .ok_or_else(|| AppError::NotFound("no such item".into()))?;
 
-    let children = sqlx::query_as::<_, ListedDto>(
+    let below = sqlx::query_as::<_, ListedDto>(
         "SELECT i.id, i.library_id, i.parent_id, i.kind, i.title, i.sort_title,
                 i.year, i.season_number, i.episode_number, i.episode_number_end, i.aired_on, i.overview, i.content_rating,
                 i.available, i.genres, i.vote_average, i.metadata_status, i.metadata_provider, EXISTS (SELECT 1 FROM images im WHERE im.item_id = i.id AND im.kind = 'poster' AND im.path <> '' AND im.path NOT LIKE 'pending:%') AS has_poster, i.created_at, i.updated_at,
@@ -474,17 +484,17 @@ async fn get_item(
                 COALESCE(u.is_favorite, false) AS is_favorite,
                 COALESCE(parlour_resume(u.played, u.position_ms, u.duration_ms), 0) AS position_ms,
                 COALESCE(u.play_count, 0) AS play_count,
-                w.unwatched AS unwatched_episodes,
-                (SELECT f.duration_ms FROM media_files f
-                  WHERE f.id = parlour_main_file(i.id)) AS duration_ms,
-                (SELECT 'items/' || i.id || '/artwork/still?v=w780' FROM images im
-                  WHERE im.item_id = i.id AND im.kind = 'still'
-                    AND im.path <> '' AND im.path NOT LIKE 'pending:%' LIMIT 1) AS wide_artwork
+                w.unwatched AS unwatched_episodes, f.duration_ms, f.relative_path,
+                CASE WHEN i.kind = 'extra' OR EXISTS (SELECT 1 FROM images im
+                         WHERE im.item_id = i.id AND im.kind = 'still'
+                           AND im.path <> '' AND im.path NOT LIKE 'pending:%')
+                     THEN 'items/' || i.id || '/artwork/still?v=w780' END AS wide_artwork
          FROM media_items i
+         LEFT JOIN media_files f ON f.id = parlour_main_file(i.id)
          LEFT JOIN user_data u ON u.profile_id = $2 AND u.item_id = i.id
          LEFT JOIN LATERAL (SELECT parlour_unwatched(i.id, $2) AS unwatched
                             WHERE i.kind = 'season') w ON true
-         WHERE i.parent_id = $1
+         WHERE i.parent_id = $1 AND (i.available OR i.kind <> 'extra')
          ORDER BY i.season_number NULLS LAST, i.episode_number NULLS LAST, i.sort_title",
     )
     .bind(item_id)
@@ -492,6 +502,14 @@ async fn get_item(
     .fetch_all(&state.pool)
     .await
     .map_err(AppError::from)?;
+
+    let (mut extras, children): (Vec<_>, Vec<_>) =
+        below.into_iter().partition(|row| row.item.kind == "extra");
+    for extra in &mut extras {
+        let path = extra.relative_path.as_deref().unwrap_or_default();
+        extra.what = parlour_catalog::parse::read_extra(path).map(|read| read.what);
+    }
+    extras.sort_by_key(|extra| extra.what != Some("Trailer"));
 
     let mut files = sqlx::query_as::<_, FileDto>(
         "SELECT id, edition, relative_path, size_bytes, container, duration_ms,
@@ -577,7 +595,7 @@ async fn get_item(
         "SELECT s.id, s.title
          FROM media_items i
          JOIN media_items p ON p.id = i.parent_id
-         JOIN media_items s ON s.id IN (p.id, p.parent_id) AND s.kind = 'series'
+         JOIN media_items s ON s.id IN (p.id, p.parent_id) AND (s.kind = 'series' OR i.kind = 'extra')
          WHERE i.id = $1",
     )
     .bind(item_id)
@@ -593,6 +611,7 @@ async fn get_item(
         series_id,
         series_title,
         children,
+        extras,
         files,
         editions,
         images,

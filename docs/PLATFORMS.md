@@ -10,6 +10,7 @@ unit tests.** Android and Fire TV have not run on a real device yet
 | Films and shows: browse, filter, search, details | Yes | Yes | Yes | Yes |
 | Cast with pictures, and what else someone is in (D186) | Yes | Yes | Yes | Yes |
 | A film's sequels as a collection, from TMDB (D187) | Yes | Yes | Yes | Yes |
+| Trailers and extras from the title's own folder (D188) | Yes | Yes | Yes | Yes |
 | Watched ticks, episodes left, jump to a letter (D163) | Yes | Yes | Yes | Yes, letter as a filter |
 | Marking a whole show or season, a favourites filter (D165) | Yes | Yes | Yes | Yes |
 | On now on Home (D164) | Yes | Yes | Yes | Yes |

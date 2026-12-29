@@ -253,8 +253,8 @@ fn the_fixtures_cover_every_value_of_every_closed_set() {
         .iter()
         .map(|p| p.preferences.segment_skip)
         .collect();
-    // The fixture is version 1, from before albums and tracks.
-    assert_eq!(kinds.len(), ItemKind::ALL.len() - 2);
+    // The fixture is version 1, from before albums, tracks and extras.
+    assert_eq!(kinds.len(), ItemKind::ALL.len() - 3);
     assert_eq!(
         statuses.len(),
         MetadataStatus::ALL.len() - 1,
@@ -483,13 +483,13 @@ fn a_newer_version_is_named_before_its_fields_are_read() {
     let newer = replace(
         fixture_documents(),
         MANIFEST_JSON,
-        br#"{"format": "parlour-export", "format_version": 7, "something_new": true}"#,
+        br#"{"format": "parlour-export", "format_version": 8, "something_new": true}"#,
     );
     let err = refusal(zip_of(&newer));
-    assert!(matches!(err, BundleError::UnsupportedVersion(7)), "{err}");
+    assert!(matches!(err, BundleError::UnsupportedVersion(8)), "{err}");
     assert_eq!(
         err.to_string(),
-        "the bundle is format version 7; this server reads versions 1 to 6"
+        "the bundle is format version 8; this server reads versions 1 to 7"
     );
     let older = replace(
         fixture_documents(),
@@ -502,20 +502,21 @@ fn a_newer_version_is_named_before_its_fields_are_read() {
     ));
 }
 
-/// D147: an album in a bundle from before version 5 is refused.
+/// D147, D188: an album in a bundle from before version 5 is refused, and an
+/// extra in one from before version 7.
 #[test]
-fn albums_are_from_version_5() {
+fn a_kind_of_item_is_from_its_version_on() {
     let mut bundle = fixture();
-    bundle.catalog.items[0].kind = ItemKind::Album;
-    let named = |b: &Bundle| {
-        b.problems().iter().any(|p| {
-            p.to_string()
-                .contains("the kind album is from format version 5")
-        })
-    };
-    assert!(named(&bundle));
-    bundle.manifest.format_version = 5;
-    assert!(!named(&bundle));
+    for (kind, name, since) in [(ItemKind::Album, "album", 5), (ItemKind::Extra, "extra", 7)] {
+        bundle.catalog.items[0].kind = kind;
+        let why = format!("the kind {name} is from format version {since}");
+        for version in 1..=FORMAT_VERSION {
+            bundle.manifest.format_version = version;
+            let problems = bundle.problems();
+            let named = problems.iter().any(|p| p.to_string().contains(&why));
+            assert_eq!(named, version < since, "{name} in version {version}");
+        }
+    }
 }
 
 /// D40, D36(a): the version-1 fixtures (a bundle an older server
@@ -548,7 +549,8 @@ fn a_version_1_bundle_still_reads() {
             && reads_version(4)
             && reads_version(5)
             && reads_version(6)
-            && !reads_version(7)
+            && reads_version(7)
+            && !reads_version(8)
             && !reads_version(0)
     );
 }

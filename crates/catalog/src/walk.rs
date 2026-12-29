@@ -2,15 +2,15 @@
 //!
 //! Recursively lists a library root: video files on the extension
 //! allowlist, sidecar subtitle files, everything else ignored.
-//! Samples and extras are filtered by the `parse` rules. Results
-//! are sorted so scans are deterministic. Fingerprint = (size,
-//! mtime) — the scanner compares it against the stored row and
-//! skips probing unchanged files.
+//! Samples are left out and extras listed by themselves, by the
+//! `parse` rules. Results are sorted so scans are deterministic.
+//! Fingerprint = (size, mtime) — the scanner compares it against
+//! the stored row and skips probing unchanged files.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use crate::parse::{is_extra, is_sample};
+use crate::parse::{is_sample, read_extra};
 
 pub const VIDEO_EXTENSIONS: &[&str] = &[
     "mkv", "mp4", "m4v", "avi", "mov", "webm", "ts", "m2ts", "mpg", "mpeg", "wmv", "flv",
@@ -87,9 +87,10 @@ pub struct SidecarSubtitle {
 #[derive(Debug, Default)]
 pub struct WalkResult {
     pub videos: Vec<DiscoveredVideo>,
+    /// Trailers and other extras (D188).
+    pub extras: Vec<DiscoveredVideo>,
     pub sidecars: Vec<SidecarSubtitle>,
     pub skipped_samples: usize,
-    pub skipped_extras: usize,
     pub errors: Vec<String>,
 }
 
@@ -218,12 +219,12 @@ pub fn walk_library(root: &Path) -> WalkResult {
                     result.skipped_samples += 1;
                     continue;
                 }
-                if is_extra(&rel) {
-                    result.skipped_extras += 1;
-                    continue;
-                }
+                let list = match read_extra(&rel) {
+                    Some(_) => &mut result.extras,
+                    None => &mut result.videos,
+                };
                 match std::fs::metadata(&path) {
-                    Ok(md) => result.videos.push(DiscoveredVideo {
+                    Ok(md) => list.push(DiscoveredVideo {
                         abs_path: path.to_string_lossy().to_string(),
                         rel_path: rel,
                         size_bytes: md.len(),
@@ -234,7 +235,7 @@ pub fn walk_library(root: &Path) -> WalkResult {
                         .push(format!("cannot stat {}: {e}", path.display())),
                 }
             } else if SUBTITLE_EXTENSIONS.contains(&ext.as_str()) {
-                if is_sample(&rel) || is_extra(&rel) {
+                if is_sample(&rel) {
                     continue;
                 }
                 let Some(format) = sidecar_format(&path, &ext) else {
@@ -259,6 +260,7 @@ pub fn walk_library(root: &Path) -> WalkResult {
         }
     }
     result.videos.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
+    result.extras.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
     result.sidecars.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
     result
 }

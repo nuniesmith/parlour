@@ -1349,7 +1349,7 @@
       ? ' · P picture in picture'
       : ''}
   </p>
-  <p><a class="btn" href={`/item/${detail.id}`}>← Back to details</a></p>
+  <p><a class="btn" href={`/item/${detail.kind === 'extra' ? detail.series_id : detail.id}`}>← Back to details</a></p>
 {/if}
 
 <style>

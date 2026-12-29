@@ -157,9 +157,13 @@ private val Video.stars get() = voteAverage?.takeIf { it > 0 }?.let { (it * 10).
 internal val Video.facts get() = listOfNotNull(episodeLabel, year?.toString(), contentRating, stars,
     runtime(files.orEmpty().firstNotNullOfOrNull { it.durationMs })).joinToString(" · ")
 
-/** Under its name on a tile, as on the web: which episode, else its facts, else what it is. */
-internal val Video.tileLine get() = if (seriesTitle != null) named
+/** Under its name on a tile, as on the web: which episode or extra, else its facts, else what it is. */
+internal val Video.tileLine get() = if (what != null) listOfNotNull(what.takeIf { it != title }, runtime(durationMs)).joinToString(" · ")
+    else if (seriesTitle != null) named
     else listOfNotNull(year?.toString(), stars, contentRating).joinToString(" · ").ifEmpty { kind.replaceFirstChar { it.uppercase() } }
+
+/** Its page has other titles on it, whose ticks and places can change. */
+internal val Video.withOthers get() = !children.isNullOrEmpty() || !extras.isNullOrEmpty() || collection != null
 
 /** Play goes on from where a film or an episode was left, also on a second viewing (D183). */
 internal val Video.playLabel get() = if (available == false) "Unavailable" else if ((userState?.positionMs ?: 0) > 0) "Resume" else "Play"

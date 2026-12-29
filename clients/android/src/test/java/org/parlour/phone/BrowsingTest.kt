@@ -115,7 +115,9 @@ class BrowsingTest {
             path == "items/h" -> """{"id":"h","kind":"series","title":"Harbour","has_poster":true,"user_state":{"played":$wholeShow,"is_favorite":false},"unwatched_episodes":${if (wholeShow) 0 else 2},
                 "images":[{"kind":"backdrop","path":"/h.jpg"}],"children":[{"id":"s1","kind":"season","title":"Season 1","unwatched_episodes":${if (wholeShow) 0 else if ("\"played\":true" in state) 1 else 2}}]}"""
             path == "items/e2" -> """{"id":"e2","kind":"episode","title":"Low Tide","series_id":"h","series_title":"Harbour","season_number":1,"episode_number":2}"""
-            path == "items/f2" -> film(2).dropLast(1) + ""","editions":[{"file_id":"std","name":null,"duration_ms":6120000,"selected":true},{"file_id":"cut","name":"Final Cut","duration_ms":7500000,"selected":false}]}"""
+            path == "items/f2" -> film(2).dropLast(1) + ""","editions":[{"file_id":"std","name":null,"duration_ms":6120000,"selected":true},{"file_id":"cut","name":"Final Cut","duration_ms":7500000,"selected":false}],
+                "extras":[{"id":"x1","kind":"extra","title":"Trailer","what":"Trailer","duration_ms":120000,"wide_artwork":"items/x1/artwork/still","user_state":{"position_ms":0,"played":true,"is_favorite":false}},
+                    {"id":"x2","kind":"extra","title":"The Pier","what":"Deleted scene","duration_ms":240000,"wide_artwork":"items/x2/artwork/still","user_state":{"position_ms":60000,"played":false,"is_favorite":false}}]}"""
             path == "people/n" -> """{"id":"n","name":"Nora Quill","photo":"people/n/artwork","items":[{"id":"h","kind":"series","title":"Harbour"},${film(8)}]}"""
             path.startsWith("items/") -> film(path.substringAfter("items/f").toInt()).dropLast(1) + ""","overview":"A lighthouse keeper’s daughter finds letters that were never sent.",
                 "user_state":$state,"genres":["Drama","Mystery"],"content_rating":"PG-13","vote_average":7.96,"files":[{"id":"x","duration_ms":6120000}],
@@ -171,9 +173,8 @@ class BrowsingTest {
         catch (e: ComposeTimeoutException) { throw AssertionError("$what: $calls", e) }
     private fun shown(text: String) = until("no “$text”") { ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
     private fun click(text: String) { shown(text); ui.onNodeWithText(text).performClick() }
-    private fun focused(text: String) = until("“$text” has no focus") {
-        ui.onAllNodes(isFocused() and (hasText(text) or hasAnyDescendant(hasText(text)))).fetchSemanticsNodes().isNotEmpty()
-    }
+    private fun on(text: String) = ui.onAllNodes(isFocused() and (hasText(text) or hasAnyDescendant(hasText(text)))).fetchSemanticsNodes().isNotEmpty()
+    private fun focused(text: String) = until("“$text” has no focus") { on(text) }
     private fun press(vararg codes: Int) = codes.forEach { code ->
         ui.runOnIdle { for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) ui.activity.dispatchKeyEvent(KeyEvent(action, code)) }
         ui.waitForIdle()
@@ -356,6 +357,38 @@ class BrowsingTest {
         picture("find-editions")
         click("Play")
         called("plays client=android&file_id=cut")
+    }
+
+    /** D188: an extra plays at once, and never the film's edition. */
+    @Test @Config(qualifiers = "w600dp-h1400dp-xhdpi")
+    fun aFilmsExtrasPlay() {
+        start()
+        shown("Film 2")
+        if (isTv) {
+            ui.onNodeWithText("Film 2").requestFocus()
+            press(KeyEvent.KEYCODE_DPAD_CENTER)
+            focused("Play")
+        } else click("Film 2")
+        shown("Extras")
+        for (line in listOf("2 min", "Deleted scene · 4 min", "25% watched")) ui.onNodeWithText(line).assertExists()
+        ui.onAllNodesWithText("Watched").assertCountEquals(2) // The film's button, and the trailer's tick.
+        picture("find-extras")
+        if (isTv) {
+            var presses = 0
+            // Down goes to whichever is nearest.
+            while (!on("2 min") && !on("The Pier")) { press(KeyEvent.KEYCODE_DPAD_DOWN); assertTrue("never got to the row", ++presses < 9) }
+            if (on("2 min")) press(KeyEvent.KEYCODE_DPAD_RIGHT)
+            focused("The Pier")
+            picture("find-extras")
+            press(KeyEvent.KEYCODE_DPAD_CENTER)
+        } else click("The Pier")
+        until("the extra doesn't play") { calls.any { it.startsWith("POST items/x2/playback-info") } }
+        called("plays client=android")
+        val reads = calls.count { it == "items/f2" }
+        back()
+        shown("Extras")
+        until("the page isn't read again") { calls.count { it == "items/f2" } > reads }
+        if (isTv) focused("The Pier")
     }
 
     /** D134: a file that holds several episodes names them all. */

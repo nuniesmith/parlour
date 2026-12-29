@@ -36,7 +36,7 @@ import TileRow
 import TitleFilter
 import Views
 import Wish
-import WideCard
+import WideFace
 import ChildRow
 import WatchedMark
 import android.util.LruCache
@@ -181,19 +181,11 @@ internal fun <T> LazyListScope.tileShelf(page: Page, title: String, all: List<T>
     } }
 }
 
-/** Continue watching on a phone, as wide pictures. */
-internal fun LazyListScope.wideShelf(api: Connection, title: String, videos: List<Video>?, open: (Video) -> Unit) {
-    if (videos.isNullOrEmpty()) return
-    item(key = "continue_watching") { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        RowTitle(title)
-        TileRow {
-            items(videos, key = { it.id }) { video -> WideCard(video, Modifier.width(250.dp), true, open) { modifier ->
-                artwork(api, video.wideArtwork ?: video.posterId?.let(::posterPath))
-                    ?.let { Image(it, null, modifier, contentScale = ContentScale.Crop) }
-            } }
-        }
-    } }
-}
+/** The same with wide pictures. */
+internal fun LazyListScope.wideShelf(api: Connection, page: Page, title: String, videos: List<Video>?, open: (Video) -> Unit, key: String? = null) =
+    tileShelf(page, title, videos, Video::id, open, key, width = if (isTv) 180.dp else 250.dp) { video, modifier, click -> ShelfCard(modifier, click) { WideFace(video) { frame ->
+        artwork(api, video.wideArtwork ?: video.posterId?.let(::posterPath))?.let { Image(it, null, frame, contentScale = ContentScale.Crop) }
+    } } }
 
 private fun LazyListScope.grid(api: Connection, page: Page, videos: List<Video>, columns: Int, open: (Video) -> Unit) =
     tileGrid(page, videos, columns, Video::id, open) { video, modifier, click -> Cover(api, video, modifier, click) }
@@ -429,6 +421,8 @@ internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, abo
         val face = @Composable { Face(person.name, artwork(api, person.photo)); Named(person.name, person.characterName) }
         if (person.id == null || api.offline) Column(modifier) { face() } else ShelfCard(modifier, click, face)
     }
+    // There is nothing more to say of an extra, so it plays at once (D188).
+    if (!api.offline) wideShelf(api, page, "Extras", video.extras, watch)
     if (!api.offline) video.collection?.let { films -> shelf(api, page, films.name, films.items, open) { openFilms(films.id) } }
     shelf(api, page, "More like this", page.related, open)
 }

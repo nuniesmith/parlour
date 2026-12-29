@@ -411,7 +411,7 @@ async fn home(State(state): State<AppState>, user: AuthUser) -> Result<Json<Home
              SELECT max(GREATEST(c.created_at, COALESCE(gc.created_at, c.created_at))) AS newest
              FROM media_items c
              LEFT JOIN media_items gc ON gc.parent_id = c.id
-             WHERE c.parent_id = i.id
+             WHERE c.parent_id = i.id AND c.kind <> 'extra'
            ) d ON true
            WHERE i.parent_id IS NULL AND i.kind <> 'album'
          ) r

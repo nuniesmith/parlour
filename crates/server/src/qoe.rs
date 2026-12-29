@@ -333,6 +333,7 @@ const QUALITY_SQL: &str = "
                             || ':E' || COALESCE(i.episode_number::text, '?')
                             || COALESCE('–' || i.episode_number_end, ''))
                      || ' · ' || i.title
+                WHEN i.kind = 'extra' THEN sr.title || ' · ' || i.title
                 ELSE i.title END AS title,
            q.client_name, q.device_name, q.network, q.delivery, q.action, q.started_at,
            q.ended_at, q.played_ms, q.startup_ms, q.rebuffer_count, q.rebuffer_ms,
@@ -343,7 +344,8 @@ const QUALITY_SQL: &str = "
     JOIN users u ON u.id = p.user_id
     JOIN media_items i ON i.id = q.item_id
     LEFT JOIN media_items se ON se.id = i.parent_id AND i.kind = 'episode'
-    LEFT JOIN media_items sr ON sr.id = se.parent_id
+    LEFT JOIN media_items sr
+      ON sr.id = CASE i.kind WHEN 'extra' THEN i.parent_id ELSE se.parent_id END
     WHERE ($1::timestamptz IS NULL OR q.ended_at < $1
            OR (q.ended_at = $1 AND q.session_id > $3::uuid))
     ORDER BY q.ended_at DESC, q.session_id

@@ -106,17 +106,17 @@ internal fun LazyListScope.shelf(api: Phone, title: String, videos: List<Video>?
     } }
 }
 
-/** Continue watching, as wide pictures. */
+/** A titled row of wide pictures; nothing when it is empty. */
 internal fun LazyListScope.wideShelf(api: Phone, title: String, videos: List<Video>?, enabled: Boolean, open: (Video) -> Unit) {
     if (videos.isNullOrEmpty()) return
     item { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         RowTitle(title)
         TileRow {
-            items(videos, key = { it.id }) { video -> WideCard(video, Modifier.width(250.dp), enabled, open) { modifier ->
+            items(videos, key = { it.id }) { video -> Column(Modifier.width(250.dp).clickable(enabled = enabled) { open(video) }) { WideFace(video) { modifier ->
                 val wide by artwork("wide", video.wideArtwork, side = 800, load = api::artwork)
                 val poster by artwork("poster", video.posterId.takeIf { video.wideArtwork == null }, load = api::poster)
                 (wide ?: poster)?.let { Image(it, null, modifier, contentScale = ContentScale.Crop) }
-            } }
+            } } }
         }
     } }
 }
@@ -285,6 +285,8 @@ internal fun LazyListScope.detail(api: Phone, video: Video, above: Dp, edition: 
         val photo by artwork("person", person.photo, load = api::artwork)
         Tile(person.name, person.characterName.orEmpty(), enabled && !offline && person.id != null, modifier, { person.id?.let(openPerson) }) { Face(person.name, photo) }
     }
+    // There is nothing more to say of an extra, so it plays at once (D188).
+    if (!offline) wideShelf(api, "Extras", video.extras, enabled, watch)
     if (!offline) video.collection?.let { films -> shelf(api, films.name, films.items, enabled, open) { openFilms(films.id) } }
     shelf(api, "More like this", related, enabled, open)
 }

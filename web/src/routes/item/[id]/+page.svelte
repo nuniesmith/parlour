@@ -265,6 +265,13 @@
     </Shelf>
   {/if}
 
+  <Rail
+    title="Extras"
+    items={detail.extras}
+    wide
+    progressFor={(e) => (e.user_state?.position_ms && e.duration_ms ? e.user_state.position_ms / e.duration_ms : null)}
+  />
+
   {#if detail.collection?.items}
     <Rail title={detail.collection.name} href={`/film-collection/${detail.collection.id}`} items={detail.collection.items} />
   {/if}
