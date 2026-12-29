@@ -467,7 +467,8 @@ cut.
   its own: a book's is keyed by `item_id`, an episode's by `episode_id`.
 - **Playlist items** (books, episodes or songs) carry `item_id` for a book or song, or
   `episode_id` for an episode. The other key is left out. An entry the
-  profile can't reach is left out of `items`.
+  profile can't reach is left out of `items`. Playlists of films and shows'
+  episodes aren't here (D189): read them from `/playlists`.
 - **`deleted`** names what is gone since the cursor, by `kind` and `id`.
   The kinds:
   - `book_progress` and `episode_progress` (the id is the book's or
@@ -1319,20 +1320,24 @@ offline device adds it again.
 ### 8.3 Playlists and collections
 
 **Playlists** are the profile's own, one library each (books,
-episodes or songs, never mixed):
-- `GET /api/v1/playlists?library_id=` lists them.
+episodes or songs, never mixed). One of films and shows' episodes belongs to
+none: its `library_id` and `library_name` are null, and its `library_kind` is
+`videos` (D189).
+- `GET /api/v1/playlists?library_id=` lists them. Each library of films or
+  shows lists all of those.
 - `POST /api/v1/playlists` `{library_id, name, description?}` makes one
-  (`201`).
+  (`201`), of films and episodes when the library is of either.
 - `GET /api/v1/playlists/{id}?client=&plays=` gives the entries in order. A
   book entry carries `book` (the list's shape, no tracks). An episode
   entry carries `episode`, decided for the profile. A song's `kind` is
-  `track`, and it carries `track` as `GET /music/tracks` does.
+  `track`, and it carries `track` as `GET /music/tracks` does. A film's or a
+  show's episode's is `video`, and `video` has its place and length.
 - `PATCH /api/v1/playlists/{id}` `{name?, description?}` changes it;
   `DELETE` removes it.
-- `POST /api/v1/playlists/{id}/items` `{item_id}` (a book or a song) or
-  `{episode_id}` appends an entry (`201`; a duplicate is a 409).
-  `{album_id}` appends the album's songs that aren't in it yet, and is a
-  409 when they all are.
+- `POST /api/v1/playlists/{id}/items` `{item_id}` (a book, a song, a film or
+  a show's episode) or `{episode_id}` (a podcast's) appends an entry (`201`; a
+  duplicate is a 409). `{album_id}`, or a season or a show as `{item_id}`,
+  appends what it holds and isn't in it yet, and is a 409 when all of it is.
 - `PUT /api/v1/playlists/{id}/items` `{items: [entry ids]}` sets the new
   order, naming every visible entry (a mismatch is a 409).
 - `DELETE /api/v1/playlists/{id}/items/{entry}` removes one, answering

@@ -59,8 +59,8 @@
   }
   .cover.quad {
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    grid-template-rows: 1fr 1fr;
+    /* Not 1fr: a poster is taller than its quarter. */
+    grid-template: repeat(2, minmax(0, 1fr)) / repeat(2, minmax(0, 1fr));
   }
   .cover img {
     width: 100%;

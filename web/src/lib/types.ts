@@ -97,7 +97,7 @@ export interface Item {
   user_state?: UserState | null;
   /** Series and seasons: the episodes left. */
   unwatched_episodes?: number | null;
-  /** Episodes in a season's list, and extras: the length, and a still's path under `/api/v1/`. */
+  /** In a season's list, a playlist or a row of extras: the length, and a wide picture's path under `/api/v1/`. */
   duration_ms?: number | null;
   wide_artwork?: string | null;
   /** Extras: "Trailer", "Deleted scene" (D188). */
@@ -1714,21 +1714,23 @@ export function chapterIndexAt(chapters: { start_ms: number }[], positionMs: num
 
 // ---------------------------------------------------------------- POD8
 
-export type PlaylistKind = 'audiobooks' | 'podcasts' | 'music';
+export type PlaylistKind = 'audiobooks' | 'podcasts' | 'music' | 'videos';
 
 /** What a playlist of each kind holds, one and many of them. */
 export const PLAYLIST_HOLDS: Record<PlaylistKind, { one: string; many: string; a: string }> = {
   audiobooks: { one: 'book', many: 'books', a: 'a book' },
   podcasts: { one: 'episode', many: 'episodes', a: 'an episode' },
   music: { one: 'song', many: 'songs', a: 'a song' },
+  videos: { one: 'title', many: 'titles', a: 'a film or an episode' },
 };
 
 /** POD8 (D35): one of this profile's playlists, as `GET /api/v1/playlists` lists it. */
 export interface PlaylistSummary {
   id: string;
-  library_id: string;
-  library_name: string;
-  /** `audiobooks` (a playlist of books), `podcasts` (of episodes) or `music` (of songs). */
+  /** Null for one of films and episodes: every library of those lists it (D189). */
+  library_id: string | null;
+  library_name: string | null;
+  /** `audiobooks` (a playlist of books), `podcasts` (of episodes), `music` (of songs) or `videos`. */
   library_kind: PlaylistKind;
   name: string;
   description: string | null;
@@ -1743,15 +1745,24 @@ export interface PlaylistSummary {
   covers: string[];
 }
 
-/** One entry of a playlist: a book, an episode or a song. */
+/** One entry of a playlist: a book, a podcast's episode, a song, or a film or a show's episode. */
 export interface PlaylistEntry {
   /** The entry's own id: what reorder and remove name. */
   id: string;
-  kind: 'book' | 'episode' | 'track';
+  kind: 'book' | 'episode' | 'track' | 'video';
   added_at: string;
   book?: Book;
   episode?: ListenerEpisode;
   track?: Track;
+  video?: RailItem;
+}
+
+/** A plan as part of the playlist it plays from (D189): the title after it there
+ *  follows, a film too, and also for a profile that has autoplay off. */
+export function inPlaylist(plan: PlaybackInfo, list: PlaylistEntry[]): PlaybackInfo {
+  const at = list.findIndex((e) => e.video?.id === plan.item_id);
+  if (plan.next_part || at < 0) return plan;
+  return { ...plan, next_episode: list[at + 1]?.video ?? null, autoplay_next: true };
 }
 
 export interface PlaylistDetail extends PlaylistSummary {

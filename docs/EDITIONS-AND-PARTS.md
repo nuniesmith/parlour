@@ -183,10 +183,10 @@ When a film's file turns out to be an episode, one transaction moves the
 file and the film's history, and deletes the film once it has no files:
 
 - **Moved:** position, watched mark, play count, favourites, activity,
-  playback measurements, skip times set by hand, and the date added.
+  playback measurements, skip times set by hand, the date added, and its
+  place in playlists (D189).
 - **Made again:** artwork, cast, matches and recommendations.
 - **Left behind:** ratings, because only films and shows can be rated.
-  Playlists and collections hold no films or episodes.
 - **Two histories meeting:** the later position wins; a watched mark or
   favourite on either stays; plays are added.
 - **One film splitting up:** the history goes to the first file, the only

@@ -288,8 +288,8 @@ paths:
   /api/v1/playlists:
     get:
       parameters:
-        - {name: library_id, in: query, schema: {type: string, format: uuid}}
-        - {name: item_id, in: query, description: Marks the playlists that hold this book or song, schema: {type: string, format: uuid}}
+        - {name: library_id, in: query, description: 'Only those a library lists. Every library of films or shows has the same ones (D189).', schema: {type: string, format: uuid}}
+        - {name: item_id, in: query, description: 'Marks the playlists that hold this book, song, film or episode of a show', schema: {type: string, format: uuid}}
         - {name: episode_id, in: query, description: Marks the playlists that hold this episode, schema: {type: string, format: uuid}}
       responses:
         '200':
@@ -298,7 +298,7 @@ paths:
     post:
       requestBody:
         required: true
-        content: {application/json: {schema: {type: object, properties: {library_id: {type: string, format: uuid}, name: {type: string}}}}}
+        content: {application/json: {schema: {type: object, properties: {library_id: {type: string, format: uuid, description: 'One of films or shows makes a playlist for the films and episodes of them all.'}, name: {type: string}}}}}
       responses:
         '201':
           description: Made, with no entries
@@ -329,10 +329,10 @@ paths:
     post:
       requestBody:
         required: true
-        content: {application/json: {schema: {type: object, description: One of the three. item_id is a book or a song., properties: {item_id: {type: string, format: uuid}, episode_id: {type: string, format: uuid}, album_id: {type: string, format: uuid}}}}}
+        content: {application/json: {schema: {type: object, description: 'One of the three. item_id is a book, a song, a film, or an episode, a season or all of a show.', properties: {item_id: {type: string, format: uuid}, episode_id: {type: string, format: uuid}, album_id: {type: string, format: uuid}}}}}
       responses:
         '201':
-          description: Added at the end. An album adds those of its songs that aren't in it.
+          description: Added at the end. An album, a season or a show adds what it holds and isn't in it.
           content: {application/json: {schema: {$ref: '#/components/schemas/Playlist'}}}
         '409': {description: Already in it}
     put:
@@ -1044,6 +1044,7 @@ components:
       required: [id, title, kind]
       properties:
         id: {type: string}
+        library_id: {type: string}
         title: {type: string}
         kind: {type: string}
         overview: {type: string, nullable: true}
@@ -1061,8 +1062,8 @@ components:
         series_title: {type: string, nullable: true, description: 'Episode rows, and the detail of a season, an episode or an extra: its show or film.'}
         poster_item_id: {type: string, nullable: true, description: 'Episode rows: the item whose poster to show.'}
         position_ms: {type: integer, format: int64, nullable: true, description: 'Continue watching only: where it was left.'}
-        duration_ms: {type: integer, format: int64, nullable: true, description: 'Continue watching, extras and episodes in a list: its length, when known.'}
-        wide_artwork: {type: string, nullable: true, description: 'Continue watching, extras and episodes in a list: a wide picture at w780, as a path under /api/v1/.'}
+        duration_ms: {type: integer, format: int64, nullable: true, description: 'Continue watching, extras, playlists and episodes in a list: its length, when known.'}
+        wide_artwork: {type: string, nullable: true, description: 'Continue watching, extras, playlists and episodes in a list: a wide picture at w780, as a path under /api/v1/.'}
         what: {type: string, description: 'Extras: Trailer, Deleted scene and so on (D188).'}
         children: {type: array, items: {$ref: '#/components/schemas/Video'}}
         user_state: {$ref: '#/components/schemas/UserState'}
@@ -1729,16 +1730,16 @@ components:
         start_ms: {type: integer, format: int64}
     Playlist:
       type: object
-      required: [id, library_id, library_kind, name, item_count, duration_ms, covers]
+      required: [id, library_kind, name, item_count, duration_ms, covers]
       properties:
         id: {type: string}
-        library_id: {type: string}
-        library_kind: {type: string, description: 'audiobooks, podcasts or music. It holds only that kind.'}
+        library_id: {type: string, nullable: true, description: 'Null for one of films and episodes (D189).'}
+        library_kind: {type: string, description: 'audiobooks, podcasts, music or videos. It holds only that kind.'}
         name: {type: string}
         description: {type: string, nullable: true}
         item_count: {type: integer}
         duration_ms: {type: integer, format: int64}
-        contains: {type: boolean, description: 'Whether it holds the book, song or episode asked about.'}
+        contains: {type: boolean, description: 'Whether it holds the one asked about.'}
         covers: {type: array, items: {type: string}}
         items: {type: array, description: Playlist detail only, items: {$ref: '#/components/schemas/PlaylistEntry'}}
     PlaylistEntry:
@@ -1749,6 +1750,7 @@ components:
         book: {$ref: '#/components/schemas/Book'}
         episode: {$ref: '#/components/schemas/Episode'}
         track: {$ref: '#/components/schemas/Song'}
+        video: {$ref: '#/components/schemas/Video'}
     EntryRemoved:
       type: object
       required: [playlist_deleted]

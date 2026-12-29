@@ -636,13 +636,13 @@ pub const SCHEMA: &[Table] = &[
     },
     Table::LeftOut {
         name: "playlists",
-        why: "a profile's own playlists, per library (POD8, D35); per-profile audio state \
+        why: "a profile's own playlists (POD8, D35, D189); per-profile audio state \
               that D36(a)'s format v3 did not take up, so their place in the bundle is a \
               later format change; not in format v1 to v3",
     },
     Table::LeftOut {
         name: "playlist_items",
-        why: "a playlist's books, podcast episodes or songs in order (POD8); they go with \
+        why: "a playlist's books, podcast episodes, songs or videos in order (POD8); they go with \
               playlists, and episodes stay behind with podcast_episodes",
     },
     Table::LeftOut {

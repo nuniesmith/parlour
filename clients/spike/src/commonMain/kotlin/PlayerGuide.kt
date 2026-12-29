@@ -37,9 +37,12 @@ class PlayerGuide(plan: Plan) {
     private val autoplay get() = plan.autoplayNext == true && plan.nextEpisode != null && !fired
     private val asking get() = idleRolls >= STILL_WATCHING_AFTER
 
-    /** "S1:E3 · Title", or the title alone, or "part 2" of a film (D159). */
+    /** What follows, in a word. */
+    val next: String get() = if (plan.nextPart != null) "part" else if (plan.nextEpisode?.kind == "movie") "film" else "episode"
+
+    /** "Harbour · S1:E3 · Title", or a film's title, or "part 2" of the one that plays (D159). */
     val nextLine: String get() = plan.nextPart?.let { "part ${it.index}" } ?: plan.nextEpisode?.let { next ->
-        if (next.airedOn == null && (next.seasonNumber == null || next.episodeNumber == null)) next.title else next.named
+        listOfNotNull(next.seriesTitle, if (next.airedOn == null && (next.seasonNumber == null || next.episodeNumber == null)) next.title else next.named).joinToString(" · ")
     }.orEmpty()
 
     fun begin(plan: Plan) {

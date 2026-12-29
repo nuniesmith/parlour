@@ -4033,3 +4033,18 @@ with a word.
     row. Nobody publishes pictures of extras.
   - Parlour doesn't fetch trailers from YouTube. What plays is in the owner's own files.
   - An extra isn't offered as a download.
+- **D189. A playlist of films and episodes takes them from every library.** Decided
+  2026-12-29, as the fourth of what Emby has for films that Parlour lacked.
+  - It belongs to no library, and every library of films or shows lists it. A playlist of
+    books, podcast episodes or songs stays in its own library, as before (D35).
+  - A season or a show adds those of its episodes that aren't in the list yet, the
+    specials last. An episode that arrives later has to be added too.
+  - Played from the list, a title is followed by the list's next one, a film as well as
+    an episode, also when the profile has autoplay off. Nothing follows the last one.
+    "Still watching?" asks as before (D24).
+  - The player keeps the list it was opened with. A film in parts plays all of them
+    first, and a title that has left the list goes on as it would outside it.
+  - A title the profile may not open, or whose file is gone, isn't shown. It keeps its
+    place for when it is back, as in the other playlists.
+  - The apps don't show these offline, though a downloaded title still plays from
+    Downloads.

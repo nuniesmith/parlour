@@ -7,6 +7,7 @@
     label,
     of,
     on,
+    opens = false,
     compact = false,
     disabled = false,
     onclick,
@@ -16,6 +17,8 @@
     /** The title it is about, for screen readers. */
     of: string;
     on: boolean;
+    /** It opens a menu, and `on` says whether that is there. */
+    opens?: boolean;
     compact?: boolean;
     disabled?: boolean;
     onclick: () => void;
@@ -23,7 +26,7 @@
   } = $props();
 </script>
 
-<button class:compact title={label} aria-label={`${label}: ${of}`} aria-pressed={on} {disabled} {onclick}>
+<button class:compact title={label} aria-label={`${label}: ${of}`} aria-pressed={opens ? undefined : on} aria-expanded={opens ? on : undefined} {disabled} {onclick}>
   <svg viewBox="0 0 24 24" aria-hidden="true">{@render children()}</svg>
   {#if !compact}{label}{/if}
 </button>

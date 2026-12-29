@@ -75,17 +75,25 @@ pub struct ItemDto {
 pub(crate) struct ListedDto {
     #[sqlx(flatten)]
     #[serde(flatten)]
-    item: ItemDto,
+    pub(crate) item: ItemDto,
     /// A series or season is played once no episode is left.
     #[sqlx(flatten)]
     user_state: crate::playback::UserStateDto,
     /// Series and seasons: the episodes left. Null for the rest.
     unwatched_episodes: Option<i64>,
-    /// Episodes in a season's list, and extras: the length, when known.
+    /// The length of what plays, when known.
     duration_ms: Option<i64>,
-    /// Episodes in a season's list, and extras: a still, as a path under
-    /// `/api/v1/`.
+    /// A wide picture, as a path under `/api/v1/`: an episode's or an extra's
+    /// still, and outside a season's list a backdrop.
     wide_artwork: Option<String>,
+    /// Episodes outside their season's list: their show, and whose poster to
+    /// show.
+    #[sqlx(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    series_title: Option<String>,
+    #[sqlx(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    poster_item_id: Option<Uuid>,
     /// Extras: "Trailer", "Deleted scene" (D188). Its path says so.
     #[sqlx(skip)]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -112,11 +120,24 @@ pub(crate) async fn listed(
                 COALESCE(u.is_favorite, false) AS is_favorite,
                 COALESCE(parlour_resume(u.played, u.position_ms, u.duration_ms), 0) AS position_ms,
                 COALESCE(u.play_count, 0) AS play_count,
-                w.unwatched AS unwatched_episodes, NULL::bigint AS duration_ms, NULL::text AS wide_artwork
+                w.unwatched AS unwatched_episodes,
+                COALESCE((SELECT total_ms FROM parlour_parts(f.id) LIMIT 1), f.duration_ms) AS duration_ms,
+                (SELECT 'items/' || im.item_id || '/artwork/' || im.kind || '?v=w780' FROM images im
+                  WHERE im.item_id IN (i.id, sr.id) AND im.kind IN ('still', 'backdrop')
+                    AND im.path <> '' AND im.path NOT LIKE 'pending:%'
+                  ORDER BY (im.item_id = i.id) DESC, im.kind DESC LIMIT 1) AS wide_artwork,
+                sr.title AS series_title,
+                (SELECT im.item_id FROM images im
+                  WHERE im.item_id IN (i.id, sr.id) AND im.kind = 'poster'
+                    AND im.path <> '' AND im.path NOT LIKE 'pending:%'
+                  ORDER BY (im.item_id = sr.id) DESC LIMIT 1) AS poster_item_id
          FROM unnest($1::uuid[]) WITH ORDINALITY o(id, place)
          JOIN media_items i ON i.id = o.id
          JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $2
            AND parlour_rating_allows(a.max_rating, i.id)
+         LEFT JOIN media_items se ON se.id = i.parent_id AND i.kind = 'episode'
+         LEFT JOIN media_items sr ON sr.id = se.parent_id
+         LEFT JOIN media_files f ON f.id = parlour_main_file(i.id)
          LEFT JOIN user_data u ON u.profile_id = $2 AND u.item_id = i.id
          CROSS JOIN LATERAL (SELECT CASE WHEN i.kind = 'series'
                                     THEN parlour_unwatched(i.id, $2) END AS unwatched) w

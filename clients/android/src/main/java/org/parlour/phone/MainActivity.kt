@@ -40,6 +40,7 @@ import LetterIndex
 import SettingsRow
 import Tab
 import TabBar
+import TitleView
 import parlourColors
 import parlourType
 import settings
@@ -148,6 +149,8 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
     var selected by remember { mutableStateOf<Viewer?>(null) }
     val pages = remember { mutableStateListOf<Page>() }
     var playing by remember { mutableStateOf<Video?>(null) }
+    /** The playlist it plays from (D189). */
+    var list by remember { mutableStateOf(emptyList<Video>()) }
     var saved by remember { mutableStateOf(accounts.names()) }
     var admin by remember { mutableStateOf(false) }
     var viewer by remember { mutableStateOf("") }
@@ -280,7 +283,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
         if (playing != null) leavePlayer() else back()
     }
     playing?.let { video ->
-        Watch(accounts, address, video, video.edition(pages.lastOrNull()?.edition, api?.keep, api?.offline == true)?.fileId, api, ::leavePlayer)
+        Watch(accounts, address, video, video.edition(pages.lastOrNull()?.edition, api?.keep, api?.offline == true)?.fileId, api, list, ::leavePlayer)
         return
     }
 
@@ -486,10 +489,10 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
                 scope.launch { under.loadChapters(active) }
                 pages.add(Page("Transcript", transcript = TranscriptPage(under, hit.transcriptId, hit.passage)))
             }
-            // The remote starts on the first thing in it, or on Play for songs.
+            // The remote starts on the first thing in it, or on Play.
             fun openPlaylist(id: String) = request {
                 val playlist = active.phone.playlist(id)
-                pages.add(Page(playlist.name, playlist = PlaylistPage(playlist)).apply { left = playlist.items?.firstOrNull()?.takeIf { it.track == null }?.id })
+                pages.add(Page(playlist.name, playlist = PlaylistPage(playlist)).apply { left = playlist.items?.firstOrNull()?.takeIf { it.track == null && it.video == null }?.id })
             }
             fun openCollection(id: String) = request {
                 val collection = active.phone.collection(id)
@@ -526,6 +529,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
                 val films = active.phone.films(collection)
                 pages.add(Page(films.name, films = FilmsPage(films)).apply { left = films.items?.firstOrNull()?.id })
             }
+            fun watch(video: Video, from: List<Video> = emptyList()) { if (job == null) { listening.rest(); list = from; playing = video } }
             fun watch(channel: Channel) { chosen(); if (job == null) { listening.rest(); tuned = channel } }
             fun listen(station: Station) = chosen().also { listening.tune(active, address, viewer, station) }
             fun songs() = listening.songs(active, address, viewer).also { chosen() }
@@ -553,7 +557,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
             }) }
             fun openRequests() { if (page.browse != null) page.left = "requests"; pages.add(Page("Requests", requests = true)) }
             val columns = coverColumns(LocalConfiguration.current.screenWidthDp.dp - if (isTv) 88.dp else side * 2)
-            val loading = page.library?.let { loadAhead(it, Triple(it.filter, it.videos.size, it.collected), { it.done || it.collected }, page.scroll, it::more) }
+            val loading = page.library?.let { loadAhead(it, Triple(it.filter, it.videos.size, it.view), { it.done || it.view != TitleView.All }, page.scroll, it::more) }
                 ?: page.music?.let { loadAhead(it, it.filter to it.pages, it::done, page.scroll, it::more) }
             val reading = page.transcript?.let { open -> listening.player?.takeIf { it.book.id == open.open.episode.id } }
             Column(Modifier.padding(horizontal = side)) {
@@ -606,7 +610,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
                     } }
                     if (libraries.isEmpty() && listOf(data.continueWatching, data.nextUp, data.recentlyAdded, personal?.rows).all { it.isNullOrEmpty() }) item { Text("No titles found.") }
                 }
-                page.library?.let { library(active, page, it, columns, loading!!, ::openFilms, ::open) }
+                page.library?.let { library(active, page, it, columns, loading!!, ::openFilms, { lists(active, page, it.lists, ::openPlaylist, ::openCollection) { change -> request { change() } } }, ::open) }
                 page.person?.let { person(active, page, it, columns, ::open) }
                 page.films?.let { films(active, page, it, columns, ::open) }
                 page.books?.let { bookLibrary(active, page, it, personal.rails, columns, { book -> openBook(book.id) }, ::openSeries, { author -> openAuthor(author, it.id) }, {
@@ -617,7 +621,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
                     lists(active, page, it.lists, ::openPlaylist, ::openCollection) { change -> request { change() } }
                 } }
                 // The tile that led here is gone, so the remote starts afresh.
-                page.playlist?.let { playlist(active, page, it, ::openBook, ::openEpisode, acts, { pages.remove(page); pages.last().left = null }) { change -> request { change() } } }
+                page.playlist?.let { playlist(active, page, it, ::openBook, ::openEpisode, ::open, ::watch, acts, { pages.remove(page); pages.last().left = null }) { change -> request { change() } } }
                 page.collection?.let { collection(active, page, it, columns, manage, { pages.remove(page) }) { book -> openBook(book.id) } }
                 page.show?.let { show(active, page, it, !busy, { episode -> openEpisode(episode.id) }, { episode -> openEpisode(episode.id, play = true) }, boosts?.let { ::openBoost }) { change -> request { change() } } }
                 page.episode?.let { open -> episode(active, page, open, listening, !busy, ::openShow,
@@ -644,7 +648,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
                 page.live?.let { live(active, page, it, scope, ::watch) { channel, programme -> pages.add(Page(programme.title, programme = ProgrammePage(channel, programme))) } }
                 page.programme?.let { programme(active, it, ::watch) }
                 page.radio?.let { radio(active, page, it, listening.radio, ::listen) { change -> request { change() } } }
-                page.detail?.let { video -> detail(active, page, video, above, personal?.feedback?.get(video.id), !busy, { if (job == null) { listening.rest(); playing = it } }, ::open, ::openPerson, ::openFilms,
+                page.detail?.let { video -> detail(active, page, video, above, personal?.feedback?.get(video.id), !busy, { watch(it) }, ::open, ::openPerson, ::openFilms,
                     { played, favorite -> request { page.detail = video.copy(userState = active.phone.mark(video.id, played, favorite)); personal?.changed() } }, listening::remove,
                     { signal -> request { personal?.rate(video.id, signal) } }) }
                 asking?.let { asking ->
@@ -671,7 +675,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
                         Modifier.fillMaxWidth().remoteFocus(page.left == "preferences")) { Text("Preferences") }
                 }
             } }
-            if (!isTv) page.library?.takeIf { it.filter.sort == "title" && !it.collected }?.let { LetterIndex(it, Modifier.align(Alignment.CenterEnd)) }
+            if (!isTv) page.library?.takeIf { it.lettered }?.let { LetterIndex(it, Modifier.align(Alignment.CenterEnd)) }
             }
         } }
         Column(Modifier.padding(horizontal = side)) {

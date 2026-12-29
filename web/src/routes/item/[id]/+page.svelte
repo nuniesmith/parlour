@@ -3,6 +3,7 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { api } from '$lib/api';
+  import AddToPlaylist from '$lib/AddToPlaylist.svelte';
   import Pill from '$lib/Pill.svelte';
   import Feedback from '$lib/Feedback.svelte';
   import ItemMatch from '$lib/ItemMatch.svelte';
@@ -242,6 +243,9 @@
             </Pill>
           {/if}
           <Feedback {item} />
+          {#if item.available && item.kind !== 'extra'}
+            <AddToPlaylist libraryId={item.library_id} itemId={item.id} pill={item.title} />
+          {/if}
         </div>
         {#if problem}<p class="error" role="alert">{problem}</p>{/if}
         {#if detail.overview}<p class="overview">{detail.overview}</p>{/if}
@@ -286,11 +290,12 @@
         </button>
         {#if openSeason === season.id}
           {#if seasons[season.id]}
-            <p class="season-mark">
+            <div class="season-mark">
               <button class="btn small" onclick={() => mark(season, { played: !season.user_state?.played })}>
                 {season.user_state?.played ? 'Mark season unwatched' : 'Mark season watched'}
               </button>
-            </p>
+              <AddToPlaylist libraryId={season.library_id} itemId={season.id} small />
+            </div>
             {@render episodeList(seasons[season.id])}
           {:else}
             <p class="dim">Loading episodes…</p>
@@ -354,7 +359,6 @@
   .hero {
     position: relative;
     border-radius: var(--radius);
-    overflow: hidden;
     background: var(--bg-raise);
     border: 1px solid var(--line);
   }
@@ -365,6 +369,7 @@
     right: 0;
     width: 72%;
     height: 100%;
+    border-radius: inherit;
     object-fit: cover;
     mask-image: linear-gradient(to right, transparent, rgb(0 0 0 / 0.8) 70%);
   }
@@ -383,13 +388,16 @@
     border-radius: var(--radius);
   }
   .marks {
+    position: relative;
     display: flex;
     flex-wrap: wrap;
     gap: 0.4rem;
     margin: 0.9rem 0;
   }
   .season-mark {
-    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
     padding: 0 1rem 0.8rem;
   }
   .show {
@@ -554,7 +562,7 @@
     .marks {
       flex-wrap: nowrap;
       gap: 0;
-      margin-left: -1rem;
+      margin-inline: -0.5rem;
     }
   }
 </style>

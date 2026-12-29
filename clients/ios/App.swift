@@ -864,6 +864,7 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
     private let skip = UIButton(configuration: .filled())
     private let card = UIStackView()
     private let count = UILabel()
+    private let heading = UILabel()
     private let nextTitle = UILabel()
     private let playNow = UIButton(configuration: .filled())
     private let cancel = UIButton(configuration: .gray())
@@ -920,8 +921,6 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
         controls.addArrangedSubview(tracks)
         controls.addArrangedSubview(close)
 
-        let heading = UILabel()
-        heading.text = "Next episode"
         heading.textColor = .secondaryLabel
         heading.font = .preferredFont(forTextStyle: .caption1)
         nextTitle.font = .preferredFont(forTextStyle: .headline)
@@ -1200,6 +1199,7 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
         }
         card.isHidden = step.countdown == nil
         guard let seconds = step.countdown else { return }
+        heading.text = "Next \(guide.next)"
         nextTitle.text = guide.nextLine
         count.text = step.asking ? "Still watching?" : "Starts in \(seconds) s"
         playNow.configuration?.title = step.asking ? "Keep watching" : "Play now"
@@ -1207,7 +1207,7 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
         if appeared { UIAccessibility.post(notification: .layoutChanged, argument: count) }
     }
 
-    /// Plays the film's next part, or the next episode, in this same player.
+    /// Plays the film's next part, or the next title, in this same player.
     private func roll() {
         forget()
         changing = true
@@ -1222,7 +1222,7 @@ private final class Watch: UIViewController, AVPlayerViewControllerDelegate, UIG
         viewing.next(position: last) { [weak self] plan in
             guard let self, !self.closed else { return }
             guard let plan else {
-                let alert = UIAlertController(title: nil, message: self.plan.nextPart == nil ? "The next episode could not be loaded." : "The next part could not be loaded.", preferredStyle: .alert)
+                let alert = UIAlertController(title: nil, message: "The next \(self.guide.next) could not be loaded.", preferredStyle: .alert)
                 alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in self.finish(false) })
                 self.present(alert, animated: true)
                 return

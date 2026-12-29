@@ -255,6 +255,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         if (page.shown != null && page.shown != now) try {
             page.detail?.takeIf { it.withOthers }?.let { page.detail = phone!!.detail(it.id); page.next = upNext(phone!!, it) }
             page.library?.let { titles -> page.opened?.let { titles.learned(phone!!.detail(it)) } }
+            page.playlist?.run { playlist = phone!!.playlist(playlist.id) }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { return@LaunchedEffect /* Tried again next time. */ }
         page.shown = now
@@ -457,13 +458,13 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
         val films = phone!!.films(collection)
         pages.add(Page(films.name, films = FilmsPage(films)))
     }
-    /** [edition]: a file of the one to play (D158). */
-    fun watch(video: Video, edition: String?) = run {
+    /** [edition]: a file of the one to play (D158). [list]: the playlist it plays from (D189). */
+    fun watch(video: Video, edition: String?, list: List<Video> = emptyList()) = run {
         val api = phone!!
         // On a metered network HEVC goes on coming in several sizes, so that the film follows the connection.
         val caps = if (transport.files().metered()) PLAIN_CAPS else plays(files = false)
         val plan = keep?.plan(video.id, edition) ?: api.plan(video.id, file = edition, caps = caps)
-        val reports = PlaybackReports(api, plan, keep, edition, caps)
+        val reports = PlaybackReports(api, plan, keep, edition, caps, list)
         val order = Mutex()
         suspendCancellableCoroutine<Unit> { finished ->
             fun inOrder(block: suspend () -> Unit) {
@@ -476,7 +477,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                 catch (_: StoppedByAdmin) { stoppedByAdmin(); transport.close() }
                 catch (_: Exception) { done(null) }
             }
-            transport.play(origin, plan, object : Viewing {
+            transport.play(origin, reports.plan, object : Viewing {
                 override fun report(position: Long, stopped: Boolean, failed: Boolean) = inOrder {
                     var admin = false
                     try { admin = reports.event(position, stopped, failed) }
@@ -547,7 +548,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
             "music" -> Page(library.name, music = MusicLibrary(api, library.id))
             "livetv" -> Page(library.name, live = LivePage(library.id))
             "radio" -> Page(library.name, radio = RadioPage(library.id))
-            else -> Page(library.name, library = LibraryTitles({ api.filters(library.id) }) { filter, after -> api.library(library.id, filter, after) })
+            else -> Page(library.name, library = LibraryTitles(library.id, { api.filters(library.id) }) { filter, after -> api.library(library.id, filter, after) })
         })
     }
     /** Home is under every tab, so leaving one starts it afresh. */
@@ -659,7 +660,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                                 }
                         }
                             ?: page.book ?: page.show ?: page.episode ?: page.transcript ?: page.playlist ?: page.collection ?: page.series ?: page.author ?: page.wish ?: page.programme ?: page.person ?: page.films ?: page.album ?: page.artist ?: page.takeIf { it.nowPlaying } ?: page.lyrics ?: page.boost ?: item { Text(page.title, style = MaterialTheme.typography.headlineMedium) }
-                        page.library?.let { library(api, it, columns, !busy, ::openFilms, ::open) }
+                        page.library?.let { library(api, it, columns, !busy, ::openFilms, { lists(api, it.lists, !busy, ::openPlaylist, ::openCollection) { change -> run(change) } }, ::open) }
                         page.person?.let { person(api, it, columns, !busy, ::open) }
                         page.films?.let { films(api, it, columns, !busy, ::open) }
                         page.books?.let { bookLibrary(api, it, personal.rails, columns, !busy, { book -> openBook(book.id) }, ::openSeries, { author -> openAuthor(author, it.id) }, { lists(api, it.lists, !busy, ::openPlaylist, ::openCollection, manage) { change -> run(change) } }) { change -> run(change) } }
@@ -668,7 +669,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                                 keep?.let { DownloadLine(it, book.id, false, book.title, book.byline, ::removeDownload) }
                             }, manage) { change -> run(change) } }
                         page.shows?.let { showLibrary(api, it, columns, !busy, ::openShow) { lists(api, it.lists, !busy, ::openPlaylist, ::openCollection) { change -> run(change) } } }
-                        page.playlist?.let { playlist(api, it, !busy, ::openBook, ::openEpisode, acts, { pages.remove(page) }) { change -> run(change) } }
+                        page.playlist?.let { playlist(api, it, !busy, ::openBook, ::openEpisode, ::open, { first, list -> watch(first, null, list) }, acts, { pages.remove(page) }) { change -> run(change) } }
                         page.collection?.let { collection(api, it, columns, !busy, manage, { pages.remove(page) }) { book -> openBook(book.id) } }
                         page.series?.let { series(api, it, columns, !busy, { book -> openBook(book.id) }) { author -> openAuthor(author, it.series.libraryId) } }
                         page.author?.let { author(api, it, columns, !busy, { book -> openBook(book.id) }, ::openSeries) }
@@ -796,7 +797,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                     }
                 }
             }
-            pages.lastOrNull()?.library?.takeIf { it.filter.sort == "title" && !it.collected }?.let { LetterIndex(it, Modifier.align(Alignment.CenterEnd)) }
+            pages.lastOrNull()?.library?.takeIf { it.lettered }?.let { LetterIndex(it, Modifier.align(Alignment.CenterEnd)) }
             }
             Column(Modifier.padding(horizontal = side)) {
             // Its own page has the full controls.

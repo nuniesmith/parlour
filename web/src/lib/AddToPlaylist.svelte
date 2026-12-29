@@ -1,12 +1,12 @@
 <script lang="ts">
   // POD8 (D35): "Add to playlist" for a book, an episode, a song or a whole
-  // album. The menu lists
-  // this profile's playlists in the item's library (a playlist lives in
-  // one library, so a book only ever goes into a book playlist and an
-  // episode into an episode one), marks the ones already holding it, and
-  // can start a new playlist with it. Playlists are the profile's own.
+  // album, and for a film, a show, a season or an episode of one (D189). The
+  // menu lists this profile's playlists that take it (those of the item's
+  // library, or those of films and episodes), marks the ones already holding
+  // it, and can start a new playlist with it. Playlists are the profile's own.
   import { onMount } from 'svelte';
   import { api } from './api';
+  import Pill from './Pill.svelte';
   import type { PlaylistDetail, PlaylistSummary } from './types';
 
   let {
@@ -15,6 +15,7 @@
     episodeId = null,
     albumId = null,
     small = false,
+    pill = null,
     inline = false,
   }: {
     libraryId: string;
@@ -22,11 +23,16 @@
     episodeId?: string | null;
     albumId?: string | null;
     small?: boolean;
+    /** One of the marks on the page of the title named here. */
+    pill?: string | null;
     /** Only the list, inside a menu that is open already. */
     inline?: boolean;
   } = $props();
 
+  let box = $state<HTMLElement | null>(null);
   let open = $state(false);
+  /** How far left its menu, 20rem wide, has to start to stay in the window. */
+  let shift = $state(0);
   let playlists = $state<PlaylistSummary[] | null>(null);
   let error = $state<string | null>(null);
   let notice = $state<string | null>(null);
@@ -54,12 +60,18 @@
     open = !open;
     error = null;
     notice = null;
+    if (box) shift = Math.min(0, document.documentElement.clientWidth - 344 - box.getBoundingClientRect().left);
     if (open) void load();
+  }
+
+  function outside(e: MouseEvent) {
+    if (!inline && box && !e.composedPath().includes(box)) open = false;
   }
 
   async function addTo(p: PlaylistSummary) {
     busy = true;
     error = null;
+    notice = null;
     const r = await api<PlaylistDetail>(`/api/v1/playlists/${p.id}/items`, {
       method: 'POST',
       body: JSON.stringify(target),
@@ -91,8 +103,14 @@
   }
 </script>
 
-<div class="add-to" class:inline>
-  {#if !inline}<button
+<svelte:window onclick={outside} onkeydown={(e) => !inline && e.key === 'Escape' && (open = false)} />
+
+<div class="add-to" class:inline class:pill bind:this={box} style:--shift={`${shift}px`}>
+  {#if pill}
+    <Pill label="Playlist" of={pill} on={open} opens onclick={toggle}>
+      <path d="M4 6h12M4 11h12M4 16h6M17 13.5v7M13.5 17h7" />
+    </Pill>
+  {:else if !inline}<button
     class="btn"
     class:small
     type="button"
@@ -106,7 +124,7 @@
         <p class="dim">Loading…</p>
       {:else if playlists}
         {#if playlists.length === 0}
-          <p class="dim">You have no playlists in this library yet.</p>
+          <p class="dim">No playlists to add it to yet.</p>
         {/if}
         <ul>
           {#each playlists as p (p.id)}
@@ -115,7 +133,7 @@
                 <a href={`/playlist/${p.id}`} class="in">✓ In “{p.name}”</a>
               {:else}
                 <button type="button" class="pick" disabled={busy} onclick={() => addTo(p)}
-                  >{p.name}<span class="dim"> · {p.item_count}</span></button
+                  >{p.name}<span class="dim">{` · ${p.item_count}`}</span></button
                 >
               {/if}
             </li>
@@ -149,7 +167,7 @@
   }
   .inline .menu {
     position: static;
-    min-width: 0;
+    width: auto;
     padding: 0.3rem;
     border: 0;
     box-shadow: none;
@@ -159,8 +177,8 @@
     position: absolute;
     z-index: 20;
     top: calc(100% + 0.3rem);
-    left: 0;
-    min-width: 16rem;
+    left: var(--shift);
+    width: 20rem;
     background: var(--bg-card);
     border: 1px solid var(--line);
     border-radius: var(--radius);
@@ -214,5 +232,15 @@
   .menu p {
     margin: 0.3rem 0;
     font-size: 0.88rem;
+  }
+  /* Its button is one of the row, and its menu as wide as that. */
+  @media (max-width: 640px) {
+    .pill {
+      display: contents;
+    }
+    .pill .menu {
+      inset-inline: 0.5rem;
+      width: auto;
+    }
   }
 </style>

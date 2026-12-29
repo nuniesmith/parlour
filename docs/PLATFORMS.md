@@ -26,7 +26,7 @@ unit tests.** Android and Fire TV have not run on a real device yet
 | Podcasts: episodes, chapters, transcripts, people, support links | Yes | Yes | Yes | Yes |
 | Paying a podcast from your own wallet, once or while listening (D155, D156) | No, by design (D53) | Yes, untried with a real wallet | Yes, untried with a real wallet | No, by design |
 | Speed, sleep timer, media keys or lock screen | Yes (G1) | Yes | Yes | Yes |
-| Playlists | Yes | Yes | Yes | Yes |
+| Playlists, also of films and episodes, played one after the other (D189) | Yes | Yes | Yes | Yes |
 | Collections of audiobooks | Yes | Yes; changed on the web pages | Yes; changed on the web pages | Read only (D120) |
 | Live TV with the XMLTV guide | Yes | Yes | Yes | Yes |
 | 4K HDR and other 10-bit films as they are (D170) | When the browser decodes them | When the iPhone decodes them; converted on a mobile network (D176) | When the phone decodes them | When the TV decodes them |

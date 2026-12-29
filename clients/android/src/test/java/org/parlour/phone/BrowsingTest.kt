@@ -109,7 +109,9 @@ class BrowsingTest {
             path == "search" -> if (url.queryParameter("q") == "harbour & sons") """{"items":[]}"""
                 else if (url.queryParameter("q") == "harbour") """{"items":[{"id":"h","kind":"series","title":"Harbour"}]}"""
                 else """{"items":[${film(7)}],"episodes":[$episode],"people":[{"id":"n","name":"Nora Quill","items":[${film(8)}]}]}"""
-            path == "items/s1" -> """{"id":"s1","kind":"season","title":"Season 1","unwatched_episodes":2,"children":[${episode.dropLast(1)},"user_state":$state},
+            // At its end from the start, so what follows it shows at once.
+            path == "items/e2/playback-info" -> """{"item_id":"e2","file_id":"x","stream_url":"/api/v1/stream/x","stream_kind":"hls","resume_position_ms":0,"duration_ms":0,"subtitles":[],"autoplay_next":false}"""
+            path == "items/s1" -> """{"id":"s1","library_id":"m","kind":"season","title":"Season 1","unwatched_episodes":2,"children":[${episode.dropLast(1)},"user_state":$state},
                 {"id":"e3","duration_ms":2520000,"wide_artwork":"items/e3/artwork/still","kind":"episode","title":"Storm","season_number":1,"episode_number":3,"episode_number_end":4}]}"""
             path == "items/h/next-episodes" -> if ("\"played\":true" in state) """[{"id":"e3","kind":"episode","title":"Storm","season_number":1,"episode_number":3,"episode_number_end":4}]""" else "[$episode]"
             path == "items/h" -> """{"id":"h","kind":"series","title":"Harbour","has_poster":true,"user_state":{"played":$wholeShow,"is_favorite":false},"unwatched_episodes":${if (wholeShow) 0 else 2},
@@ -119,12 +121,27 @@ class BrowsingTest {
                 "extras":[{"id":"x1","kind":"extra","title":"Trailer","what":"Trailer","duration_ms":120000,"wide_artwork":"items/x1/artwork/still","user_state":{"position_ms":0,"played":true,"is_favorite":false}},
                     {"id":"x2","kind":"extra","title":"The Pier","what":"Deleted scene","duration_ms":240000,"wide_artwork":"items/x2/artwork/still","user_state":{"position_ms":60000,"played":false,"is_favorite":false}}]}"""
             path == "people/n" -> """{"id":"n","name":"Nora Quill","photo":"people/n/artwork","items":[{"id":"h","kind":"series","title":"Harbour"},${film(8)}]}"""
-            path.startsWith("items/") -> film(path.substringAfter("items/f").toInt()).dropLast(1) + ""","overview":"A lighthouse keeper’s daughter finds letters that were never sent.",
+            path.startsWith("items/") -> film(path.substringAfter("items/f").toInt()).dropLast(1) + ""","library_id":"m","overview":"A lighthouse keeper’s daughter finds letters that were never sent.",
                 "user_state":$state,"genres":["Drama","Mystery"],"content_rating":"PG-13","vote_average":7.96,"files":[{"id":"x","duration_ms":6120000}],
                 "images":[{"kind":"backdrop","path":"/a.jpg"}],"cast":[{"id":"n","name":"Nora Quill","photo":"people/n/artwork","character_name":"Amélie"},{"name":"Tom Reed"}],"similar":[${film(9)}],
                 "collection":${if (path == "items/f4") """{"id":70,"name":"Quay Collection","film_count":2,"items":[${film(5)}]}""" else "null"}}"""
             else -> "{}"
         }
+    }
+
+    /** What is in the one playlist (D189). */
+    private val listed = CopyOnWriteArrayList(listOf("f4", "e2", "f5"))
+    private fun playlists(method: String, path: String, sent: JsonElement?): String? {
+        if (!path.startsWith("playlists")) return null
+        sent?.jsonObject?.get("item_id")?.let { listed += it.jsonPrimitive.content }
+        val entries = listed.joinToString(",") { id ->
+            val title = if (id == "e2") episode else if (id == "s1") """{"id":"e3","kind":"episode","title":"Storm","series_title":"Harbour","season_number":1,"episode_number":3}""" else film(id.drop(1).toInt())
+            """{"id":"x$id","video":${title.dropLast(1)},"library_id":"m","duration_ms":6000000,"wide_artwork":"items/$id/artwork/backdrop",
+                "user_state":{"played":${id == "f4"},"is_favorite":false,"position_ms":${if (id == "e2") 1500000 else 0}}}}"""
+        }
+        val covers = listed.take(4).joinToString(",") { "\"/api/v1/items/$it/artwork/poster?v=w300\"" }
+        val list = """{"id":"pl","library_id":null,"library_kind":"videos","name":"Friday night","item_count":${listed.size},"duration_ms":18000000,"contains":false,"covers":[$covers],"items":[$entries]}"""
+        return if (method == "GET" && path == "playlists") "[$list]" else list
     }
 
     private val searches = java.util.concurrent.CopyOnWriteArrayList(listOf("tide", "harbour & sons"))
@@ -154,7 +171,7 @@ class BrowsingTest {
             val body = if ("artwork" in path) picture.toResponseBody()
                 else if (taken) "{}".toResponseBody()
                 else if (refused != null) """{"error":{"code":"forbidden","message":"$refused"}}""".toResponseBody()
-                else (recent(method, path, sent?.let(Json::parseToJsonElement)) ?: asking(method, path) ?: personal(method, path, url.queryParameter("seed"), sent?.let(Json::parseToJsonElement)) ?: answer(url)).toResponseBody()
+                else (recent(method, path, sent?.let(Json::parseToJsonElement)) ?: playlists(method, path, sent?.let(Json::parseToJsonElement)) ?: asking(method, path) ?: personal(method, path, url.queryParameter("seed"), sent?.let(Json::parseToJsonElement)) ?: answer(url)).toResponseBody()
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(if (path in broken) 500 else if (taken) 409 else if (refused != null) 403 else 200).message("").body(body).build()
         }.build()
         val store = RuntimeEnvironment.getApplication().getSharedPreferences("browsing", 0)
@@ -183,6 +200,10 @@ class BrowsingTest {
     private fun picture(name: String) {
         repeat(5) { ui.waitForIdle(); Thread.sleep(50); ui.mainClock.advanceTimeByFrame() } // Artwork comes from another thread.
         val image = ui.runOnIdle { ui.activity.window.decorView.drawToBitmap() }
+        File("build/$name-${BuildConfig.FLAVOR}.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+    private fun dialogPicture(name: String) {
+        val image = ui.runOnIdle { org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView.drawToBitmap() }
         File("build/$name-${BuildConfig.FLAVOR}.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
     private fun pages() = calls.filter { it.startsWith("libraries/m/items") }
@@ -334,6 +355,134 @@ class BrowsingTest {
         focused("Quay Collection")
         back(); back()
         focused("Quay Collection")
+    }
+
+    /** D189 */
+    @Test fun aPlaylistOfFilmsAndEpisodesPlaysOn() {
+        assumeFalse(isTv)
+        start()
+        click("Movies")
+        shown("Film 1")
+        click("Playlists")
+        gone("Film 1")
+        gone("Newest")
+        ui.onNodeWithContentDescription("Go to H").assertDoesNotExist()
+        shown("3 titles · 5 h")
+        ui.mainClock.advanceTimeBy(2_000)
+        assertEquals("titles nobody sees", 1, pages().size)
+        picture("list-library")
+        click("Friday night")
+        for (line in listOf("1904 · 1 h 40 min · Watched", "Harbour · S1:E2 · 1 h 15 min left", "1905 · 1 h 40 min")) shown(line)
+        picture("list-page")
+        // From the first one that wasn't watched to its end, though the server names nothing after it.
+        click("Play")
+        shown("Next film")
+        ui.onNodeWithText("Film 5").assertExists()
+        until("not e2") { calls.any { it.startsWith("POST items/e2/playback-info") } }
+        val reads = calls.count { it.startsWith("playlists/pl?") }
+        back()
+        until("the page isn't read again") { calls.count { it.startsWith("playlists/pl?") } > reads }
+        ui.onNode(hasContentDescription("More for Film 4")).performClick()
+        click("Play from here")
+        until("not f4") { calls.any { it.startsWith("POST items/f4/playback-info") } }
+        back()
+        shown("Rename")
+    }
+
+    // A narrow screen: on a wider one Robolectric never settles while any dialog shows a text field.
+    @Test @Config(qualifiers = "w320dp-h820dp-xhdpi")
+    fun aFilmOrAWholeSeasonGoesInAPlaylist() {
+        assumeFalse(isTv)
+        start()
+        click("Movies")
+        click("Film 1")
+        click("Playlist")
+        shown("Friday night")
+        assertEquals("playlists?library_id=m&item_id=f1", calls.last { it.startsWith("playlists?") })
+        ui.onNodeWithText("Friday night").performClick()
+        shown("✓ Friday night")
+        assertEquals("""POST playlists/pl/items {"item_id":"f1"}""", calls.last { it.startsWith("POST playlists") })
+        click("Done")
+        gone("Done")
+        back(); back()
+        click("Search")
+        ui.onNode(hasSetTextAction()).performTextInput("harbour")
+        click("Harbour")
+        click("Season 1")
+        shown("2. Low Tide")
+        click("Playlist")
+        shown("Friday night")
+        broken += "playlists/pl/items"
+        ui.onNodeWithText("Friday night").performClick()
+        shown("Could not add it. Its episodes may all be in there already.")
+        broken.clear()
+        ui.onNodeWithText("Friday night").performClick()
+        shown("✓ Friday night")
+        dialogPicture("list-add")
+        assertEquals("""POST playlists/pl/items {"item_id":"s1"}""", calls.last { it.startsWith("POST playlists") })
+        click("Done")
+        gone("Done")
+    }
+
+    @Test @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun theRemoteGoesThroughAPlaylist() {
+        assumeTrue(isTv)
+        start()
+        focused("Movies")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Title")
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        focused("All")
+        press(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Playlists")
+        shown("Friday night")
+        picture("list-library")
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("Friday night")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Play")
+        picture("list-page")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        shown("Next film")
+        back()
+        focused("Play")
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("Film 4")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Play")
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("Thumbs up")
+        press(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_RIGHT)
+        focused("Playlist")
+        back()
+        focused("Film 4")
+        back()
+        focused("Friday night")
+    }
+
+    @Test @Config(qualifiers = "w320dp-h900dp-mdpi")
+    fun theRemotePutsAFilmInAPlaylist() {
+        assumeTrue(isTv)
+        start()
+        focused("Movies")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Title")
+        shown("Film 1")
+        press(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("Film 1")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Play")
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("Not interested")
+        press(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Friday night")
+        ui.onNode(isFocused() and hasText("Friday night")).performKeyInput { pressKey(androidx.compose.ui.input.key.Key.DirectionCenter) }
+        focused("✓ Friday night")
+        assertEquals("""POST playlists/pl/items {"item_id":"f1"}""", calls.last { it.startsWith("POST playlists") })
+        dialogPicture("list-add")
+        click("Done")
+        gone("Done")
+        focused("Playlist")
     }
 
     /** D158: the choice is beside Play, on a phone and with the remote. */

@@ -106,17 +106,21 @@ internal fun LazyListScope.shelf(api: Phone, title: String, videos: List<Video>?
     } }
 }
 
+/** A title's wide picture, or its poster cut to that shape. */
+@Composable
+internal fun WidePicture(api: Phone, video: Video, modifier: Modifier) {
+    val wide by artwork("wide", video.wideArtwork, side = 800, load = api::artwork)
+    val poster by artwork("poster", video.posterId.takeIf { video.wideArtwork == null }, load = api::poster)
+    (wide ?: poster)?.let { Image(it, null, modifier, contentScale = ContentScale.Crop) }
+}
+
 /** A titled row of wide pictures; nothing when it is empty. */
 internal fun LazyListScope.wideShelf(api: Phone, title: String, videos: List<Video>?, enabled: Boolean, open: (Video) -> Unit) {
     if (videos.isNullOrEmpty()) return
     item { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         RowTitle(title)
         TileRow {
-            items(videos, key = { it.id }) { video -> Column(Modifier.width(250.dp).clickable(enabled = enabled) { open(video) }) { WideFace(video) { modifier ->
-                val wide by artwork("wide", video.wideArtwork, side = 800, load = api::artwork)
-                val poster by artwork("poster", video.posterId.takeIf { video.wideArtwork == null }, load = api::poster)
-                (wide ?: poster)?.let { Image(it, null, modifier, contentScale = ContentScale.Crop) }
-            } } }
+            items(videos, key = { it.id }) { video -> Column(Modifier.width(250.dp).clickable(enabled = enabled) { open(video) }) { WideFace(video) { WidePicture(api, video, it) } } }
         }
     } }
 }
@@ -143,11 +147,11 @@ private fun <T : Any> Choice(name: String, all: List<T>, chosen: T?, label: (T) 
         spoken = "$name: ${chosen?.let(label) ?: "all"}", filters = chosen != null)
 }
 
-internal fun LazyListScope.library(api: Phone, titles: LibraryTitles, columns: Int, enabled: Boolean, openFilms: (Long) -> Unit, open: (Video) -> Unit) {
+internal fun LazyListScope.library(api: Phone, titles: LibraryTitles, columns: Int, enabled: Boolean, openFilms: (Long) -> Unit, showLists: () -> Unit, open: (Video) -> Unit) {
     val filter = titles.filter
     item(key = "filters") { Column {
         Views(titles)
-        if (!titles.collected) {
+        if (titles.view == TitleView.All) {
             ChipRow {
                 listOf("title" to "Title", "added" to "Recently added", "year" to "Newest", "rating" to "Top rated").forEach { (sort, label) ->
                     Chip(filter.sort == sort, { titles.show(filter.copy(sort = sort)) }, label)
@@ -176,7 +180,8 @@ internal fun LazyListScope.library(api: Phone, titles: LibraryTitles, columns: I
         }
         if (failed) Retry("Could not load the filters.") { tries++ }
     } }
-    if (titles.collected) return tileGrid(titles.filters?.collections.orEmpty(), columns) { films, modifier ->
+    if (titles.view == TitleView.Playlists) return showLists()
+    if (titles.view == TitleView.Collections) return tileGrid(titles.filters?.collections.orEmpty(), columns) { films, modifier ->
         Tile(films.name, films.counts, enabled, modifier, { openFilms(films.id) }) { Poster(api, films) }
     }
     grid(api, titles.videos, columns, enabled, open)
@@ -273,7 +278,9 @@ internal fun LazyListScope.detail(api: Phone, video: Video, above: Dp, edition: 
         }
         if (edition != null) Picker(edition.label, video.editions.orEmpty().map { it.label to { pick(it.fileId) } }, "Edition: ${edition.label}", enabled)
     }
-    if (!offline) item(key = "acts") { TitleActs(video, signal, enabled, mark, rate) }
+    if (!offline) item(key = "acts") { TitleActs(video, signal, enabled, mark, rate) { close ->
+        AddDialog(api, video.libraryId!!, video.id, all = "episodes".takeIf { !video.children.isNullOrEmpty() }, close = close)
+    } }
     if (video.kind in listOf("movie", "episode", "series") && video.available != false) item { download() }
     video.overview?.let { overview -> item { Text(overview) } }
     val pictured = video.children.orEmpty().any { it.wideArtwork != null }

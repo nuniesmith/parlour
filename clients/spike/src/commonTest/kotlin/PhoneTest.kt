@@ -1,5 +1,6 @@
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
+import parlour.api.Video
 import kotlin.test.*
 
 class PhoneTest {
@@ -286,6 +287,28 @@ class PhoneTest {
         reports.audio(1, 0)
         assertEquals(listOf("v&file_id=cut", "start c1 0", "progress c1 5000", "v&audio=2&file_id=c1&part=1", "stopped c1 25000",
             "v&audio=2&file_id=c2&part=2", "start c2 0", "progress c2 9000", "v&audio=1&file_id=c2&part=2", "stopped c2 40000", "w", "w&audio=1"), events)
+    }
+
+    /** D189: the list goes with every plan, whatever it was asked for. */
+    @Test fun aPlaylistGoesOnThroughItsTitles() = runTest {
+        val phone = Phone { _, path, _, _ ->
+            if (path == "profiles") return@Phone "[]"
+            val id = path.substringAfter("items/").substringBefore("/")
+            val part = if (id != "v") "" else if ("part=2" in path) ""","part":{"index":2,"count":2}""" else ""","part":{"index":1,"count":2},"next_part":{"file_id":"f2","index":2}"""
+            if ("playback-info" !in path) """{"session_id":"s"}""" else """{"item_id":"$id","file_id":"f","stream_kind":"hls","stream_url":"/api/v1/s","resume_position_ms":0,"subtitles":[],
+                "autoplay_next":false,"next_episode":{"id":"e","title":"Next","kind":"episode"}$part}"""
+        }
+        phone.restore("""{"token":"fixture"}""")
+        val list = listOf("v", "w", "x").map { Video(id = it, title = it, kind = "movie") }
+        assertEquals("x", PlaybackReports(phone, phone.plan("w"), list = list).plan.nextEpisode?.id)
+        val reports = PlaybackReports(phone, phone.plan("v"), list = list)
+        assertNotNull(reports.plan.nextPart)
+        assertEquals("w" to true, reports.next(9_000).run { nextEpisode?.id to autoplayNext })
+        assertEquals("w", reports.audio(2, 0).nextEpisode?.id)
+        assertEquals("w" to "x", reports.next(9_000).run { itemId to nextEpisode?.id })
+        reports.event(0, stopped = false)
+        assertEquals("x", reports.again(1_000)?.nextEpisode?.id)
+        assertEquals("x" to null, reports.next(9_000).run { itemId to nextEpisode?.id })
     }
 
     @Test fun onlyAdminAccountsAreOfferedTheWebAdmin() = runTest {

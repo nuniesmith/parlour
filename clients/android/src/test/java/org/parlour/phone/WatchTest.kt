@@ -100,6 +100,7 @@ class WatchTest {
     private var kind = "hls"
     private var skip = "button"
     private var resume = 6_000
+    private var autoplay = true
     /** How many files e1 is in. */
     private var parts = 1
     /** Paths the server refuses, with their status; 0 is no answer. */
@@ -120,7 +121,7 @@ class WatchTest {
         put("audio_stream_index", audio)
         put("audio_streams", Json.parseToJsonElement("""[{"stream_index":1,"codec":"aac","language":"de"},{"stream_index":2,"codec":"aac","language":"en"},{"stream_index":3,"codec":"dts","language":"en"},{"stream_index":4,"codec":"aac","language":"en"}]"""))
         if (!split) put("segments", Json.parseToJsonElement("""[{"kind":"intro","start_ms":5000,"end_ms":15000},{"kind":"credits","start_ms":80000,"end_ms":100000}]"""))
-        put("segment_skip", skip); put("autoplay_next", true)
+        put("segment_skip", skip); put("autoplay_next", autoplay)
         put("trickplay", Json.parseToJsonElement("""{"interval_ms":10000,"width":32,"height":18,"columns":3,"rows":2,"count":10,
             "sheets":["/api/v1/trickplay/f/k/sheet-000.jpg?token=a","/api/v1/trickplay/f/k/sheet-001.jpg?token=a"]}"""))
         if (number < 9 && (!split || part == parts)) putJsonObject("next_episode") {
@@ -137,7 +138,7 @@ class WatchTest {
     }
     private fun shade(n: Int) = android.graphics.Color.rgb(20 + n * 20, 255 - n * 20, 128)
 
-    private fun watch(first: String = "e1") {
+    private fun watch(first: String = "e1", list: List<Video> = emptyList()) {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val path = request.url.encodedPath.substringAfter("/api/v1/")
@@ -167,7 +168,7 @@ class WatchTest {
         store.edit().putString("https://home.example.com",
             """{"identity":{"server_id":"test"},"addresses":{"lan":"https://home.example.com","public":"https://away.example.com"},"token":"t"}""").commit()
         val viewing = Viewing(Accounts(store, client), "https://home.example.com", Video(id = first, title = "High Tide", kind = "episode"),
-            player, { ui.mainClock.currentTime }) { JsonObject(emptyMap()) }
+            player, { ui.mainClock.currentTime }, list = list) { JsonObject(emptyMap()) }
         ui.setContent {
             val input = androidx.compose.ui.platform.LocalInputModeManager.current
             LaunchedEffect(Unit) { if (isTv) input.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard) }
@@ -244,6 +245,34 @@ class WatchTest {
         shown("S1:E2 · Low Tide")
         ui.onNodeWithText("Play now").performClick()
         until("no next episode") { "away e2/playback-info" in calls }
+    }
+
+    /** D189: also with autoplay off, and past what the server says follows. */
+    @Test fun aPlaylistPlaysOnToItsEnd() {
+        autoplay = false
+        watch("e3", listOf(Video(id = "e3", title = "High Tide", kind = "episode"), Video(id = "e7", title = "Paper Moons", kind = "movie"),
+            Video(id = "e1", title = "First Light", kind = "episode", seriesTitle = "Night Desk", seasonNumber = 1, episodeNumber = 1)))
+        called("home start 0")
+        move(80_000)
+        shown("Next film")
+        ui.onNodeWithText("Paper Moons").assertIsDisplayed()
+        picture("player-list-film")
+        ui.onNodeWithText("Play now").performClick()
+        until("no film") { "home e7/playback-info" in calls }
+        until("not open") { player.opened.size == 2 }
+        // Another address keeps the place in the list.
+        refused["home.example.com"] = 0
+        ui.runOnIdle { player.fail(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED) }
+        until("not reopened") { player.opened.size == 3 }
+        move(80_000)
+        shown("Next episode")
+        ui.onNodeWithText("Night Desk · S1:E1 · First Light").assertIsDisplayed()
+        picture("player-list-episode")
+        ui.onNodeWithText("Play now").performClick()
+        until("no last one") { player.opened.size == 4 }
+        move(100_000, ended = true)
+        until("still open") { closed }
+        assertEquals(listOf("e3", "e7", "e7", "e1"), calls.filter { "playback-info" in it }.map { it.substringAfter(' ').substringBefore('/') })
     }
 
     @Test fun cancelStaysToTheEndThenCloses() {

@@ -143,7 +143,7 @@ internal class WaitForStream : DefaultLoadErrorHandlingPolicy() {
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-internal fun Watch(accounts: Accounts, server: String, video: Video, edition: String?, here: Connection?, exit: () -> Unit) {
+internal fun Watch(accounts: Accounts, server: String, video: Video, edition: String?, here: Connection?, list: List<Video>, exit: () -> Unit) {
     val context = LocalContext.current
     val player = remember {
         val buffer = if (isTv) DefaultLoadControl.Builder()
@@ -174,7 +174,7 @@ internal fun Watch(accounts: Accounts, server: String, video: Video, edition: St
     }
     val viewing = remember {
         var known: JsonObject? = null
-        Viewing(accounts, server, video, player, edition = edition, here = here, file = { Downloads.of(context).file(it) }) {
+        Viewing(accounts, server, video, player, edition = edition, list = list, here = here, file = { Downloads.of(context).file(it) }) {
             known ?: withContext(Dispatchers.Default) { capabilities(context) }.let { (caps, size) ->
                 player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                     .apply { size?.let { setMaxVideoSize(it.first, it.second) } }.build()
@@ -299,7 +299,7 @@ internal fun Screen(viewing: Viewing, player: Player, exit: () -> Unit) {
         if (skip && scrub == null) Button(viewing::skip, corner.remoteToPlayer(false).focusRequester(target).remoteFocus()) { Text(step.offer.orEmpty()) }
         if (card) Surface(corner.width(300.dp).remoteToPlayer(true), RoundedCornerShape(12.dp), Color(0xeb0b0e14), Color.White) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), Arrangement.spacedBy(6.dp)) {
-                Text("Next episode", style = MaterialTheme.typography.labelMedium)
+                Text("Next ${viewing.next}", style = MaterialTheme.typography.labelMedium)
                 Text(viewing.nextLine, style = MaterialTheme.typography.titleMedium, maxLines = 2)
                 Text(if (step.asking) "Still watching?" else "Starts in ${step.countdown} s")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -36,15 +36,20 @@ data class TitleFilter(
             .joinToString("") { (name, value) -> if (value == null) "" else "&$name=${queryValue(value)}" }
 }
 
+/** What the page of a library of films or shows lists: its films' collections (D187) and the playlists (D189) too. */
+enum class TitleView { All, Collections, Playlists }
+
 /** A library's titles, loaded a page at a time. */
-class LibraryTitles(private val choices: suspend () -> LibraryFilters, private val load: suspend (TitleFilter, after: String?) -> List<Video>) {
+class LibraryTitles(library: String, private val choices: suspend () -> LibraryFilters, private val load: suspend (TitleFilter, after: String?) -> List<Video>) {
     var filter by mutableStateOf(TitleFilter())
         private set
     /** What there is to filter by, once known. */
     var filters by mutableStateOf<LibraryFilters?>(null)
         private set
-    /** Whether its films' collections are shown instead (D187). */
-    var collected by mutableStateOf(false)
+    var view by mutableStateOf(TitleView.All)
+    internal val lists = Lists(library, "videos")
+    /** Whether the letters down the side lead anywhere. */
+    internal val lettered get() = view == TitleView.All && filter.sort == "title"
     var done by mutableStateOf(false)
         private set
     val videos = mutableStateListOf<Video>()

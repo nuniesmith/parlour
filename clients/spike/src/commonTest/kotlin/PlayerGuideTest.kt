@@ -7,6 +7,7 @@ class PlayerGuideTest {
         Plan(itemId = "v", fileId = "f", streamUrl = "/api/v1/v", streamKind = "hls", resumePositionMs = 0,
             subtitles = emptyList(), durationMs = 100_000, segments = segments.toList(), segmentSkip = skip,
             nextEpisode = next, autoplayNext = autoplay)
+    private fun video(id: String) = Video(id = id, title = id, kind = "movie")
     private val recap = Segment("recap", 0, 8_000)
     private val intro = Segment("intro", 5_000, 20_000)
     private val credits = Segment("credits", 80_000, 90_000)
@@ -75,6 +76,25 @@ class PlayerGuideTest {
         }
         guide.begin(plan(next = next).copy(part = PlanPart(5, 5)))
         assertEquals(Step(countdown = 10), guide.at(100_000, ended = true), "nobody is asked if they are still there")
+    }
+
+    /** D189 */
+    @Test fun aPlaylistSaysWhatFollowsWhateverTheServerAndTheProfileSay() {
+        val film = Video(id = "a", title = "Paper Moons", kind = "movie")
+        val episode = next.copy(id = "b", seriesTitle = "Night Desk")
+        val alone = plan(next = next, autoplay = false)
+        val list = listOf(film, video("v"), episode)
+        val guide = PlayerGuide(alone.within(list))
+        assertEquals("episode Night Desk · S1:E2 · Low Tide", "${guide.next} ${guide.nextLine}")
+        assertEquals(Step(countdown = 10), guide.at(100_000, ended = true))
+        guide.begin(alone.within(list.reversed()))
+        assertEquals("film Paper Moons", "${guide.next} ${guide.nextLine}")
+        assertTrue(PlayerGuide(alone.copy(autoplayNext = true).within(list.take(2))).at(100_000, ended = true).end, "after its last title nothing follows")
+        assertEquals(alone, alone.within(listOf(film)), "it was taken out of the list")
+        val part = alone.copy(nextPart = NextPart("f2", 2))
+        val parts = PlayerGuide(part.within(list))
+        assertEquals("part part 2", "${parts.next} ${parts.nextLine}")
+        assertEquals(Step(roll = true), parts.at(100_000, ended = true), "a film goes on by itself, without a card")
     }
 
     @Test fun cancelKeepsTheCardAwayAndOffersTheButtonInAnyMode() {

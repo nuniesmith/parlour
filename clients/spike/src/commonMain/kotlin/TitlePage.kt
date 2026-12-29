@@ -69,14 +69,17 @@ internal fun TitleHead(video: Video, open: ((Video) -> Unit)?, link: Modifier = 
 
 private val CIRCLE = 44.dp
 
-/** Something to mark a title with. [on]: it is marked. */
-private class Act(val label: String, val icon: ImageVector, val on: Boolean, val act: () -> Unit)
+/** Something to do with a title. [on]: whether it is marked so; null for what isn't a mark. */
+private class Act(val label: String, val icon: ImageVector, val on: Boolean?, val act: () -> Unit)
 
 /** A title's marks and ratings, side by side: each an icon over its name. Marking a show or season marks
- *  every episode, so that asks first. [signal]: how the profile rated it. [focus]: where a remote can go; true for where it starts. */
+ *  every episode, so that asks first. [signal]: how the profile rated it. [focus]: where a remote can go; true for where it starts.
+ *  [adding]: the dialog that puts it in a playlist, given what closes that. */
 @Composable
-internal fun TitleActs(video: Video, signal: String?, enabled: Boolean, mark: (played: Boolean?, favorite: Boolean?) -> Unit, rate: (String?) -> Unit, focus: @Composable (Boolean) -> Modifier = { Modifier }) {
+internal fun TitleActs(video: Video, signal: String?, enabled: Boolean, mark: (played: Boolean?, favorite: Boolean?) -> Unit, rate: (String?) -> Unit, focus: @Composable (Boolean) -> Modifier = { Modifier },
+                       adding: @Composable (() -> Unit) -> Unit) {
     var asking by remember { mutableStateOf<Boolean?>(null) }
+    var add by remember { mutableStateOf(false) }
     val played = video.userState?.played == true
     val favorite = video.userState?.isFavorite == true
     val whole = video.kind == "series" || video.kind == "season"
@@ -85,20 +88,24 @@ internal fun TitleActs(video: Video, signal: String?, enabled: Boolean, mark: (p
         if (!whole || video.unwatchedEpisodes != null) add(Act("Watched", Icons.check, played) { if (whole) asking = !played else mark(!played, null) })
         if (video.kind != "season") add(Act("Favourite", Icons.star, favorite) { mark(null, !favorite) })
         if (video.kind == "movie" || video.kind == "series") SIGNALS.forEach { (id, label) -> add(Act(label, Icons.signals.getValue(id), signal == id) { rate(id.takeIf { signal != id }) }) }
+        if (video.available != false && video.libraryId != null) add(Act("Playlist", Icons.playlist, null) { add = true })
     }
     BoxWithConstraints {
         val each = minOf(76.dp, maxWidth / acts.size)
         // The first circle starts where the page's words do.
         Row(Modifier.offset(x = -minOf(LocalMargin.current, (each - CIRCLE) / 2))) { acts.forEach { one ->
-            Column(Modifier.width(each).then(focus(false)).clip(RoundedCornerShape(12.dp)).selectable(one.on, enabled, Role.Checkbox, one.act).padding(vertical = 6.dp),
+            val on = one.on == true
+            val press = if (one.on == null) Modifier.clickable(enabled, role = Role.Button, onClick = one.act) else Modifier.selectable(on, enabled, Role.Checkbox, one.act)
+            Column(Modifier.width(each).then(focus(false)).clip(RoundedCornerShape(12.dp)).then(press).padding(vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(Modifier.size(CIRCLE).clip(CircleShape).background(if (one.on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface), Alignment.Center) {
-                    Icon(one.icon, null, tint = if (one.on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface)
+                Box(Modifier.size(CIRCLE).clip(CircleShape).background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface), Alignment.Center) {
+                    Icon(one.icon, null, tint = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface)
                 }
-                Text(one.label, style = MaterialTheme.typography.labelSmall, color = if (one.on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                Text(one.label, style = MaterialTheme.typography.labelSmall, color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
             }
         } }
     }
+    if (add) adding { add = false }
     asking?.let { all ->
         AlertDialog({ asking = null }, { TextButton({ asking = null; mark(all, null) }, focus(false)) { Text(if (all) "Mark watched" else "Mark unwatched") } },
             dismissButton = { TextButton({ asking = null }, focus(true)) { Text("Cancel") } },

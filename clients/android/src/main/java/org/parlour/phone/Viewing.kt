@@ -6,6 +6,7 @@ import PlayerGuide
 import Step
 import StoppedByAdmin
 import kept
+import within
 import android.net.Uri
 import android.os.SystemClock
 import androidx.compose.runtime.*
@@ -50,7 +51,7 @@ private fun Plan.report(position: Long, session: String?, moved: Boolean) = buil
     if (session == null) put("client_name", "Parlour Android") else put("session_id", session)
 }
 
-/** One open player: the title and the parts or episodes that follow it. [run] is the
+/** One open player: the title and the parts, episodes or rest of a playlist that follow it. [run] is the
  *  only coroutine that changes the stream, so a new episode, another audio
  *  track and a lost address never overlap. The screen's buttons queue here. */
 @Stable
@@ -65,11 +66,15 @@ internal class Viewing(
     private val file: (String) -> File = ::File,
     /** A file of the edition to play (D158), or of the part that plays (D159). */
     private var edition: String? = null,
+    /** The playlist it plays from (D189). */
+    private val list: List<Video> = emptyList(),
     /** What this device decodes, asked once. */
     private val caps: suspend () -> JsonObject,
 ) : Player.Listener {
     var plan by mutableStateOf<Plan?>(null); private set
     var step by mutableStateOf(Step()); private set
+    /** What follows, in a word and by its name. */
+    var next by mutableStateOf(""); private set
     var nextLine by mutableStateOf(""); private set
     var loading by mutableStateOf(true); private set
     var error by mutableStateOf<String?>(null); private set
@@ -177,7 +182,8 @@ internal class Viewing(
         return true
     }
 
-    private fun show(next: Plan, link: Connection?, at: Long?, play: Boolean) {
+    private fun show(answer: Plan, link: Connection?, at: Long?, play: Boolean) {
+        val next = answer.within(list)
         val same = plan?.itemId == next.itemId && plan?.part == next.part
         next.part?.let { edition = next.fileId; part = it.index }
         if (!same) sheets.clear()
@@ -185,6 +191,7 @@ internal class Viewing(
         val media = next.media(link?.base, (if (same) caption() else null) ?: next.defaultSubtitleId, file)
         val start = at ?: next.resumePositionMs
         guide.let { if (it == null) guide = PlayerGuide(next) else if (!same) it.begin(next) }
+        this.next = guide?.next.orEmpty()
         nextLine = guide?.nextLine.orEmpty()
         plan = next
         heard = next.audioStreamIndex
@@ -287,7 +294,7 @@ internal class Viewing(
 
     private fun place(ended: Boolean) { position = guide?.lastPosition(player.currentPosition, ended) }
 
-    /** Plays the film's next part, or the next episode, in this same player. */
+    /** Plays the film's next part, or the next title, in this same player. */
     private suspend fun roll() {
         val next = plan?.nextPart
         val episode = if (next == null) plan?.nextEpisode ?: return else null

@@ -108,6 +108,7 @@ internal object Icons {
     val check = icon("M5 12.5 L10 17.5 L19.5 7")
     val compass = icon("M3.5 12 A8.5 8.5 0 1 0 20.5 12 A8.5 8.5 0 1 0 3.5 12 M15.5 8.5 L13.5 13.5 L8.5 15.5 L10.5 10.5 Z")
     val more = icon("M5.4 12 A.6 .6 0 1 0 6.6 12 A.6 .6 0 1 0 5.4 12 M11.4 12 A.6 .6 0 1 0 12.6 12 A.6 .6 0 1 0 11.4 12 M17.4 12 A.6 .6 0 1 0 18.6 12 A.6 .6 0 1 0 17.4 12")
+    val playlist = icon("M4 6 H16 M4 11 H16 M4 16 H10 M17 13.5 V20.5 M13.5 17 H20.5")
     val lock = icon("M6 11 H18 V20 H6 Z M8.5 11 V8 A3.5 3.5 0 0 1 15.5 8 V11")
     val star = icon("M12 3.8 L14.5 9.2 L20.4 9.9 L16 14 L17.2 19.8 L12 16.9 L6.8 19.8 L8 14 L3.6 9.9 L9.5 9.2 Z")
     private const val THUMB = "M3 10 H7 V21 H3 Z M7 10 L12 2 C15 2 15 5 14 9 H19 Q22 9 21 13 L19 19 Q18.5 21 16 21 H7"
@@ -421,18 +422,22 @@ internal fun BoxScope.WatchedMark(video: Video) {
     }
 }
 
+/** A film's or an episode's wide picture beside its name, with how much of it was watched. The words say that too. */
+@Composable
+internal fun Still(video: Video, picture: @Composable (Modifier) -> Unit) =
+    Box(Modifier.width(128.dp).aspectRatio(16f / 9).clip(RoundedCornerShape(8.dp)).background(Brush.verticalGradient(listOf(Color(0xff2a3350), Color(0xff171c2a)))).clearAndSetSemantics {}) {
+        picture(Modifier.fillMaxSize())
+        WatchedMark(video)
+        video.watched?.let { PlaceBar(it) }
+    }
+
 /** A season of a show, or an episode of a season. [pictured]: some episode beside it has a still. */
 @Composable
 internal fun ChildRow(video: Video, pictured: Boolean, modifier: Modifier, enabled: Boolean, open: () -> Unit, picture: @Composable (Modifier) -> Unit) =
     Row(modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface).clickable(enabled = enabled, role = Role.Button, onClick = open).padding(10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         val watched = video.userState?.played == true
-        // The words beside it say what its marks do.
-        if (pictured) Box(Modifier.width(128.dp).aspectRatio(16f / 9).clip(RoundedCornerShape(8.dp)).background(Brush.verticalGradient(listOf(Color(0xff2a3350), Color(0xff171c2a)))).clearAndSetSemantics {}) {
-            picture(Modifier.fillMaxSize())
-            WatchedMark(video)
-            video.watched?.let { PlaceBar(it) }
-        }
+        if (pictured) Still(video, picture)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(video.listed, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val left = video.unwatchedEpisodes

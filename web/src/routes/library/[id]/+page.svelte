@@ -10,6 +10,7 @@
   import MusicShelf from '$lib/MusicShelf.svelte';
   import Pick from '$lib/Pick.svelte';
   import PodcastShelf from '$lib/PodcastShelf.svelte';
+  import PlaylistsRow from '$lib/PlaylistsRow.svelte';
   import Poster from '$lib/Poster.svelte';
   import { session } from '$lib/session.svelte';
   import { artworkUrl, type FilmCollection, type Item } from '$lib/types';
@@ -34,10 +35,16 @@
   }>();
   /** Why that isn't known. */
   let unoffered = $state<string | null>(null);
-  /** Its collections rather than its titles, when it has some. */
-  const collected = $derived(
-    page.url.searchParams.get('view') === 'collections' && offered?.collections.length !== 0,
-  );
+  /** The playlists (D189) rather than its titles, or its collections when it has some. */
+  const view = $derived.by(() => {
+    const asked = page.url.searchParams.get('view');
+    return asked === 'playlists' || (asked === 'collections' && offered?.collections.length !== 0) ? asked : '';
+  });
+  const views = $derived([
+    ['', 'All'],
+    ...(offered?.collections.length ? [['collections', 'Collections']] : []),
+    ['playlists', 'Playlists'],
+  ]);
   let error = $state<string | null>(null);
   let loading = $state(true);
 
@@ -190,19 +197,17 @@
 
 <svelte:window onscroll={look} onresize={look} />
 
-{#snippet views()}
-  {#if offered?.collections.length}
-    <nav class="choices views" aria-label="Browse this library by">
-      {#each [['?', 'All'], ['?view=collections', 'Collections']] as [href, label] (href)}
-        <a
-          {href}
-          aria-current={collected === (label === 'Collections') ? 'page' : undefined}
-          data-sveltekit-replacestate
-          data-sveltekit-noscroll>{label}</a
-        >
-      {/each}
-    </nav>
-  {/if}
+{#snippet choose()}
+  <nav class="choices views" aria-label="Browse this library by">
+    {#each views as [id, label] (id)}
+      <a
+        href={id ? `?view=${id}` : '?'}
+        aria-current={view === id ? 'page' : undefined}
+        data-sveltekit-replacestate
+        data-sveltekit-noscroll>{label}</a
+      >
+    {/each}
+  </nav>
 {/snippet}
 
 {#if libraryKind === 'audiobooks'}
@@ -217,8 +222,11 @@
   {:else}
     <p class="dim">Loading…</p>
   {/if}
-{:else if collected}
-  {@render views()}
+{:else if view === 'playlists'}
+  {@render choose()}
+  <PlaylistsRow libraryId={page.params.id ?? ''} kind="videos" />
+{:else if view}
+  {@render choose()}
   {#if offered}
     <div class="grid">
       {#each offered.collections as c (c.id)}
@@ -237,7 +245,7 @@
     <p class="dim">Loading…</p>
   {/if}
 {:else}
-  {@render views()}
+  {@render choose()}
   <div class="toolbar">
     <div class="choices" role="group" aria-label="Sort">
       {#each SORTS as [id, label] (id)}

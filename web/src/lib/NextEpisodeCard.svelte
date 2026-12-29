@@ -1,7 +1,7 @@
 <script lang="ts">
   // The next-episode countdown card (SEG6, D23): the episode that plays
   // next — its show's poster (the same pick as a Next Up tile), show,
-  // and "S1:E3 · Title" — a 10 s countdown, Play now and Cancel. The
+  // and "S1:E3 · Title" — or a playlist's next film (D189), a 10 s countdown, Play now and Cancel. The
   // player decides when it shows and what the buttons do. When it asks
   // instead (SEG7, D24) it says "Still watching?" in place of the
   // countdown, and the same two buttons read Keep watching and Stop:
@@ -25,6 +25,7 @@
     oncancel: () => void;
   } = $props();
 
+  const what = $derived(next.kind === 'movie' ? 'Next film' : 'Next episode');
   const heading = $derived(next.series_title ?? next.title);
   const epLine = $derived(
     episodeLabel(next.season_number, next.episode_number, next.series_title ? next.title : null, next.episode_number_end, next.aired_on),
@@ -36,7 +37,7 @@
   const left = $derived(Math.min(1, Math.max(0, remainingMs / COUNTDOWN_MS)));
 </script>
 
-<section class="next-card" class:asking aria-label="Next episode">
+<section class="next-card" class:asking aria-label={what}>
   <span class="art" aria-hidden="true">
     {#if artId}
       <img src={posterUrl(artId)} alt="" />
@@ -45,7 +46,7 @@
     {/if}
   </span>
   <div class="body">
-    <p class="eyebrow">Next episode</p>
+    <p class="eyebrow">{what}</p>
     <p class="show" class:has-ep={epLine !== null}>{heading}</p>
     {#if epLine}<p class="ep">{epLine}</p>{/if}
     {#if asking}

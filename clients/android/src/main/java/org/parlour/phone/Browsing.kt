@@ -34,6 +34,7 @@ import POSTER
 import RowTitle
 import TileRow
 import TitleFilter
+import TitleView
 import Views
 import Wish
 import WideFace
@@ -84,7 +85,7 @@ internal val GAP = 14.dp
 /** As many covers across as fit at 104 dp: three on a phone held upright. */
 internal fun coverColumns(width: Dp) = ((width + GAP) / (104.dp + GAP)).toInt().coerceAtLeast(2)
 
-internal fun Connection.titles(library: String) = LibraryTitles({ read("libraries/$library/filters") }) { filter, after ->
+internal fun Connection.titles(library: String) = LibraryTitles(library, { read("libraries/$library/filters") }) { filter, after ->
     read("libraries/$library/items?${filter.query}&limit=$LIBRARY_PAGE" + after?.let { "&after=$it" }.orEmpty())
 }
 
@@ -181,11 +182,15 @@ internal fun <T> LazyListScope.tileShelf(page: Page, title: String, all: List<T>
     } }
 }
 
+/** A title's wide picture, or its poster cut to that shape. */
+@Composable
+internal fun WidePicture(api: Connection, video: Video, modifier: Modifier) {
+    artwork(api, video.wideArtwork ?: video.posterId?.let(::posterPath))?.let { Image(it, null, modifier, contentScale = ContentScale.Crop) }
+}
+
 /** The same with wide pictures. */
 internal fun LazyListScope.wideShelf(api: Connection, page: Page, title: String, videos: List<Video>?, open: (Video) -> Unit, key: String? = null) =
-    tileShelf(page, title, videos, Video::id, open, key, width = if (isTv) 180.dp else 250.dp) { video, modifier, click -> ShelfCard(modifier, click) { WideFace(video) { frame ->
-        artwork(api, video.wideArtwork ?: video.posterId?.let(::posterPath))?.let { Image(it, null, frame, contentScale = ContentScale.Crop) }
-    } } }
+    tileShelf(page, title, videos, Video::id, open, key, width = if (isTv) 180.dp else 250.dp) { video, modifier, click -> ShelfCard(modifier, click) { WideFace(video) { WidePicture(api, video, it) } } }
 
 private fun LazyListScope.grid(api: Connection, page: Page, videos: List<Video>, columns: Int, open: (Video) -> Unit) =
     tileGrid(page, videos, columns, Video::id, open) { video, modifier, click -> Cover(api, video, modifier, click) }
@@ -238,7 +243,7 @@ private fun Filters(titles: LibraryTitles, start: Boolean) = Column(Modifier.foc
     val first = remember { FocusRequester() }
     fun show(next: TitleFilter) = titles.show(next)
     Views(titles) { Modifier.remoteFocus() }
-    if (!titles.collected) {
+    if (titles.view == TitleView.All) {
         ChipRow {
             listOf("title" to "Title", "added" to "Recently added", "year" to "Newest", "rating" to "Top rated").forEachIndexed { i, (sort, label) ->
                 Chip(filter.sort == sort, { show(filter.copy(sort = sort)) }, label,
@@ -290,9 +295,10 @@ internal fun loadAhead(list: Any, at: Any, done: () -> Boolean, scroll: LazyList
     return failed to { tries++ }
 }
 
-internal fun LazyListScope.library(api: Connection, page: Page, titles: LibraryTitles, columns: Int, loading: Pair<Boolean, () -> Unit>, openFilms: (Long) -> Unit, open: (Video) -> Unit) {
+internal fun LazyListScope.library(api: Connection, page: Page, titles: LibraryTitles, columns: Int, loading: Pair<Boolean, () -> Unit>, openFilms: (Long) -> Unit, showLists: () -> Unit, open: (Video) -> Unit) {
     item(key = "filters") { Filters(titles, page.left == null) }
-    if (titles.collected) return tileGrid(page, titles.filters?.collections.orEmpty(), columns, { "${it.id}" }, { openFilms(it.id) }) { films, modifier, click ->
+    if (titles.view == TitleView.Playlists) return showLists()
+    if (titles.view == TitleView.Collections) return tileGrid(page, titles.filters?.collections.orEmpty(), columns, { "${it.id}" }, { openFilms(it.id) }) { films, modifier, click ->
         Tile(films.name, films.counts, modifier, click) { Poster(api, films) }
     }
     grid(api, page, titles.videos, columns, open)
@@ -403,7 +409,9 @@ internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, abo
         TitleHead(video, open.takeUnless { api.offline }, Modifier.remoteFocus(), { Poster(api, video, it) }) { if (isTv) play() }
         if (!isTv) play()
     } }
-    if (!api.offline) item(key = "acts") { TitleActs(video, signal, enabled, mark, rate) { Modifier.remoteFocus(it) } }
+    if (!api.offline) item(key = "acts") { TitleActs(video, signal, enabled, mark, rate, { Modifier.remoteFocus(it) }) { close ->
+        AddDialog(api, video.libraryId!!, video.id, all = "episodes".takeIf { !video.children.isNullOrEmpty() }, close = close)
+    } }
     val keep = api.keep
     if (keep != null && video.kind in listOf("movie", "episode", "series") && video.available != false) item {
         if (video.kind == "series") NextDownloads(keep, video)

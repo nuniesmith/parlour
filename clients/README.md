@@ -343,12 +343,15 @@ days, books, shows and sessions from every device, with days counted in the
 phone's time zone.
 
 Playlists sit above a podcasts library's shows, and have a view of their own in
-a music library. A playlist belongs to one profile and
-one library. **Add to playlist** is on every book, episode and album page
-and in a song's ⋯ menu; the ⋯
+a library of music, films or shows. A playlist belongs to one profile and
+one library, except that films and episodes from all of them go in the same
+ones (D189). **Add to playlist** is on every book, episode and album page
+and in a song's ⋯ menu, and **Playlist** is among a title's marks: on a season
+or a show it adds every episode. The ⋯
 button beside an entry moves or removes it, and removing the last one deletes
-the playlist. A song plays on through the list. A book or an episode opens its
-own page: as on the web, nothing plays those through.
+the playlist. Songs, films and shows' episodes play on through the list. A book
+or a podcast's episode opens its own page: as on the web, nothing plays those
+through.
 Admins change collections on the web's own pages, which **New collection**,
 **Edit collection** and a book's **Add to collection** open (D120).
 

@@ -9,7 +9,7 @@ class FindingTest {
 
     @Test fun libraryPagesContinueUntilAShortOne() = runTest {
         val asked = mutableListOf<String?>()
-        val titles = LibraryTitles({ error("not asked") }) { _, after ->
+        val titles = LibraryTitles("l", { error("not asked") }) { _, after ->
             asked.add(after)
             val start = after?.toInt()?.plus(1) ?: 0
             (start until minOf(start + LIBRARY_PAGE, 2 * LIBRARY_PAGE)).map { video("$it") }
@@ -24,7 +24,7 @@ class FindingTest {
 
     @Test fun aPageOfTheOldOrderIsDropped() = runTest {
         val old = CompletableDeferred<List<Video>>()
-        val titles = LibraryTitles({ error("not asked") }) { filter, _ -> if (filter.sort == "title") old.await() else listOf(video(filter.query)) }
+        val titles = LibraryTitles("l", { error("not asked") }) { filter, _ -> if (filter.sort == "title") old.await() else listOf(video(filter.query)) }
         val late = launch { titles.more() }
         runCurrent()
         titles.show(titles.filter.copy(sort = "year"))
@@ -68,7 +68,7 @@ class FindingTest {
         val at = TitleFilter(genre = "Drama", from = 'H')
         assertEquals("sort=title&from=H&genre=Drama", at.query)
         assertEquals("sort=year&genre=Drama", at.copy(sort = "year").query)
-        val titles = LibraryTitles({ error("not asked") }) { _, _ -> listOf(video("a"), video("b").copy(year = 1999)) }
+        val titles = LibraryTitles("l", { error("not asked") }) { _, _ -> listOf(video("a"), video("b").copy(year = 1999)) }
         titles.more()
         titles.learned(Video(id = "b", title = "b", kind = "movie", userState = UserState(played = true, isFavorite = false)))
         titles.learned(video("elsewhere"))

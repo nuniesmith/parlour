@@ -259,7 +259,7 @@ class Phone(private val client: String = "ios", private var token: String? = nul
 
     suspend fun deletePlaylist(id: String) { request("DELETE", "playlists/$id", null, checkNotNull(token)) }
 
-    /** [item]: a book or a song. An [album] adds those of its songs that aren't in it yet. */
+    /** [item]: a book, a song, a film or an episode. An [album], a season or a show adds what isn't in it yet. */
     suspend fun addToPlaylist(id: String, item: String?, episode: String?, album: String? = null) {
         send("playlists/$id/items", buildJsonObject { item?.let { put("item_id", it) }; episode?.let { put("episode_id", it) }; album?.let { put("album_id", it) } }.toString(), checkNotNull(token))
     }
@@ -491,10 +491,10 @@ class Phone(private val client: String = "ios", private var token: String? = nul
  *  (the caption picker's Cancel, a failed open) reports nothing and
  *  counts no play. What [keep] has plays from the device, also without
  *  the server. [edition]: a file of the one that was chosen (D158).
- *  [caps]: what this device plays as it is. */
+ *  [caps]: what this device plays as it is. [list]: the playlist it plays from (D189). */
 class PlaybackReports(private val phone: Phone, plan: Plan, private val keep: Keep? = null, private var edition: String? = null, private var caps: String = PLAIN_CAPS,
-                      private val clock: () -> Long = ::wallClock) {
-    var plan = plan
+                      private val list: List<Video> = emptyList(), private val clock: () -> Long = ::wallClock) {
+    var plan = plan.within(list)
         private set
     private var session: String? = null
     /** The first report, until it is answered. Sent again, the server would count another viewing. */
@@ -569,7 +569,7 @@ class PlaybackReports(private val phone: Phone, plan: Plan, private val keep: Ke
 
     /** Of a film in parts, this part again, wherever the saved place is. */
     private suspend fun same(audio: Int?) =
-        phone.plan(plan.itemId, audio, if (plan.part != null) plan.fileId else edition, plan.part?.index, caps).also { plan = it }
+        phone.plan(plan.itemId, audio, if (plan.part != null) plan.fileId else edition, plan.part?.index, caps).within(list).also { plan = it }
 
     /** The stream broke off at [position]. The server ends a conversion that nobody asks for, as
      *  during a long pause, so it is asked for again. One that never began to play, or that breaks
@@ -587,7 +587,7 @@ class PlaybackReports(private val phone: Phone, plan: Plan, private val keep: Ke
         return same(plan.audioStreamIndex)
     }
 
-    /** Ends this episode, or this part of a film, at [position] and opens the next. A lost stop
+    /** Ends this title, or this part of a film, at [position] and opens the next. A lost stop
      *  report doesn't keep the viewer from it. */
     suspend fun next(position: Long): Plan {
         val part = plan.nextPart
@@ -597,9 +597,9 @@ class PlaybackReports(private val phone: Phone, plan: Plan, private val keep: Ke
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (_: Exception) {}
         session = null; starting = null; begun = false
-        if (next == null) return phone.plan(plan.itemId, plan.audioStreamIndex, part!!.fileId, part.index, caps).also { plan = it }
+        if (next == null) return phone.plan(plan.itemId, plan.audioStreamIndex, part!!.fileId, part.index, caps).within(list).also { plan = it }
         edition = null
-        return (keep?.plan(next.id) ?: phone.plan(next.id, caps = caps)).also { plan = it }
+        return (keep?.plan(next.id) ?: phone.plan(next.id, caps = caps)).within(list).also { plan = it }
     }
 }
 

@@ -52,10 +52,12 @@
     deviceLabel,
     episodeLabel,
     formatDurationMs,
+    inPlaylist,
     type ItemDetail,
     type MediaSegment,
     type PartFile,
     type PlaybackInfo,
+    type PlaylistDetail,
     type RailItem,
     type SegmentKind,
     type SubtitleTrackInfo,
@@ -106,6 +108,10 @@
   const itemId = page.params.id ?? '';
   // The path the root layout mounted this page under (`$lib/viewKey`).
   const mountPath = page.url.pathname;
+
+  /** The playlist this plays from (D189), which stays in the address. */
+  const from = page.url.searchParams.get('playlist');
+  const playlist = from ? api<PlaylistDetail>(`/api/v1/playlists/${encodeURIComponent(from)}`) : null;
 
   // SEG4 "Preview from here" (D21): `?preview=<ms>` opens the player
   // at that time and reports nothing — no start, progress or stopped
@@ -496,7 +502,7 @@
     if (!part) {
       const path = `/watch/${p.item_id}`;
       carryView(mountPath, path);
-      void goto(path, { replaceState: true, noScroll: true, keepFocus: true });
+      void goto(from ? `${path}?playlist=${encodeURIComponent(from)}` : path, { replaceState: true, noScroll: true, keepFocus: true });
     }
     await tick(); // the next episode's subtitle <track>s
     meter.asked(performance.now());
@@ -1060,9 +1066,12 @@
       (file ? `&file_id=${encodeURIComponent(file)}` : '') + (part ? `&part=${part.index}` : '');
     const path = `/api/v1/items/${id}/playback-info?client=web${burn}${edition}`;
     const caps = await deviceCaps();
-    return caps
+    const answer = await (caps
       ? api<PlaybackInfo>(path, { method: 'POST', body: JSON.stringify({ caps }) })
-      : api<PlaybackInfo>(path);
+      : api<PlaybackInfo>(path));
+    const list = (await playlist)?.data?.items;
+    if (list && answer.data) answer.data = inPlaylist(answer.data, list);
+    return answer;
   }
 
   onMount(async () => {
@@ -1231,7 +1240,7 @@
       </div>
     {:else if rollError && rollingTo}
       <div class="rolling" role="alert">
-        <p>The next episode, {nextLabel(rollingTo)}, didn't start: {rollError}</p>
+        <p>{nextLabel(rollingTo)} didn't start: {rollError}</p>
         <div class="row">
           <a class="btn" href={`/item/${rollingTo.id}`}>Open it</a>
           <button type="button" class="btn" onclick={() => (rollError = null)}>Close</button>
