@@ -301,6 +301,7 @@ pub const SCHEMA: &[Table] = &[
             ("id", Left("database id; people are unique by name")),
             ("name", Value("catalog.json items[].people[].name")),
             ("tmdb_id", Value("catalog.json items[].people[].tmdb_id")),
+            ("photo_url", Left("found again from TMDB details")),
         ],
     },
     Table::Carried {

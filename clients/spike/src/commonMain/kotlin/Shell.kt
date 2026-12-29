@@ -183,8 +183,8 @@ internal fun TabBar(tabs: List<Tab>, chosen: Tab, enabled: Boolean, choose: (Tab
 
 /** A row's heading. [all]: the page the row is a part of. */
 @Composable
-internal fun RowTitle(title: String, all: (() -> Unit)? = null) =
-    Row((if (all == null) Modifier else Modifier.clip(RoundedCornerShape(6.dp)).clickable(role = Role.Button, onClick = all)).semantics(mergeDescendants = true) { heading() }) {
+internal fun RowTitle(title: String, all: (() -> Unit)? = null, modifier: Modifier = Modifier) =
+    Row((if (all == null) modifier else modifier.clip(RoundedCornerShape(6.dp)).clickable(role = Role.Button, onClick = all)).semantics(mergeDescendants = true) { heading() }) {
         Text(title, style = MaterialTheme.typography.titleLarge)
         if (all != null) Text("  ›", Modifier.clearAndSetSemantics {}, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleLarge)
     }

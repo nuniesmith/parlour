@@ -53,6 +53,7 @@ pub struct CastMember {
     pub character: Option<String>,
     pub order: i32,
     pub provider_person_id: Option<i64>,
+    pub photo_url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

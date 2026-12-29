@@ -150,6 +150,21 @@ class FindingTest {
         assertTrue(found.copy(episodes = emptyList()).foundNothing)
     }
 
+    /** D186 */
+    @Test fun someonesPageGroupsAndCountsTheirTitles() = runTest {
+        val paths = mutableListOf<String>()
+        val phone = Phone { _, path, _, _ ->
+            paths.add(path)
+            if (path == "profiles") "[]" else """{"id":"p","name":"Ann","photo":null,"items":[{"id":"b","kind":"audiobook","title":"Tides"},
+                {"id":"m2","kind":"movie","title":"Two"},{"id":"s","kind":"series","title":"Bay"},{"id":"m1","kind":"movie","title":"One"}]}"""
+        }
+        phone.restore("""{"token":"fixture"}""")
+        val person = phone.person("p")
+        assertEquals("people/p", paths.last())
+        assertEquals(listOf("Films" to listOf("m2", "m1"), "Shows" to listOf("s"), "Books" to listOf("b")), person.shelves.map { (name, titles) -> name to titles.map { it.id } })
+        assertEquals("2 films · 1 show · 1 book", person.counts)
+    }
+
     @Test fun factsShowOnlyWhatIsKnown() {
         assertEquals("", video("a").facts)
         assertEquals("2024 · PG-13 · ★ 8.0 · 1 h 43 min", video("a").copy(year = 2024, contentRating = "PG-13", voteAverage = 7.96,

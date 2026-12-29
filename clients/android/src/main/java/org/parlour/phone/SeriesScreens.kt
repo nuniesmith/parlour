@@ -3,19 +3,16 @@ package org.parlour.phone
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import Face
 import Named
 import SeriesFace
-import StandIn
 import authors
 import bookCount
 import counts
-import initials
 import parlour.api.*
 import lines
 import placeIn
@@ -45,7 +42,7 @@ internal fun SeriesTile(api: Connection, series: Series, modifier: Modifier, ope
 
 @Composable
 internal fun AuthorTile(author: Author, modifier: Modifier, open: () -> Unit) = Tile(author.name, bookCount(author.bookCount), modifier, open) {
-    Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(CircleShape)) { StandIn(author.name, initials(author.name)) }
+    Face(author.name, null)
 }
 
 internal fun LazyListScope.series(api: Connection, page: Page, open: SeriesPage, columns: Int, openBook: (Book) -> Unit, openAuthor: (String) -> Unit) {

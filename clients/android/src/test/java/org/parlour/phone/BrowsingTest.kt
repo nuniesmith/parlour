@@ -114,9 +114,10 @@ class BrowsingTest {
                 "images":[{"kind":"backdrop","path":"/h.jpg"}],"children":[{"id":"s1","kind":"season","title":"Season 1","unwatched_episodes":${if (wholeShow) 0 else if ("\"played\":true" in state) 1 else 2}}]}"""
             path == "items/e2" -> """{"id":"e2","kind":"episode","title":"Low Tide","series_id":"h","series_title":"Harbour","season_number":1,"episode_number":2}"""
             path == "items/f2" -> film(2).dropLast(1) + ""","editions":[{"file_id":"std","name":null,"duration_ms":6120000,"selected":true},{"file_id":"cut","name":"Final Cut","duration_ms":7500000,"selected":false}]}"""
+            path == "people/n" -> """{"id":"n","name":"Nora Quill","photo":"people/n/artwork","items":[{"id":"h","kind":"series","title":"Harbour"},${film(8)}]}"""
             path.startsWith("items/") -> film(path.substringAfter("items/f").toInt()).dropLast(1) + ""","overview":"A lighthouse keeper’s daughter finds letters that were never sent.",
                 "user_state":$state,"genres":["Drama","Mystery"],"content_rating":"PG-13","vote_average":7.96,"files":[{"id":"x","duration_ms":6120000}],
-                "images":[{"kind":"backdrop","path":"/a.jpg"}],"cast":[{"name":"Nora Quill","character_name":"Amélie"},{"name":"Tom Reed"}],"similar":[${film(9)}]}"""
+                "images":[{"kind":"backdrop","path":"/a.jpg"}],"cast":[{"id":"n","name":"Nora Quill","photo":"people/n/artwork","character_name":"Amélie"},{"name":"Tom Reed"}],"similar":[${film(9)}]}"""
             else -> "{}"
         }
     }
@@ -242,6 +243,22 @@ class BrowsingTest {
         shown("1907 · PG-13 · ★ 8.0 · 1 h 42 min")
         picture("find-detail")
         for (text in listOf("Drama, Mystery", "Amélie")) ui.onNodeWithText(text).assertExists()
+        // D186: someone in the cast leads to what else they are in, and so does their name in the results.
+        ui.onNodeWithText("Tom Reed").assertHasNoClickAction()
+        ui.onNodeWithText("Nora Quill").performScrollTo().performClick()
+        shown("1 film · 1 show")
+        assertTrue(top("Films") < top("Film 8") && top("Film 8") < top("Shows") && top("Shows") < top("Harbour"))
+        picture("find-person")
+        click("Film 8")
+        shown("1908 · PG-13 · ★ 8.0 · 1 h 42 min")
+        back(); back()
+        shown("Amélie")
+        back()
+        click("Nora Quill")
+        shown("1 film · 1 show")
+        called("""POST search/recent {"query":"tide"}""")
+        back()
+        click("Film 7")
         ui.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(4)
         ui.waitForIdle()
         shown("More like this")
@@ -727,6 +744,27 @@ class BrowsingTest {
         focused("Play")
         back()
         focused("S1:E2 · Low Tide")
+        // D186: the name over someone's titles opens their page.
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("Nora Quill")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Film 8")
+        picture("find-person")
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        focused("Harbour")
+        back()
+        focused("Nora Quill")
+        press(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Play")
+        repeat(3) { press(KeyEvent.KEYCODE_DPAD_DOWN) }
+        focused("Amélie")
+        picture("find-cast")
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        focused("Film 8")
+        back()
+        focused("Amélie")
+        back()
+        focused("Film 8")
         back()
         focused("Search")
     }

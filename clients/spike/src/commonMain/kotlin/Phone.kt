@@ -181,6 +181,9 @@ class Phone(private val client: String = "ios", private var token: String? = nul
     suspend fun detail(id: String) = phoneWire.decodeFromString<Video>(
         send("items/$id", null, checkNotNull(token)))
 
+    /** What someone is in (D186). */
+    suspend fun person(id: String) = phoneWire.decodeFromString<Person>(send("people/$id", null, checkNotNull(token)))
+
     /** The few episodes of a show this profile has yet to watch (D145). */
     internal suspend fun nextEpisodes(series: String) = phoneWire.decodeFromString<List<Video>>(
         send("items/$series/next-episodes", null, checkNotNull(token)))

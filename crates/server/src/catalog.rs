@@ -71,7 +71,7 @@ pub struct ItemDto {
 
 /// A title in a list, with what the profile did with it (D163).
 #[derive(Debug, Serialize, FromRow)]
-struct ListedDto {
+pub(crate) struct ListedDto {
     #[sqlx(flatten)]
     #[serde(flatten)]
     item: ItemDto,
@@ -365,7 +365,10 @@ async fn editions(
 
 #[derive(Debug, Serialize, FromRow)]
 struct CastDto {
+    id: Uuid,
     name: String,
+    /// Their picture, as a path under `/api/v1/` (D186).
+    photo: Option<String>,
     character_name: Option<String>,
     sort_order: i32,
 }
@@ -491,7 +494,8 @@ async fn get_item(
     .map_err(AppError::from)?;
 
     let cast = sqlx::query_as::<_, CastDto>(
-        "SELECT p.name, ip.character_name, ip.sort_order
+        "SELECT p.id, p.name, ip.character_name, ip.sort_order,
+                CASE WHEN p.photo_url IS NOT NULL THEN 'people/' || p.id || '/artwork' END AS photo
          FROM item_people ip JOIN people p ON p.id = ip.person_id
          WHERE ip.item_id = $1 ORDER BY ip.sort_order, p.name",
     )

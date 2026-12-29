@@ -33,8 +33,8 @@ use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 use parlour_metadata::{
-    extract_provider_ids, score_candidate, Details, EpisodeInfo, MediaKind, MetadataProvider,
-    ProviderError, AUTO_MATCH_MARGIN, AUTO_MATCH_THRESHOLD, REVIEW_THRESHOLD,
+    extract_provider_ids, score_candidate, CastMember, Details, EpisodeInfo, MediaKind,
+    MetadataProvider, ProviderError, AUTO_MATCH_MARGIN, AUTO_MATCH_THRESHOLD, REVIEW_THRESHOLD,
 };
 
 use crate::parse::sort_title;
@@ -304,6 +304,7 @@ pub async fn apply_details<P: MetadataProvider>(
         .execute(pool)
         .await?;
     }
+    save_photos(pool, &details.cast).await?;
 
     for (kind, variant, url) in [
         ("poster", "original", &details.poster_url),
@@ -353,6 +354,28 @@ pub async fn apply_details<P: MetadataProvider>(
         .bind(item_id)
         .execute(pool)
         .await?;
+    Ok(())
+}
+
+/// Remember where TMDB has the cast's pictures (D186). People are one row per
+/// name, and a second actor of a name doesn't replace the first.
+pub(crate) async fn save_photos(
+    pool: &parlour_db::PgPool,
+    cast: &[CastMember],
+) -> Result<(), sqlx::Error> {
+    let column = |c: &CastMember| (c.name.clone(), (c.provider_person_id, c.photo_url.clone()));
+    let (names, (ids, photos)): (Vec<_>, (Vec<_>, Vec<_>)) = cast.iter().map(column).unzip();
+    sqlx::query(
+        "UPDATE people p SET tmdb_id = c.tmdb_id, photo_url = c.photo_url
+         FROM unnest($1::text[], $2::bigint[], $3::text[]) AS c(name, tmdb_id, photo_url)
+         WHERE p.name = c.name AND COALESCE(p.tmdb_id, c.tmdb_id) = c.tmdb_id
+           AND p.photo_url IS DISTINCT FROM c.photo_url",
+    )
+    .bind(names)
+    .bind(ids)
+    .bind(photos)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 

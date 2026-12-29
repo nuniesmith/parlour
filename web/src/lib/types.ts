@@ -147,9 +147,20 @@ export interface ImageInfo {
 }
 
 export interface CastMember {
+  id: string;
   name: string;
+  /** Their picture, as a path under `/api/v1/` (D186). */
+  photo: string | null;
   character_name: string | null;
   sort_order: number;
+}
+
+/** Someone's page (D186): what they are in, newest first. */
+export interface Person {
+  id: string;
+  name: string;
+  photo: string | null;
+  items: Item[];
 }
 
 /** One edition of a film; `name` is null for the plain one. */

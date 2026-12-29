@@ -6,9 +6,11 @@
   import Pill from '$lib/Pill.svelte';
   import Feedback from '$lib/Feedback.svelte';
   import ItemMatch from '$lib/ItemMatch.svelte';
+  import ListTile from '$lib/ListTile.svelte';
   import Rail from '$lib/Rail.svelte';
   import WatchedMark from '$lib/WatchedMark.svelte';
   import SegmentEditor from '$lib/SegmentEditor.svelte';
+  import Shelf from '$lib/Shelf.svelte';
   import { session } from '$lib/session.svelte';
   import {
     artworkUrl,
@@ -248,15 +250,19 @@
   </div>
 
   {#if detail.cast.length}
-    <h2>Cast</h2>
-    <div class="cast">
-      {#each detail.cast as member (member.name)}
-        <div class="person">
-          <strong>{member.name}</strong>
-          {#if member.character_name}<span class="dim">as {member.character_name}</span>{/if}
+    <Shelf title="Cast">
+      {#each detail.cast as member}
+        <div class="member">
+          <ListTile
+            round
+            href={`/person/${member.id}`}
+            name={member.name}
+            sub={member.character_name ?? ''}
+            covers={member.photo ? [artworkUrl(member.photo)] : []}
+          />
         </div>
       {/each}
-    </div>
+    </Shelf>
   {/if}
 
   {#if detail.kind === 'series' && detail.children.length}
@@ -403,17 +409,11 @@
     flex-wrap: wrap;
     align-items: center;
   }
-  .cast {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-    gap: 0.7rem;
-  }
-  .person {
-    display: grid;
-    background: var(--bg-raise);
-    border: 1px solid var(--line);
-    border-radius: 0.6rem;
-    padding: 0.6rem 0.8rem;
+  .member {
+    flex: 0 0 104px;
+    font-size: 0.88rem;
+    min-width: 0;
+    scroll-snap-align: start;
   }
   .season {
     border: 1px solid var(--line);

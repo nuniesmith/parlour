@@ -556,8 +556,8 @@ async fn search(
              FROM media_items i
              JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $1
            AND parlour_rating_allows(a.max_rating, i.id)
-             JOIN item_people ip ON ip.item_id = i.id AND ip.person_id = $2
-             WHERE i.parent_id IS NULL AND i.kind <> 'album'
+             WHERE i.id IN (SELECT item_id FROM item_people WHERE person_id = $2)
+               AND i.parent_id IS NULL AND i.kind <> 'album'
              ORDER BY i.sort_title
              LIMIT 24",
         )

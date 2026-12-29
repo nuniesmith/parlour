@@ -1,11 +1,9 @@
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import parlour.api.*
 
@@ -33,7 +31,7 @@ internal fun SeriesTile(api: Phone, series: Series, enabled: Boolean, modifier: 
 @Composable
 internal fun AuthorTile(author: Author, enabled: Boolean, modifier: Modifier, open: (String) -> Unit) =
     Tile(author.name, bookCount(author.bookCount), enabled, modifier, { open(author.id) }) {
-        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(CircleShape)) { StandIn(author.name, initials(author.name)) }
+        Face(author.name, null)
     }
 
 internal fun LazyListScope.series(api: Phone, page: SeriesPage, columns: Int, enabled: Boolean, open: (Book) -> Unit, openAuthor: (String) -> Unit) {

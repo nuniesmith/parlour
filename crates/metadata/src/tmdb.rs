@@ -298,6 +298,9 @@ pub fn parse_details(
                             .map(str::to_string),
                         order: p.get("order").and_then(|o| o.as_i64()).unwrap_or(0) as i32,
                         provider_person_id: p.get("id").and_then(|i| i.as_i64()),
+                        // Shown no larger than this anywhere (D186).
+                        photo_url: image_path(p, "profile_path")
+                            .map(|p| format!("{image_base}w300{p}")),
                     })
                 })
                 .collect()
@@ -496,7 +499,8 @@ mod tests {
                 {"iso_3166_1": "US", "release_dates": [{"certification": "R"}]}
             ]},
             "credits": {"cast": [
-                {"name": "Keanu Reeves", "character": "Neo", "order": 0, "id": 6384}
+                {"name": "Keanu Reeves", "character": "Neo", "order": 0, "id": 6384,
+                 "profile_path": "/neo.jpg"}
             ]}
         });
         let d = parse_details(&v, MediaKind::Movie, DEFAULT_IMAGE_BASE).unwrap();
@@ -505,6 +509,10 @@ mod tests {
         assert_eq!(d.imdb_id.as_deref(), Some("tt0133093"));
         assert_eq!(d.cast.len(), 1);
         assert_eq!(d.cast[0].character.as_deref(), Some("Neo"));
+        assert_eq!(
+            d.cast[0].photo_url.as_deref(),
+            Some("https://image.tmdb.org/t/p/w300/neo.jpg")
+        );
         assert_eq!(d.runtime_minutes, Some(136));
     }
 

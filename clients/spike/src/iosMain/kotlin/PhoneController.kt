@@ -157,7 +157,7 @@ private fun plays(files: Boolean): String {
 
 /** One screen on the back stack. It keeps its own scroll position. */
 private class Page(val title: String, detail: Video? = null,
-                   val library: LibraryTitles? = null, val finder: Finder? = null,
+                   val library: LibraryTitles? = null, val finder: Finder? = null, val person: PersonPage? = null,
                    val books: BookLibrary? = null, val book: BookPage? = null,
                    val shows: ShowLibrary? = null, val show: ShowPage? = null, val episode: EpisodePage? = null, val transcript: TranscriptPage? = null,
                    val playlist: PlaylistPage? = null, val collection: CollectionPage? = null,
@@ -448,6 +448,11 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
             pages.add(Page(detail.title, detail))
         }
     }
+    fun openPerson(id: String) = run {
+        chosen()
+        val person = phone!!.person(id)
+        pages.add(Page(person.name, person = PersonPage(person)))
+    }
     /** [edition]: a file of the one to play (D158). */
     fun watch(video: Video, edition: String?) = run {
         val api = phone!!
@@ -643,14 +648,15 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                             { songs, next -> songs().add(songs, next) }, ::openAlbum, ::openArtist, ::openGenre, { pages.add(Page("Lyrics", lyrics = LyricsPage())) }, keep, ::removeDownload) { change -> run(change) } }
                         page.detail?.let { video ->
                             val edition = video.edition(page.edition, keep, offline)
-                            detail(api, video, above, edition, { page.edition = it }, page.next, page.related, personal?.feedback?.get(video.id), !busy, { watch(it, edition?.fileId) }, ::open,
+                            detail(api, video, above, edition, { page.edition = it }, page.next, page.related, personal?.feedback?.get(video.id), !busy, { watch(it, edition?.fileId) }, ::open, ::openPerson,
                                 { played, favorite -> run { page.detail = video.copy(userState = api.mark(video.id, played, favorite)); personal?.changed() } },
                                 { signal -> run { personal?.rate(video.id, signal) } }, offline) {
                                     keep?.let { if (video.kind == "series") NextDownloads(it, video) else DownloadLine(it, video.id, false, video.keptTitle, video.keptBy, ::removeDownload, video = true, edition = edition) }
                                 }
                         }
-                            ?: page.book ?: page.show ?: page.episode ?: page.transcript ?: page.playlist ?: page.collection ?: page.series ?: page.author ?: page.wish ?: page.programme ?: page.album ?: page.artist ?: page.takeIf { it.nowPlaying } ?: page.lyrics ?: page.boost ?: item { Text(page.title, style = MaterialTheme.typography.headlineMedium) }
+                            ?: page.book ?: page.show ?: page.episode ?: page.transcript ?: page.playlist ?: page.collection ?: page.series ?: page.author ?: page.wish ?: page.programme ?: page.person ?: page.album ?: page.artist ?: page.takeIf { it.nowPlaying } ?: page.lyrics ?: page.boost ?: item { Text(page.title, style = MaterialTheme.typography.headlineMedium) }
                         page.library?.let { library(api, it, columns, !busy, ::open) }
+                        page.person?.let { person(api, it, columns, !busy, ::open) }
                         page.books?.let { bookLibrary(api, it, personal.rails, columns, !busy, { book -> openBook(book.id) }, ::openSeries, { author -> openAuthor(author, it.id) }, { lists(api, it.lists, !busy, ::openPlaylist, ::openCollection, manage) { change -> run(change) } }) { change -> run(change) } }
                         page.book?.let { open -> book(api, open, player?.takeIf { it.book.id == open.book.id }, !busy, ::openSeries,
                             { openAuthor(it, open.book.libraryId) }, { listen(open.book, it) }, { book ->
@@ -689,7 +695,7 @@ fun phoneController(transport: Transport) = ComposeUIViewController {
                                 listen(open.episode.asBook(open.chapters.orEmpty()), from, open.episode)
                             }
                         }
-                        page.finder?.let { search(api, it, columns, !busy, ::open, ::openShow, ::openSaid, recent!!, { change -> run(change) }) { it.results?.let { found ->
+                        page.finder?.let { search(api, it, columns, !busy, ::open, ::openShow, ::openSaid, ::openPerson, recent!!, { change -> run(change) }) { it.results?.let { found ->
                             if (acts != null) found.music?.let { hits -> musicFound(hits, acts, columns, !busy) }
                             liveFound(api, found, !busy, ::watch, ::listen)
                         } }

@@ -10,6 +10,7 @@ import Boosts
 import PAGE_GAP
 import Payee
 import PaymentsPage
+import PersonPage
 import Profiles
 import Purse
 import SideButton
@@ -45,6 +46,7 @@ import tabs
 import asBook
 import edition
 import rails
+import shelves
 import related
 import underPicture
 import upNext
@@ -513,6 +515,11 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
                     pages.add(Page(detail.title, detail = detail))
                 }
             }
+            fun openPerson(id: String) = request {
+                chosen()
+                val person = active.phone.person(id)
+                pages.add(Page(person.name, person = PersonPage(person)).apply { left = person.shelves.first().second.first().id })
+            }
             fun watch(channel: Channel) { chosen(); if (job == null) { listening.rest(); tuned = channel } }
             fun listen(station: Station) = chosen().also { listening.tune(active, address, viewer, station) }
             fun songs() = listening.songs(active, address, viewer).also { chosen() }
@@ -556,7 +563,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
             val places = @Composable { Places(!busy, ::openDiscover, ::openRequests) }
             Dragged(page.scroll)
             Pulled({ request { pages.first().browse = active.read("home"); personal?.load(); asking?.news() } }.takeIf { !isTv && page.browse != null }, busy) { key(page) { LazyColumn(state = page.scroll, verticalArrangement = Arrangement.spacedBy(PAGE_GAP), contentPadding = PaddingValues(side, 0.dp, side, 32.dp)) {
-                if (page.detail == null && page.heard == null && page.show == null && page.playlist == null && page.collection == null && page.series == null && page.author == null && page.wish == null && page.programme == null && page.transcript == null && page.album == null && page.artist == null && !page.nowPlaying && page.lyrics == null && page.boost == null && (isTv || page.browse == null)) item { Heading(page.title) }
+                if (page.detail == null && page.heard == null && page.show == null && page.playlist == null && page.collection == null && page.series == null && page.author == null && page.wish == null && page.programme == null && page.transcript == null && page.album == null && page.artist == null && page.person == null && !page.nowPlaying && page.lyrics == null && page.boost == null && (isTv || page.browse == null)) item { Heading(page.title) }
                 page.browse?.let { data ->
                     if (!isTv) item(key = "head") { HomeHead(personal?.viewer, !busy) { show(Tab.SETTINGS) } }
                     if (isTv) item(key = "search") { SideButton({ page.left = "search"; pages.add(Page("Search", finder = active.finder())) },
@@ -576,11 +583,15 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
                         "libraries" -> if (!isTv && libraries.isNotEmpty()) item(key = rail) { tiles(); Spacer(Modifier.height(8.dp)); places() }
                         "continue_watching" -> if (!isTv) wideShelf(active, RAIL_LABELS.getValue(rail), data.continueWatching, ::open) else shelf(active, page, RAIL_LABELS.getValue(rail), data.continueWatching, ::open, rail)
                         "next_up" -> shelf(active, page, RAIL_LABELS.getValue(rail), data.nextUp, ::open, rail)
-                        "on_now" -> tileShelf(page, RAIL_LABELS.getValue(rail), onNow, Channel::id, ::watch, rail, width = 180.dp, whole = { show(Tab.LIVE) }) { channel, modifier, click ->
+                        "on_now" -> tileShelf(page, RAIL_LABELS.getValue(rail), onNow, Channel::id, ::watch, rail, width = 180.dp, whole = { show(Tab.LIVE) }.takeUnless { isTv }) { channel, modifier, click ->
                             ShelfCard(modifier, click) { OnNowTile(channel) { Logo(active, channel.logoUrl, channel.name, it, Color.Transparent) } }
                         }
                         "recently_added" -> shelf(active, page, RAIL_LABELS.getValue(rail), data.recentlyAdded, ::open, rail)
-                        "latest" -> data.latest.orEmpty().forEach { shelf(active, page, "Latest in ${it.libraryName}", it.items, ::open, "latest-${it.libraryId}") { libraries.find { library -> library.id == it.libraryId }?.let(::openLibrary) } }
+                        "latest" -> data.latest.orEmpty().forEach { row ->
+                            // A TV has the libraries' tiles above.
+                            val whole = libraries.find { it.id == row.libraryId }.takeUnless { isTv }?.let { { openLibrary(it) } }
+                            shelf(active, page, "Latest in ${row.libraryName}", row.items, ::open, "latest-${row.libraryId}", whole)
+                        }
                         "recommendations" -> personal?.let { own ->
                             genrePicks(own) { change -> request { change() } }
                             own.rows.forEachIndexed { i, row -> shelf(active, page, row.title, row.items, ::open, "recommended-$i") }
@@ -590,6 +601,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
                     if (libraries.isEmpty() && listOf(data.continueWatching, data.nextUp, data.recentlyAdded, personal?.rows).all { it.isNullOrEmpty() }) item { Text("No titles found.") }
                 }
                 page.library?.let { library(active, page, it, columns, loading!!, ::open) }
+                page.person?.let { person(active, page, it, columns, ::open) }
                 page.books?.let { bookLibrary(active, page, it, personal.rails, columns, { book -> openBook(book.id) }, ::openSeries, { author -> openAuthor(author, it.id) }, {
                     lists(active, page, it.lists, ::openPlaylist, ::openCollection, manage) { change -> request { change() } }
                 }) { change -> request { change() } } }
@@ -609,7 +621,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
                 page.series?.let { series(active, page, it, columns, { book -> openBook(book.id) }) { author -> openAuthor(author, it.series.libraryId) } }
                 page.author?.let { author(active, page, it, columns, { book -> openBook(book.id) }, ::openSeries) }
                 page.listened?.let { heard(active, page, it, ::openBook, ::openEpisode, ::openShow) { change -> request { change() } } }
-                page.finder?.let { search(active, page, it, columns, { show -> openShow(show.id) }, ::openSaid, ::watch, ::listen, acts, recent, { change -> request { change() } }, ::open)
+                page.finder?.let { search(active, page, it, columns, { show -> openShow(show.id) }, ::openSaid, ::openPerson, ::watch, ::listen, acts, recent, { change -> request { change() } }, ::open)
                     // A profile can leave them off Home.
                     if (!isTv && it.query.isEmpty() && libraries.isNotEmpty()) item(key = "libraries") { tiles() }
                 }
@@ -625,7 +637,7 @@ private fun Phone(accounts: Accounts, listening: Listening, purse: Purse?) {
                 page.live?.let { live(active, page, it, scope, ::watch) { channel, programme -> pages.add(Page(programme.title, programme = ProgrammePage(channel, programme))) } }
                 page.programme?.let { programme(active, it, ::watch) }
                 page.radio?.let { radio(active, page, it, listening.radio, ::listen) { change -> request { change() } } }
-                page.detail?.let { video -> detail(active, page, video, above, personal?.feedback?.get(video.id), !busy, { if (job == null) { listening.rest(); playing = it } }, ::open,
+                page.detail?.let { video -> detail(active, page, video, above, personal?.feedback?.get(video.id), !busy, { if (job == null) { listening.rest(); playing = it } }, ::open, ::openPerson,
                     { played, favorite -> request { page.detail = video.copy(userState = active.phone.mark(video.id, played, favorite)); personal?.changed() } }, listening::remove,
                     { signal -> request { personal?.rate(video.id, signal) } }) }
                 asking?.let { asking ->

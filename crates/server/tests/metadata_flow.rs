@@ -72,7 +72,7 @@ async fn stub_movie(AxumPath(id): AxumPath<i64>) -> Result<Json<Value>, axum::ht
                 {"iso_3166_1": "US", "release_dates": [{"certification": "PG"}]}
             ]},
             "credits": {"cast": [
-                {"name": "Ada Actor", "character": "Lead", "order": 0, "id": 501}
+                {"name": "Ada Actor", "character": "Lead", "order": 0, "id": 501, "profile_path": "/ada.png"}
             ]}
         }),
         201 | 202 => json!({
@@ -120,9 +120,13 @@ async fn stub_season(
     ]})))
 }
 
+const PHOTO: &[u8] = b"\x89PNG\r\n\x1a\nAda";
+
 async fn stub_image(AxumPath((size, file)): AxumPath<(String, String)>) -> Vec<u8> {
-    let _ = (size, file);
-    b"FAKEJPEGDATA".to_vec()
+    match (size.as_str(), file.as_str()) {
+        ("w300", "ada.png") => PHOTO.to_vec(),
+        _ => b"FAKEJPEGDATA".to_vec(),
+    }
 }
 
 fn stub_app() -> Router {
@@ -415,12 +419,30 @@ async fn metadata_flow_end_to_end() {
     .await
     .unwrap();
     assert_eq!(ranked, [45, 8, 9]);
-    sqlx::query("DELETE FROM tmdb_recommendations WHERE item_id=$1")
-        .bind(film)
-        .execute(&pool)
+    // D186: the match says where Ada's picture is. A title matched before that
+    // was kept learns it from the refresh, unless its Ada is someone else.
+    for (is, was, learns) in [(501, "matched", true), (777, "", false), (501, "", true)] {
+        if was.is_empty() {
+            sqlx::query("UPDATE people SET tmdb_id=$1,photo_url=NULL WHERE name='Ada Actor'")
+                .bind(is)
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query("DELETE FROM tmdb_recommendations WHERE item_id=$1")
+                .bind(film)
+                .execute(&pool)
+                .await
+                .unwrap();
+            refresh(&pool, &tmdb).await.unwrap();
+        }
+        let known: bool = sqlx::query_scalar(
+            "SELECT photo_url LIKE '%/images/w300/ada.png' IS TRUE FROM people WHERE name='Ada Actor'",
+        )
+        .fetch_one(&pool)
         .await
         .unwrap();
-    refresh(&pool, &tmdb).await.unwrap();
+        assert_eq!(known, learns, "{is} {was}");
+    }
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT count(*) FROM tmdb_trending WHERE ids='{89,2}'")
             .fetch_one(&pool)
@@ -574,6 +596,50 @@ async fn metadata_flow_end_to_end() {
         .unwrap()
         .iter()
         .any(|i| i["kind"] == json!("poster") && i["variant"] == json!("original")));
+
+    // D186: the cast leads to each person's page, and their picture.
+    let ada = &detail["cast"][0];
+    assert_eq!(ada["name"], json!("Ada Actor"));
+    let page = format!("people/{}", ada["id"].as_str().unwrap());
+    assert_eq!(ada["photo"], json!(format!("{page}/artwork")));
+    let (s, person) = client
+        .req(
+            reqwest::Method::GET,
+            &format!("/api/v1/{page}"),
+            Some(&cookie),
+            None,
+        )
+        .await;
+    assert_eq!(s, 200, "{person}");
+    assert_eq!(
+        (&person["name"], &person["photo"]),
+        (&ada["name"], &ada["photo"])
+    );
+    assert_eq!(person["items"][0]["id"], json!(movie_id));
+    // Without the film there is nothing to show her for.
+    for (max_rating, status) in [(None, 200), (Some("G"), 404)] {
+        sqlx::query("UPDATE library_access SET max_rating=$1")
+            .bind(max_rating)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let photo = client
+            .http
+            .get(format!("{}/api/v1/{page}/artwork", client.base))
+            .header("Cookie", format!("parlour_session={cookie}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(photo.status(), status);
+        if status == 200 {
+            assert_eq!(photo.headers()["content-type"], "image/png");
+            assert_eq!(photo.bytes().await.unwrap(), PHOTO);
+        }
+    }
+    sqlx::query("UPDATE library_access SET max_rating=NULL")
+        .execute(&pool)
+        .await
+        .unwrap();
 
     // Series: episode got the provider title/overview.
     let (_, show) = client

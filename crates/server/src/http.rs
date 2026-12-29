@@ -127,6 +127,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::catalog::routes())
         .merge(crate::metadata::routes())
         .merge(crate::discover::routes())
+        .merge(crate::people::routes())
         .merge(crate::playback::routes())
         .merge(crate::audiobooks::routes())
         .merge(crate::book_match::routes())

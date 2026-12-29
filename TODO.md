@@ -6,6 +6,16 @@ Check boxes off in the same PR that does the work. Sizes are
 T-shirt estimates (S = hours, M = a day or two, L = most of a week)
 for one developer with AI assistance, not promises.
 
+## 2026-12-29: what the owner chose next
+
+- [x] V1 (M) Someone's page, from the cast and from search, with their picture (D186).
+- [ ] V2 (M) A film series as a collection, filled in from TMDB.
+- [ ] V3 (M) Trailers and extras from the film's own folder.
+- [ ] V4 (M) Playlists for films and episodes.
+- [ ] V5 (L) The phone as a remote for what plays on the TV.
+- [ ] V6 (M) HEVC from Oryx's card, for a sharper picture away from home.
+- [ ] V7 (S) The first numbered release, with a README that knows about music.
+
 ## 2026-12-25 review queue (the whole repository, at PR #257)
 
 [What was found, and how](docs/REVIEW-2026-12-25.md). Work top-down.
@@ -132,8 +142,8 @@ contributors.
   Everything the full review found is fixed.
 - **Built, but never seen to work on the real thing:** a film converted on
   Oryx's card (T26), and the Android and Fire TV apps (N5, S5).
-- **Next to build:** what the cutover week and the device checks turn up. No
-  open task can start before them or a decision of the owner's.
+- **Next to build:** what the owner chose on 2026-12-29 (V1 to V7, above). What
+  the device checks turn up goes first.
 - **Waiting for the owner:** the cutover week (E4), the device checks
   (R21-11, R21-12), and a trial payment from a real wallet (P2.0-4).
 

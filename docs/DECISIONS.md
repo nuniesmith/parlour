@@ -3992,3 +3992,14 @@ with a word.
   - Off-peak conversions and the copies the cache holds on to follow the row. Off-peak
     now goes by when a title was watched. By when its row was last written, an import
     would make everything new.
+- **D186. Everyone in a cast has a page.** Decided 2026-12-29. The owner asked for what
+  Emby's film pages have that Parlour's lacked; this is the first of it.
+  - The page lists what someone is in that the profile may open, newest first: films,
+    shows, and the books they wrote or read. Someone in nothing it may open has no page,
+    as search leaves them out (R25-32).
+  - Pictures come from TMDB. The server fetches one when someone first looks at it, and
+    keeps it. A phone never asks TMDB, and a cast nobody opens takes no room.
+  - People are one row a name, as before. Two actors of one name share a page, with the
+    first one's picture.
+  - Titles matched before this learn their pictures from the refresh behind the
+    recommendations, within the hour. It changes nothing else about a title.

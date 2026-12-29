@@ -2,7 +2,7 @@
   // POD8: a playlist's or a collection's tile — up to four covers in a
   // square (Parlour's own addresses), else the name's initial; the name
   // and a count line under it. `round` gives the podcast Home's round
-  // playlist buttons (UI-AUDIO-REFERENCE §2.2 / §4.4).
+  // playlist buttons (UI-AUDIO-REFERENCE §2.2 / §4.4), artists and actors.
   let {
     href,
     name,
@@ -10,14 +10,16 @@
     covers,
     round = false,
   }: { href: string; name: string; sub: string; covers: string[]; round?: boolean } = $props();
+
+  let broken = $state<string | null>(null);
 </script>
 
 <a class="tile-link" {href} data-list-tile={name}>
   <span class="cover" class:round class:quad={covers.length >= 4}>
     {#if covers.length >= 4}
       {#each covers.slice(0, 4) as c (c)}<img src={c} alt="" loading="lazy" />{/each}
-    {:else if covers.length > 0}
-      <img src={covers[0]} alt="" loading="lazy" />
+    {:else if covers.length > 0 && broken !== covers[0]}
+      <img src={covers[0]} alt="" loading="lazy" onerror={() => (broken = covers[0])} />
     {:else}
       <span class="stand-in" aria-hidden="true">{name.charAt(0).toUpperCase()}</span>
     {/if}
@@ -45,6 +47,10 @@
   }
   .cover.round {
     border-radius: 50%;
+  }
+  /* A portrait has its face above the middle. */
+  .round img {
+    object-position: 50% 20%;
   }
   .cover.quad {
     display: grid;

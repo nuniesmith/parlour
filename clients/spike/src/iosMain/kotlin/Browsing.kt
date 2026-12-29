@@ -190,7 +190,7 @@ internal fun LazyListScope.library(api: Phone, titles: LibraryTitles, columns: I
     }
 }
 
-internal fun LazyListScope.search(api: Phone, finder: Finder, columns: Int, enabled: Boolean, open: (Video) -> Unit, openShow: (String) -> Unit, openSaid: (TranscriptHit) -> Unit, recent: RecentSearches, change: (suspend () -> Unit) -> Unit, showLive: () -> Unit) {
+internal fun LazyListScope.search(api: Phone, finder: Finder, columns: Int, enabled: Boolean, open: (Video) -> Unit, openShow: (String) -> Unit, openSaid: (TranscriptHit) -> Unit, openPerson: (String) -> Unit, recent: RecentSearches, change: (suspend () -> Unit) -> Unit, showLive: () -> Unit) {
     item(key = "field") {
         val keyboard = LocalFocusManager.current
         var tries by remember { mutableStateOf(0) }
@@ -229,12 +229,24 @@ internal fun LazyListScope.search(api: Phone, finder: Finder, columns: Int, enab
     if (shows.isNotEmpty()) item { Text("Podcasts", style = MaterialTheme.typography.titleLarge) }
     showGrid(api, shows, columns, enabled, openShow)
     showLive()
-    results.people.orEmpty().forEach { shelf(api, it.name, it.items, enabled, open) }
+    results.people.orEmpty().forEach { shelf(api, it.name, it.items, enabled, open) { openPerson(it.id) } }
     saidInPodcasts(api, finder.said.orEmpty(), enabled, openSaid)
 }
 
+internal fun LazyListScope.person(api: Phone, page: PersonPage, columns: Int, enabled: Boolean, open: (Video) -> Unit) {
+    item(key = "person") {
+        Refresh(page) { page.person = api.person(page.person.id) }
+        val photo by artwork("person", page.person.photo, load = api::artwork)
+        PersonHead(page.person, photo)
+    }
+    page.person.shelves.forEach { (name, titles) ->
+        item { RowTitle(name) }
+        grid(api, titles, columns, enabled, open)
+    }
+}
+
 /** [above]: room for the picture behind the page. */
-internal fun LazyListScope.detail(api: Phone, video: Video, above: Dp, edition: Edition?, pick: (String) -> Unit, next: Video?, related: List<Video>?, signal: String?, enabled: Boolean, watch: (Video) -> Unit, open: (Video) -> Unit,
+internal fun LazyListScope.detail(api: Phone, video: Video, above: Dp, edition: Edition?, pick: (String) -> Unit, next: Video?, related: List<Video>?, signal: String?, enabled: Boolean, watch: (Video) -> Unit, open: (Video) -> Unit, openPerson: (String) -> Unit,
                                   mark: (played: Boolean?, favorite: Boolean?) -> Unit, rate: (String?) -> Unit, offline: Boolean, download: @Composable () -> Unit) {
     item(key = "head") { Column(Modifier.padding(top = above)) { TitleHead(video, open.takeUnless { offline }, poster = { Poster(api, video, it) }) } }
     next?.let { item(key = "next") { Button({ watch(it) }, Modifier.fillMaxWidth(), enabled = enabled) { Text(listOfNotNull("Play", it.episodeLabel).joinToString(" ")) } } }
@@ -252,14 +264,9 @@ internal fun LazyListScope.detail(api: Phone, video: Video, above: Dp, edition: 
         val still by artwork("wide", child.wideArtwork, side = 480, load = api::artwork)
         still?.let { Image(it, null, modifier, contentScale = ContentScale.Crop) }
     } }
-    if (!video.cast.isNullOrEmpty()) item { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Cast", style = MaterialTheme.typography.titleLarge)
-        TileRow {
-            items(video.cast) { person -> Column(Modifier.widthIn(max = 150.dp)) {
-                Text(person.name, style = MaterialTheme.typography.titleSmall)
-                person.characterName?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            } }
-        }
-    } }
+    tileShelf("Cast", video.cast.orEmpty(), FACE) { person, modifier ->
+        val photo by artwork("person", person.photo, load = api::artwork)
+        Tile(person.name, person.characterName.orEmpty(), enabled && !offline && person.id != null, modifier, { person.id?.let(openPerson) }) { Face(person.name, photo) }
+    }
     shelf(api, "More like this", related, enabled, open)
 }

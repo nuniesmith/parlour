@@ -150,6 +150,22 @@ paths:
         '200':
           description: Artwork bytes
           content: {'image/*': {schema: {type: string, format: binary}}}
+  /api/v1/people/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      responses:
+        '200':
+          description: What someone is in that this profile may open, newest first (D186)
+          content: {application/json: {schema: {$ref: '#/components/schemas/Person'}}}
+        '404': {description: They are in nothing this profile may open}
+  /api/v1/people/{id}/artwork:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      responses:
+        '200':
+          description: Their picture
+          content: {'image/*': {schema: {type: string, format: binary}}}
+        '404': {description: There is none}
   /api/v1/items/{id}/playback-info:
     parameters: [{$ref: '#/components/parameters/Id'}]
     post:
@@ -1051,7 +1067,9 @@ components:
       type: object
       required: [name]
       properties:
+        id: {type: string, description: 'Leads to their page (D186). Titles downloaded before that lack it.'}
         name: {type: string}
+        photo: {type: string, nullable: true, description: 'Their picture, as a path under /api/v1/.'}
         character_name: {type: string, nullable: true}
     MediaFile:
       type: object
@@ -1069,6 +1087,7 @@ components:
       properties:
         id: {type: string}
         name: {type: string}
+        photo: {type: string, nullable: true, description: 'Their own page only: their picture, as a path under /api/v1/.'}
         items: {type: array, items: {$ref: '#/components/schemas/Video'}}
     LibraryFilters:
       type: object

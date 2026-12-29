@@ -6,6 +6,11 @@ import BoostPage
 import Chip
 import PaymentsPage
 import DownloadLine
+import FACE
+import Face
+import Named
+import PersonHead
+import PersonPage
 import Unavailable
 import edition
 import LyricsPage
@@ -67,6 +72,7 @@ import kotlinx.coroutines.flow.first
 import parlour.api.*
 import posterId
 import posterPath
+import shelves
 import queryValue
 import tileLine
 
@@ -84,7 +90,7 @@ internal fun Connection.finder() = Finder(phone::said) { read<Browse>("search?q=
 /** One screen on the back stack. It keeps its own scroll position. */
 @Stable
 internal class Page(val title: String, browse: Browse? = null, detail: Video? = null,
-                    val library: LibraryTitles? = null, val finder: Finder? = null,
+                    val library: LibraryTitles? = null, val finder: Finder? = null, val person: PersonPage? = null,
                     val books: BookLibrary? = null, val book: BookPage? = null,
                     val shows: ShowLibrary? = null, val show: ShowPage? = null, val episode: EpisodePage? = null, val transcript: TranscriptPage? = null,
                     val playlist: PlaylistPage? = null, val collection: CollectionPage? = null,
@@ -158,12 +164,12 @@ private fun Cover(api: Connection, video: Video, modifier: Modifier, open: () ->
 internal fun LazyListScope.shelf(api: Connection, page: Page, title: String, videos: List<Video>?, open: (Video) -> Unit, key: String? = null, whole: (() -> Unit)? = null) =
     tileShelf(page, title, videos, Video::id, open, key, whole = whole) { video, modifier, click -> Cover(api, video, modifier, click) }
 
-/** [key] keeps the remote on a tile when rows come and go above it. [whole]: opens the page the row is a part of; a TV has a button for it. */
+/** [key] keeps the remote on a tile when rows come and go above it. [whole]: opens the page the row is a part of. */
 internal fun <T> LazyListScope.tileShelf(page: Page, title: String, all: List<T>?, id: (T) -> String, open: (T) -> Unit, key: String? = null, titled: Boolean = true, width: Dp = if (isTv) 112.dp else POSTER,
                                          whole: (() -> Unit)? = null, tile: @Composable (T, Modifier, () -> Unit) -> Unit) {
     if (all.isNullOrEmpty()) return
     item(key) { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (titled) RowTitle(title, whole.takeUnless { isTv })
+        if (titled) RowTitle(title, whole?.let { { page.left = title; it() } }, if (whole == null) Modifier else Modifier.remoteFocus(page.left == title))
         val back = remember { all.indexOfFirst { page.left == "$title/${id(it)}" } }
         TileRow(state = rememberLazyListState(back.coerceAtLeast(0)), above = 6.dp) {
             itemsIndexed(all) { i, one ->
@@ -298,7 +304,7 @@ internal fun LazyListScope.library(api: Connection, page: Page, titles: LibraryT
 }
 
 internal fun LazyListScope.search(api: Connection, page: Page, finder: Finder, columns: Int, openShow: (Show) -> Unit,
-                                  openSaid: (TranscriptHit) -> Unit, watch: (Channel) -> Unit, listen: (Station) -> Unit, music: MusicActs?, recent: RecentSearches?, change: (suspend () -> Unit) -> Unit, open: (Video) -> Unit) {
+                                  openSaid: (TranscriptHit) -> Unit, openPerson: (String) -> Unit, watch: (Channel) -> Unit, listen: (Station) -> Unit, music: MusicActs?, recent: RecentSearches?, change: (suspend () -> Unit) -> Unit, open: (Video) -> Unit) {
     item(key = "field") {
         val manager = LocalFocusManager.current
         var tries by remember { mutableIntStateOf(0) }
@@ -349,8 +355,19 @@ internal fun LazyListScope.search(api: Connection, page: Page, finder: Finder, c
     tileShelf(page, "Podcasts", results.podcasts, Show::id, openShow) { show, modifier, click -> ShowTile(api, show, modifier, click) }
     if (music != null) results.music?.let { musicFound(it, music) }
     liveFound(api, page, results, watch, listen)
-    results.people.orEmpty().forEach { shelf(api, page, it.name, it.items, open) }
+    results.people.orEmpty().forEach { shelf(api, page, it.name, it.items, open) { openPerson(it.id) } }
     saidInPodcasts(api, page, finder.said.orEmpty(), openSaid)
+}
+
+internal fun LazyListScope.person(api: Connection, page: Page, shown: PersonPage, columns: Int, open: (Video) -> Unit) {
+    item(key = "person") {
+        Refresh(shown) { shown.person = api.phone.person(shown.person.id) }
+        PersonHead(shown.person, artwork(api, shown.person.photo))
+    }
+    shown.person.shelves.forEach { (name, titles) ->
+        item { RowTitle(name) }
+        grid(api, page, titles, columns, open)
+    }
 }
 
 /** Text the remote can stop on, so a long page scrolls. */
@@ -359,7 +376,7 @@ internal fun Modifier.remoteStop() = if (isTv) remoteFocus().focusable() else th
 
 /** [above]: room for the picture behind the page. [signal]: how the profile rated it. */
 @OptIn(ExperimentalLayoutApi::class)
-internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, above: Dp, signal: String?, enabled: Boolean, watch: (Video) -> Unit, open: (Video) -> Unit,
+internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, above: Dp, signal: String?, enabled: Boolean, watch: (Video) -> Unit, open: (Video) -> Unit, openPerson: (String) -> Unit,
                                   mark: (played: Boolean?, favorite: Boolean?) -> Unit, remove: (String) -> Unit, rate: (String?) -> Unit) {
     val plays = video.kind in listOf("movie", "episode", "video")
     val edition = video.edition(page.edition, api.keep, api.offline)
@@ -392,14 +409,9 @@ internal fun LazyListScope.detail(api: Connection, page: Page, video: Video, abo
             artwork(api, child.wideArtwork)?.let { Image(it, null, modifier, contentScale = ContentScale.Crop) }
         }
     }
-    if (!video.cast.isNullOrEmpty()) item { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Cast", style = MaterialTheme.typography.titleLarge)
-        TileRow {
-            items(video.cast) { person -> Column(Modifier.widthIn(max = 150.dp).then(if (isTv) Modifier.remoteStop().padding(4.dp) else Modifier)) {
-                Text(person.name, style = MaterialTheme.typography.titleSmall)
-                person.characterName?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            } }
-        }
-    } }
+    tileShelf(page, "Cast", video.cast, { it.id ?: it.name }, { it.id?.let(openPerson) }, width = if (isTv) 112.dp else FACE) { person, modifier, click ->
+        val face = @Composable { Face(person.name, artwork(api, person.photo)); Named(person.name, person.characterName) }
+        if (person.id == null || api.offline) Column(modifier) { face() } else ShelfCard(modifier, click, face)
+    }
     shelf(api, page, "More like this", page.related, open)
 }
