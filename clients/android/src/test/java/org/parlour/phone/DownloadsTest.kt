@@ -102,7 +102,7 @@ class DownloadsTest {
     private var status = 200
     private val client by lazy {
         val picture = java.io.ByteArrayOutputStream().also { Bitmap.createBitmap(300, 300, Bitmap.Config.ARGB_8888).apply { eraseColor(0xff2e5a7a.toInt()) }.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
-        OkHttpClient.Builder().addInterceptor { chain ->
+        OkHttpClient.Builder().addInterceptor(noPhone).addInterceptor { chain ->
             if (!reachable) throw IOException()
             val asked = chain.request()
             Response.Builder().request(asked).protocol(Protocol.HTTP_1_1).code(status).message("")
@@ -375,7 +375,8 @@ class DownloadsTest {
         arrive("stream/0", sounds[0])
         while (next.arrived("srv-p/t/$sha.mp3") >= 0) Thread.sleep(10)
         assertTrue(next.has("srv-p/t/$sha.mp3"))
-        assertEquals(setOf("0", "$sha.mp3"), File(next.root, "srv-p/t").list()!!.toSet())
+        // The first one is still at it here, and copies the file too.
+        until("something is left") { File(next.root, "srv-p/t").list()!!.toSet() == setOf("0", "$sha.mp3") }
         // Removed before it arrived: it doesn't come back.
         next.fetch("srv-p/u/$sha.mp3", "https://home.example.com/stream/0", sha, false)
         next.cancel("srv-p/u")

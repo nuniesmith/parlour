@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import parlour.api.Edition
+import parlour.api.FilmCollection
 import parlour.api.TranscriptHit
 import parlour.api.Video
 import kotlin.io.encoding.Base64
@@ -72,11 +73,13 @@ internal fun artwork(kind: String, id: String?, side: Int? = null, load: suspend
 @Composable
 private fun Poster(api: Phone, video: Video, modifier: Modifier) {
     val image by artwork("poster", video.posterId, load = api::poster)
-    Box(modifier.aspectRatio(2f / 3).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface)) {
-        val poster = image
-        if (poster != null) Image(poster, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else if (video.posterId == null) StandIn(video.seriesTitle ?: video.title, named = true)
-    }
+    PosterFrame(image, (video.seriesTitle ?: video.title).takeIf { video.posterId == null }, modifier)
+}
+
+@Composable
+private fun Poster(api: Phone, films: FilmCollection) {
+    val image by artwork("collection", films.picture, load = api::artwork)
+    PosterFrame(image, films.name.takeIf { films.picture == null }, Modifier.fillMaxWidth())
 }
 
 @Composable
@@ -103,17 +106,21 @@ internal fun LazyListScope.shelf(api: Phone, title: String, videos: List<Video>?
     } }
 }
 
-/** Continue watching, as wide pictures. */
+/** A title's wide picture, or its poster cut to that shape. */
+@Composable
+internal fun WidePicture(api: Phone, video: Video, modifier: Modifier) {
+    val wide by artwork("wide", video.wideArtwork, side = 800, load = api::artwork)
+    val poster by artwork("poster", video.posterId.takeIf { video.wideArtwork == null }, load = api::poster)
+    (wide ?: poster)?.let { Image(it, null, modifier, contentScale = ContentScale.Crop) }
+}
+
+/** A titled row of wide pictures; nothing when it is empty. */
 internal fun LazyListScope.wideShelf(api: Phone, title: String, videos: List<Video>?, enabled: Boolean, open: (Video) -> Unit) {
     if (videos.isNullOrEmpty()) return
     item { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         RowTitle(title)
         TileRow {
-            items(videos, key = { it.id }) { video -> WideCard(video, Modifier.width(250.dp), enabled, open) { modifier ->
-                val wide by artwork("wide", video.wideArtwork, side = 800, load = api::artwork)
-                val poster by artwork("poster", video.posterId.takeIf { video.wideArtwork == null }, load = api::poster)
-                (wide ?: poster)?.let { Image(it, null, modifier, contentScale = ContentScale.Crop) }
-            } }
+            items(videos, key = { it.id }) { video -> Column(Modifier.width(250.dp).clickable(enabled = enabled) { open(video) }) { WideFace(video) { WidePicture(api, video, it) } } }
         }
     } }
 }
@@ -140,24 +147,27 @@ private fun <T : Any> Choice(name: String, all: List<T>, chosen: T?, label: (T) 
         spoken = "$name: ${chosen?.let(label) ?: "all"}", filters = chosen != null)
 }
 
-internal fun LazyListScope.library(api: Phone, titles: LibraryTitles, columns: Int, enabled: Boolean, open: (Video) -> Unit) {
+internal fun LazyListScope.library(api: Phone, titles: LibraryTitles, columns: Int, enabled: Boolean, openFilms: (Long) -> Unit, showLists: () -> Unit, open: (Video) -> Unit) {
     val filter = titles.filter
     item(key = "filters") { Column {
-        ChipRow {
-            listOf("title" to "Title", "added" to "Recently added", "year" to "Newest", "rating" to "Top rated").forEach { (sort, label) ->
-                Chip(filter.sort == sort, { titles.show(filter.copy(sort = sort)) }, label)
+        Views(titles)
+        if (titles.view == TitleView.All) {
+            ChipRow {
+                listOf("title" to "Title", "added" to "Recently added", "year" to "Newest", "rating" to "Top rated").forEach { (sort, label) ->
+                    Chip(filter.sort == sort, { titles.show(filter.copy(sort = sort)) }, label)
+                }
             }
-        }
-        ChipRow {
-            // First, so it stays in sight.
-            if (filter.narrowed) TextButton({ titles.show(filter.cleared) }) { Text("Clear") }
-            Chip(filter.unwatched, { titles.show(filter.copy(unwatched = !filter.unwatched)) }, "Unwatched")
-            Chip(filter.favorite, { titles.show(filter.copy(favorite = !filter.favorite)) }, "Favourites")
-            titles.filters?.let { all ->
-                if (all.kinds.size > 1) Choice("Type", all.kinds, filter.kind, { if (it == "movie") "Movies" else "Series" }) { titles.show(filter.copy(kind = it)) }
-                Choice("Genre", all.genres, filter.genre) { titles.show(filter.copy(genre = it)) }
-                Choice("Rating", all.ratings, filter.rating) { titles.show(filter.copy(rating = it)) }
-                Choice("Year", all.years, filter.year) { titles.show(filter.copy(year = it)) }
+            ChipRow {
+                // First, so it stays in sight.
+                if (filter.narrowed) TextButton({ titles.show(filter.cleared) }) { Text("Clear") }
+                Chip(filter.unwatched, { titles.show(filter.copy(unwatched = !filter.unwatched)) }, "Unwatched")
+                Chip(filter.favorite, { titles.show(filter.copy(favorite = !filter.favorite)) }, "Favourites")
+                titles.filters?.let { all ->
+                    if (all.kinds.size > 1) Choice("Type", all.kinds, filter.kind, { if (it == "movie") "Movies" else "Series" }) { titles.show(filter.copy(kind = it)) }
+                    Choice("Genre", all.genres, filter.genre) { titles.show(filter.copy(genre = it)) }
+                    Choice("Rating", all.ratings, filter.rating) { titles.show(filter.copy(rating = it)) }
+                    Choice("Year", all.years, filter.year) { titles.show(filter.copy(year = it)) }
+                }
             }
         }
         var tries by remember { mutableStateOf(0) }
@@ -170,6 +180,10 @@ internal fun LazyListScope.library(api: Phone, titles: LibraryTitles, columns: I
         }
         if (failed) Retry("Could not load the filters.") { tries++ }
     } }
+    if (titles.view == TitleView.Playlists) return showLists()
+    if (titles.view == TitleView.Collections) return tileGrid(titles.filters?.collections.orEmpty(), columns) { films, modifier ->
+        Tile(films.name, films.counts, enabled, modifier, { openFilms(films.id) }) { Poster(api, films) }
+    }
     grid(api, titles.videos, columns, enabled, open)
     if (titles.done) {
         if (titles.videos.isEmpty()) item { Text(filter.nothing) }
@@ -190,7 +204,7 @@ internal fun LazyListScope.library(api: Phone, titles: LibraryTitles, columns: I
     }
 }
 
-internal fun LazyListScope.search(api: Phone, finder: Finder, columns: Int, enabled: Boolean, open: (Video) -> Unit, openShow: (String) -> Unit, openSaid: (TranscriptHit) -> Unit, recent: RecentSearches, change: (suspend () -> Unit) -> Unit, showLive: () -> Unit) {
+internal fun LazyListScope.search(api: Phone, finder: Finder, columns: Int, enabled: Boolean, open: (Video) -> Unit, openShow: (String) -> Unit, openSaid: (TranscriptHit) -> Unit, openPerson: (String) -> Unit, recent: RecentSearches, change: (suspend () -> Unit) -> Unit, showLive: () -> Unit) {
     item(key = "field") {
         val keyboard = LocalFocusManager.current
         var tries by remember { mutableStateOf(0) }
@@ -229,22 +243,42 @@ internal fun LazyListScope.search(api: Phone, finder: Finder, columns: Int, enab
     if (shows.isNotEmpty()) item { Text("Podcasts", style = MaterialTheme.typography.titleLarge) }
     showGrid(api, shows, columns, enabled, openShow)
     showLive()
-    results.people.orEmpty().forEach { shelf(api, it.name, it.items, enabled, open) }
+    results.people.orEmpty().forEach { shelf(api, it.name, it.items, enabled, open) { openPerson(it.id) } }
     saidInPodcasts(api, finder.said.orEmpty(), enabled, openSaid)
 }
 
+internal fun LazyListScope.person(api: Phone, page: PersonPage, columns: Int, enabled: Boolean, open: (Video) -> Unit) {
+    item(key = "person") {
+        Refresh(page) { page.person = api.person(page.person.id) }
+        val photo by artwork("person", page.person.photo, load = api::artwork)
+        PictureHead(page.person.name, page.person.counts) { Face(page.person.name, photo) }
+    }
+    page.person.shelves.forEach { (name, titles) ->
+        item { RowTitle(name) }
+        grid(api, titles, columns, enabled, open)
+    }
+}
+
+internal fun LazyListScope.films(api: Phone, page: FilmsPage, columns: Int, enabled: Boolean, open: (Video) -> Unit) {
+    item(key = "films") {
+        Refresh(page) { page.films = api.films(page.films.id) }
+        PictureHead(page.films.name, page.films.counts) { Poster(api, page.films) }
+    }
+    grid(api, page.films.items.orEmpty(), columns, enabled, open)
+}
+
 /** [above]: room for the picture behind the page. */
-internal fun LazyListScope.detail(api: Phone, video: Video, above: Dp, edition: Edition?, pick: (String) -> Unit, next: Video?, related: List<Video>?, signal: String?, enabled: Boolean, watch: (Video) -> Unit, open: (Video) -> Unit,
-                                  mark: (played: Boolean?, favorite: Boolean?) -> Unit, rate: (String?) -> Unit, offline: Boolean, download: @Composable () -> Unit) {
+internal fun LazyListScope.detail(api: Phone, video: Video, above: Dp, edition: Edition?, pick: (String) -> Unit, next: Video?, related: List<Video>?, signal: String?, enabled: Boolean, watch: (Video) -> Unit, open: (Video) -> Unit, openPerson: (String) -> Unit, openFilms: (Long) -> Unit,
+                                  mark: (played: Boolean?, favorite: Boolean?) -> Unit, rate: (String?) -> Unit, offline: Boolean, remote: Remote?, tvs: () -> Unit, download: @Composable () -> Unit) {
     item(key = "head") { Column(Modifier.padding(top = above)) { TitleHead(video, open.takeUnless { offline }, poster = { Poster(api, video, it) }) } }
-    next?.let { item(key = "next") { Button({ watch(it) }, Modifier.fillMaxWidth(), enabled = enabled) { Text(listOfNotNull("Play", it.episodeLabel).joinToString(" ")) } } }
+    next?.let { item(key = "next") { PlayRow(listOfNotNull("Play", it.episodeLabel).joinToString(" "), enabled, remote, tvs) { watch(it) } } }
     if (video.kind in listOf("movie", "episode")) item {
-        Button({ watch(video) }, Modifier.fillMaxWidth(), enabled = enabled && video.available != false) {
-            Text(video.playLabel)
-        }
+        PlayRow(video.playLabel, enabled && video.available != false, remote, tvs) { watch(video) }
         if (edition != null) Picker(edition.label, video.editions.orEmpty().map { it.label to { pick(it.fileId) } }, "Edition: ${edition.label}", enabled)
     }
-    if (!offline) item(key = "acts") { TitleActs(video, signal, enabled, mark, rate) }
+    if (!offline) item(key = "acts") { TitleActs(video, signal, enabled, mark, rate) { close ->
+        AddDialog(api, video.libraryId!!, video.id, all = "episodes".takeIf { !video.children.isNullOrEmpty() }, close = close)
+    } }
     if (video.kind in listOf("movie", "episode", "series") && video.available != false) item { download() }
     video.overview?.let { overview -> item { Text(overview) } }
     val pictured = video.children.orEmpty().any { it.wideArtwork != null }
@@ -252,14 +286,12 @@ internal fun LazyListScope.detail(api: Phone, video: Video, above: Dp, edition: 
         val still by artwork("wide", child.wideArtwork, side = 480, load = api::artwork)
         still?.let { Image(it, null, modifier, contentScale = ContentScale.Crop) }
     } }
-    if (!video.cast.isNullOrEmpty()) item { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Cast", style = MaterialTheme.typography.titleLarge)
-        TileRow {
-            items(video.cast) { person -> Column(Modifier.widthIn(max = 150.dp)) {
-                Text(person.name, style = MaterialTheme.typography.titleSmall)
-                person.characterName?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            } }
-        }
-    } }
+    tileShelf("Cast", video.cast.orEmpty(), FACE) { person, modifier ->
+        val photo by artwork("person", person.photo, load = api::artwork)
+        Tile(person.name, person.characterName.orEmpty(), enabled && !offline && person.id != null, modifier, { person.id?.let(openPerson) }) { Face(person.name, photo) }
+    }
+    // There is nothing more to say of an extra, so it plays at once (D188).
+    if (!offline) wideShelf(api, "Extras", video.extras, enabled, watch)
+    if (!offline) video.collection?.let { films -> shelf(api, films.name, films.items, enabled, open) { openFilms(films.id) } }
     shelf(api, "More like this", related, enabled, open)
 }

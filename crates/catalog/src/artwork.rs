@@ -16,6 +16,7 @@
 //! opted into writing sidecars (XFER5, `sidecar::artwork`); with the
 //! opt-in off that step touches nothing.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -122,13 +123,32 @@ pub async fn shrunk(picture: &Path, dir: &Path, name: &str, width: u32) -> PathB
     if picture.extension().is_some_and(|e| e == "svg") {
         return picture.to_path_buf();
     }
-    shrink(picture, dir, name, width).await.unwrap_or_else(|e| {
+    let made = shrink(picture, None, dir, name, width).await;
+    made.unwrap_or_else(|e| {
         tracing::warn!(picture = %picture.display(), error = %e, "could not make a picture smaller");
         picture.to_path_buf()
     })
 }
 
-async fn shrink(picture: &Path, dir: &Path, name: &str, width: u32) -> Result<PathBuf, String> {
+/// A frame of `video`, a fifth of the way into its `length_ms`, made and kept
+/// as [`shrunk`] does with a picture (D188).
+pub async fn frame(
+    video: &Path,
+    length_ms: i64,
+    dir: &Path,
+    width: u32,
+) -> Result<PathBuf, String> {
+    shrink(video, Some(length_ms / 5), dir, "frame", width).await
+}
+
+/// `at_ms`: `picture` is a video, and this is where to look in it.
+async fn shrink(
+    picture: &Path,
+    at_ms: Option<i64>,
+    dir: &Path,
+    name: &str,
+    width: u32,
+) -> Result<PathBuf, String> {
     /// A page asks for all of its pictures at once.
     static TURNS: Semaphore = Semaphore::const_new(4);
     let failed = |e: std::io::Error| format!("{}: {e}", dir.display());
@@ -145,8 +165,16 @@ async fn shrink(picture: &Path, dir: &Path, name: &str, width: u32) -> Result<Pa
     tokio::fs::create_dir_all(dir).await.map_err(failed)?;
     let part = dir.join(format!(".{prefix}{}.part", Uuid::new_v4().simple()));
     let bin = std::env::var("PARLOUR_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
-    let scale = format!("scale='min({width},iw)':-2:flags=lanczos");
-    let args = [
+    let scale = match at_ms {
+        None => format!("scale='min({width},iw)':-2:flags=lanczos"),
+        // The clearest of 50 frames, in the shape it is shown in.
+        Some(_) => format!(
+            "thumbnail=50,scale='min({width},iw*sar)':'trunc(ow/dar/2)*2':flags=lanczos,setsar=1"
+        ),
+    };
+    let at = at_ms.map(|at| format!("{at}ms"));
+    let seek = at.iter().flat_map(|at| ["-ss".as_ref(), at.as_ref()]);
+    let args: [&OsStr; 16] = [
         "-nostdin".as_ref(),
         "-v".as_ref(),
         "error".as_ref(),
@@ -165,7 +193,7 @@ async fn shrink(picture: &Path, dir: &Path, name: &str, width: u32) -> Result<Pa
         "mjpeg".as_ref(),
         part.as_os_str(),
     ];
-    let made = match run_tool(&bin, args, Duration::from_secs(20)).await {
+    let made = match run_tool(&bin, seek.chain(args), Duration::from_secs(20)).await {
         Ok(out) if out.status.success() => tokio::fs::rename(&part, &copy).await.map_err(failed),
         Ok(out) => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
         Err(e) => Err(e.describe("ffmpeg", &bin)),

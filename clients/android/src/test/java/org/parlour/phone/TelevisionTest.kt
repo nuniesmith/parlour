@@ -120,7 +120,7 @@ class TelevisionTest {
     private val book = """{"id":"x","library_id":"b","title":"Tidewater","authors":["Mara Finch"],"narrators":[],"series":[],"duration_ms":60000,"progress":{"position_ms":0,"finished":false},
         "tracks":[{"index":0,"start_ms":0,"duration_ms":60000,"stream_url":"/api/v1/x/one"}],"chapters":[]}"""
 
-    private val client = OkHttpClient.Builder().addInterceptor { chain ->
+    private val client = OkHttpClient.Builder().addInterceptor(noPhone).addInterceptor { chain ->
         val request = chain.request()
         val path = request.url.encodedPath.substringAfter("/api/v1/")
         val sent = request.body?.let { okio.Buffer().also(it::writeTo).readUtf8() }?.takeIf { it.startsWith("{") }?.let { Json.parseToJsonElement(it).jsonObject }

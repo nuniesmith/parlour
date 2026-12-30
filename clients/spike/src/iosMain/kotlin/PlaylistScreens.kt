@@ -91,11 +91,12 @@ private fun NameDialog(title: String, action: String, name: String, description:
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-internal fun LazyListScope.playlist(api: Phone, page: PlaylistPage, enabled: Boolean, openBook: (String) -> Unit, openEpisode: (String) -> Unit, acts: MusicActs?,
-                                    gone: () -> Unit, change: (suspend () -> Unit) -> Unit) {
+internal fun LazyListScope.playlist(api: Phone, page: PlaylistPage, enabled: Boolean, openBook: (String) -> Unit, openEpisode: (String) -> Unit, open: (Video) -> Unit,
+                                    watch: (Video, List<Video>) -> Unit, acts: MusicActs?, gone: () -> Unit, change: (suspend () -> Unit) -> Unit) {
     val playlist = page.playlist
     val entries = playlist.items.orEmpty()
     val songs = entries.mapNotNull { it.track }
+    val videos = entries.mapNotNull { it.video }
     // After a failure too: it may have changed somewhere else.
     fun edit(write: suspend () -> Unit) = change { try { write() } finally { page.playlist = api.playlist(playlist.id) } }
     item(key = "playlist") {
@@ -117,6 +118,7 @@ internal fun LazyListScope.playlist(api: Phone, page: PlaylistPage, enabled: Boo
                     Button({ acts.play(songs, 0, false) }, enabled = enabled) { Text("Play") }
                     SideButton({ acts.play(songs, null, true) }, enabled = enabled) { Text("Shuffle") }
                 }
+                videos.toPlay?.let { Button({ watch(it, videos) }, enabled = enabled) { Text("Play") } }
                 SideButton({ renaming = true }, enabled = enabled) { Text("Rename") }
                 SideButton({ deleting = true }, enabled = enabled, danger = true) { Text("Delete") }
             }
@@ -127,26 +129,28 @@ internal fun LazyListScope.playlist(api: Phone, page: PlaylistPage, enabled: Boo
         val book = entry.book
         val episode = entry.episode
         val song = entry.track
-        val title = book?.title ?: episode?.title ?: song?.title.orEmpty()
+        val video = entry.video
+        val title = book?.title ?: episode?.title ?: song?.title ?: video?.title.orEmpty()
         var removing by remember { mutableStateOf(false) }
         fun remove() = change {
             if (api.removeFromPlaylist(playlist.id, entry.id)) gone() else page.playlist = api.playlist(playlist.id)
         }
         if (removing) Sure("Remove the last one?", "The playlist goes with it.", "Remove", { removing = false }, ::remove)
         val changes = listOfNotNull(
+            if (video != null) "Play from here" to { watch(video, videos) } else null,
             if (index > 0) "Move up" to { edit { api.orderPlaylist(playlist.id, entries.moved(index, -1)) } } else null,
             if (index < entries.lastIndex) "Move down" to { edit { api.orderPlaylist(playlist.id, entries.moved(index, 1)) } } else null,
             "Remove from playlist" to { if (entries.size == 1) removing = true else remove() },
         )
         if (song != null && acts != null) SongLine(acts, songs, songs.indexOf(song), enabled, changes = changes)
         else Row(Modifier.ruled(), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).clickable(enabled = enabled) { if (book != null) openBook(book.id) else episode?.let { openEpisode(it.id) } },
+            Row(Modifier.weight(1f).clickable(enabled = enabled) { if (book != null) openBook(book.id) else if (video != null) open(video) else episode?.let { openEpisode(it.id) } },
                 horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (book != null) BookCover(api, book, Modifier.width(52.dp)) else ShowCover(api, episode?.artworkUrl, episode?.showTitle.orEmpty(), Modifier.width(52.dp))
+                if (book != null) BookCover(api, book, Modifier.width(52.dp)) else if (video != null) Still(video) { WidePicture(api, video, it) } else ShowCover(api, episode?.artworkUrl, episode?.showTitle.orEmpty(), Modifier.width(52.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(book?.let { listOf(it.byline, it.heardLine).filter { part -> part.isNotEmpty() }.joinToString(" · ") }
-                        ?: episode?.let { "${it.showTitle} · ${it.facts}" }.orEmpty(), style = MaterialTheme.typography.bodySmall,
+                        ?: video?.entryLine ?: episode?.let { "${it.showTitle} · ${it.facts}" }.orEmpty(), style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -184,12 +188,13 @@ internal fun AddToPlaylist(api: Phone, library: String?, book: String? = null, e
     if (open) AddDialog(api, library, book, episode, album) { open = false }
 }
 
-/** Puts a book, a song, an episode or an album's songs in one of the profile's playlists of its library. */
+/** Puts something in one of the profile's playlists that take it, or a new one. [all]: what it adds
+ *  several of, as an album does its songs. */
 @Composable
-internal fun AddDialog(api: Phone, library: String, item: String? = null, episode: String? = null, album: String? = null, close: () -> Unit) {
+internal fun AddDialog(api: Phone, library: String, item: String? = null, episode: String? = null, album: String? = null, all: String? = "songs".takeIf { album != null }, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     var playlists by remember { mutableStateOf<List<Playlist>?>(null) }
-    /** Where it went from here: the server doesn't mark the playlists that hold an album. */
+    /** Where it went from here: the server doesn't mark the playlists that hold all of something. */
     var added by remember { mutableStateOf(emptySet<String>()) }
     var name by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(true) }
@@ -207,10 +212,10 @@ internal fun AddDialog(api: Phone, library: String, item: String? = null, episod
     LaunchedEffect(Unit) { attempt("Could not load your playlists.") { load() } }
     AlertDialog(close, { TextButton(close) { Text("Done") } }, title = { Text("Add to playlist") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (playlists?.isEmpty() == true) Text("You have no playlists in this library yet.")
+            if (playlists?.isEmpty() == true) Text("No playlists to add it to yet.")
             playlists.orEmpty().forEach { playlist -> key(playlist.id) {
                 val has = playlist.contains == true || playlist.id in added
-                TextButton({ scope.launch { attempt(if (album == null) "Could not add it." else "Could not add it. Its songs may all be in there already.") { add(playlist.id) } } },
+                TextButton({ scope.launch { attempt("Could not add it." + all?.let { " Its $it may all be in there already." }.orEmpty()) { add(playlist.id) } } },
                     Modifier.fillMaxWidth(), enabled = !busy && !has) {
                     Text((if (has) "✓ " else "") + playlist.name, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(playlist.itemCount.toString())

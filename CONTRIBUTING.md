@@ -79,3 +79,17 @@ run most of them on pull requests. Run the ones your change touches, as
 
 The maintainer merges. A merge updates the maintainer's own server right away,
 so a pull request can wait a while for a good moment.
+
+## Make a release
+
+For the maintainer. A release is an image that `main` already published, with a
+number (D192).
+
+1. In a pull request, set `version` in the top `Cargo.toml`, run `cargo check` so
+   that `Cargo.lock` follows, and write the release's section in
+   [CHANGELOG.md](CHANGELOG.md).
+2. Merge it, and wait until CI on `main` has published the image and the
+   maintainer's server runs it.
+3. Tag that merge: `git tag v0.2.0 <commit> && git push origin v0.2.0`.
+   [release.yml](.github/workflows/release.yml) gives the image its number and
+   the name `latest`, and publishes the notes.

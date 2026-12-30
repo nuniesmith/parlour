@@ -1,6 +1,6 @@
 //! What people did with a title stays with it when its files are renamed,
 //! moved, replaced, retagged or unreadable for a while (D171): films, shows,
-//! music and books.
+//! their extras (D188), music and books.
 //!
 //! The ffprobe the scans run is a script (`PARLOUR_FFPROBE`): it fails for a
 //! file with a `.unreadable` beside it, as when a network share is away, and
@@ -98,7 +98,8 @@ impl Lab {
 
     async fn library(&self, kind: &str, folders: &[&str]) -> Uuid {
         let id: Uuid =
-            sqlx::query_scalar("INSERT INTO libraries (name, kind) VALUES ($1, $1) RETURNING id")
+            sqlx::query_scalar("INSERT INTO libraries (name, kind) VALUES ($1, $2) RETURNING id")
+                .bind(folders[0])
                 .bind(kind)
                 .fetch_one(&self.pool)
                 .await
@@ -235,6 +236,7 @@ async fn scan_moves_flow() {
     films(&lab).await;
     shows(&lab).await;
     unreadable_and_late(&lab).await;
+    extras(&lab).await;
     music(&lab).await;
     books(&lab).await;
     fs::remove_dir_all(&lab.root).ok();
@@ -439,6 +441,137 @@ async fn unreadable_and_late(lab: &Lab) {
     };
     tokio::join!(first, second, release);
     lab.id(library, "Late 2005 x1").await;
+}
+
+/// D188: an extra is under the film or show whose it is, and follows it.
+async fn extras(lab: &Lab) {
+    for name in [
+        "Alone (1990)/Alone (1990).mkv",
+        "Alone (1990)/Alone (1990)-trailer.mkv",
+        "Alone (1990)/Extras/Deleted Scenes/Alone - The Bank.mkv",
+        "Apart (1990)/Apart (1990).mkv",
+        "Apart (1990)/Extras/Rain.mkv",
+        "Apart (1990)/Extras/Snow.mkv",
+        "Loose (1999).mkv",
+        "Loose.1999.Trailer.1080p.WEB-DL.mkv",
+        "Pair/Left (2001).mkv",
+        "Pair/Right (2002).mkv",
+        "Pair/Right (2002)-trailer.mkv",
+        // Of either film, and of none.
+        "Pair/Extras/Whose.mkv",
+        "Trailers/Coming soon.mkv",
+        "Night Desk/Season 01/Night Desk - S01E01 - Pilot.mkv",
+        "Night Desk/Season 01/Featurettes/Bloopers.mkv",
+        "Night Desk/Specials/The Film.mkv",
+        "Night Desk/Trailers/Season 2.mkv",
+    ] {
+        lab.clip(&format!("mixed/{name}"));
+    }
+    let words = lab.path("mixed/Night Desk/Trailers/Season 2.en.srt");
+    fs::write(words, "1\n00:00:00,000 --> 00:00:01,000\nSoon.\n").unwrap();
+    let library = lab.library("shows", &["mixed"]).await;
+    let report = lab.scan(library).await;
+    assert_eq!((report.skipped_extras, report.errors.len()), (2, 0));
+    let read = || async {
+        let lines: Vec<(String, Uuid)> = sqlx::query_as(
+            "SELECT concat_ws(' ', p.title || ':', i.title, u.position_ms,
+                    (SELECT t.language FROM subtitle_tracks t
+                     JOIN media_files f ON f.id = t.file_id WHERE f.item_id = i.id),
+                    CASE WHEN NOT i.available THEN 'gone' END), i.id
+             FROM media_items i JOIN media_items p ON p.id = i.parent_id
+             LEFT JOIN user_data u ON u.item_id = i.id
+             WHERE i.library_id = $1 AND i.kind = 'extra' ORDER BY i.stable_key COLLATE \"C\"",
+        )
+        .bind(library)
+        .fetch_all(&lab.pool)
+        .await
+        .unwrap();
+        lines
+    };
+    let names = |lines: &[(String, Uuid)]| -> Vec<String> {
+        lines.iter().map(|(line, _)| line.clone()).collect()
+    };
+    let first = read().await;
+    let mut want = [
+        "Alone: Trailer",
+        "Alone: The Bank",
+        "Apart: Rain",
+        "Apart: Snow",
+        "Loose: Trailer",
+        "Night Desk: Bloopers",
+        "Night Desk: Season 2 en",
+        "Right: Trailer",
+    ]
+    .map(String::from);
+    assert_eq!(names(&first), want);
+
+    // The film's folder is renamed, with a better copy of it.
+    sqlx::query(
+        "INSERT INTO user_data (profile_id, item_id, position_ms)
+         SELECT $1, unnest($2::uuid[]), 300",
+    )
+    .bind(lab.profile)
+    .bind([first[1].1, first[2].1])
+    .execute(&lab.pool)
+    .await
+    .unwrap();
+    lab.rename("mixed/Alone (1990)", "mixed/Alone (1990) {tmdb-7}");
+    lab.remove("mixed/Alone (1990) {tmdb-7}/Alone (1990).mkv");
+    lab.clip("mixed/Alone (1990) {tmdb-7}/Alone (1990) Bluray-1080p.mkv");
+    lab.scan(library).await;
+    want[1] = "Alone: The Bank 300".into();
+    want[2] = "Apart: Rain 300".into();
+    let second = read().await;
+    assert_eq!(names(&second), want);
+    let report = lab.scan(library).await;
+    assert_eq!((report.moved_files, report.created_items), (0, 0));
+    assert_eq!(read().await, second);
+
+    // Another film turns out to be a cut of it. One of its extras is left behind.
+    lab.rename(
+        "mixed/Apart (1990)/Apart (1990).mkv",
+        "mixed/Alone (1990) {tmdb-7}/Alone (1990) {edition-Long}.mkv",
+    );
+    lab.rename(
+        "mixed/Apart (1990)/Extras/Rain.mkv",
+        "mixed/Alone (1990) {tmdb-7}/Extras/Rain.mkv",
+    );
+    assert_eq!(lab.scan(library).await.skipped_extras, 3);
+    want[2] = "Alone: Rain 300".into();
+    want[3] = "Alone: Snow gone".into();
+    assert_eq!(names(&read().await), want);
+    let films: Vec<String> = sqlx::query_scalar(
+        "SELECT title FROM media_items WHERE library_id = $1 AND kind = 'movie'
+         ORDER BY title COLLATE \"C\"",
+    )
+    .bind(library)
+    .fetch_all(&lab.pool)
+    .await
+    .unwrap();
+    // One Alone is gone: the copy that was replaced.
+    assert_eq!(
+        films,
+        ["Alone", "Alone", "Left", "Loose", "Right", "The Film"]
+    );
+
+    // It was another film all along, and the names say more than its own.
+    lab.remove("mixed/Alone (1990) {tmdb-7}/Alone (1990) Bluray-1080p.mkv");
+    lab.remove("mixed/Alone (1990) {tmdb-7}/Alone (1990) {edition-Long}.mkv");
+    lab.clip("mixed/Alone (1990) {tmdb-7}/Together (1991).mkv");
+    // A show that is gone has its extras left behind.
+    lab.remove("mixed/Night Desk/Season 01/Night Desk - S01E01 - Pilot.mkv");
+    lab.remove("mixed/Night Desk/Specials/The Film.mkv");
+    assert_eq!(lab.scan(library).await.skipped_extras, 5);
+    for (at, line) in [
+        (0, "Together: Alone 1990"),
+        (1, "Together: Alone - The Bank 300"),
+        (2, "Together: Rain 300"),
+        (5, "Night Desk: Bloopers gone"),
+        (6, "Night Desk: Season 2 en gone"),
+    ] {
+        want[at] = line.into();
+    }
+    assert_eq!(names(&read().await), want);
 }
 
 async fn music(lab: &Lab) {

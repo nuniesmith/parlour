@@ -6,6 +6,8 @@ import PlayerGuide
 import Step
 import StoppedByAdmin
 import kept
+import onTv
+import within
 import android.net.Uri
 import android.os.SystemClock
 import androidx.compose.runtime.*
@@ -17,6 +19,7 @@ import kotlinx.coroutines.selects.select
 import kotlinx.serialization.json.*
 import parlour.api.Plan
 import parlour.api.Started
+import parlour.api.TvOrder
 import parlour.api.Video
 import java.io.File
 import java.io.IOException
@@ -50,7 +53,7 @@ private fun Plan.report(position: Long, session: String?, moved: Boolean) = buil
     if (session == null) put("client_name", "Parlour Android") else put("session_id", session)
 }
 
-/** One open player: the title and the parts or episodes that follow it. [run] is the
+/** One open player: the title and the parts, episodes or rest of a playlist that follow it. [run] is the
  *  only coroutine that changes the stream, so a new episode, another audio
  *  track and a lost address never overlap. The screen's buttons queue here. */
 @Stable
@@ -65,11 +68,15 @@ internal class Viewing(
     private val file: (String) -> File = ::File,
     /** A file of the edition to play (D158), or of the part that plays (D159). */
     private var edition: String? = null,
+    /** The playlist it plays from (D189). */
+    private val list: List<Video> = emptyList(),
     /** What this device decodes, asked once. */
     private val caps: suspend () -> JsonObject,
-) : Player.Listener {
+) : Player.Listener, OnTv {
     var plan by mutableStateOf<Plan?>(null); private set
     var step by mutableStateOf(Step()); private set
+    /** What follows, in a word and by its name. */
+    var next by mutableStateOf(""); private set
     var nextLine by mutableStateOf(""); private set
     var loading by mutableStateOf(true); private set
     var error by mutableStateOf<String?>(null); private set
@@ -85,7 +92,8 @@ internal class Viewing(
 
     private val actions = Channel<suspend () -> Unit>(Channel.UNLIMITED)
     private var guide: PlayerGuide? = null
-    private var item = first.id
+    private var video = first
+    private val item get() = video.id
     private var part: Int? = null
     private var api: Connection? = null
     private var failed = emptySet<String>()
@@ -112,6 +120,20 @@ internal class Viewing(
     init { player.addListener(this) }
 
     fun touched() { guide?.interaction() }
+
+    override fun now() = video.onTv(player.currentPosition, paused = !player.playWhenReady || step.asking, loading = loading || player.playbackState == Player.STATE_BUFFERING,
+        problem = if (stoppedByAdmin) StoppedByAdmin().message else error ?: "Still watching?".takeIf { step.asking }, length = plan?.durationMs, next = plan?.run { nextPart ?: nextEpisode } != null)
+
+    override fun take(order: TvOrder) {
+        touched()
+        when (order.action) {
+            "pause" -> player.pause()
+            "resume" -> if (error != null) retry() else if (step.asking) playNow() else player.play()
+            "seek" -> order.positionMs?.let(player::seekTo)
+            "next" -> act { if (plan?.run { nextPart ?: nextEpisode } != null) { guide?.playNow(); roll() } }
+        }
+    }
+
     fun skip() = act { guide?.let { it.interaction(); apply(it.skip(player.currentPosition)) } }
     fun playNow() = act { if (guide?.playNow() == true) roll() }
     fun cancel() = act { guide?.cancel() }
@@ -177,7 +199,8 @@ internal class Viewing(
         return true
     }
 
-    private fun show(next: Plan, link: Connection?, at: Long?, play: Boolean) {
+    private fun show(answer: Plan, link: Connection?, at: Long?, play: Boolean) {
+        val next = answer.within(list)
         val same = plan?.itemId == next.itemId && plan?.part == next.part
         next.part?.let { edition = next.fileId; part = it.index }
         if (!same) sheets.clear()
@@ -185,6 +208,7 @@ internal class Viewing(
         val media = next.media(link?.base, (if (same) caption() else null) ?: next.defaultSubtitleId, file)
         val start = at ?: next.resumePositionMs
         guide.let { if (it == null) guide = PlayerGuide(next) else if (!same) it.begin(next) }
+        this.next = guide?.next.orEmpty()
         nextLine = guide?.nextLine.orEmpty()
         plan = next
         heard = next.audioStreamIndex
@@ -287,7 +311,7 @@ internal class Viewing(
 
     private fun place(ended: Boolean) { position = guide?.lastPosition(player.currentPosition, ended) }
 
-    /** Plays the film's next part, or the next episode, in this same player. */
+    /** Plays the film's next part, or the next title, in this same player. */
     private suspend fun roll() {
         val next = plan?.nextPart
         val episode = if (next == null) plan?.nextEpisode ?: return else null
@@ -301,7 +325,7 @@ internal class Viewing(
         edition = next?.fileId
         part = next?.index
         // The parts of a film have the same sounds.
-        if (episode != null) { item = episode.id; heard = null }
+        if (episode != null) { video = episode; heard = null }
         position = null
         failed = emptySet()
         load(null, true)

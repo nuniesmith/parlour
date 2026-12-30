@@ -700,21 +700,21 @@ async fn recently_missed(dir: &FsPath, key: &str) -> bool {
         .is_some_and(|age| age < ICON_RETRY)
 }
 
-/// The cached icon for `address`, fetching it on first sight. `None`
-/// when it can't be had (now, or within [`ICON_RETRY`] of a failure).
-pub async fn icon(
+/// The copy in `dir` of the picture at `address`, fetching it on first
+/// sight. `None` when it can't be had (now, or within [`ICON_RETRY`] of a
+/// failure).
+async fn icon(
     http: &reqwest::Client,
-    artwork_dir: &FsPath,
+    dir: &FsPath,
     address: &str,
 ) -> Option<(Vec<u8>, &'static str)> {
-    let dir = icon_dir(artwork_dir);
     let key = logo_key(address);
-    if let Some((path, ext)) = cached_icon(&dir, &key).await {
+    if let Some((path, ext)) = cached_icon(dir, &key).await {
         if let Ok(bytes) = tokio::fs::read(&path).await {
             return Some((bytes, ext));
         }
     }
-    if recently_missed(&dir, &key).await {
+    if recently_missed(dir, &key).await {
         return None;
     }
     match fetch_logo(http, address).await {
@@ -722,7 +722,7 @@ pub async fn icon(
             let dest = dir.join(format!("{key}.{ext}"));
             let temp = dir.join(format!(".{key}.{}.part", Uuid::new_v4().simple()));
             let written = async {
-                tokio::fs::create_dir_all(&dir).await?;
+                tokio::fs::create_dir_all(dir).await?;
                 tokio::fs::write(&temp, &bytes).await?;
                 tokio::fs::rename(&temp, &dest).await
             }
@@ -730,13 +730,13 @@ pub async fn icon(
             if written.is_err() {
                 let _ = tokio::fs::remove_file(&temp).await;
             } else {
-                let _ = tokio::fs::remove_file(miss_marker(&dir, &key)).await;
+                let _ = tokio::fs::remove_file(miss_marker(dir, &key)).await;
             }
             Some((bytes, ext))
         }
         Err(_) => {
-            if tokio::fs::create_dir_all(&dir).await.is_ok() {
-                let _ = tokio::fs::write(miss_marker(&dir, &key), b"").await;
+            if tokio::fs::create_dir_all(dir).await.is_ok() {
+                let _ = tokio::fs::write(miss_marker(dir, &key), b"").await;
             }
             None
         }
@@ -758,11 +758,19 @@ async fn programme_icon(
     Path(id): Path<String>,
 ) -> Result<Response, AppError> {
     let p = visible_programme(&app, &user, parse_id(&id, "programme")?).await?;
-    let no_icon = || AppError::NotFound("no icon for that programme".into());
-    let address = p.icon_address.ok_or_else(no_icon)?;
-    let (bytes, ext) = icon(&app.livetv_http, &app.metadata.artwork_dir, &address)
-        .await
-        .ok_or_else(no_icon)?;
+    let dir = icon_dir(&app.metadata.artwork_dir);
+    picture(&app.livetv_http, &dir, p.icon_address).await
+}
+
+/// [`icon`] as an answer; a 404 without an address or when it can't be had.
+pub(crate) async fn picture(
+    http: &reqwest::Client,
+    dir: &FsPath,
+    address: Option<String>,
+) -> Result<Response, AppError> {
+    let none = || AppError::NotFound("no picture for that".into());
+    let address = address.ok_or_else(none)?;
+    let (bytes, ext) = icon(http, dir, &address).await.ok_or_else(none)?;
     Ok((
         StatusCode::OK,
         [
@@ -1055,7 +1063,7 @@ mod tests {
         // An address that isn't http(s) is never fetched, and is
         // remembered as a miss.
         let http = reqwest::Client::new();
-        assert!(icon(&http, &dir, "file:///etc/passwd").await.is_none());
+        assert!(icon(&http, &icons, "file:///etc/passwd").await.is_none());
         assert!(recently_missed(&icons, &logo_key("file:///etc/passwd")).await);
         let _ = tokio::fs::remove_dir_all(&dir).await;
     }

@@ -415,8 +415,8 @@
     {/each}
   </ul>
   <p class="dim note">
-    Stop ends the stream from the server side and the player is told why. Pausing someone's player
-    remotely is not possible yet — that needs support in the player itself.
+    Stop ends the stream from the server side and the player is told why. Only whoever watches can
+    pause it, on a TV also from their own phone.
   </p>
 {/if}
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { artworkUrl, episodeLabel, itemHref, posterUrl, watchedLabel, type RailItem } from './types';
+  import { artworkUrl, episodeLabel, formatLength, itemHref, posterUrl, watchedLabel, type RailItem } from './types';
   import Feedback from './Feedback.svelte';
   import WatchedMark from './WatchedMark.svelte';
   import { api } from './api';
@@ -36,14 +36,17 @@
   );
   // Or what it is, as in the apps.
   const facts = $derived(
-    [item.year, item.vote_average && `★ ${item.vote_average.toFixed(1)}`, item.content_rating].filter(Boolean).join(' · ') ||
-      item.kind.charAt(0).toUpperCase() + item.kind.slice(1),
+    item.what
+      ? [item.what !== item.title && item.what, formatLength(item.duration_ms)].filter(Boolean).join(' · ')
+      : [item.year, item.vote_average && `★ ${item.vote_average.toFixed(1)}`, item.content_rating].filter(Boolean).join(' · ') ||
+          item.kind.charAt(0).toUpperCase() + item.kind.slice(1),
   );
   const label = $derived([heading, epLine, watchedLabel(item)].filter(Boolean).join(', '));
 </script>
 
 <div class="card">
-<a class="poster" href={itemHref(item)} aria-label={label} onclick={() => {
+<!-- An extra has nothing more to say, so it plays at once. -->
+<a class="poster" href={item.what ? `/watch/${item.id}` : itemHref(item)} aria-label={label} onclick={() => {
   if (item.impression) void api(`/api/v1/recommendations/${item.impression}/open`,
     { method: 'POST', keepalive: true });
 }}>

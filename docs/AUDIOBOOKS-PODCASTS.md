@@ -3775,8 +3775,8 @@ database.
 
 | Table | What |
 |---|---|
-| `playlists` | One profile's playlist in one library: name, description, times. Deleted with the profile or the library. |
-| `playlist_items` | An entry: a book (`item_id`) or an episode (`episode_id`), exactly one, unique per playlist, with a `position`. Deleted with its book or episode. |
+| `playlists` | One profile's playlist in one library, or in none when it is of films and episodes (D189): name, description, times. Deleted with the profile or the library. |
+| `playlist_items` | An entry: a book, a song, a film or a show's episode (`item_id`) or a podcast's episode (`episode_id`), exactly one, unique per playlist, with a `position`. Deleted with what it holds. |
 | `collections` | A library's collection: name, description, times. Deleted with the library. |
 | `collection_items` | A book in a collection, unique, with a `position`. Deleted with the book. |
 | `bookmarks` | One profile's bookmark in one book: `position_ms` (book-global, as progress) and a `title`, unique per profile, book and time. Deleted with the profile or the book. |
@@ -3785,16 +3785,18 @@ Positions may have gaps. Their unique key is deferrable, so a reorder
 rewrites every position in one statement.
 
 **Playlists (D35: per profile, per library, ordered).** Music libraries
-have them too since 2026-12-24 ([how](MUSIC.md#playlists)).
+have them too since 2026-12-24 ([how](MUSIC.md#playlists)), and films and
+shows since 2026-12-29. A playlist of those belongs to no library: each
+library of films or shows lists it, and it takes titles from any (D189).
 
 | Route | What |
 |---|---|
 | `GET /api/v1/playlists?library_id=&item_id=\|episode_id=` | This profile's playlists in the libraries it can reach, by name. Each carries its entry count and length (counting only entries it can reach), up to four covers (Parlour's own addresses), and, when an item or an episode is named, `contains`. |
-| `POST /api/v1/playlists` `{library_id, name, description?}` | A new, empty playlist (201) in an audiobooks or podcasts library the profile can reach. Any other library kind is a 400; a library without a grant is a 404. |
-| `GET /api/v1/playlists/{id}?client=` | The playlist with its entries in order. Each entry has its own `id`, a `kind` (`book` / `episode`), and the book as the book list shows it or the episode as POD5 serves it (this profile's progress, a tokenised `stream_url`). |
+| `POST /api/v1/playlists` `{library_id, name, description?}` | A new, empty playlist (201) in an audiobooks, podcasts or music library the profile can reach. With a library of films or shows it is one of those, and in no library. Live TV and radio are a 400; a library without a grant is a 404. |
+| `GET /api/v1/playlists/{id}?client=` | The playlist with its entries in order. Each entry has its own `id`, a `kind` (`book` / `episode` / `track` / `video`), and the book as the book list shows it, the episode as POD5 serves it (this profile's progress, a tokenised `stream_url`), the song, or the film or show's episode with its place, length and pictures. |
 | `PATCH /api/v1/playlists/{id}` `{name?, description?}` | Rename or describe it. An empty description clears it. |
 | `DELETE /api/v1/playlists/{id}` | 204. |
-| `POST /api/v1/playlists/{id}/items` `{item_id}` or `{episode_id}` | Append (201). Neither or both is a 400. A book or episode the profile can't reach is a 404. One from another library is a 400, and a duplicate is a 409. |
+| `POST /api/v1/playlists/{id}/items` `{item_id}`, `{episode_id}` or `{album_id}` | Append (201). None of them or several is a 400. What the profile can't reach is a 404. What doesn't go in this playlist is a 400, and a duplicate is a 409. An album, a season or a show adds what it holds and isn't in the list yet. |
 | `PUT /api/v1/playlists/{id}/items` `{items: [entry ids]}` | The new order (reading 6). |
 | `DELETE /api/v1/playlists/{id}/items/{entry}` | Remove an entry. The answer says `playlist_deleted` when it was the last (reading 5). |
 
@@ -3806,7 +3808,9 @@ have them too since 2026-12-24 ([how](MUSIC.md#playlists)).
 - **What it shows (reading 4).** An entry is shown only while the
   profile can reach what it points at:
   - a book through the library grant;
-  - an episode through the grant and D41's flag, exactly as POD5.
+  - an episode through the grant and D41's flag, exactly as POD5;
+  - a film or a show's episode through the grant and its age limit, with
+    its file there to play (D189).
 
   An entry out of reach is kept but unseen:
   - it isn't counted or timed;
@@ -3959,6 +3963,8 @@ against a private instance of this branch on oryx's loopback:
      one media type too.
    - *If vetoed:* a mixed playlist needs `library_id` to become
      optional (a migration) and the add check dropped.
+   - *Since 2026-12-29* films and shows' episodes do mix, across
+     libraries (D189). Books and podcast episodes still don't.
 3. **A playlist is its profile's alone: no admin view of anyone
    else's.**
    - As in ABS, where only the owner reaches a playlist, admins

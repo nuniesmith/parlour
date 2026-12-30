@@ -33,9 +33,10 @@ body:
   - type: input
     id: version
     attributes:
-      label: Image or commit
+      label: Version
       description: >-
-        The output of `docker image inspect ghcr.io/nuniesmith/parlour:main
+        The number under Server → Dashboard. If you run `main`, also the output
+        of `docker image inspect ghcr.io/nuniesmith/parlour:main
         --format '{{index .RepoDigests 0}}'`, or the commit you built.
   - type: input
     id: setup

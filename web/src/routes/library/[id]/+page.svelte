@@ -6,12 +6,14 @@
   import { api } from '$lib/api';
   import BookShelf from '$lib/BookShelf.svelte';
   import { nothingChosen, type Chosen } from '$lib/chosen';
+  import ListTile from '$lib/ListTile.svelte';
   import MusicShelf from '$lib/MusicShelf.svelte';
   import Pick from '$lib/Pick.svelte';
   import PodcastShelf from '$lib/PodcastShelf.svelte';
+  import PlaylistsRow from '$lib/PlaylistsRow.svelte';
   import Poster from '$lib/Poster.svelte';
   import { session } from '$lib/session.svelte';
-  import type { Item } from '$lib/types';
+  import { artworkUrl, type FilmCollection, type Item } from '$lib/types';
 
   const SORTS = [
     ['title', 'Title'],
@@ -23,8 +25,26 @@
   const FILTERS = ['kind', 'genre', 'rating', 'year', 'unwatched', 'favorite'] as const;
 
   let items = $state.raw<Item[]>([]);
-  /** What there is to filter by. */
-  let offered = $state<{ kinds: string[]; genres: string[]; ratings: string[]; years: number[] }>();
+  /** What there is to filter by, and the films' collections (D187). */
+  let offered = $state<{
+    kinds: string[];
+    genres: string[];
+    ratings: string[];
+    years: number[];
+    collections: FilmCollection[];
+  }>();
+  /** Why that isn't known. */
+  let unoffered = $state<string | null>(null);
+  /** The playlists (D189) rather than its titles, or its collections when it has some. */
+  const view = $derived.by(() => {
+    const asked = page.url.searchParams.get('view');
+    return asked === 'playlists' || (asked === 'collections' && offered?.collections.length !== 0) ? asked : '';
+  });
+  const views = $derived([
+    ['', 'All'],
+    ...(offered?.collections.length ? [['collections', 'Collections']] : []),
+    ['playlists', 'Playlists'],
+  ]);
   let error = $state<string | null>(null);
   let loading = $state(true);
 
@@ -139,8 +159,9 @@
   }
 
   async function loadFilters() {
-    const { data } = await api<typeof offered>(`/api/v1/libraries/${page.params.id}/filters`);
+    const { data, error: err } = await api<typeof offered>(`/api/v1/libraries/${page.params.id}/filters`);
     if (data) offered = data;
+    else unoffered = err ?? 'Could not load the collections.';
   }
 
   // Audiobooks libraries list books instead (Phase 10, AB5),
@@ -176,6 +197,19 @@
 
 <svelte:window onscroll={look} onresize={look} />
 
+{#snippet choose()}
+  <nav class="choices views" aria-label="Browse this library by">
+    {#each views as [id, label] (id)}
+      <a
+        href={id ? `?view=${id}` : '?'}
+        aria-current={view === id ? 'page' : undefined}
+        data-sveltekit-replacestate
+        data-sveltekit-noscroll>{label}</a
+      >
+    {/each}
+  </nav>
+{/snippet}
+
 {#if libraryKind === 'audiobooks'}
   <BookShelf libraryId={page.params.id ?? ''} bind:chosen />
 {:else if libraryKind === 'podcasts'}
@@ -188,7 +222,30 @@
   {:else}
     <p class="dim">Loading…</p>
   {/if}
+{:else if view === 'playlists'}
+  {@render choose()}
+  <PlaylistsRow libraryId={page.params.id ?? ''} kind="videos" />
+{:else if view}
+  {@render choose()}
+  {#if offered}
+    <div class="grid">
+      {#each offered.collections as c (c.id)}
+        <ListTile
+          tall
+          href={`/film-collection/${c.id}`}
+          name={c.name}
+          sub={`${c.film_count} films`}
+          covers={c.picture ? [artworkUrl(c.picture)] : []}
+        />
+      {/each}
+    </div>
+  {:else if unoffered}
+    <p class="error" role="alert">{unoffered}</p>
+  {:else}
+    <p class="dim">Loading…</p>
+  {/if}
 {:else}
+  {@render choose()}
   <div class="toolbar">
     <div class="choices" role="group" aria-label="Sort">
       {#each SORTS as [id, label] (id)}
@@ -239,6 +296,9 @@
 {/if}
 
 <style>
+  .views {
+    margin: 1rem 0;
+  }
   .toolbar {
     display: grid;
     gap: 0.6rem;

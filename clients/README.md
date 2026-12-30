@@ -120,6 +120,10 @@ then remove the last one: the playlist goes with it.
 late in the evening counts for that day and shows the phone's own time, then
 load older sessions, open one and go back: they should still be there.
 
+**The TV button** works as on iOS (D190), below. The unit tests use a stand-in for
+the other side, so check it between a phone and a TV
+([steps](../docs/HARDWARE-CHECKS.md)).
+
 Marks, ratings, recommendations, genre picks and **Preferences** work as on iOS
 (D124). Check that a film marked watched on the phone is marked on the web, that
 one rated **Not interested** leaves Home's recommendations, and that a row hidden
@@ -209,6 +213,8 @@ returns to where you were. Star a radio station and check that the outline stays
 near it. The time bar only shows the
 place; use −30 s, +30 s and the chapters. Press Home on the remote and check
 whether the book goes on, and whether Play/Pause on the remote still works it.
+Then make a phone the TV's remote (D190,
+[steps](../docs/HARDWARE-CHECKS.md)).
 
 ## Phone clients — D56
 The phone apps share Compose screens and rules in Kotlin and use each
@@ -267,6 +273,12 @@ watching?" after three episodes nobody touched. The rules are in
 `PlayerGuide.kt`; `App.swift` draws them (D121). Picture-in-picture keeps
 playing outside the app and goes on to the next episode, but shows no captions
 or buttons of ours. iPhone simulators don't offer it; use an iPad simulator.
+
+**The TV button**, on Home and beside Play, lists the TVs that have Parlour open
+with the same profile (D190). Choose one, and the films, episodes, extras and channels
+you play start there. The bar at the bottom opens the buttons for pausing, moving,
+the next title and stopping. **Disconnect** plays on the phone again, and the TV goes
+on. The rules are in `Remote.kt`; the TV's side is `TvSet.kt` in the Android app.
 
 An audiobooks library opens on its shelves. **Books**, **Series** and **Authors**
 list and search them, and **Collections** has its playlists and collections. The
@@ -343,12 +355,15 @@ days, books, shows and sessions from every device, with days counted in the
 phone's time zone.
 
 Playlists sit above a podcasts library's shows, and have a view of their own in
-a music library. A playlist belongs to one profile and
-one library. **Add to playlist** is on every book, episode and album page
-and in a song's ⋯ menu; the ⋯
+a library of music, films or shows. A playlist belongs to one profile and
+one library, except that films and episodes from all of them go in the same
+ones (D189). **Add to playlist** is on every book, episode and album page
+and in a song's ⋯ menu, and **Playlist** is among a title's marks: on a season
+or a show it adds every episode. The ⋯
 button beside an entry moves or removes it, and removing the last one deletes
-the playlist. A song plays on through the list. A book or an episode opens its
-own page: as on the web, nothing plays those through.
+the playlist. Songs, films and shows' episodes play on through the list. A book
+or a podcast's episode opens its own page: as on the web, nothing plays those
+through.
 Admins change collections on the web's own pages, which **New collection**,
 **Edit collection** and a book's **Add to collection** open (D120).
 
@@ -404,10 +419,11 @@ Use `bash ios/simulator.sh spike` for the separate offline audio prototype.
 
 AVPlayer chooses the HLS rendition. Ordinary Wi-Fi has no app cap. On connections
 iOS marks expensive (typically cellular or a personal hotspot), AVPlayer targets
-at most 1.5 Mbps. This is a preference, not a data limit. A single rendition
-above that rate can still play. The player may wait before starting to avoid stalls.
+at most 3 Mbps: 720p when the server's card makes HEVC, otherwise 540p (D191).
+This is a preference, not a data limit. A single rendition above that rate can
+still play. The player may wait before starting to avoid stalls.
 
-On an iPhone, play a multi-rendition title with options above and below 1.5 Mbps.
+On an iPhone, play a multi-rendition title with options above and below 3 Mbps.
 Switch from Wi-Fi to cellular and back without restarting playback. Check the
 requested renditions in server logs after buffered segments drain. On stable
 cellular, note startup time and stalls. Keep automatic buffering unless repeated

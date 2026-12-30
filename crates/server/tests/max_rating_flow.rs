@@ -4,8 +4,10 @@
 //! at all — from the profile, everywhere the grant is checked: library
 //! lists, the item page and its "similar" row, playback-info, the
 //! stream itself, artwork, Home (continue watching, recently added,
-//! the library tiles' counts, Latest) and search. A season or episode
-//! follows its series' rating. A hidden item answers 404, like one with
+//! the library tiles' counts, Latest), search, film collections, which
+//! this flow is the test of (D187), and extras (D188), which no list has.
+//! A season, an episode or an extra
+//! follows its title's rating. A hidden item answers 404, like one with
 //! no grant. Audiobooks aren't rated and stay. The cap is checked when
 //! set (the ladder's own names, any case), and lifting it brings
 //! everything back. The profile without a cap sees everything.
@@ -218,7 +220,9 @@ async fn max_rating_flow() {
     parlour_server::auth::bootstrap_admin(&pool, &cfg)
         .await
         .expect("bootstrap");
-    let state = parlour_server::http::AppState::new(pool.clone(), None, false);
+    let root = std::env::temp_dir().join(format!("parlour-max-rating-{}", Uuid::new_v4()));
+    let mut state = parlour_server::http::AppState::new(pool.clone(), None, false);
+    state.metadata.artwork_dir = root.join("artwork");
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr: SocketAddr = listener.local_addr().unwrap();
     let app = parlour_server::http::router(state);
@@ -250,7 +254,6 @@ async fn max_rating_flow() {
     kid.select(&kid_profile).await;
 
     // The fixture tree.
-    let root = std::env::temp_dir().join(format!("parlour-max-rating-{}", Uuid::new_v4()));
     let films = [
         ("Kids Film", 2020, Some("G")),
         ("Family Film", 2021, Some("PG")),
@@ -264,6 +267,31 @@ async fn max_rating_flow() {
     for show in ["Kid Show", "Grown Show"] {
         make_video(&root.join(format!("shows/{show}/Season 1/{show} - S01E01.mkv")));
     }
+    for extra in [
+        "movies/Kids Film (2020)/Extras/Another Film.mkv",
+        "movies/Kids Film (2020)/Extras/Gone.mkv",
+        "movies/Adult Film (2018)/Featurettes/Making Of.mkv",
+        "shows/Grown Show/Extras/Bloopers.mkv",
+    ] {
+        make_video(&root.join(extra));
+    }
+    // It begins black, as trailers do.
+    ffmpeg(
+        &[
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=duration=30:size=160x120:rate=10,drawbox=t=fill:color=black:enable='lt(t,5.5)'",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+        ],
+        &root.join("movies/Kids Film (2020)/Kids Film (2020)-trailer.mkv"),
+    );
     make_mp3(&root.join("books/Ann Author/A Book/01.mp3"));
 
     let mut libs = HashMap::new();
@@ -357,10 +385,13 @@ async fn max_rating_flow() {
     let grown_show = id_of("Grown Show", "series").await;
     let grown_ep = episode_of("Grown Show").await;
     let kid_ep = episode_of("Kid Show").await;
+    let extra = id_of("Another Film", "extra").await;
+    let hidden_extra = id_of("Making Of", "extra").await;
+    let bloopers = id_of("Bloopers", "extra").await;
     // A cached poster for two of them, and something in progress.
     let poster = root.join("poster.jpg");
     std::fs::write(&poster, b"FAKEJPEGDATA").unwrap();
-    for item in [&kids_film, &adult_film] {
+    for item in [&kids_film, &adult_film, &extra] {
         sqlx::query("INSERT INTO images (item_id, kind, path) VALUES ($1, 'poster', $2)")
             .bind(Uuid::parse_str(item).unwrap())
             .bind(poster.to_str().unwrap())
@@ -488,6 +519,8 @@ async fn max_rating_flow() {
         &mystery_film,
         &grown_show,
         &grown_ep,
+        &hidden_extra,
+        &bloopers,
     ] {
         let (s, v) = kid
             .req(Method::GET, &format!("/api/v1/items/{id}"), None)
@@ -502,6 +535,106 @@ async fn max_rating_flow() {
     assert_eq!(titles_of(&page["similar"]), strs(&["Family Film"]));
     let page = adult.get(&format!("/api/v1/items/{kids_film}")).await;
     assert_eq!(page["similar"].as_array().unwrap().len(), 4);
+
+    // D187: a collection has the films a profile may open, in the order they
+    // came out. One film is none, and then nothing names it.
+    sqlx::query(
+        "INSERT INTO film_collections (tmdb_id, name, poster_url)
+         VALUES (71, 'Pier Collection', NULL), (70, 'harbour Collection', 'ftp://nowhere')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for (title, tmdb, collection, day) in [
+        ("Family Film", 1, 70, "2021-11-01"),
+        ("Kids Film", 2, 70, "2021-05-01"),
+        ("Adult Film", 3, 70, "2021-07-01"),
+        ("Mystery Film", 4, 71, "2017-01-01"),
+        ("Teen Film", 5, 71, "2019-01-01"),
+    ] {
+        sqlx::query(
+            "WITH film AS (UPDATE media_items SET tmdb_id = $2 WHERE title = $1 RETURNING id)
+             INSERT INTO film_collection_items (item_id, collection_id, released_on)
+             SELECT id, $3, $4::text::date FROM film",
+        )
+        .bind(title)
+        .bind(tmdb as i64)
+        .bind(collection as i64)
+        .bind(day)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    sqlx::query(
+        "INSERT INTO images (item_id, kind, variant, path)
+         SELECT id, 'poster', 'original', 'teen.jpg' FROM media_items WHERE title = 'Teen Film'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let in_order = |films: &Value| -> Vec<String> {
+        let films = films.as_array().unwrap().iter();
+        films.map(|f| f["title"].as_str().unwrap().into()).collect()
+    };
+    let page = |id: i64| format!("/api/v1/film-collections/{id}");
+    let kids_page = format!("/api/v1/items/{kids_film}");
+    let whole = ["Kids Film", "Adult Film", "Family Film"];
+    assert_eq!(
+        adult.get(&filters).await["collections"],
+        json!([
+            {"id": 70, "name": "harbour Collection", "film_count": 3,
+             "picture": "film-collections/70/artwork"},
+            {"id": 71, "name": "Pier Collection", "film_count": 2,
+             "picture": format!("items/{teen_film}/artwork/poster?v=w300")},
+        ])
+    );
+    let none = format!("/api/v1/libraries/{}/filters", libs["shows"]);
+    assert_eq!(adult.get(&none).await["collections"], json!([]));
+    assert_eq!(in_order(&adult.get(&page(70)).await["items"]), whole);
+    // A film's page has the others.
+    let its = &adult.get(&kids_page).await["collection"];
+    assert_eq!(its["name"], "harbour Collection");
+    assert_eq!(its["film_count"], 3);
+    assert_eq!(in_order(&its["items"]), whole[1..]);
+    // Its row stands above "More like this", which leaves its films out.
+    let more = adult
+        .get(&format!("/api/v1/recommendations?seed={kids_film}"))
+        .await;
+    assert_eq!(
+        titles_of(&more[0]["items"]),
+        strs(&["Mystery Film", "Teen Film"])
+    );
+
+    let theirs = kid.get(&page(70)).await;
+    assert_eq!(in_order(&theirs["items"]), ["Kids Film", "Family Film"]);
+    assert_eq!(theirs["film_count"], 2);
+    let list = kid.get(&filters).await;
+    assert_eq!(list["collections"].as_array().unwrap().len(), 1, "{list}");
+    assert_eq!(kid.status(&page(71)).await, 404);
+    // Its films by its name, though none has it in the title.
+    let found = kid.get("/api/v1/search?q=harbour").await;
+    assert_eq!(
+        titles_of(&found["items"]),
+        strs(&["Family Film", "Kids Film"])
+    );
+    let found = kid.get("/api/v1/search?q=collection").await;
+    assert_eq!(found["items"], json!([]));
+
+    // Two copies of one film are none either.
+    for alone in [
+        "UPDATE media_items SET tmdb_id = 2 WHERE title = 'Family Film'",
+        "DELETE FROM film_collection_items
+         WHERE item_id = (SELECT id FROM media_items WHERE title = 'Family Film')",
+    ] {
+        sqlx::query(alone).execute(&pool).await.unwrap();
+        assert_eq!(kid.get(&filters).await["collections"], json!([]));
+        assert_eq!(kid.get(&kids_page).await["collection"], Value::Null);
+        for id in [70, 71, 72] {
+            for path in [page(id), format!("{}/artwork", page(id))] {
+                assert_eq!(kid.status(&path).await, 404, "{path}");
+            }
+        }
+    }
 
     // Playback-info, the stream and the artwork.
     assert_eq!(
@@ -532,6 +665,61 @@ async fn max_rating_flow() {
         kid.status(&format!("/api/v1/items/{kids_film}/artwork/poster"))
             .await,
         200
+    );
+
+    // D188: a film's page has the extras that are here, the trailer first,
+    // each with a picture taken from it.
+    sqlx::query("UPDATE media_items SET available = false WHERE title = 'Gone'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let page = kid.get(&kids_page).await;
+    let extras: Vec<Value> = page["extras"].as_array().unwrap().to_vec();
+    let read = |e: &Value| json!([e["title"], e["what"], e["user_state"]["position_ms"]]);
+    assert_eq!(
+        extras.iter().map(read).collect::<Vec<_>>(),
+        [
+            json!(["Trailer", "Trailer", 0]),
+            json!(["Another Film", "Extra", 1000])
+        ]
+    );
+    assert!(extras[0]["duration_ms"].as_i64().unwrap() >= 2000);
+    assert_eq!(page["children"], json!([]));
+    let page = kid.get(&format!("/api/v1/items/{extra}")).await;
+    assert_eq!(page["series_title"], "Kids Film");
+    let still = |id: &str| format!("/api/v1/items/{id}/artwork/still?v=w780");
+    let trailer = extras[0]["id"].as_str().unwrap();
+    let picture = extras[0]["wide_artwork"].as_str().unwrap();
+    assert_eq!(format!("/api/v1/{picture}"), still(trailer));
+    let shown = kid.http.get(format!("{base}{}", still(trailer)));
+    let shown = shown.header("cookie", &kid.cookie).send().await.unwrap();
+    assert_eq!(shown.status(), 200);
+    assert_eq!(shown.headers()["content-type"], "image/jpeg");
+    let picture = shown.bytes().await.unwrap();
+    assert!(picture.starts_with(&[0xff, 0xd8]));
+    assert!(picture.len() > 2000, "a black one: {} bytes", picture.len());
+    // An episode without a still doesn't get one that way.
+    for (who, id, want) in [
+        (&kid, &kid_ep, 404),
+        (&kid, &hidden_extra, 404),
+        (&kid, &bloopers, 404),
+        (&adult, &hidden_extra, 200),
+    ] {
+        assert_eq!(who.status(&still(id)).await, want, "{id}");
+    }
+    for (who, want) in [(&kid, 404), (&adult, 200)] {
+        let plan = format!("/api/v1/items/{hidden_extra}/playback-info");
+        assert_eq!(who.status(&plan).await, want);
+    }
+    let play = json!({"item_id": extra, "file_id": file_of(extra.clone()).await});
+    let (s, v) = kid
+        .req(Method::POST, "/api/v1/playback/start", Some(play))
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let activity = adult.get("/api/v1/admin/activity?category=playback").await;
+    assert_eq!(
+        activity["entries"][0]["summary"],
+        "jordan started playing Kids Film · Another Film"
     );
 
     let genres = "/api/v1/recommendations/genres";
@@ -638,6 +826,13 @@ async fn max_rating_flow() {
         json!([])
     );
     // Home: continue watching, recently added, the tiles, Latest.
+    // Extras that came after their film don't make it new.
+    sqlx::query(
+        "UPDATE media_items SET created_at = now() - interval '1 day' WHERE title = 'Kids Film'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     let home = kid.get("/api/v1/home").await;
     assert_eq!(titles_of(&home["continue_watching"]), strs(&["Kids Film"]));
     let mut recent = titles_of(&home["recently_added"]);
@@ -651,15 +846,12 @@ async fn max_rating_flow() {
         };
         assert_eq!(tile["item_count"], want, "{tile}");
     }
-    let mut latest: Vec<String> = Vec::new();
+    let mut latest: Vec<&Value> = Vec::new();
     for rail in home["latest"].as_array().unwrap() {
-        latest.extend(titles_of(&rail["items"]));
+        latest.extend(rail["items"].as_array().unwrap());
     }
-    latest.sort();
-    assert_eq!(
-        latest,
-        strs(&["A Book", "Family Film", "Kid Show", "Kids Film"])
-    );
+    let latest: Vec<&Value> = latest.iter().map(|item| &item["title"]).collect();
+    assert_eq!(latest, ["A Book", "Family Film", "Kids Film", "Kid Show"]);
     // Search.
     let found = kid.get("/api/v1/search?q=Film").await;
     assert_eq!(

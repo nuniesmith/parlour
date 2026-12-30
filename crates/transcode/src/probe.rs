@@ -36,7 +36,6 @@ impl Default for Timeouts {
 /// What the test found.
 #[derive(Debug, Clone, Serialize)]
 pub struct ProbeReport {
-    pub hevc: bool,
     pub ffmpeg: FfmpegReport,
     pub backends: Vec<BackendReport>,
     /// T4 (D88): each tone mapper's test, in the order tried.
@@ -67,6 +66,11 @@ impl ProbeReport {
         self.backends
             .iter()
             .any(|b| b.kind == kind && b.status == Status::Works)
+    }
+
+    /// Whether `kind`'s HEVC test passed too.
+    pub fn hevc(&self, kind: BackendKind) -> bool {
+        self.backends.iter().any(|b| b.kind == kind && b.hevc)
     }
 }
 
@@ -116,6 +120,9 @@ pub struct BackendReport {
     /// test passed; `None` for NVENC, whose budget is its sessions, and
     /// when the timed encode didn't finish.
     pub pixels_per_sec: Option<u64>,
+    /// Whether it makes HEVC as well, for a device whose chip plays that
+    /// (D91, D191): a test of its own, after the first one passed.
+    pub hevc: bool,
 }
 
 /// `nvidia-smi --query-gpu=name,driver_version --format=csv,noheader`'s
@@ -203,7 +210,6 @@ pub async fn probe(
                 .collect();
             report.error = Some(reason);
             return ProbeReport {
-                hevc: false,
                 ffmpeg: report,
                 backends,
                 tonemappers: Vec::new(),
@@ -255,6 +261,12 @@ pub async fn probe(
             if result.status == Status::Works && backend.kind() != BackendKind::Nvenc {
                 result.pixels_per_sec = timed_encode(command, backend, limits.test).await;
             }
+            if let Some(args) = backend.hevc_test_args() {
+                result.hevc = result.status == Status::Works
+                    && ffmpeg::run(command, &args, limits.test)
+                        .await
+                        .is_ok_and(|out| out.status.success());
+            }
             result
         } else {
             let reason = format!("This FFmpeg build has no {} encoder", missing.join(" or "));
@@ -262,31 +274,6 @@ pub async fn probe(
         };
         results.push(result);
     }
-    let hevc = listed
-        .as_ref()
-        .is_some_and(|list| list.iter().any(|e| e.name == "libx265"))
-        && ffmpeg::run(
-            command,
-            &[
-                "-v",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "testsrc2=s=320x180:d=0.2",
-                "-c:v",
-                "libx265",
-                "-x265-params",
-                "pools=2:log-level=error",
-                "-f",
-                "null",
-                "-",
-            ]
-            .map(String::from),
-            limits.test,
-        )
-        .await
-        .is_ok_and(|o| o.status.success());
     let mut tonemappers = Vec::new();
     for mapper in Mapper::ALL {
         let (status, error) = match ffmpeg::run(command, &mapper.test_args(), limits.test).await {
@@ -304,7 +291,6 @@ pub async fn probe(
         });
     }
     ProbeReport {
-        hevc,
         ffmpeg: report,
         backends: results,
         tonemappers,
@@ -368,6 +354,7 @@ fn row(
         error,
         device: None,
         pixels_per_sec: None,
+        hevc: false,
     }
 }
 
@@ -414,6 +401,11 @@ mod tests {
                 ),
                 ("silent", FULL_LIST, "exit 3"),
                 ("slow", FULL_LIST, "exec sleep 10"),
+                (
+                    "half",
+                    FULL_LIST,
+                    "case \"$*\" in *hevc_nvenc*|*libx264*) exit 1 ;; esac",
+                ),
                 ("no-list", "echo 'Unrecognized option' >&2; exit 1", "exit 0"),
                 ("empty-list", "echo 'Encoders:'", "exit 0"),
             ] {
@@ -481,6 +473,21 @@ mod tests {
                 (Mapper::Zscale, Status::Works)
             ]
         );
+        // D91, D191: HEVC has a test of its own, where there is any.
+        let hevc: Vec<_> = report
+            .backends
+            .iter()
+            .map(|b| (b.kind, report.hevc(b.kind)))
+            .collect();
+        assert_eq!(
+            hevc,
+            [
+                (BackendKind::Nvenc, true),
+                (BackendKind::QuickSync, false),
+                (BackendKind::Vaapi, false),
+                (BackendKind::Software, true)
+            ]
+        );
         // T11: timed after it passed; NVENC's budget is its sessions.
         assert!(software.pixels_per_sec.is_some_and(|p| p > 0));
         assert_eq!(report.backends[0].pixels_per_sec, None);
@@ -488,6 +495,16 @@ mod tests {
         assert!(report.works(BackendKind::Software));
         assert!(report.works(BackendKind::Nvenc));
         assert!(!report.works(BackendKind::Vaapi));
+    }
+
+    /// D191: a card without HEVC goes on in H.264, and a backend whose
+    /// first test failed makes neither.
+    #[tokio::test]
+    async fn hevc_counts_when_both_tests_passed() {
+        let report = run_fake("half", quick()).await;
+        let (card, cpu) = (BackendKind::Nvenc, BackendKind::Software);
+        assert_eq!((report.works(card), report.hevc(card)), (true, false));
+        assert_eq!((report.works(cpu), report.hevc(cpu)), (false, false));
     }
 
     #[tokio::test]
@@ -650,7 +667,6 @@ mod tests {
     #[test]
     fn the_report_is_written_for_the_admin_page() {
         let report = ProbeReport {
-            hevc: false,
             ffmpeg: FfmpegReport {
                 command: "ffmpeg".into(),
                 version: Some("7.1.6-0+deb13u1".into()),

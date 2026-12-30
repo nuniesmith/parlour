@@ -128,7 +128,10 @@ moved most of them (REVIEW-2026-12-13 R11).*
 ## 3. Hardware and software support
 
 Software (T3), NVIDIA (T26, D77), VA-API (T26, D79) and Quick Sync
-(T26, D80) are built, the GPU paths untested on a GPU; AMF isn't. Each row lists what a working backend needs. Preference order stays NVENC → QSV → VAAPI → software
+(T26, D80) are built; AMF isn't. NVIDIA makes HEVC too (D191). Of the
+GPU paths only NVIDIA's H.264 settings have run on a card
+([checks](HARDWARE-CHECKS.md)). Each row lists what a working backend
+needs. Preference order stays NVENC → QSV → VAAPI → software
 (`docs/ARCHITECTURE.md:120-121`), behind real startup probes (T1).
 
 | Path | Encoders | Decode | Scale / tone map / burn-in | What a Linux container needs |
@@ -282,7 +285,8 @@ Severity is for a single-household install like sullivan.
      give the software backend fewer rungs, and measure rather than
      assume (§5 item 2). *Built 2026-12-16 (T11, D81): a timed encode
      measures each backend without a session cap, and a session gets
-     only the rungs that fit.*
+     only the rungs that fit. An NVIDIA card runs all five since
+     2026-12-29 (D191).*
   5. **The two start-time targets disagree.** T7 says under 5 s;
      Milestone 2.1's done-when says about 1 s. With 6 s segments, a
      cold JIT start must encode the first segment before playback.
@@ -468,6 +472,9 @@ Each stage is shippable on its own and leaves production better.
 | C | NVENC, then VAAPI (Intel and AMD), then QSV, with T1's hardware tests; admission control; uplink budget; fallback chain and speed watchdog | Yes | T26, T1 (hardware), T11, T6, T27; §5 items 1–3 |
 | D | The full 5-rung ladder; the web ABR profile; the truck test; the admin playback dashboard | Yes | T3, T15, T16, T7, T8 |
 | E | Pre-transcode and pre-warm; tone mapping; burn-in; the HEVC ladder; trickplay | Yes | T4, T5, T14, T17, T28 |
+
+*2026-12-29 (D191):* an NVIDIA card runs the five rungs, in HEVC for a device
+whose chip plays it and in H.264 for any other.
 
 Stage A alone fixes most of what web viewers hit today. Stage B
 proves the segment model on any machine before GPU work starts.

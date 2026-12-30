@@ -36,13 +36,20 @@ data class TitleFilter(
             .joinToString("") { (name, value) -> if (value == null) "" else "&$name=${queryValue(value)}" }
 }
 
+/** What the page of a library of films or shows lists: its films' collections (D187) and the playlists (D189) too. */
+enum class TitleView { All, Collections, Playlists }
+
 /** A library's titles, loaded a page at a time. */
-class LibraryTitles(private val choices: suspend () -> LibraryFilters, private val load: suspend (TitleFilter, after: String?) -> List<Video>) {
+class LibraryTitles(library: String, private val choices: suspend () -> LibraryFilters, private val load: suspend (TitleFilter, after: String?) -> List<Video>) {
     var filter by mutableStateOf(TitleFilter())
         private set
     /** What there is to filter by, once known. */
     var filters by mutableStateOf<LibraryFilters?>(null)
         private set
+    var view by mutableStateOf(TitleView.All)
+    internal val lists = Lists(library, "videos")
+    /** Whether the letters down the side lead anywhere. */
+    internal val lettered get() = view == TitleView.All && filter.sort == "title"
     var done by mutableStateOf(false)
         private set
     val videos = mutableStateListOf<Video>()
@@ -155,9 +162,13 @@ private val Video.stars get() = voteAverage?.takeIf { it > 0 }?.let { (it * 10).
 internal val Video.facts get() = listOfNotNull(episodeLabel, year?.toString(), contentRating, stars,
     runtime(files.orEmpty().firstNotNullOfOrNull { it.durationMs })).joinToString(" · ")
 
-/** Under its name on a tile, as on the web: which episode, else its facts, else what it is. */
-internal val Video.tileLine get() = if (seriesTitle != null) named
+/** Under its name on a tile, as on the web: which episode or extra, else its facts, else what it is. */
+internal val Video.tileLine get() = if (what != null) listOfNotNull(what.takeIf { it != title }, runtime(durationMs)).joinToString(" · ")
+    else if (seriesTitle != null) named
     else listOfNotNull(year?.toString(), stars, contentRating).joinToString(" · ").ifEmpty { kind.replaceFirstChar { it.uppercase() } }
+
+/** Its page has other titles on it, whose ticks and places can change. */
+internal val Video.withOthers get() = !children.isNullOrEmpty() || !extras.isNullOrEmpty() || collection != null
 
 /** Play goes on from where a film or an episode was left, also on a second viewing (D183). */
 internal val Video.playLabel get() = if (available == false) "Unavailable" else if ((userState?.positionMs ?: 0) > 0) "Resume" else "Play"

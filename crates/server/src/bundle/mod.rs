@@ -1,6 +1,7 @@
-//! The export bundle format, `parlour-export` version 6 (Phase 8,
+//! The export bundle format, `parlour-export` version 7 (Phase 8,
 //! XFER1; D14, D25; version 2 by D40, review/fix loop 2026-12-02;
-//! version 3 by D36(a), version 4 by D82, version 5 by D147, version 6 by D54). Spec: `docs/IMPORT-EXPORT.md`.
+//! version 3 by D36(a), version 4 by D82, version 5 by D147, version 6 by D54,
+//! version 7 by D188). Spec: `docs/IMPORT-EXPORT.md`.
 //!
 //! Version 2 adds three things to version 1, nothing else: a book's
 //! match (`catalog.json` `items[].match`, the server's copy of its
@@ -20,7 +21,9 @@
 //! Version 6 adds `user_data.json` `profiles[].payments`, what a profile
 //! paid to podcasts (D54), nothing else.
 //!
-//! This server writes version 6 and reads 1 to 6: an older bundle
+//! Version 7 adds the item kind `extra`, nothing else.
+//!
+//! This server writes version 7 and reads 1 to 7: an older bundle
 //! simply lacks the newer fields, and carrying a field under a version
 //! older than the one that added it is a problem.
 //!
@@ -68,9 +71,9 @@ pub use check::Problem;
 pub const FORMAT_NAME: &str = "parlour-export";
 /// The format version this server writes, and the newest it reads.
 /// Version 4 (T6, D82) drops `preferences.remote_bitrate_cap_kbps`.
-pub const FORMAT_VERSION: u32 = 6;
-/// The oldest format version this server still reads (version 1 to 6
-/// bundles import on a version-6 server: D40, D36(a), D82, D147, D54).
+pub const FORMAT_VERSION: u32 = 7;
+/// The oldest format version this server still reads (version 1 to 7
+/// bundles import on a version-7 server: D40, D36(a), D82, D147, D54, D188).
 pub const OLDEST_READABLE_VERSION: u32 = 1;
 
 /// Whether this server reads bundles of this format version.
@@ -160,6 +163,7 @@ wire_enum!(
         Audiobook => "audiobook",
         Album => "album",
         Track => "track",
+        Extra => "extra",
     }
 );
 

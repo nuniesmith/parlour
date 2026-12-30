@@ -36,10 +36,12 @@ digest) and what you did.
 | Saved request connections answer | Sullivan | Not applicable | 2026-12-21: none are saved. Check when one is added. |
 | NVENC (GeForce) | Sullivan | Deferred (D109) | 2026-12-21: the card is a GeForce GT 710 (GK208B, Kepler) on `nouveau`. NVIDIA's last Kepler driver is 470; the offered 580–595 drivers don't support it, and the image's FFmpeg 7.1 needs a newer NVENC API than 470 provides. Needs a newer card. |
 | NVENC (GeForce) | Oryx | Partly passed | 2026-12-24: RTX 3080 Laptop, driver 595.112.07. FFmpeg in Parlour's container decoded, scaled and encoded six real files on the card at 16.2 to 25.8 times playing speed ([table](OFFLINE-VIDEO.md)). Still owed: Parlour's own test encode under Server → Streaming, and a real session. |
+| HEVC from the card, in five sizes (D191) | Oryx | Untested | Built with a stand-in for the card: the CPU did what the card is asked to. Server → Streaming must say "Works, also in HEVC" beside NVIDIA NVENC. |
 | VA-API (Intel) | Sullivan | Deferred (D109) | 2026-12-21: no Intel GPU; `/dev/dri` belongs to the GT 710 and is not passed to the container. |
 | QSV (Intel, Tiger Lake or newer) | Sullivan | Deferred (D109) | 2026-12-21: no Intel GPU. |
 | VA-API (AMD) | Sullivan | Deferred (D109) | 2026-12-21: no AMD GPU. |
 | Fallback to the next backend | | Deferred (D109) | Only software works on Sullivan, so there is nothing to fall back from. |
+| A phone as the remote of the TV (D190) | Fire TV | Untested | Tried between simulators, unit tests and a stand-in only. |
 | Off-peak conversion reused during playback | Sullivan | Untested | 2026-12-21: `PARLOUR_PRETRANSCODE_UTC` is unset; no off-peak jobs exist. |
 
 ## Private route and providers · R21-11
@@ -72,6 +74,9 @@ Intel, then VA-API on AMD. For each host, record:
   (`nvidia-smi`, `intel_gpu_top` or `radeontop`), not only that video
   played. Repeat with an HDR source and check highlights, colour and
   subtitle placement.
+- **HEVC (D191):** on an iPhone, play a film that needs converting. Now
+  Playing must list five sizes "in HEVC", at a speed well above 1.00×.
+  Then play one on a mobile network: 720p should hold on 3 Mb/s.
 - **Fallback:** on an isolated test host, make the preferred backend fail
   (for NVENC, exceed `PARLOUR_NVENC_SESSIONS`). The sample's Fallback
   column must name the reason and the next backend must convert.
@@ -108,6 +113,17 @@ Intel, then VA-API on AMD. For each host, record:
   file alone does not establish MSE support. Record **usable**, **failed**
   or **unconfirmed** for MSE/hls.js separately from native playback. Use
   that result to decide whether to bring forward the native TV app.
+
+## A phone as the remote of a Fire TV · V5
+
+- [ ] Open Parlour on the TV and choose the same profile on a phone. The TV
+  button on the phone's Home must list the TV by the name it has in its own
+  settings. Choose it and press Play on a film: it should start on the TV
+  within a few seconds. From the phone pause, move, go to the next episode
+  and stop. Then use the TV's own remote: the phone follows within 2 s.
+- [ ] Press Home on the TV's remote: within about 10 s the phone says that the
+  TV is no longer on. Leave Parlour open until the screen saver starts, and
+  note whether the phone still lists the TV. Wake it: it must be back.
 
 ## Parked truck · T7
 

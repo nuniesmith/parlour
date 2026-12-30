@@ -33,6 +33,30 @@ pub struct Recommendations {
     pub similar: Vec<i64>,
 }
 
+/// The films a film belongs with, such as its sequels (D187).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Collection {
+    pub id: i64,
+    pub name: String,
+    pub poster_url: Option<String>,
+    /// When this film came out: its place among them.
+    pub released_on: Option<String>,
+}
+
+fn collection(v: &Value, image_base: &str) -> Option<Collection> {
+    let c = v.get("belongs_to_collection")?;
+    Some(Collection {
+        id: c.get("id")?.as_i64()?,
+        name: c.get("name")?.as_str()?.to_string(),
+        // Shown no larger than this anywhere.
+        poster_url: image_path(c, "poster_path").map(|p| format!("{image_base}w300{p}")),
+        released_on: v
+            .get("release_date")
+            .and_then(|d| d.as_str())
+            .map(str::to_string),
+    })
+}
+
 fn ranked_ids(v: &Value) -> Option<Vec<i64>> {
     let mut ids = Vec::new();
     for row in v.get("results")?.as_array()? {
@@ -298,6 +322,9 @@ pub fn parse_details(
                             .map(str::to_string),
                         order: p.get("order").and_then(|o| o.as_i64()).unwrap_or(0) as i32,
                         provider_person_id: p.get("id").and_then(|i| i.as_i64()),
+                        // Shown no larger than this anywhere (D186).
+                        photo_url: image_path(p, "profile_path")
+                            .map(|p| format!("{image_base}w300{p}")),
                     })
                 })
                 .collect()
@@ -358,6 +385,7 @@ pub fn parse_details(
         backdrop_url: image_path(v, "backdrop_path").map(|p| format!("{image_base}original{p}")),
         logo_url: logo.map(|p| format!("{image_base}original{p}")),
         cast,
+        collection: collection(v, image_base),
     })
 }
 
@@ -496,8 +524,11 @@ mod tests {
                 {"iso_3166_1": "US", "release_dates": [{"certification": "R"}]}
             ]},
             "credits": {"cast": [
-                {"name": "Keanu Reeves", "character": "Neo", "order": 0, "id": 6384}
-            ]}
+                {"name": "Keanu Reeves", "character": "Neo", "order": 0, "id": 6384,
+                 "profile_path": "/neo.jpg"}
+            ]},
+            "belongs_to_collection": {"id": 2344, "name": "The Matrix Collection",
+                "poster_path": "/trilogy.jpg", "backdrop_path": null}
         });
         let d = parse_details(&v, MediaKind::Movie, DEFAULT_IMAGE_BASE).unwrap();
         assert_eq!(d.content_rating.as_deref(), Some("R"));
@@ -505,7 +536,20 @@ mod tests {
         assert_eq!(d.imdb_id.as_deref(), Some("tt0133093"));
         assert_eq!(d.cast.len(), 1);
         assert_eq!(d.cast[0].character.as_deref(), Some("Neo"));
+        assert_eq!(
+            d.cast[0].photo_url.as_deref(),
+            Some("https://image.tmdb.org/t/p/w300/neo.jpg")
+        );
         assert_eq!(d.runtime_minutes, Some(136));
+        assert_eq!(
+            d.collection,
+            Some(Collection {
+                id: 2344,
+                name: "The Matrix Collection".into(),
+                poster_url: Some("https://image.tmdb.org/t/p/w300/trilogy.jpg".into()),
+                released_on: Some("1999-03-31".into()),
+            })
+        );
     }
 
     #[test]

@@ -46,8 +46,8 @@ them beside the sidecars, is XFER6 (§13.13–§13.14).
 - **D36(a) (decided 2026-12-07, owner): format version 3.** Each
   profile's audiobook and podcast-episode progress (`book_progress`,
   AB11's `hidden` and `client_updated_at` included) travels in
-  `user_data.json` (§3, §5.6, §9). The server writes version 6 and
-  reads 1 to 6. Listening sessions, chapters and the Live TV / radio
+  `user_data.json` (§3, §5.6, §9). The server writes version 7 and
+  reads 1 to 7. Listening sessions, chapters and the Live TV / radio
   tables (§17) are still not carried.
 - **D36(b) (decided 2026-12-07, owner; built 2026-12-24):** a sign-in's
   client IP stays on the server that recorded it. Exports and nightly
@@ -108,7 +108,7 @@ Rules for the zip itself:
   - library `kind`: `movies` `shows` `audiobooks` `ebooks` `music`
     `podcasts` `livetv` (`livetv` added by LTV1, §17)
   - item `kind`: `movie` `series` `season` `episode` `audiobook`
-    `album` `track` (the last two from version 5, D147)
+    `album` `track` (from version 5, D147) `extra` (from version 7, D188)
   - `metadata_status`: `unmatched` `matched` `needs_review` `failed`
   - segment `kind`: `intro` `credits` `recap`
   - segment `source`: `chapters` `fingerprint` `manual` `heuristic`
@@ -150,6 +150,7 @@ treats it as an opaque string. Today's forms are:
 - a season: `<series key>:sNN`
 - an episode: `<season key>:eNNN`
 - `movie:<folder>:<title>:<year or 0>`
+- `extra:<path below the library root, without its ending>`
 - `audiobook:<book folder, relative to the library root>`
 
 Titles and folders are normalised: lowercase letters and digits,
@@ -158,8 +159,11 @@ with `-` between words.
 ## 3. Versioning
 
 - **Identity:** `manifest.json` says `"format": "parlour-export"` and
-  `"format_version": 6`. That is the version this server writes.
-- **Versions read: 1 to 6** (D40, D36(a), D82, D147, D54).
+  `"format_version": 7`. That is the version this server writes.
+- **Versions read: 1 to 7** (D40, D36(a), D82, D147, D54, D188).
+  - **Version 7** adds the item kind `extra`, a trailer or another extra, nothing
+    else. Its parent is its film or show. An older bundle that holds one is
+    inconsistent (§4).
   - **Version 6** adds `payments[]` to each profile in `user_data.json`, what
     it paid to podcasts (D54, D154), nothing else. Each entry has the phone's
     own `id`, its show as `{library, feed_url}` and episode `guid` while they
@@ -192,7 +196,7 @@ with `-` between words.
     even empty, is inconsistent (§4), as for D40's fields.
 - **Version check first:** the reader checks those two before it
   parses anything else. So a newer bundle gets "the bundle is format
-  version 6; this server reads versions 1 to 5", not an error about
+  version 8; this server reads versions 1 to 7", not an error about
   some field.
 - **Strict:** an unknown field in any document is an error. This
   version never drops data it doesn't understand: an older server
@@ -270,7 +274,7 @@ text that no password produces.
 ```json
 {
   "format": "parlour-export",
-  "format_version": 4,
+  "format_version": 7,
   "server_version": "0.1.0",
   "exported_at": "2026-11-24T16:05:42.318406Z",
   "hashes_included": true,
@@ -280,7 +284,7 @@ text that no password produces.
 
 | field | meaning |
 |---|---|
-| `format`, `format_version` | always `parlour-export`; the version (§3), `4` from this server |
+| `format`, `format_version` | always `parlour-export`; the version (§3), `7` from this server |
 | `server_version` | the exporting server's version, as `/api/v1/version` reports it |
 | `exported_at` | when the export ran |
 | `hashes_included` | whether `users.json` carries password and PIN hashes (§6) |
@@ -559,7 +563,7 @@ the Activity feed. The rest of the schema stays on the old host:
 | `podcast_episodes` | a show's episodes as its feed lists them, and where this host downloaded them (POD1, D32). The new host's feed checks rebuild the list; the downloaded files live in this host's own podcast store |
 | `podcast_transcripts` | the transcripts an episode's feed lists (P2.0-1). The new host's feed checks rebuild the list, as they do `podcast_episodes` |
 | `podcast_transcript_segments` | the text of the transcripts this host fetched (P2.0-2). The new host fetches them again |
-| `playlists`, `playlist_items` | each profile's own playlists, per library, with their books, episodes or songs in order (POD8, D35). Per-profile audio state that D36(a)'s format v3 did not take up, so their place in the bundle is a later format change; not in format v1 to v3. Episode entries would name their episodes as v3's progress does (show feed URL + guid) |
+| `playlists`, `playlist_items` | each profile's own playlists, with their books, episodes, songs or videos in order (POD8, D35, D189). Per-profile audio state that D36(a)'s format v3 did not take up, so their place in the bundle is a later format change; not in format v1 to v3. Episode entries would name their episodes as v3's progress does (show feed URL + guid) |
 | `collections`, `collection_items` | a library's shared book collections and their books in order, an admin's work (POD8, D35). Not in format v1 to v3; their place in the bundle is a later format change. Until then an admin makes them again on the new host |
 | `bookmarks` | each profile's bookmarks in its books, a time and a title (POD8, D35). Per-profile audio state that D36(a)'s format v3 did not take up, so they wait on a later format change; not in format v1 to v3 |
 | `device_tokens` | native apps' sign-ins (CL1): each token's hash, label, profile and last use. A hash is a credential, so it **never** travels, in any format and whatever D36 decides (§6); the apps sign in again on the new host |
@@ -572,6 +576,7 @@ the Activity feed. The rest of the schema stays on the old host:
 | `cache_settings` | this host's streaming cache size (T21, D58): a server setting sized to its own disk. The new host keeps its own, 50 GB until an admin saves one |
 | `uplink_settings` | this host's upload budget and tailnet policy (T6, D82). The new host keeps its own connection settings |
 | `tmdb_recommendations`, `tmdb_trending` | provider caches rebuilt locally with a configured TMDB key (D97) |
+| `film_collections`, `film_collection_items` | the same (D187) |
 | `profile_affinity`, `affinity_pending`, `recommendation_scores` | derived from the receiving profile's watch state and library grants |
 | `genre_picks` | local onboarding choices based on the receiving catalogue's genres |
 | `profile_feedback` | local ranking and dismissal preferences, excluded from bundles (D99) |

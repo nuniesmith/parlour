@@ -311,8 +311,10 @@ async fn nfo_flow_end_to_end() {
          <plot>Skipped.</plot>\n  <year>1900</year>\n  <uniqueid type=\"tmdb\">201</uniqueid>\n  \
          <imdbid>tt9000001</imdbid>\n</movie>\n",
     );
-    // A movie alone in its folder with a folder-level movie.nfo.
+    // A movie alone in its folder, but for an extra, with a folder-level
+    // movie.nfo.
     make_media(&lib.join("si/si.mkv"), 2);
+    make_media(&lib.join("si/Extras/Interview.mkv"), 2);
     write(
         &lib.join("si/movie.nfo"),
         "<movie><title>Salt &amp; Iron</title><tmdbid>202</tmdbid></movie>",
@@ -358,7 +360,7 @@ async fn nfo_flow_end_to_end() {
         .await
         .unwrap();
     assert_eq!(
-        report.seen_files, 7,
+        report.seen_files, 8,
         "an .nfo is never catalogued as a video"
     );
     // lk, si, the series and its first episode.

@@ -33,8 +33,8 @@ use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 use parlour_metadata::{
-    extract_provider_ids, score_candidate, Details, EpisodeInfo, MediaKind, MetadataProvider,
-    ProviderError, AUTO_MATCH_MARGIN, AUTO_MATCH_THRESHOLD, REVIEW_THRESHOLD,
+    extract_provider_ids, score_candidate, CastMember, Details, EpisodeInfo, MediaKind,
+    MetadataProvider, ProviderError, AUTO_MATCH_MARGIN, AUTO_MATCH_THRESHOLD, REVIEW_THRESHOLD,
 };
 
 use crate::parse::sort_title;
@@ -162,6 +162,10 @@ pub(crate) async fn forget_record(
         .execute(&mut *conn)
         .await?;
     sqlx::query("DELETE FROM item_people WHERE item_id = $1 AND role = 'actor'")
+        .bind(item_id)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query("DELETE FROM film_collection_items WHERE item_id = $1")
         .bind(item_id)
         .execute(&mut *conn)
         .await?;
@@ -304,6 +308,8 @@ pub async fn apply_details<P: MetadataProvider>(
         .execute(pool)
         .await?;
     }
+    save_photos(pool, &details.cast).await?;
+    save_collection(pool, item_id, details).await?;
 
     for (kind, variant, url) in [
         ("poster", "original", &details.poster_url),
@@ -321,7 +327,8 @@ pub async fn apply_details<P: MetadataProvider>(
     if item.kind == "series" {
         let seasons: Vec<(Uuid, i32)> = sqlx::query_as(
             "SELECT id, season_number FROM media_items
-             WHERE parent_id = $1 AND kind = 'season' AND season_number IS NOT NULL",
+             WHERE parent_id = $1 AND kind = 'season' AND season_number IS NOT NULL
+             ORDER BY season_number",
         )
         .bind(item_id)
         .fetch_all(pool)
@@ -354,6 +361,67 @@ pub async fn apply_details<P: MetadataProvider>(
         .execute(pool)
         .await?;
     Ok(())
+}
+
+/// Remember where TMDB has the cast's pictures (D186). People are one row per
+/// name, and a second actor of a name doesn't replace the first.
+pub(crate) async fn save_photos(
+    pool: &parlour_db::PgPool,
+    cast: &[CastMember],
+) -> Result<(), sqlx::Error> {
+    let column = |c: &CastMember| (c.name.clone(), (c.provider_person_id, c.photo_url.clone()));
+    let (names, (ids, photos)): (Vec<_>, (Vec<_>, Vec<_>)) = cast.iter().map(column).unzip();
+    sqlx::query(
+        "UPDATE people p SET tmdb_id = c.tmdb_id, photo_url = c.photo_url
+         FROM unnest($1::text[], $2::bigint[], $3::text[]) AS c(name, tmdb_id, photo_url)
+         WHERE p.name = c.name AND COALESCE(p.tmdb_id, c.tmdb_id) = c.tmdb_id
+           AND p.photo_url IS DISTINCT FROM c.photo_url",
+    )
+    .bind(names)
+    .bind(ids)
+    .bind(photos)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Remember which of TMDB's collections a film is in, if any (D187).
+pub(crate) async fn save_collection(
+    pool: &parlour_db::PgPool,
+    item_id: Uuid,
+    details: &Details,
+) -> Result<(), sqlx::Error> {
+    let Some(c) = &details.collection else {
+        sqlx::query("DELETE FROM film_collection_items WHERE item_id = $1")
+            .bind(item_id)
+            .execute(pool)
+            .await?;
+        return Ok(());
+    };
+    sqlx::query(
+        "WITH known AS (
+             INSERT INTO film_collections (tmdb_id, name, poster_url) VALUES ($2, $3, $4)
+             ON CONFLICT (tmdb_id) DO UPDATE
+                 SET name = EXCLUDED.name, poster_url = EXCLUDED.poster_url
+             RETURNING tmdb_id)
+         INSERT INTO film_collection_items (item_id, collection_id, released_on)
+         SELECT $1, tmdb_id, $5 FROM known
+         ON CONFLICT (item_id) DO UPDATE
+             SET collection_id = EXCLUDED.collection_id, released_on = EXCLUDED.released_on",
+    )
+    .bind(item_id)
+    .bind(c.id)
+    .bind(&c.name)
+    .bind(&c.poster_url)
+    .bind(c.released_on.as_deref().and_then(date))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// A provider's date, such as `1999-03-31`.
+fn date(text: &str) -> Option<chrono::NaiveDate> {
+    chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").ok()
 }
 
 /// Have the artwork job fetch a picture, unless the item has it. The one it
@@ -442,10 +510,7 @@ async fn save_episode(
     id: Uuid,
     ep: &EpisodeInfo,
 ) -> Result<(), sqlx::Error> {
-    let air_date = ep
-        .air_date
-        .as_deref()
-        .and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok());
+    let air_date = ep.air_date.as_deref().and_then(date);
     sqlx::query(
         "UPDATE media_items SET
              title = COALESCE($2, title), sort_title = COALESCE($3, sort_title),

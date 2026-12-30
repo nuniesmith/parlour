@@ -104,7 +104,7 @@ pub async fn record(pool: &parlour_db::PgPool, entry: Entry) {
 }
 
 /// How an item reads in a sentence: the title, or for an episode
-/// "Show S1:E2 · Episode title".
+/// "Show S1:E2 · Episode title", and for an extra "Film · Extra's title".
 pub async fn item_label(pool: &parlour_db::PgPool, item_id: Uuid) -> String {
     let row: Result<Option<(String,)>, _> = sqlx::query_as(
         "SELECT CASE WHEN i.kind = 'episode' AND sr.title IS NOT NULL
@@ -114,10 +114,12 @@ pub async fn item_label(pool: &parlour_db::PgPool, item_id: Uuid) -> String {
                                  || ':E' || COALESCE(i.episode_number::text, '?')
                                  || COALESCE('–' || i.episode_number_end, ''))
                           || ' · ' || i.title
+                     WHEN i.kind = 'extra' THEN sr.title || ' · ' || i.title
                      ELSE i.title END
          FROM media_items i
          LEFT JOIN media_items se ON se.id = i.parent_id AND i.kind = 'episode'
-         LEFT JOIN media_items sr ON sr.id = se.parent_id
+         LEFT JOIN media_items sr
+           ON sr.id = CASE i.kind WHEN 'extra' THEN i.parent_id ELSE se.parent_id END
          WHERE i.id = $1",
     )
     .bind(item_id)

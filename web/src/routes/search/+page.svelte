@@ -211,7 +211,7 @@
       <Rail title="Episodes" items={results.episodes} />
     {/if}
     {#each results.people as person (person.id)}
-      <Rail title={person.name} items={person.items} />
+      <Rail title={person.name} href={`/person/${person.id}`} items={person.items} />
     {/each}
     {#if results.music.artists.length}
       <section aria-labelledby="artists-heading">

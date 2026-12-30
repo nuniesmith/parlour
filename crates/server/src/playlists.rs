@@ -8,13 +8,14 @@
 //!   episode named, whether each playlist already holds it
 //! - `POST /api/v1/playlists` `{library_id, name, description?}` — a new,
 //!   empty playlist in an audiobooks, podcasts or music library the
-//!   profile can reach
+//!   profile can reach; with a library of films or shows, one of videos
 //! - `GET|PATCH|DELETE /api/v1/playlists/{id}` — one playlist with its
 //!   entries in order (`?client=&plays=` as for `/music/tracks`); rename /
 //!   describe it; delete it
 //! - `POST /api/v1/playlists/{id}/items` `{item_id}`, `{episode_id}` or
-//!   `{album_id}` — append a book, a song or an episode of the playlist's
-//!   library, or an album's songs that aren't in it yet
+//!   `{album_id}` — append a book, a song or a podcast's episode of the
+//!   playlist's library, or a film or a show's episode of any; an album, a
+//!   season or a show adds what it holds and isn't in the list yet
 //! - `PUT /api/v1/playlists/{id}/items` `{items: [entry ids]}` — the new
 //!   order, naming every entry the profile can see
 //! - `DELETE /api/v1/playlists/{id}/items/{entry_id}` — remove an entry;
@@ -27,15 +28,19 @@
 //! and it returns with the grant.
 //!
 //! **What it shows.** An entry is shown only while the profile can reach
-//! its book or episode: the library grant, and for an episode D41's
+//! its book or episode: the library grant, and for a podcast's episode D41's
 //! explicit flag (as POD5). A song also needs its file, as everywhere in
-//! music (D147). An entry it can't reach is kept, unseen and
+//! music (D147), and so does a film or a show's episode, which must be within
+//! the profile's age limit too (D189). An entry it can't reach is kept, unseen and
 //! uncounted, and returns when the profile can reach it again. An entry
 //! goes for good with its book or episode (the database's cascade).
 //!
 //! **One kind per playlist.** A playlist lives in one library, and an
 //! audiobooks library holds books, a podcasts library episodes and a
-//! music library songs, so a playlist never mixes them.
+//! music library songs, so a playlist never mixes them. One of videos
+//! belongs to no library (D189): it takes films and shows' episodes from all
+//! the profile has, and each library of either lists it. The players hold the
+//! list, and go on through it.
 
 use std::collections::{HashMap, HashSet};
 
@@ -51,6 +56,7 @@ use uuid::Uuid;
 
 use crate::audiobooks::{active_profile, BookDto, BookRow, BOOKS_SQL};
 use crate::auth::{AuthUser, ClientIp};
+use crate::catalog::{listed, ListedDto};
 use crate::error::AppError;
 use crate::http::AppState;
 use crate::music::{Player, PlayerQuery, TrackDto};
@@ -153,8 +159,8 @@ pub(crate) async fn books_by_ids(
         .collect())
 }
 
-/// One cover as the summaries carry it: a book's or an album's poster, or a show's
-/// cached artwork (never a publisher's address).
+/// One cover as the summaries carry it: a book's, an album's, a film's or a
+/// show's poster, or a podcast's cached artwork (never a publisher's address).
 #[derive(Debug, Deserialize)]
 pub(crate) struct CoverRef {
     item_id: Option<Uuid>,
@@ -194,8 +200,8 @@ pub(crate) fn cover_urls(refs: &[CoverRef]) -> Vec<String> {
 #[derive(FromRow)]
 struct PlaylistRow {
     id: Uuid,
-    library_id: Uuid,
-    library_name: String,
+    library_id: Option<Uuid>,
+    library_name: Option<String>,
     library_kind: String,
     name: String,
     description: Option<String>,
@@ -210,10 +216,11 @@ struct PlaylistRow {
 #[derive(Debug, Serialize)]
 pub struct PlaylistDto {
     pub id: Uuid,
-    pub library_id: Uuid,
-    pub library_name: String,
-    /// `audiobooks` (a playlist of books), `podcasts` (of episodes) or
-    /// `music` (of songs).
+    /// Null for one of videos, as its name is.
+    pub library_id: Option<Uuid>,
+    pub library_name: Option<String>,
+    /// `audiobooks` (a playlist of books), `podcasts` (of episodes),
+    /// `music` (of songs) or `videos` (of films and shows' episodes).
     pub library_kind: String,
     pub name: String,
     pub description: Option<String>,
@@ -221,8 +228,8 @@ pub struct PlaylistDto {
     pub updated_at: DateTime<Utc>,
     /// Entries this profile can reach (D41's hidden ones aren't counted).
     pub item_count: i64,
-    /// Their total length: a book's available files, an episode's
-    /// download, else the feed's length.
+    /// Their total length: a book's available files, what plays of a film or
+    /// a show's episode, a podcast episode's download, else the feed's length.
     pub duration_ms: i64,
     /// With `?item_id=` / `?episode_id=`: whether it is in this playlist.
     pub contains: bool,
@@ -251,16 +258,21 @@ impl From<PlaylistRow> for PlaylistDto {
 
 /// `$1` profile, `$2` playlist id or NULL, `$3` library id or NULL, `$4`
 /// a book or episode id (for `contains`) or NULL. Only this profile's
-/// playlists, in libraries it has a grant on. "Visible" entries are
-/// those whose book it can reach, or whose episode it can reach under
-/// D41's flag.
+/// playlists, in libraries it has a grant on or in none; a library of films
+/// or shows has those. "Visible" entries are
+/// those whose title it can reach, or whose podcast episode it can reach
+/// under D41's flag.
 const PLAYLISTS_SQL: &str = "
     WITH visible AS (
         SELECT pi.playlist_id, pi.position, pi.item_id, pi.episode_id,
                -- A book's files are its parts, a song's the same song again.
                COALESCE((SELECT CASE WHEN i.kind = 'track' THEN max(f.duration_ms)
                                      ELSE sum(f.duration_ms) END FROM media_files f
-                         WHERE f.item_id = pi.item_id AND f.available),
+                         WHERE f.item_id = pi.item_id AND f.available
+                           AND i.kind IN ('audiobook', 'track')),
+                        (SELECT COALESCE((SELECT total_ms FROM parlour_parts(f.id) LIMIT 1),
+                                         f.duration_ms)
+                         FROM media_files f WHERE f.id = parlour_main_file(pi.item_id)),
                         e.file_duration_ms, e.duration_ms, 0)::bigint AS length_ms,
                art.id AS cover_id,
                EXISTS (SELECT 1 FROM images im WHERE im.item_id = art.id
@@ -272,21 +284,24 @@ const PLAYLISTS_SQL: &str = "
         LEFT JOIN media_items i ON i.id = pi.item_id
         LEFT JOIN podcast_episodes e ON e.id = pi.episode_id
         LEFT JOIN podcasts p ON p.id = e.podcast_id
-        CROSS JOIN LATERAL (SELECT CASE WHEN i.kind = 'track' THEN i.parent_id ELSE i.id END AS id) art
+        LEFT JOIN media_items up ON up.id = i.parent_id
+        CROSS JOIN LATERAL (SELECT CASE i.kind WHEN 'track' THEN up.id WHEN 'episode' THEN up.parent_id
+                                               ELSE i.id END AS id) art
         JOIN profiles pr ON pr.id = $1
         WHERE ($2::uuid IS NULL OR pi.playlist_id = $2)
           AND (((i.kind = 'audiobook'
-                 OR (i.kind = 'track' AND i.available
+                 OR (i.kind IN ('track', 'movie', 'episode') AND i.available
                      AND EXISTS (SELECT 1 FROM media_files f
                                  WHERE f.item_id = i.id AND f.available)))
                 AND EXISTS (SELECT 1 FROM library_access a
-                            WHERE a.library_id = i.library_id AND a.profile_id = $1))
+                            WHERE a.library_id = i.library_id AND a.profile_id = $1
+                              AND parlour_rating_allows(a.max_rating, i.id)))
                OR (e.id IS NOT NULL AND (NOT p.explicit OR pr.allow_explicit)
                    AND EXISTS (SELECT 1 FROM library_access a
                                WHERE a.library_id = p.library_id AND a.profile_id = $1)))
     )
-    SELECT pl.id, pl.library_id, l.name AS library_name, l.kind AS library_kind,
-           pl.name, pl.description, pl.created_at, pl.updated_at,
+    SELECT pl.id, pl.library_id, l.name AS library_name,
+           COALESCE(l.kind, 'videos') AS library_kind, pl.name, pl.description, pl.created_at, pl.updated_at,
            (SELECT count(*) FROM visible v WHERE v.playlist_id = pl.id) AS item_count,
            (SELECT COALESCE(sum(v.length_ms), 0)::bigint FROM visible v
             WHERE v.playlist_id = pl.id) AS duration_ms,
@@ -300,11 +315,14 @@ const PLAYLISTS_SQL: &str = "
                      FROM (SELECT * FROM visible v WHERE v.playlist_id = pl.id
                            ORDER BY v.position LIMIT 12) c), '[]'::json) AS covers
     FROM playlists pl
-    JOIN libraries l ON l.id = pl.library_id
-    JOIN library_access a ON a.library_id = pl.library_id AND a.profile_id = $1
+    LEFT JOIN libraries l ON l.id = pl.library_id
     WHERE pl.profile_id = $1
+      AND (l.id IS NULL OR EXISTS (SELECT 1 FROM library_access a
+                                   WHERE a.library_id = l.id AND a.profile_id = $1))
       AND ($2::uuid IS NULL OR pl.id = $2)
-      AND ($3::uuid IS NULL OR pl.library_id = $3)
+      AND ($3::uuid IS NULL OR l.id = $3
+           OR (l.id IS NULL AND EXISTS (SELECT 1 FROM libraries v WHERE v.id = $3
+                                        AND v.kind IN ('movies', 'shows'))))
     ORDER BY lower(pl.name), pl.created_at, pl.id";
 
 async fn load_summary(
@@ -361,6 +379,8 @@ async fn list_playlists(
 struct EntryRow {
     id: Uuid,
     item_id: Option<Uuid>,
+    /// Whether the item is a film or a show's episode that has its file.
+    video: bool,
     episode_id: Option<Uuid>,
     position: i32,
     added_at: DateTime<Utc>,
@@ -370,7 +390,8 @@ struct EntryRow {
 struct EntryDto {
     /// The entry's own id: what reorder and remove name.
     id: Uuid,
-    /// `book`, `episode` or `track`.
+    /// `book`, `episode` (a podcast's), `track` or `video` (a film, or an
+    /// episode of a show).
     kind: &'static str,
     added_at: DateTime<Utc>,
     /// The book, as `GET /api/v1/audiobooks/{id}` lists it (with this
@@ -384,6 +405,9 @@ struct EntryDto {
     /// The song, as `GET /api/v1/music/tracks` serves it.
     #[serde(skip_serializing_if = "Option::is_none")]
     track: Option<TrackDto>,
+    /// The film or the show's episode, with this profile's place in it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    video: Option<ListedDto>,
 }
 
 #[derive(Serialize)]
@@ -395,8 +419,12 @@ struct PlaylistDetailDto {
 
 async fn entries(app: &AppState, playlist_id: Uuid) -> Result<Vec<EntryRow>, AppError> {
     sqlx::query_as::<_, EntryRow>(
-        "SELECT id, item_id, episode_id, position, added_at FROM playlist_items
-         WHERE playlist_id = $1 ORDER BY position, added_at, id",
+        "SELECT e.id, e.item_id, e.episode_id, e.position, e.added_at,
+                EXISTS (SELECT 1 FROM media_items i JOIN media_files f ON f.item_id = i.id
+                        WHERE i.id = e.item_id AND i.kind IN ('movie', 'episode')
+                          AND f.available) AS video
+         FROM playlist_items e
+         WHERE e.playlist_id = $1 ORDER BY e.position, e.added_at, e.id",
     )
     .bind(playlist_id)
     .fetch_all(&app.pool)
@@ -412,6 +440,16 @@ async fn resolved(
     player: &Player,
 ) -> Result<Vec<(EntryRow, Option<EntryDto>)>, AppError> {
     let rows = entries(app, playlist_id).await?;
+    let videos: Vec<Uuid> = rows
+        .iter()
+        .filter(|r| r.video)
+        .filter_map(|r| r.item_id)
+        .collect();
+    let mut videos: HashMap<Uuid, ListedDto> = listed(&app.pool, profile_id, &videos)
+        .await?
+        .into_iter()
+        .map(|v| (v.item.id, v))
+        .collect();
     let item_ids: Vec<Uuid> = rows.iter().filter_map(|r| r.item_id).collect();
     let episode_ids: Vec<Uuid> = rows.iter().filter_map(|r| r.episode_id).collect();
     let mut books = books_by_ids(app, profile_id, item_ids.clone()).await?;
@@ -429,11 +467,13 @@ async fn resolved(
         .map(|r| {
             let book = r.item_id.and_then(|id| books.remove(&id));
             let track = r.item_id.and_then(|id| tracks.remove(&id));
+            let video = r.item_id.and_then(|id| videos.remove(&id));
             let episode = r.episode_id.and_then(|id| episodes.remove(&id));
-            let kind = match (&book, &track, &episode) {
-                (Some(_), _, _) => Some("book"),
-                (_, Some(_), _) => Some("track"),
-                (_, _, Some(_)) => Some("episode"),
+            let kind = match (&book, &track, &video, &episode) {
+                (Some(_), ..) => Some("book"),
+                (_, Some(_), ..) => Some("track"),
+                (_, _, Some(_), _) => Some("video"),
+                (.., Some(_)) => Some("episode"),
                 // Out of this profile's reach (its grant, D41): kept, unseen.
                 _ => None,
             };
@@ -444,6 +484,7 @@ async fn resolved(
                 book,
                 episode,
                 track,
+                video,
             });
             (r, entry)
         })
@@ -490,9 +531,9 @@ struct CreateBody {
     description: Option<String>,
 }
 
-/// The kind of an audio library `profile_id` has a grant on; 404 for a
-/// library it can't reach, 400 for one that holds no audio.
-pub(crate) async fn reachable_audio_library(
+/// The kind of a library `profile_id` has a grant on; 404 for one it can't
+/// reach, 400 for one that holds nothing a playlist takes.
+async fn reachable_library(
     app: &AppState,
     profile_id: Uuid,
     library_id: Uuid,
@@ -509,9 +550,9 @@ pub(crate) async fn reachable_audio_library(
     .map_err(AppError::from)?;
     match kind {
         None => Err(AppError::NotFound("no such library".into())),
-        Some((k,)) if ["audiobooks", "podcasts", "music"].contains(&k.as_str()) => Ok(k),
+        Some((k,)) if !["livetv", "radio"].contains(&k.as_str()) => Ok(k),
         Some(_) => Err(AppError::BadRequest(
-            "playlists are for audiobooks, podcasts and music libraries".into(),
+            "channels and stations don't go in playlists".into(),
         )),
     }
 }
@@ -524,13 +565,14 @@ async fn create_playlist(
     let profile_id = active_profile(&user)?;
     let name = clean_name(&body.name)?;
     let description = clean_description(body.description.as_deref())?;
-    reachable_audio_library(&app, profile_id, body.library_id).await?;
+    let kind = reachable_library(&app, profile_id, body.library_id).await?;
+    let library = (!["movies", "shows"].contains(&kind.as_str())).then_some(body.library_id);
     let (id,): (Uuid,) = sqlx::query_as(
         "INSERT INTO playlists (profile_id, library_id, name, description)
          VALUES ($1, $2, $3, $4) RETURNING id",
     )
     .bind(profile_id)
-    .bind(body.library_id)
+    .bind(library)
     .bind(&name)
     .bind(&description)
     .fetch_one(&app.pool)
@@ -604,14 +646,14 @@ async fn delete_playlist(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AddBody {
-    /// A book or a song.
+    /// A book, a song, a film, or an episode, a season or all of a show.
     item_id: Option<Uuid>,
     episode_id: Option<Uuid>,
     album_id: Option<Uuid>,
 }
 
-/// The library and kind of a book, a song or an album `profile_id` can
-/// reach; 404 otherwise.
+/// The library and kind of a title or an album `profile_id` can reach; 404
+/// otherwise.
 async fn reachable_item(
     app: &AppState,
     profile_id: Uuid,
@@ -621,6 +663,7 @@ async fn reachable_item(
     sqlx::query_as(
         "SELECT i.library_id, i.kind FROM media_items i
          JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $1
+           AND parlour_rating_allows(a.max_rating, i.id)
          WHERE i.id = $2 AND i.kind = ANY($3)
            AND (i.kind = 'audiobook' OR i.available)",
     )
@@ -631,6 +674,23 @@ async fn reachable_item(
     .await
     .map_err(AppError::from)?
     .ok_or_else(|| AppError::NotFound("no such title".into()))
+}
+
+/// The songs of an album, or the episodes of a season or a show, in order. A
+/// show's specials come last: they have no place in the running order.
+async fn held_by(app: &AppState, item_id: Uuid) -> Result<Vec<Option<Uuid>>, AppError> {
+    sqlx::query_scalar(
+        "SELECT id FROM media_items
+         WHERE parent_id IN (SELECT $1 UNION ALL
+                             SELECT id FROM media_items WHERE parent_id = $1 AND kind = 'season')
+           AND kind IN ('track', 'episode') AND available
+         ORDER BY COALESCE(season_number, 1) = 0, COALESCE(season_number, 1),
+                  episode_number NULLS LAST, sort_title, id",
+    )
+    .bind(item_id)
+    .fetch_all(&app.pool)
+    .await
+    .map_err(AppError::from)
 }
 
 /// The library of an episode `profile_id` can reach (grant and D41's
@@ -668,27 +728,25 @@ async fn add_item(
     // What to append: an episode's place in the list of items is empty.
     let (target_library, what, items) = match (body.item_id, body.episode_id, body.album_id) {
         (Some(item), None, None) => {
-            let (library, kind) =
-                reachable_item(&app, profile_id, item, &["audiobook", "track"]).await?;
-            let what = if kind == "track" { "song" } else { "book" };
-            (library, what, vec![Some(item)])
+            let kinds = ["audiobook", "track", "movie", "episode", "season", "series"];
+            let (library, kind) = reachable_item(&app, profile_id, item, &kinds).await?;
+            match kind.as_str() {
+                "audiobook" => (Some(library), "book", vec![Some(item)]),
+                "track" => (Some(library), "song", vec![Some(item)]),
+                "movie" => (None, "film", vec![Some(item)]),
+                "episode" => (None, "episode", vec![Some(item)]),
+                "season" => (None, "season", held_by(&app, item).await?),
+                _ => (None, "show", held_by(&app, item).await?),
+            }
         }
         (None, Some(episode), None) => (
-            reachable_episode_library(&app, profile_id, episode).await?,
+            Some(reachable_episode_library(&app, profile_id, episode).await?),
             "episode",
             vec![None],
         ),
         (None, None, Some(album)) => {
             let (library, _) = reachable_item(&app, profile_id, album, &["album"]).await?;
-            let songs: Vec<(Option<Uuid>,)> = sqlx::query_as(
-                "SELECT id FROM media_items WHERE parent_id = $1 AND kind = 'track' AND available
-                 ORDER BY COALESCE(season_number, 1), episode_number NULLS LAST, sort_title, id",
-            )
-            .bind(album)
-            .fetch_all(&app.pool)
-            .await
-            .map_err(AppError::from)?;
-            (library, "album", songs.into_iter().map(|s| s.0).collect())
+            (Some(library), "album", held_by(&app, album).await?)
         }
         _ => {
             return Err(AppError::BadRequest(
@@ -698,7 +756,7 @@ async fn add_item(
     };
     if target_library != playlist.library_id {
         return Err(AppError::BadRequest(format!(
-            "that {what} isn't in this playlist's library"
+            "that {what} doesn't go in this playlist"
         )));
     }
     let mut tx = app.pool.begin().await.map_err(AppError::from)?;

@@ -3330,8 +3330,8 @@ with a word.
   server.** Decided 2026-12-23: the design stage is over, so the README
   invites test results, feature requests and code. The owner's server stays
   private, with no public demo, and iOS builds stay in the Household
-  TestFlight (D106). Testers use the image that `main` publishes; there are no
-  numbered releases yet. The README names what hasn't run on real hardware
+  TestFlight (D106). Testers used the image that `main` publishes until D192
+  gave them numbered releases. The README names what hasn't run on real hardware
   until someone reports that it has.
 - **D132. A payment block with a recipient Parlour can't read pays nobody.**
   P2.0-1 (2026-12-23). Shares are relative, so leaving one recipient out
@@ -3992,3 +3992,121 @@ with a word.
   - Off-peak conversions and the copies the cache holds on to follow the row. Off-peak
     now goes by when a title was watched. By when its row was last written, an import
     would make everything new.
+- **D186. Everyone in a cast has a page.** Decided 2026-12-29. The owner asked for what
+  Emby's film pages have that Parlour's lacked; this is the first of it.
+  - The page lists what someone is in that the profile may open, newest first: films,
+    shows, and the books they wrote or read. Someone in nothing it may open has no page,
+    as search leaves them out (R25-32).
+  - Pictures come from TMDB. The server fetches one when someone first looks at it, and
+    keeps it. A phone never asks TMDB, and a cast nobody opens takes no room.
+  - People are one row a name, as before. Two actors of one name share a page, with the
+    first one's picture.
+  - Titles matched before this learn their pictures from the refresh behind the
+    recommendations, within the hour. It changes nothing else about a title.
+- **D187. A film and its sequels are a collection.** Decided 2026-12-29, as the second of
+  what Emby's film pages have that Parlour's lacked.
+  - TMDB says which films belong together, so nobody has to keep these up. The collections
+    of audiobooks that an admin makes (D35) are something else, and stay as they were.
+  - A collection has the films the profile may open, from all of its libraries, in the
+    order they came out. One film is no collection, nor are two copies of it, and then
+    nothing names it: a child's profile doesn't learn what else is here (R25-32).
+  - A library shows them beside its titles as soon as it has one. A film's page has a row
+    of the others, and "More like this" leaves those out. Search finds a film by its
+    collection's name, since few James Bond films say James Bond.
+  - The poster is TMDB's, fetched when someone first looks, as a person's picture is
+    (D186). Without one it is the first film's.
+  - Films matched before this learn theirs from the refresh behind the recommendations,
+    within the hour.
+- **D188. Trailers and extras are on their film's or show's page.** Decided 2026-12-29, as
+  the third of what Emby's film pages have that Parlour's lacked. Before, the scan
+  skipped them.
+  - An extra is a video in a folder such as `Extras`, `Trailers`, `Featurettes` or
+    `Deleted Scenes`, or a file named `…-trailer`. The folder says what it is, and the
+    file's name what it is called, without the film's own name.
+  - A trailer belongs to the film it is named after. Any other extra belongs to the one
+    film or show in its folder. Where several films share the folder nobody can tell
+    whose it is, so the scan skips it and counts it, as it did all of them.
+  - It plays at once from the row, the trailers first, and keeps its place and its tick.
+    It is on no other list: not in search, Continue Watching, Latest or a library's
+    count. It has its film's age limit.
+  - Its picture is a frame from a fifth of the way in, made when someone first sees the
+    row. Nobody publishes pictures of extras.
+  - Parlour doesn't fetch trailers from YouTube. What plays is in the owner's own files.
+  - An extra isn't offered as a download.
+- **D189. A playlist of films and episodes takes them from every library.** Decided
+  2026-12-29, as the fourth of what Emby has for films that Parlour lacked.
+  - It belongs to no library, and every library of films or shows lists it. A playlist of
+    books, podcast episodes or songs stays in its own library, as before (D35).
+  - A season or a show adds those of its episodes that aren't in the list yet, the
+    specials last. An episode that arrives later has to be added too.
+  - Played from the list, a title is followed by the list's next one, a film as well as
+    an episode, also when the profile has autoplay off. Nothing follows the last one.
+    "Still watching?" asks as before (D24).
+  - The player keeps the list it was opened with. A film in parts plays all of them
+    first, and a title that has left the list goes on as it would outside it.
+  - A title the profile may not open, or whose file is gone, isn't shown. It keeps its
+    place for when it is back, as in the other playlists.
+  - The apps don't show these offline, though a downloaded title still plays from
+    Downloads.
+- **D190. A phone, a tablet or a browser is the remote of a TV that has Parlour open.**
+  Decided 2026-12-29. The owner asked for what Emby's cast button does.
+  - The TV button lists the TVs that are on. Once one is chosen, Play on a film, an
+    episode, an extra or a channel starts it there, with the edition and the playlist it
+    was pressed with. A bar at the bottom, and a page of its own, pause it, move it, go to
+    what follows and stop it.
+  - Parlour's own app on the TV does the playing. Google's Cast was left out, because a
+    Fire TV doesn't receive it.
+  - Only the profile that is chosen on the TV sees it, or that it is on at all. The TV
+    loads the title itself, so what may play there is decided where it always is.
+  - A TV is on while Parlour is in view there. It keeps one request open, which the server
+    answers with the next order. An order the TV hasn't done within five seconds is
+    dropped, and the phone says so: nothing starts an hour later in an empty room.
+  - Nothing is stored. After a restart of the server a TV is back with its next request.
+    An app that is opened anew plays on the phone again.
+  - Music, books, podcasts and radio start on the TV itself, because the queue belongs to
+    the device that plays it. A phone can pause, move and stop them there.
+  - Two phones can hold one TV. It does what they ask in turn.
+  - Not in it: the volume, the captions and the language, which the TV's own remote
+    changes, and waking a TV that sleeps.
+- **D191. A card makes HEVC for a device whose chip plays it.** Decided 2026-12-29, for a
+  sharper picture away from home (V6). Until now a card made two sizes, in H.264 (D77).
+  - Such a device gets all five sizes in HEVC, each at three fifths of the bits. A
+    connection of 3 Mb/s then carries 720p instead of 540p. Any other device gets the
+    five sizes in H.264.
+  - D91 had HEVC beside H.264 and never alone, and still does on the CPU. A card's film
+    comes in one codec. Apple's rules for HLS ask that a player never has to change
+    codec, hls.js stays with the one it starts on, and making both would take a card
+    twice the encoders. A player that can't show the HEVC after all asks once more, and
+    gets H.264.
+  - A viewer gets at most half of the encoders that are free, but two while there are
+    two. On a GeForce's twelve, four people who start at the same moment get five sizes,
+    three, two and one, and a fifth is told to try again. At two sizes each that was the
+    seventh. With fewer than five, the film keeps the size it starts on and its biggest
+    (D72).
+  - A conversion stops when it is two minutes ahead, and goes on later (D76). It then
+    waits for its encoders when others have them, as the CPU's wait for a slot. The
+    driver refuses one too many, and that would end somebody's film.
+  - When the card fails, the CPU makes its own two sizes in H.264 (D78).
+  - Off-peak copies (D89) are made in HEVC too, since most devices play it. Five sizes of
+    it take the room that two in H.264 did. For a device that doesn't play it, the film
+    is converted while it watches.
+  - On a mobile network the iPhone now takes up to 3 Mb/s instead of 1.5, or it would
+    stay at 540p. Android's limit was 4 already (D95).
+  - Only films that need converting gain. One that is H.264 already goes out as it is, in
+    one size, on a mobile network too. HEVC from an Intel or AMD GPU isn't built.
+- **D192. Testers get numbered releases of images that `main` already published.** V7,
+  2026-12-29. Until now everybody ran whatever `main` had last published (D131), so
+  nobody could say which version they had, or stay on one that worked.
+  - The number stands once, in the top `Cargo.toml`. The server shows it under Server →
+    Dashboard and in `/healthz`.
+  - Pushing the tag `v0.1.0` gives the image of that commit the names `0.1.0` and
+    `latest`, and publishes its section of `CHANGELOG.md`. Nothing is built again, so a
+    release has passed CI and has run on the owner's server.
+  - `docker-compose.yml` takes `latest`, or what `PARLOUR_VERSION` names. It now also
+    starts Parlour again after a crash or a reboot, so that a tester's server doesn't
+    stay off until they notice. The owner's server has its own compose file and goes on
+    following `main` (D118, D139).
+  - Below 1.0 anything may change between two releases. The database only ever upgrades,
+    so the notes ask for a backup first, and the README says how to restore it.
+  - The apps aren't in it. An Android build that updates in place needs a signing key
+    kept somewhere, which the owner hasn't decided on, and iOS stays in TestFlight (D106).

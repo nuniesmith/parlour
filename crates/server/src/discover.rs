@@ -411,7 +411,7 @@ async fn home(State(state): State<AppState>, user: AuthUser) -> Result<Json<Home
              SELECT max(GREATEST(c.created_at, COALESCE(gc.created_at, c.created_at))) AS newest
              FROM media_items c
              LEFT JOIN media_items gc ON gc.parent_id = c.id
-             WHERE c.parent_id = i.id
+             WHERE c.parent_id = i.id AND c.kind <> 'extra'
            ) d ON true
            WHERE i.parent_id IS NULL AND i.kind <> 'album'
          ) r
@@ -517,7 +517,12 @@ async fn search(
            AND parlour_rating_allows(a.max_rating, i.id)
          WHERE i.parent_id IS NULL AND i.kind <> 'album'
            AND (to_tsvector('english', i.title) @@ plainto_tsquery('english', $2)
-                OR i.title ILIKE $3)
+                OR i.title ILIKE $3
+                -- \"James Bond\" is in few of its films' own titles (D187).
+                OR EXISTS (SELECT 1 FROM film_collection_items f
+                           JOIN film_collections c ON c.tmdb_id = f.collection_id
+                           WHERE f.item_id = i.id
+                             AND regexp_replace(c.name, ' Collection$', '') ILIKE $3))
          ORDER BY i.sort_title
          LIMIT 60",
     )
@@ -556,8 +561,8 @@ async fn search(
              FROM media_items i
              JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $1
            AND parlour_rating_allows(a.max_rating, i.id)
-             JOIN item_people ip ON ip.item_id = i.id AND ip.person_id = $2
-             WHERE i.parent_id IS NULL AND i.kind <> 'album'
+             WHERE i.id IN (SELECT item_id FROM item_people WHERE person_id = $2)
+               AND i.parent_id IS NULL AND i.kind <> 'album'
              ORDER BY i.sort_title
              LIMIT 24",
         )

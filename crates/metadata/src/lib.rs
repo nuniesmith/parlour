@@ -53,6 +53,7 @@ pub struct CastMember {
     pub character: Option<String>,
     pub order: i32,
     pub provider_person_id: Option<i64>,
+    pub photo_url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -87,6 +88,8 @@ pub struct Details {
     pub backdrop_url: Option<String>,
     pub logo_url: Option<String>,
     pub cast: Vec<CastMember>,
+    #[serde(skip)]
+    pub collection: Option<tmdb::Collection>,
 }
 
 #[derive(Debug, thiserror::Error)]

@@ -109,7 +109,7 @@ pub(crate) async fn folder_belongs_to(
              SELECT 1 FROM media_files f
              JOIN media_items i ON i.id = f.item_id
              LEFT JOIN media_items se ON se.id = i.parent_id AND i.kind = 'episode'
-             WHERE f.available AND starts_with(f.path, $1)
+             WHERE f.available AND starts_with(f.path, $1) AND i.kind <> 'extra'
                AND COALESCE(se.parent_id, i.id) <> $2)",
     )
     .bind(&prefix)

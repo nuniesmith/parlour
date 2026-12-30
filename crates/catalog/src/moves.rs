@@ -358,7 +358,7 @@ pub(crate) async fn join_gone(
 /// (D117, D134). The old item's history goes with the file that played:
 /// the first available one by path. The old item is deleted once it has no
 /// files. So are its season and show, whose own marks, such as a favourite
-/// show, go to the new season and show.
+/// show, go to the new season and show. Its extras come along.
 pub(crate) async fn move_file(
     conn: &mut sqlx::PgConnection,
     file_id: Uuid,
@@ -411,7 +411,8 @@ pub(crate) async fn move_file(
         let empty: Option<(Option<Uuid>,)> = sqlx::query_as(
             "SELECT i.parent_id FROM media_items i WHERE i.id = $1
                AND NOT EXISTS (SELECT 1 FROM media_files f WHERE f.item_id = i.id)
-               AND NOT EXISTS (SELECT 1 FROM media_items c WHERE c.parent_id = i.id)",
+               AND NOT EXISTS (SELECT 1 FROM media_items c
+                               WHERE c.parent_id = i.id AND c.kind <> 'extra')",
         )
         .bind(id)
         .fetch_optional(&mut *conn)
@@ -419,6 +420,13 @@ pub(crate) async fn move_file(
         let Some((parent,)) = empty else { break };
         if let Some(new) = new.filter(|_| id != from) {
             move_history(conn, id, new).await?;
+        }
+        if let Some(new) = new {
+            sqlx::query("UPDATE media_items SET parent_id = $2 WHERE parent_id = $1")
+                .bind(id)
+                .bind(new)
+                .execute(&mut *conn)
+                .await?;
         }
         sqlx::query("DELETE FROM media_items WHERE id = $1")
             .bind(id)

@@ -75,6 +75,10 @@ pub const BEARER_ROUTES: &[(&str, &[&str])] = &[
     ("/api/v1/libraries/{id}/filters", &["GET"]),
     ("/api/v1/items/{id}", &["GET"]),
     ("/api/v1/items/{id}/playback-info", &["POST"]),
+    ("/api/v1/people/{id}", &["GET"]),
+    ("/api/v1/people/{id}/artwork", &["GET"]),
+    ("/api/v1/film-collections/{id}", &["GET"]),
+    ("/api/v1/film-collections/{id}/artwork", &["GET"]),
     // The profile's own marks, tastes and preferences (D124). The
     // handler keeps a token to its active profile, and off its PIN.
     ("/api/v1/items/{id}/mark", &["POST"]),
@@ -180,6 +184,10 @@ pub const BEARER_ROUTES: &[(&str, &[&str])] = &[
     ("/api/v1/items/{id}/download", &["POST"]),
     ("/api/v1/items/{id}/next-episodes", &["GET"]),
     ("/api/v1/sync/progress", &["POST"]),
+    // A TV, and the phones that are its remote (D190).
+    ("/api/v1/televisions", &["GET"]),
+    ("/api/v1/televisions/listen", &["POST"]),
+    ("/api/v1/televisions/{id}/orders", &["POST"]),
 ];
 
 /// Whether a device token may be used for `method` on the route
@@ -517,6 +525,35 @@ mod tests {
         for (route, _) in BEARER_ROUTES {
             assert!(!route.starts_with("/api/v1/admin/"), "{route}");
         }
+    }
+
+    /// The apps' own description of what they ask for, and the list, agree.
+    #[test]
+    fn what_the_apps_ask_for_is_open_to_a_device_token() {
+        let (mut path, mut asked) = ("", 0);
+        let mut lines = include_str!("../../../docs/mobile-api.yaml")
+            .lines()
+            .peekable();
+        while let Some(line) = lines.next() {
+            let indent = line.len() - line.trim_start().len();
+            let key = line.trim().trim_end_matches(':');
+            if indent == 2 {
+                path = key;
+            }
+            let method = match key {
+                "get" | "post" | "put" | "patch" | "delete" if indent == 4 => key.to_uppercase(),
+                _ => continue,
+            };
+            if lines.peek().is_some_and(|l| l.trim() == "security: []") {
+                continue; // Asked before signing in.
+            }
+            asked += 1;
+            assert!(
+                bearer_allowed(&method.parse().unwrap(), path),
+                "{method} {path}"
+            );
+        }
+        assert!(asked > 90, "only {asked} read");
     }
 
     #[test]

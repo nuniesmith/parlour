@@ -17,9 +17,11 @@ import Lists
 import More
 import Named
 import SideButton
+import Still
 import bookCount
 import byline
 import counts
+import entryLine
 import facts
 import heardLine
 import held
@@ -29,6 +31,7 @@ import lines
 import moved
 import oneHeld
 import ruled
+import toPlay
 import parlour.api.*
 
 @Stable
@@ -128,11 +131,12 @@ private fun Menu(title: String, acts: List<Pair<String, () -> Unit>>, close: () 
     } })
 
 @OptIn(ExperimentalLayoutApi::class)
-internal fun LazyListScope.playlist(api: Connection, page: Page, open: PlaylistPage, openBook: (String) -> Unit, openEpisode: (String) -> Unit, acts: MusicActs?,
-                                    gone: () -> Unit, change: (suspend () -> Unit) -> Unit) {
+internal fun LazyListScope.playlist(api: Connection, page: Page, open: PlaylistPage, openBook: (String) -> Unit, openEpisode: (String) -> Unit, openVideo: (Video) -> Unit,
+                                    watch: (Video, List<Video>) -> Unit, acts: MusicActs?, gone: () -> Unit, change: (suspend () -> Unit) -> Unit) {
     val playlist = open.playlist
     val entries = playlist.items.orEmpty()
     val songs = entries.mapNotNull { it.track }
+    val videos = entries.mapNotNull { it.video }
     // After a failure too: it may have changed somewhere else.
     fun edit(write: suspend () -> Unit) = change { try { write() } finally { open.playlist = api.phone.playlist(playlist.id) } }
     item(key = "playlist") {
@@ -154,7 +158,9 @@ internal fun LazyListScope.playlist(api: Connection, page: Page, open: PlaylistP
                     Button({ acts.play(songs, 0, false) }, Modifier.remoteFocus(startHere(page))) { Text("Play") }
                     SideButton({ acts.play(songs, null, true) }, Modifier.remoteFocus()) { Text("Shuffle") }
                 }
-                SideButton({ renaming = true }, Modifier.remoteFocus(page.left == null && songs.isEmpty())) { Text("Rename") }
+                // The remote comes back to it from the player.
+                videos.toPlay?.let { Button({ page.left = null; watch(it, videos) }, Modifier.remoteFocus(startHere(page))) { Text("Play") } }
+                SideButton({ renaming = true }, Modifier.remoteFocus(page.left == null && songs.isEmpty() && videos.isEmpty())) { Text("Rename") }
                 SideButton({ deleting = true }, Modifier.remoteFocus(), danger = true) { Text("Delete") }
             }
         }
@@ -164,7 +170,8 @@ internal fun LazyListScope.playlist(api: Connection, page: Page, open: PlaylistP
         val book = entry.book
         val episode = entry.episode
         val song = entry.track
-        val title = book?.title ?: episode?.title ?: song?.title.orEmpty()
+        val video = entry.video
+        val title = book?.title ?: episode?.title ?: song?.title ?: video?.title.orEmpty()
         var removing by remember { mutableStateOf(false) }
         fun remove() {
             open.next = (entries.getOrNull(index + 1) ?: entries.getOrNull(index - 1))?.id
@@ -172,6 +179,7 @@ internal fun LazyListScope.playlist(api: Connection, page: Page, open: PlaylistP
         }
         if (removing) Sure("Remove the last one?", "The playlist goes with it.", "Remove", { removing = false }, ::remove)
         val changes = listOfNotNull(
+            if (video != null) "Play from here" to { page.left = entry.id; watch(video, videos) } else null,
             if (index > 0) "Move up" to { edit { api.phone.orderPlaylist(playlist.id, entries.moved(index, -1)) } } else null,
             if (index < entries.lastIndex) "Move down" to { edit { api.phone.orderPlaylist(playlist.id, entries.moved(index, 1)) } } else null,
             "Remove from playlist" to { if (entries.size == 1) removing = true else remove() },
@@ -181,13 +189,13 @@ internal fun LazyListScope.playlist(api: Connection, page: Page, open: PlaylistP
         val next = open.next == entry.id
         if (song != null && acts != null) SongLine(acts, songs, songs.indexOf(song), changes = changes, next = next)
         else Row(Modifier.fillMaxWidth().ruled(), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).remoteFocus(back).clickable { page.left = entry.id; if (book != null) openBook(book.id) else episode?.let { openEpisode(it.id) } }
+            Row(Modifier.weight(1f).remoteFocus(back).clickable { page.left = entry.id; if (book != null) openBook(book.id) else if (video != null) openVideo(video) else episode?.let { openEpisode(it.id) } }
                 .padding(if (isTv) 6.dp else 0.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                if (book != null) BookCover(api, book, Modifier.width(52.dp)) else ShowCover(api, episode?.artworkUrl, episode?.showTitle.orEmpty(), Modifier.width(52.dp))
+                if (book != null) BookCover(api, book, Modifier.width(52.dp)) else if (video != null) Still(video) { WidePicture(api, video, it) } else ShowCover(api, episode?.artworkUrl, episode?.showTitle.orEmpty(), Modifier.width(52.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Quiet(book?.let { listOf(it.byline, it.heardLine).filter { part -> part.isNotEmpty() }.joinToString(" · ") }
-                        ?: episode?.let { "${it.showTitle} · ${it.facts}" }.orEmpty(), 2)
+                        ?: video?.entryLine ?: episode?.let { "${it.showTitle} · ${it.facts}" }.orEmpty(), 2)
                 }
             }
             RowMenu(title, changes, next)
@@ -221,12 +229,13 @@ internal fun AddToPlaylist(api: Connection, library: String?, book: String? = nu
     if (open) AddDialog(api, library, book, episode, album) { open = false }
 }
 
-/** Puts a book, a song, an episode or an album's songs in one of the profile's playlists of its library. */
+/** Puts something in one of the profile's playlists that take it, or a new one. [all]: what it adds
+ *  several of, as an album does its songs. */
 @Composable
-internal fun AddDialog(api: Connection, library: String, item: String? = null, episode: String? = null, album: String? = null, close: () -> Unit) {
+internal fun AddDialog(api: Connection, library: String, item: String? = null, episode: String? = null, album: String? = null, all: String? = "songs".takeIf { album != null }, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     var playlists by remember { mutableStateOf<List<Playlist>?>(null) }
-    /** Where it went from here: the server doesn't mark the playlists that hold an album. */
+    /** Where it went from here: the server doesn't mark the playlists that hold all of something. */
     var added by remember { mutableStateOf(emptySet<String>()) }
     var name by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -248,10 +257,10 @@ internal fun AddDialog(api: Connection, library: String, item: String? = null, e
     AlertDialog(close, { TextButton(close, Modifier.remoteFocus()) { Text("Done") } }, title = { Text("Add to playlist") }, text = {
         // On a TV nothing turns itself off, or the remote would lose its place.
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (playlists?.isEmpty() == true) Text("You have no playlists in this library yet.")
+            if (playlists?.isEmpty() == true) Text("No playlists to add it to yet.")
             playlists.orEmpty().forEachIndexed { i, playlist -> key(playlist.id) {
                 val has = playlist.contains == true || playlist.id in added
-                TextButton({ if (!has) attempt(if (album == null) "Could not add it." else "Could not add it. Its songs may all be in there already.") { add(playlist.id) } },
+                TextButton({ if (!has) attempt("Could not add it." + all?.let { " Its $it may all be in there already." }.orEmpty()) { add(playlist.id) } },
                     Modifier.fillMaxWidth().remoteFocus(remember { i == 0 }), enabled = isTv || !has) {
                     Text((if (has) "✓ " else "") + playlist.name, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(playlist.itemCount.toString())

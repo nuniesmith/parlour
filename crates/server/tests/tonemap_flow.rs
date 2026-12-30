@@ -11,12 +11,16 @@
 //! - With zscale's, it converts. The first segment served is tagged
 //!   BT.709, and a frame's mean luma is close to the SDR picture's (not
 //!   washed out, as PQ read as BT.709 is, nor crushed dark).
+//! - What the off-peak window made (T14) is served without FFmpeg: H.264
+//!   from the CPU, and HEVC from a card (D191, a script stands in for
+//!   one) to a device whose chip plays it.
 //!
 //! Ignored by default: needs PARLOUR_TEST_DATABASE_URL (a throwaway
 //! database) and ffmpeg/ffprobe on PATH.
 
 use std::net::SocketAddr;
 
+use parlour_transcode::BackendKind;
 use reqwest::header::{COOKIE, SET_COOKIE};
 use serde_json::{json, Value};
 use tokio::time::{sleep, Duration, Instant};
@@ -142,6 +146,9 @@ async fn tonemap_flow() {
          setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc",
         "-c:v",
         "libx265",
+        // About 4 Mb/s, so that every size is worth making.
+        "-crf",
+        "12",
         "-x265-params",
         "log-level=error",
         "-pix_fmt",
@@ -182,6 +189,8 @@ async fn tonemap_flow() {
     parlour_server::auth::bootstrap_admin(&pool, &cfg)
         .await
         .expect("bootstrap");
+    // D191: a card of which one viewer gets three encoders.
+    std::env::set_var("PARLOUR_NVENC_SESSIONS", "8");
     let mut state = parlour_server::http::AppState::new(pool.clone(), None, false);
     std::sync::Arc::get_mut(&mut state.playback)
         .expect("fresh playback state")
@@ -267,9 +276,7 @@ async fn tonemap_flow() {
     let item = items[0]["id"].as_str().expect("the film").to_string();
     parlour_server::transcoding::probe_now(&server, "admin").await;
     assert!(server.transcoding.software_works());
-    server
-        .transcoding
-        .fake_rate(parlour_transcode::BackendKind::Software, None);
+    server.transcoding.fake_rate(BackendKind::Software, None);
     let caps = json!({
         "direct": [{"container": "mp4", "video": ["h264"], "audio": ["aac"]}],
         "hls": {"video": ["h264"], "audio": ["aac"]},
@@ -297,7 +304,7 @@ async fn tonemap_flow() {
     // T14: prepare the same ladder before the first viewer arrives.
     server
         .transcoding
-        .fake_rate(parlour_transcode::BackendKind::Software, Some(500_000_000));
+        .fake_rate(BackendKind::Software, Some(500_000_000));
     let now = chrono::Utc::now();
     for _ in 0..2 {
         parlour_server::transcode::prewarm::tick(
@@ -376,5 +383,46 @@ async fn tonemap_flow() {
         (raw_mean - sdr_mean).abs() > 15.0,
         "unmapped {raw_mean:.1}, SDR {sdr_mean:.1}"
     );
+
+    // --- D191: a card makes the next window's copy in HEVC, at the sizes
+    // a device whose chip plays it gets.
+    let stopped = json!({
+        "item_id": item, "file_id": mapped["file_id"],
+        "transcode_id": mapped["transcode_id"], "position_ms": 0
+    });
+    let (status, _) = app
+        .json(Method::POST, "/api/v1/playback/stopped", Some(stopped))
+        .await;
+    assert_eq!(status, 204);
+    let card = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/card-ffmpeg.sh");
+    std::env::set_var("PARLOUR_FFMPEG", card);
+    server.transcoding.fake_works(BackendKind::Nvenc);
+    server.transcoding.fake_hevc(BackendKind::Nvenc, true);
+    let now = chrono::Utc::now();
+    parlour_server::transcode::prewarm::tick(&server, now, now + chrono::Duration::minutes(2))
+        .await
+        .unwrap();
+    std::env::set_var("PARLOUR_FFMPEG", fixtures.join("missing-encoder"));
+    let mut caps = caps.clone();
+    caps["hardware_hevc"] = json!(true);
+    let (status, hevc) = app
+        .json(Method::POST, &info_path, Some(json!({ "caps": caps })))
+        .await;
+    assert_eq!(status, 200, "{hevc}");
+    let master_url = hevc["stream_url"].as_str().unwrap();
+    let dir = master_url.rsplit_once('/').unwrap().0;
+    let master = String::from_utf8(app.ready(master_url).await).unwrap();
+    let sizes: Vec<_> = uris(&master)
+        .into_iter()
+        .filter_map(|variant| variant.split('/').next())
+        .collect();
+    assert_eq!(sizes, ["hevc-540p", "hevc-480p", "hevc-720p"], "{master}");
+    for variant in uris(&master) {
+        let rendition = variant.split('/').next().unwrap();
+        let playlist = String::from_utf8(app.ready(&format!("{dir}/{variant}")).await).unwrap();
+        for segment in uris(&playlist) {
+            app.ready(&format!("{dir}/{rendition}/{segment}")).await;
+        }
+    }
     let _ = std::fs::remove_dir_all(&fixtures);
 }

@@ -72,6 +72,11 @@ pub trait HwBackend: Send + Sync {
     /// The same encode, `secs` long (T11): timed, it says how fast this
     /// backend converts ([`budget::pixel_rate`]).
     fn timed_args(&self, secs: u32) -> Vec<String>;
+    /// A test encode to HEVC, when it can make that too for a device
+    /// whose chip plays it (D91, D191).
+    fn hevc_test_args(&self) -> Option<Vec<String>> {
+        None
+    }
     /// The picture its test writes, at [`TEST_FPS`]: what a timed
     /// encode's speed is counted in.
     fn test_size(&self) -> (u32, u32) {
@@ -270,6 +275,28 @@ const NVENC: [&str; 14] = [
     "0",
 ];
 
+/// The same for HEVC (D191): Main, at the same constant quality, and
+/// tagged `hvc1`, the only tag Apple's players take. The level is left to
+/// the encoder: 4.1, which the playlist names, is enough up to 60 fps.
+const NVENC_HEVC: [&str; 16] = [
+    "-c:v",
+    "hevc_nvenc",
+    "-preset",
+    "p4",
+    "-tune",
+    "hq",
+    "-profile:v",
+    "main",
+    "-tag:v",
+    "hvc1",
+    "-rc",
+    "vbr",
+    "-cq",
+    "23",
+    "-b:v",
+    "0",
+];
+
 /// VA-API's settings for every rung, the test encode's included (R9):
 /// High, and variable bitrate under each rung's `-maxrate` (D79). The
 /// average asked for is set per rung ([`vaapi_average`]). Explicit
@@ -365,6 +392,24 @@ pub const TEST_FPS: u32 = 24;
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Nvenc;
 
+impl Nvenc {
+    /// The software test's input, uploaded to the card, scaled there to
+    /// 720p, and encoded with `encoder`, keyframes and sound as
+    /// [`Nvenc::build_args`] does (R9).
+    fn trial(encoder: &[&str], secs: u32) -> Vec<String> {
+        let mut args = test_input(secs);
+        args.extend([
+            "-vf".into(),
+            "format=nv12,hwupload_cuda,scale_cuda=1280:720:format=nv12".into(),
+        ]);
+        args.extend(encoder.iter().map(|s| s.to_string()));
+        args.extend(keyframe_args(Some("-forced-idr")));
+        args.extend(sound_args(&parlour_core::ladder::H264_V1.audio));
+        args.extend(["-f", "null", "-"].map(String::from));
+        args
+    }
+}
+
 impl HwBackend for Nvenc {
     fn kind(&self) -> BackendKind {
         BackendKind::Nvenc
@@ -374,22 +419,14 @@ impl HwBackend for Nvenc {
         &["h264_nvenc", "aac"]
     }
 
-    /// The software test's input, uploaded to the card, scaled there to
-    /// 720p, and encoded with the same NVENC settings, keyframes and
-    /// sound as [`Nvenc::build_args`] (R9). It tests the driver, the
-    /// upload, `scale_cuda` and the encoder; not NVDEC, which a real
-    /// run tries first.
+    /// It tests the driver, the upload, `scale_cuda` and the encoder; not
+    /// NVDEC, which a real run tries first.
     fn timed_args(&self, secs: u32) -> Vec<String> {
-        let mut args = test_input(secs);
-        args.extend([
-            "-vf".into(),
-            "format=nv12,hwupload_cuda,scale_cuda=1280:720:format=nv12".into(),
-        ]);
-        args.extend(NVENC.iter().map(|s| s.to_string()));
-        args.extend(keyframe_args(Some("-forced-idr")));
-        args.extend(sound_args(&parlour_core::ladder::H264_V1.audio));
-        args.extend(["-f", "null", "-"].map(String::from));
-        args
+        Self::trial(&NVENC, secs)
+    }
+
+    fn hevc_test_args(&self) -> Option<Vec<String>> {
+        Some(Self::trial(&NVENC_HEVC, 1))
     }
 
     /// As [`Software::build_args`], on the card: NVDEC decodes when it
@@ -639,6 +676,12 @@ impl HwBackend for Software {
         args
     }
 
+    fn hevc_test_args(&self) -> Option<Vec<String>> {
+        let args = "-v error -f lavfi -i testsrc2=s=320x180:d=0.2 -c:v libx265 \
+                    -x265-params pools=2:log-level=error -f null -";
+        Some(args.split_whitespace().map(String::from).collect())
+    }
+
     /// - Seek the input to the start segment. Keep the init's offset
     ///   constant across runs; [`hls::align_fragment`] adds the seek.
     /// - The video is decoded once and `split` to the rungs. Each is
@@ -810,6 +853,8 @@ fn encode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
     }
     let encoder: &[&str] = match pipe {
         Pipeline::Cpu => &X264,
+        // All of a card's rungs are in one codec.
+        Pipeline::Nvenc { .. } if out.rungs[0].hevc() => &NVENC_HEVC,
         Pipeline::Nvenc { .. } => &NVENC,
         Pipeline::Vaapi { .. } => &VAAPI,
         Pipeline::Qsv { .. } => &QSV,
@@ -834,7 +879,7 @@ fn encode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
                 format!("{}k", vaapi_average(r.max_kbps)),
             ]);
         }
-        if r.hevc() {
+        if r.hevc() && pipe == Pipeline::Cpu {
             for (option, value) in [
                 ("c", "libx265"),
                 ("profile", "main"),
@@ -848,12 +893,14 @@ fn encode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
             ] {
                 args.extend([format!("-{option}:v:{i}"), value.to_owned()]);
             }
-            args.extend([
-                format!("-maxrate:v:{i}"),
-                format!("{}k", r.max_kbps),
-                format!("-bufsize:v:{i}"),
-                format!("{}k", r.max_kbps * 2),
-            ]);
+        }
+        args.extend([
+            format!("-maxrate:v:{i}"),
+            format!("{}k", r.max_kbps),
+            format!("-bufsize:v:{i}"),
+            format!("{}k", r.max_kbps * 2),
+        ]);
+        if r.hevc() {
             continue;
         }
         // `h264_vaapi` names level 4 `4`, where the others take `4.0`;
@@ -864,14 +911,7 @@ fn encode_args(job: &Job, pipe: Pipeline) -> Vec<String> {
             _ if qsv => r.level.to_string(),
             l => l,
         };
-        args.extend([
-            format!("-maxrate:v:{i}"),
-            format!("{}k", r.max_kbps),
-            format!("-bufsize:v:{i}"),
-            format!("{}k", r.max_kbps * 2),
-            format!("-level:v:{i}"),
-            level,
-        ]);
+        args.extend([format!("-level:v:{i}"), level]);
     }
     args.extend(keyframe_args(match pipe {
         Pipeline::Vaapi { .. } => None,
@@ -1169,6 +1209,42 @@ mod tests {
         assert!(
             !args.iter().any(|a| a == "-pix_fmt" || a == "libx264"),
             "{args:?}"
+        );
+    }
+
+    /// D191: the same in HEVC. Only the encoder's settings differ.
+    #[test]
+    fn nvenc_makes_hevc_for_an_hevc_ladder() {
+        let mut out = two_rungs(24.0);
+        let args = |out: &hls::Output| {
+            Nvenc
+                .build_args(&Job {
+                    src: "/m.mkv",
+                    out,
+                    start_segment: 7,
+                    run: 2,
+                    source: &facts("hevc", Some(10), None),
+                })
+                .join(" ")
+        };
+        let avc = args(&out);
+        for (rung, name) in out.rungs.iter_mut().zip(["hevc-540p", "hevc-1080p"]) {
+            rung.name = name;
+        }
+        let want = avc
+            .replace("h264_nvenc", "hevc_nvenc")
+            .replace("-profile:v high", "-profile:v main -tag:v hvc1")
+            .replace(" -level:v:0 3.1", "")
+            .replace(" -level:v:1 4.0", "")
+            .replace("name:", "name:hevc-")
+            .replace("name:hevc-audio", "name:audio");
+        assert_eq!(args(&out), want);
+        let test = Nvenc.hevc_test_args().unwrap().join(" ");
+        let same = Nvenc.test_args().join(" ");
+        assert_eq!(
+            test,
+            same.replace("h264_nvenc", "hevc_nvenc")
+                .replace("-profile:v high", "-profile:v main -tag:v hvc1")
         );
     }
 

@@ -75,7 +75,8 @@ How the script works:
   the restarted fragments must match the original init. It also checks
   a `Range` request, that two viewers at one point share a run, and
   four sign-ins competing for two FFmpegs. Allow space for the source
-  and both rungs.
+  and both rungs. No host needs an NVIDIA card: `fixtures/card-ffmpeg.sh`
+  stands in for one that works, there and in `tonemap_flow` (D191).
   `device_report_flow` makes VP8, VP9 and 10-bit HDR10 HEVC video and
   AC-3, E-AC-3, MP3, Opus and Vorbis sound. It needs the `libvpx`,
   `libvpx-vp9`, `libx265`, `ac3`, `eac3`, `libmp3lame`, `libopus` and

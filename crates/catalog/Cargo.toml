@@ -1,6 +1,6 @@
 [package]
 name = "parlour-catalog"
-version = "0.1.0"
+version.workspace = true
 description = "Parlour catalog: scanning, ffprobe ingest, matching, Emby import."
 edition.workspace = true
 rust-version.workspace = true

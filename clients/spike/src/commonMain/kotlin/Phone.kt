@@ -10,6 +10,9 @@ private val phoneWire = Json { ignoreUnknownKeys = true }
 /** What every phone, tablet and Fire TV plays. The server converts the rest. */
 internal const val PLAIN_CAPS = """{"caps":{"direct":[],"hls":{"video":["h264"],"audio":["aac"]}}}"""
 
+/** The same, for a device whose chip plays HEVC: what the server converts may come in that (D191). */
+internal const val PLAIN_HEVC_CAPS = """{"caps":{"hardware_hevc":true,"direct":[],"hls":{"video":["h264"],"audio":["aac"]}}}"""
+
 internal fun phoneOrigin(input: String): String {
     val address = input.trim().trimEnd('/')
     return if ("://" in address) address else "https://$address"
@@ -181,6 +184,12 @@ class Phone(private val client: String = "ios", private var token: String? = nul
     suspend fun detail(id: String) = phoneWire.decodeFromString<Video>(
         send("items/$id", null, checkNotNull(token)))
 
+    /** What someone is in (D186). */
+    suspend fun person(id: String) = phoneWire.decodeFromString<Person>(send("people/$id", null, checkNotNull(token)))
+
+    /** A film and its sequels (D187). */
+    suspend fun films(collection: Long) = phoneWire.decodeFromString<FilmCollection>(send("film-collections/$collection", null, checkNotNull(token)))
+
     /** The few episodes of a show this profile has yet to watch (D145). */
     internal suspend fun nextEpisodes(series: String) = phoneWire.decodeFromString<List<Video>>(
         send("items/$series/next-episodes", null, checkNotNull(token)))
@@ -253,7 +262,7 @@ class Phone(private val client: String = "ios", private var token: String? = nul
 
     suspend fun deletePlaylist(id: String) { request("DELETE", "playlists/$id", null, checkNotNull(token)) }
 
-    /** [item]: a book or a song. An [album] adds those of its songs that aren't in it yet. */
+    /** [item]: a book, a song, a film or an episode. An [album], a season or a show adds what isn't in it yet. */
     suspend fun addToPlaylist(id: String, item: String?, episode: String?, album: String? = null) {
         send("playlists/$id/items", buildJsonObject { item?.let { put("item_id", it) }; episode?.let { put("episode_id", it) }; album?.let { put("album_id", it) } }.toString(), checkNotNull(token))
     }
@@ -375,6 +384,20 @@ class Phone(private val client: String = "ios", private var token: String? = nul
         request(if (favourite) "PUT" else "DELETE", "radio/stations/$station/favourite", null, checkNotNull(token))
     }
 
+    /** This profile's TVs that are on, and what they play (D190). */
+    suspend fun televisions() = phoneWire.decodeFromString<List<Tv>>(send("televisions", null, checkNotNull(token)))
+
+    /** Has a TV do something. Answers once it did, or fails after five seconds. */
+    suspend fun order(tv: String, order: TvOrder) = phoneWire.decodeFromString<Tv>(
+        send("televisions/$tv/orders", phoneWire.encodeToString(order), checkNotNull(token)))
+
+    /** As a TV: says what plays, and waits up to 15 seconds for something to do. [done]: the last order it did. */
+    suspend fun listen(name: String, playing: TvPlaying?, done: String?) = phoneWire.decodeFromString<TvTold>(send("televisions/listen", buildJsonObject {
+        put("name", name)
+        playing?.let { put("playing", phoneWire.encodeToJsonElement(it)) }
+        put("done", done)
+    }.toString(), checkNotNull(token))).order
+
     /** A picture by the address the server gave for it. */
     suspend fun picture(url: String): String {
         require(url.startsWith("/api/v1/"))
@@ -485,10 +508,10 @@ class Phone(private val client: String = "ios", private var token: String? = nul
  *  (the caption picker's Cancel, a failed open) reports nothing and
  *  counts no play. What [keep] has plays from the device, also without
  *  the server. [edition]: a file of the one that was chosen (D158).
- *  [caps]: what this device plays as it is. */
+ *  [caps]: what this device plays as it is. [list]: the playlist it plays from (D189). */
 class PlaybackReports(private val phone: Phone, plan: Plan, private val keep: Keep? = null, private var edition: String? = null, private var caps: String = PLAIN_CAPS,
-                      private val clock: () -> Long = ::wallClock) {
-    var plan = plan
+                      private val list: List<Video> = emptyList(), private val clock: () -> Long = ::wallClock) {
+    var plan = plan.within(list)
         private set
     private var session: String? = null
     /** The first report, until it is answered. Sent again, the server would count another viewing. */
@@ -563,7 +586,7 @@ class PlaybackReports(private val phone: Phone, plan: Plan, private val keep: Ke
 
     /** Of a film in parts, this part again, wherever the saved place is. */
     private suspend fun same(audio: Int?) =
-        phone.plan(plan.itemId, audio, if (plan.part != null) plan.fileId else edition, plan.part?.index, caps).also { plan = it }
+        phone.plan(plan.itemId, audio, if (plan.part != null) plan.fileId else edition, plan.part?.index, caps).within(list).also { plan = it }
 
     /** The stream broke off at [position]. The server ends a conversion that nobody asks for, as
      *  during a long pause, so it is asked for again. One that never began to play, or that breaks
@@ -581,7 +604,7 @@ class PlaybackReports(private val phone: Phone, plan: Plan, private val keep: Ke
         return same(plan.audioStreamIndex)
     }
 
-    /** Ends this episode, or this part of a film, at [position] and opens the next. A lost stop
+    /** Ends this title, or this part of a film, at [position] and opens the next. A lost stop
      *  report doesn't keep the viewer from it. */
     suspend fun next(position: Long): Plan {
         val part = plan.nextPart
@@ -591,9 +614,9 @@ class PlaybackReports(private val phone: Phone, plan: Plan, private val keep: Ke
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (_: Exception) {}
         session = null; starting = null; begun = false
-        if (next == null) return phone.plan(plan.itemId, plan.audioStreamIndex, part!!.fileId, part.index, caps).also { plan = it }
+        if (next == null) return phone.plan(plan.itemId, plan.audioStreamIndex, part!!.fileId, part.index, caps).within(list).also { plan = it }
         edition = null
-        return (keep?.plan(next.id) ?: phone.plan(next.id, caps = caps)).also { plan = it }
+        return (keep?.plan(next.id) ?: phone.plan(next.id, caps = caps)).within(list).also { plan = it }
     }
 }
 

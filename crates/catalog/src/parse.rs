@@ -7,8 +7,9 @@
 //!   and `Some Show/Some Show Season 1/Episode 5.mkv` (M7);
 //! - `Some Show - Season 1/Some Show - 101 - The Episode.mkv` (D116);
 //! - `Some Show - S01E01-E02.mkv`, one item for both episodes (D134);
-//! - `Some Show 1x02.mkv`, and samples and extras folders (skipped by
-//!   rule, never catalogued).
+//! - `Some Show 1x02.mkv`;
+//! - samples, which are never catalogued, and trailers and other extras
+//!   ([`read_extra`], D188).
 //!
 //! Not grouped yet: a multi-part movie's `... - cd1.mkv` and
 //! `... - cd2.mkv` are two items (REVIEW-2026-12-11 M7, Doc-4).
@@ -35,7 +36,7 @@ use chrono::{Datelike, NaiveDate};
 pub const PARSE_VERSION: i32 = 5;
 
 /// What a file name says about the item it belongs to.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParsedName {
     pub title: String,
     pub year: Option<i32>,
@@ -615,33 +616,88 @@ pub fn is_sample(rel_path: &str) -> bool {
             .is_some_and(|rest| !rest.trim_start().starts_with(char::is_alphanumeric))
 }
 
-const EXTRA_DIRS: &[&str] = &[
-    "extras",
-    "extra",
-    "featurettes",
-    "deleted scenes",
-    "behind the scenes",
-    "trailers",
-    "interviews",
-    "scenes",
-    "shorts",
-    "other",
+/// The folders extras are in, and what each holds.
+const EXTRA_DIRS: &[(&str, &str)] = &[
+    ("extras", "Extra"),
+    ("extra", "Extra"),
+    ("featurettes", "Featurette"),
+    ("deleted scenes", "Deleted scene"),
+    ("behind the scenes", "Behind the scenes"),
+    ("trailers", "Trailer"),
+    ("interviews", "Interview"),
+    ("scenes", "Scene"),
+    ("shorts", "Short"),
+    ("other", "Extra"),
 ];
 
-/// Is this path an extra (extras/featurettes/trailers folders, or a
-/// `-trailer` file)? Extras are skipped by rule (C3). A folder `Shorts` or
-/// `Other` at the top of a library is a shelf of films.
-pub fn is_extra(rel_path: &str) -> bool {
-    let parts: Vec<&str> = rel_path.split('/').collect();
-    for (depth, dir) in parts[..parts.len().saturating_sub(1)].iter().enumerate() {
-        let dir = dir.to_lowercase();
-        let shelf = depth == 0 && matches!(dir.as_str(), "shorts" | "other");
-        if EXTRA_DIRS.contains(&dir.as_str()) && !shelf {
-            return true;
-        }
+/// What a path says of an extra (D188).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Extra {
+    /// "Trailer", "Deleted scene".
+    pub what: &'static str,
+    /// How many of the path's folders are its film's or show's.
+    pub(crate) title_dirs: usize,
+}
+
+/// A trailer or another extra: a video in a folder such as `Extras`, or a
+/// `-trailer` file. A folder `Shorts` or `Other` at the top of a library is a
+/// shelf of films.
+pub fn read_extra(rel_path: &str) -> Option<Extra> {
+    let (folders, file) = rel_path.rsplit_once('/').unwrap_or(("", rel_path));
+    let dirs: Vec<String> = folders
+        .split('/')
+        .filter(|d| !d.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    let holds = |depth: usize| {
+        let dir = dirs[depth].as_str();
+        let shelf = depth == 0 && matches!(dir, "shorts" | "other");
+        let found = EXTRA_DIRS.iter().find(|(name, _)| !shelf && *name == dir);
+        found.map(|(_, what)| *what)
+    };
+    let title_dirs = (0..dirs.len()).find(|&i| holds(i).is_some());
+    let trailer = without_trailer(file).map(|_| "Trailer");
+    Some(Extra {
+        what: trailer.or_else(|| (0..dirs.len()).rev().find_map(holds))?,
+        title_dirs: title_dirs.unwrap_or(dirs.len()),
+    })
+}
+
+/// The video a trailer's file is named after: `Heat.mkv` for
+/// `Heat-trailer.mkv`, and `.mkv` for `trailer.mkv`.
+pub(crate) fn without_trailer(name: &str) -> Option<String> {
+    const WORD: &str = "trailer";
+    let lower = name.to_ascii_lowercase();
+    let (stem, _) = lower.rsplit_once('.')?;
+    if stem == WORD {
+        return Some(name[WORD.len()..].to_string());
     }
-    let file = parts.last().copied().unwrap_or("").to_lowercase();
-    file.contains("-trailer.") || file.contains(".trailer.") || file.ends_with("-trailer")
+    let at = lower
+        .find("-trailer.")
+        .or_else(|| lower.find(".trailer."))?;
+    Some(format!("{}{}", &name[..at], &name[at + 1 + WORD.len()..]))
+}
+
+/// What an extra is called: the words of its file's name, without those of its
+/// film or show, or else what it is.
+pub(crate) fn extra_title(rel_path: &str, of: &ParsedName, what: &str) -> String {
+    let file = rel_path.rsplit('/').next().unwrap_or(rel_path);
+    let named = without_trailer(file);
+    let name = named.as_deref().unwrap_or(file);
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let found = words(stem);
+    let plain = plain_words(stem, &found);
+    let title = of.series_title.as_deref().unwrap_or(&of.title);
+    let own = plain_words(title, &words(title));
+    let mut start = 0;
+    if plain.starts_with(&own) {
+        let year = |w: &String| of.year.is_some_and(|y| *w == y.to_string());
+        start = own.len() + usize::from(plain.get(own.len()).is_some_and(year));
+    }
+    let left = found.get(start).map_or("", |&(at, _)| &stem[at..]);
+    Some(title_words(left, false))
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| what.to_string())
 }
 
 /// Parse one video file's library-relative path into a name.
@@ -1123,12 +1179,84 @@ mod tests {
         ] {
             assert!(!is_sample(title), "{title}");
         }
-        assert!(!is_extra("Shorts/Paperman (2012).mkv"));
-        assert!(is_extra("Paperman (2012)/Shorts/another.mkv"));
-        assert!(is_extra("Movie (2020)/Extras/deleted.mkv"));
-        assert!(is_extra("Show/Season 01/Featurettes/making.mkv"));
-        assert!(is_extra("Movie (2020)/Movie (2020)-trailer.mkv"));
-        assert!(!is_extra("Movie (2020)/Movie (2020).mkv"));
+    }
+
+    /// D188: what an extra is, the folder of its film or show, and its name.
+    #[test]
+    fn extras_say_what_they_are_and_whose() {
+        for (path, what, folder, title) in [
+            (
+                "Heat (1995)/Extras/Heat (1995) - Making of.mkv",
+                "Extra",
+                "Heat (1995)",
+                "Making of",
+            ),
+            (
+                "Heat (1995)/extras/Deleted Scenes/The.Bank.1080p.BluRay.x264-GRP.mkv",
+                "Deleted scene",
+                "Heat (1995)",
+                "The Bank",
+            ),
+            (
+                "Heat (1995)/Trailers/Heat 1995 Trailer 2.mp4",
+                "Trailer",
+                "Heat (1995)",
+                "Trailer 2",
+            ),
+            (
+                "Heat (1995)/Heat (1995)-trailer.mkv",
+                "Trailer",
+                "Heat (1995)",
+                "Trailer",
+            ),
+            (
+                "Heat.1995.Trailer.1080p.WEB-DL.mkv",
+                "Trailer",
+                "",
+                "Trailer",
+            ),
+            (
+                "Heat (1995)/Other/trailer.mkv",
+                "Trailer",
+                "Heat (1995)",
+                "Trailer",
+            ),
+            // *Heat* isn't the start of "Heating".
+            (
+                "Heat (1995)/Shorts/Heating up.mkv",
+                "Short",
+                "Heat (1995)",
+                "Heating up",
+            ),
+            (
+                "Shorts/Heat (1995)/Interviews/heat.mkv",
+                "Interview",
+                "Shorts/Heat (1995)",
+                "Interview",
+            ),
+        ] {
+            let read = read_extra(path).unwrap_or_else(|| panic!("{path}"));
+            assert_eq!(read.what, what, "{path}");
+            let dirs: Vec<&str> = path.split('/').collect();
+            assert_eq!(dirs[..read.title_dirs].join("/"), folder, "{path}");
+            let film = ParsedName {
+                title: "Heat".into(),
+                year: Some(1995),
+                ..Default::default()
+            };
+            assert_eq!(extra_title(path, &film, what), title, "{path}");
+        }
+        for film in [
+            "Heat (1995)/Heat (1995).mkv",
+            "Shorts/Paperman (2012).mkv",
+            "Other/Paperman (2012)/Paperman.mkv",
+            "Trailer Park Boys/Season 1/Trailer.Park.Boys.S01E01.mkv",
+        ] {
+            assert_eq!(read_extra(film), None, "{film}");
+        }
+        let show = parse_file_name("Night Desk/Season 1/Night Desk - S01E01 - Pilot.mkv");
+        let bloopers = "Night Desk/Season 1/Featurettes/Night.Desk.Bloopers.mkv";
+        assert_eq!(extra_title(bloopers, &show, "Featurette"), "Bloopers");
     }
 
     #[test]

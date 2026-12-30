@@ -65,6 +65,8 @@ pub const SCHEMA: &[Table] = &[
     Table::LeftOut { name: "recommendation_scores", why: "derived from local preferences and catalogue" },
     Table::LeftOut { name: "rec_impressions", why: "local recommendation measurements (D100)" },
     Table::LeftOut { name: "tmdb_recommendations", why: "rebuilt from TMDB details" },
+    Table::LeftOut { name: "film_collections", why: "rebuilt from TMDB details" },
+    Table::LeftOut { name: "film_collection_items", why: "rebuilt from TMDB details" },
     Table::LeftOut { name: "tmdb_trending", why: "global TMDB snapshots refresh daily" },
     Table::LeftOut { name: "profile_affinity", why: "derived from profile history" },
     Table::LeftOut { name: "affinity_pending", why: "local recomputation queue" },
@@ -301,6 +303,7 @@ pub const SCHEMA: &[Table] = &[
             ("id", Left("database id; people are unique by name")),
             ("name", Value("catalog.json items[].people[].name")),
             ("tmdb_id", Value("catalog.json items[].people[].tmdb_id")),
+            ("photo_url", Left("found again from TMDB details")),
         ],
     },
     Table::Carried {
@@ -633,13 +636,13 @@ pub const SCHEMA: &[Table] = &[
     },
     Table::LeftOut {
         name: "playlists",
-        why: "a profile's own playlists, per library (POD8, D35); per-profile audio state \
+        why: "a profile's own playlists (POD8, D35, D189); per-profile audio state \
               that D36(a)'s format v3 did not take up, so their place in the bundle is a \
               later format change; not in format v1 to v3",
     },
     Table::LeftOut {
         name: "playlist_items",
-        why: "a playlist's books, podcast episodes or songs in order (POD8); they go with \
+        why: "a playlist's books, podcast episodes, songs or videos in order (POD8); they go with \
               playlists, and episodes stay behind with podcast_episodes",
     },
     Table::LeftOut {

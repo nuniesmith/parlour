@@ -3,12 +3,16 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { api } from '$lib/api';
+  import AddToPlaylist from '$lib/AddToPlaylist.svelte';
   import Pill from '$lib/Pill.svelte';
   import Feedback from '$lib/Feedback.svelte';
   import ItemMatch from '$lib/ItemMatch.svelte';
+  import ListTile from '$lib/ListTile.svelte';
   import Rail from '$lib/Rail.svelte';
   import WatchedMark from '$lib/WatchedMark.svelte';
   import SegmentEditor from '$lib/SegmentEditor.svelte';
+  import Shelf from '$lib/Shelf.svelte';
+  import { onTvChange, remote } from '$lib/remote.svelte';
   import { session } from '$lib/session.svelte';
   import {
     artworkUrl,
@@ -72,6 +76,7 @@
     seasons = open && season?.data ? { [open]: season.data.children } : {};
   }
   let openSeason = $state<string | null>(null);
+  onTvChange(() => detail && void recount(detail.id));
 
   async function load(id: string) {
     detail = null;
@@ -115,6 +120,7 @@
     return [number, ep.title].filter(Boolean).join('. ');
   }
 
+  const there = $derived(remote.tv ? ' on TV' : '');
   const wide = $derived(detail && wideUrl(detail));
   const length = $derived(detail?.files.find((f) => f.duration_ms)?.duration_ms);
 
@@ -199,7 +205,7 @@
             <a
               class="btn primary big"
               href={`/watch/${detail.id}${edition ? `?file=${edition}` : ''}`}
-              >{detail.user_state?.position_ms ? 'Resume' : 'Play'}</a
+              >{detail.user_state?.position_ms ? 'Resume' : 'Play'}{there}</a
             >
             {#if detail.editions.length}
               <select class="pick" aria-label="Edition" bind:value={edition}>
@@ -215,7 +221,7 @@
           {#if next}
             <p class="actions">
               <a class="btn primary big" href={`/watch/${next.id}`}
-                >Play {episodeLabel(next.season_number, next.episode_number, null, next.episode_number_end, next.aired_on)}</a
+                >Play {episodeLabel(next.season_number, next.episode_number, null, next.episode_number_end, next.aired_on)}{there}</a
               >
             </p>
           {:else}
@@ -240,6 +246,9 @@
             </Pill>
           {/if}
           <Feedback {item} />
+          {#if item.available && item.kind !== 'extra'}
+            <AddToPlaylist libraryId={item.library_id} itemId={item.id} pill={item.title} />
+          {/if}
         </div>
         {#if problem}<p class="error" role="alert">{problem}</p>{/if}
         {#if detail.overview}<p class="overview">{detail.overview}</p>{/if}
@@ -248,15 +257,30 @@
   </div>
 
   {#if detail.cast.length}
-    <h2>Cast</h2>
-    <div class="cast">
-      {#each detail.cast as member (member.name)}
-        <div class="person">
-          <strong>{member.name}</strong>
-          {#if member.character_name}<span class="dim">as {member.character_name}</span>{/if}
+    <Shelf title="Cast">
+      {#each detail.cast as member}
+        <div class="member">
+          <ListTile
+            round
+            href={`/person/${member.id}`}
+            name={member.name}
+            sub={member.character_name ?? ''}
+            covers={member.photo ? [artworkUrl(member.photo)] : []}
+          />
         </div>
       {/each}
-    </div>
+    </Shelf>
+  {/if}
+
+  <Rail
+    title="Extras"
+    items={detail.extras}
+    wide
+    progressFor={(e) => (e.user_state?.position_ms && e.duration_ms ? e.user_state.position_ms / e.duration_ms : null)}
+  />
+
+  {#if detail.collection?.items}
+    <Rail title={detail.collection.name} href={`/film-collection/${detail.collection.id}`} items={detail.collection.items} />
   {/if}
 
   {#if detail.kind === 'series' && detail.children.length}
@@ -269,11 +293,12 @@
         </button>
         {#if openSeason === season.id}
           {#if seasons[season.id]}
-            <p class="season-mark">
+            <div class="season-mark">
               <button class="btn small" onclick={() => mark(season, { played: !season.user_state?.played })}>
                 {season.user_state?.played ? 'Mark season unwatched' : 'Mark season watched'}
               </button>
-            </p>
+              <AddToPlaylist libraryId={season.library_id} itemId={season.id} small />
+            </div>
             {@render episodeList(seasons[season.id])}
           {:else}
             <p class="dim">Loading episodes…</p>
@@ -337,7 +362,6 @@
   .hero {
     position: relative;
     border-radius: var(--radius);
-    overflow: hidden;
     background: var(--bg-raise);
     border: 1px solid var(--line);
   }
@@ -348,6 +372,7 @@
     right: 0;
     width: 72%;
     height: 100%;
+    border-radius: inherit;
     object-fit: cover;
     mask-image: linear-gradient(to right, transparent, rgb(0 0 0 / 0.8) 70%);
   }
@@ -366,13 +391,16 @@
     border-radius: var(--radius);
   }
   .marks {
+    position: relative;
     display: flex;
     flex-wrap: wrap;
     gap: 0.4rem;
     margin: 0.9rem 0;
   }
   .season-mark {
-    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
     padding: 0 1rem 0.8rem;
   }
   .show {
@@ -403,17 +431,11 @@
     flex-wrap: wrap;
     align-items: center;
   }
-  .cast {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-    gap: 0.7rem;
-  }
-  .person {
-    display: grid;
-    background: var(--bg-raise);
-    border: 1px solid var(--line);
-    border-radius: 0.6rem;
-    padding: 0.6rem 0.8rem;
+  .member {
+    flex: 0 0 104px;
+    font-size: 0.88rem;
+    min-width: 0;
+    scroll-snap-align: start;
   }
   .season {
     border: 1px solid var(--line);
@@ -543,7 +565,7 @@
     .marks {
       flex-wrap: nowrap;
       gap: 0;
-      margin-left: -1rem;
+      margin-inline: -0.5rem;
     }
   }
 </style>

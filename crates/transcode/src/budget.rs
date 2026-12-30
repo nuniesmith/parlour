@@ -88,7 +88,7 @@ pub fn usable(budget: Budget) -> u64 {
 pub enum Admission {
     /// Every rung fits.
     Whole,
-    /// Only this many of its rungs fit, the smallest first.
+    /// Only this many of its rungs fit, counted from the smallest.
     Fewer(usize),
     /// Not even its smallest rung fits.
     Full,
@@ -98,8 +98,15 @@ pub enum Admission {
 /// `used` of `budget` is taken by the sessions already converting:
 /// whole if it fits within [`usable`], otherwise as many of its smallest
 /// rungs as fit, otherwise not at all.
+///
+/// Of a card's sessions it takes at most half of what is free, but two
+/// when there are two (D191): the whole ladder is five, and two viewers
+/// would otherwise leave nothing for a third.
 pub fn admit(budget: Budget, used: u64, wanted: &[RungCost]) -> Admission {
-    let room = usable(budget).saturating_sub(used);
+    let mut room = usable(budget).saturating_sub(used);
+    if let Budget::Sessions(_) = budget {
+        room = room.min((room / 2).max(2));
+    }
     let mut taken = 0u64;
     let mut fit = 0;
     for rung in wanted {
@@ -160,6 +167,21 @@ mod tests {
         assert_eq!(admit(b, 11, &two), Admission::Full);
         // An override below one session admits nothing.
         assert_eq!(admit(Budget::Sessions(1), 0, &two), Admission::Full);
+    }
+
+    /// D191: four viewers of a five-size ladder at once, each new one
+    /// with fewer sizes, before a fifth is turned away.
+    #[test]
+    fn a_viewer_leaves_half_of_the_card_for_the_next() {
+        let b = Budget::Sessions(NVENC_SESSIONS);
+        let five = [P540; 5];
+        assert_eq!(admit(b, 0, &five), Admission::Whole);
+        assert_eq!(admit(b, 5, &five), Admission::Fewer(3));
+        assert_eq!(admit(b, 5 + 3, &five), Admission::Fewer(2));
+        assert_eq!(admit(b, 5 + 3 + 2, &five), Admission::Fewer(1));
+        assert_eq!(admit(b, 5 + 3 + 2 + 1, &five), Admission::Full);
+        // A ladder within half of it is whole.
+        assert_eq!(admit(b, 5, &five[..3]), Admission::Whole);
     }
 
     /// A throughput: 80% of what was measured.

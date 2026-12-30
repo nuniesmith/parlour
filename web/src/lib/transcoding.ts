@@ -109,8 +109,14 @@ export function encodeSpeed(x: number | null): string {
   return x < 1 ? `${shown}× real time, slower than playback` : `${shown}× real time`;
 }
 
-/** T8: the sizes a conversion makes, smallest first: `540p and 1080p`. */
+/** T8: the sizes a conversion makes, smallest first: `540p and 1080p`.
+ *  Those in HEVC, which the server calls `hevc-540p`, come last and say so. */
 export function sizesLine(rungs: string[]): string {
-  if (rungs.length <= 1) return rungs[0] ?? '';
-  return `${rungs.slice(0, -1).join(', ')} and ${rungs[rungs.length - 1]}`;
+  const list = (names: string[]) =>
+    names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+  const inHevc = (rung: string) => rung.startsWith('hevc-');
+  const hevc = list(rungs.filter(inHevc).map((rung) => rung.slice('hevc-'.length)));
+  return [list(rungs.filter((rung) => !inHevc(rung))), hevc && `${hevc} in HEVC`]
+    .filter(Boolean)
+    .join(', ');
 }

@@ -9,7 +9,7 @@ class FindingTest {
 
     @Test fun libraryPagesContinueUntilAShortOne() = runTest {
         val asked = mutableListOf<String?>()
-        val titles = LibraryTitles({ error("not asked") }) { _, after ->
+        val titles = LibraryTitles("l", { error("not asked") }) { _, after ->
             asked.add(after)
             val start = after?.toInt()?.plus(1) ?: 0
             (start until minOf(start + LIBRARY_PAGE, 2 * LIBRARY_PAGE)).map { video("$it") }
@@ -24,7 +24,7 @@ class FindingTest {
 
     @Test fun aPageOfTheOldOrderIsDropped() = runTest {
         val old = CompletableDeferred<List<Video>>()
-        val titles = LibraryTitles({ error("not asked") }) { filter, _ -> if (filter.sort == "title") old.await() else listOf(video(filter.query)) }
+        val titles = LibraryTitles("l", { error("not asked") }) { filter, _ -> if (filter.sort == "title") old.await() else listOf(video(filter.query)) }
         val late = launch { titles.more() }
         runCurrent()
         titles.show(titles.filter.copy(sort = "year"))
@@ -68,7 +68,7 @@ class FindingTest {
         val at = TitleFilter(genre = "Drama", from = 'H')
         assertEquals("sort=title&from=H&genre=Drama", at.query)
         assertEquals("sort=year&genre=Drama", at.copy(sort = "year").query)
-        val titles = LibraryTitles({ error("not asked") }) { _, _ -> listOf(video("a"), video("b").copy(year = 1999)) }
+        val titles = LibraryTitles("l", { error("not asked") }) { _, _ -> listOf(video("a"), video("b").copy(year = 1999)) }
         titles.more()
         titles.learned(Video(id = "b", title = "b", kind = "movie", userState = UserState(played = true, isFavorite = false)))
         titles.learned(video("elsewhere"))
@@ -148,6 +148,21 @@ class FindingTest {
         assertEquals("5 Mar 2024", dated.copy(title = "5 Mar 2024").listed)
         assertFalse(found.foundNothing)
         assertTrue(found.copy(episodes = emptyList()).foundNothing)
+    }
+
+    /** D186 */
+    @Test fun someonesPageGroupsAndCountsTheirTitles() = runTest {
+        val paths = mutableListOf<String>()
+        val phone = Phone { _, path, _, _ ->
+            paths.add(path)
+            if (path == "profiles") "[]" else """{"id":"p","name":"Ann","photo":null,"items":[{"id":"b","kind":"audiobook","title":"Tides"},
+                {"id":"m2","kind":"movie","title":"Two"},{"id":"s","kind":"series","title":"Bay"},{"id":"m1","kind":"movie","title":"One"}]}"""
+        }
+        phone.restore("""{"token":"fixture"}""")
+        val person = phone.person("p")
+        assertEquals("people/p", paths.last())
+        assertEquals(listOf("Films" to listOf("m2", "m1"), "Shows" to listOf("s"), "Books" to listOf("b")), person.shelves.map { (name, titles) -> name to titles.map { it.id } })
+        assertEquals("2 films · 1 show · 1 book", person.counts)
     }
 
     @Test fun factsShowOnlyWhatIsKnown() {

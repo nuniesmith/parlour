@@ -1,6 +1,6 @@
 [package]
 name = "parlour-transcode"
-version = "0.1.0"
+version.workspace = true
 description = "Parlour transcoding: FFmpeg command building and hardware backends."
 edition.workspace = true
 rust-version.workspace = true

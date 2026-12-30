@@ -8,8 +8,8 @@
 //!   profile's whole state, marked `reset`.
 //!
 //! **What it carries** (D35): book and episode progress (finished and
-//! the hide flag included), bookmarks, the profile's playlists, the
-//! collections of its libraries, its listening sessions (with the stats
+//! the hide flag included), bookmarks, the profile's playlists except those
+//! of films and episodes (D189), the collections of its libraries, its listening sessions (with the stats
 //! when they changed), and the shows and episodes of the podcasts
 //! libraries it can reach. Deletions come as tombstones (`deleted`). The
 //! Up Next queue, playback speed, sleep timer and skip intervals stay on

@@ -1,11 +1,12 @@
 <script lang="ts">
-  // POD8 (D35): one of this profile's playlists — its books, episodes or songs
-  // in order, with Play / Open, move up and down, remove, rename and
+  // POD8 (D35): one of this profile's playlists — its books, episodes, songs,
+  // or films and shows' episodes (D189), in order, with Play / Open, move up and down, remove, rename and
   // delete. A playlist is the profile's own: any other profile gets the
   // API's 404, read here as "not found". Entries the profile can't reach
   // (no grant, or an explicit show with D41's flag off) aren't shown.
   // Removing the last entry deletes the playlist, as Audiobookshelf does.
-  // Songs play on from the one pressed in the music bar (D147). Playing
+  // Songs play on from the one pressed in the music bar (D147), and films and
+  // episodes in the player, which is told the playlist. Playing
   // books or episodes in order waits for the persistent player bar
   // (UI-AUDIO-REFERENCE §4.2); each opens its own player.
   import { goto } from '$app/navigation';
@@ -16,10 +17,14 @@
   import More from '$lib/More.svelte';
   import type { Track } from '$lib/music';
   import { music, playerQuery } from '$lib/musicPlayer.svelte';
+  import { onTvChange } from '$lib/remote.svelte';
   import ShowArt from '$lib/ShowArt.svelte';
   import TrackList from '$lib/TrackList.svelte';
+  import WatchedMark from '$lib/WatchedMark.svelte';
   import {
+    artworkUrl,
     episodeFraction,
+    episodeLabel,
     episodeState,
     formatDate,
     formatLength,
@@ -27,6 +32,7 @@
     posterUrl,
     type PlaylistDetail,
     type PlaylistEntry,
+    watchedLabel,
   } from '$lib/types';
 
   let playlist = $state<PlaylistDetail | null>(null);
@@ -52,6 +58,8 @@
       error = null;
     } else error = r.error ?? 'Could not load this playlist.';
   }
+
+  onTvChange(load);
 
   $effect(() => {
     void id;
@@ -137,7 +145,7 @@
   }
 
   function entryTitle(e: PlaylistEntry): string {
-    return e.book?.title ?? e.episode?.title ?? '';
+    return (e.book ?? e.episode ?? e.video)?.title ?? '';
   }
 
   function entryLine(e: PlaylistEntry): string {
@@ -159,21 +167,40 @@
           : formatLength(ep.length_ms);
       return [ep.show_title, formatDate(ep.published_at), len].filter(Boolean).join(' · ');
     }
+    if (e.video) {
+      const v = e.video;
+      const place = v.user_state?.position_ms;
+      return [
+        v.series_title ?? v.year,
+        episodeLabel(v.season_number, v.episode_number, null, v.episode_number_end, v.aired_on),
+        place && v.duration_ms ? `${formatLength(v.duration_ms - place)} left` : formatLength(v.duration_ms),
+        watchedLabel(v),
+      ]
+        .filter(Boolean)
+        .join(' · ');
+    }
     return '';
   }
 
   const songs = $derived((playlist?.items ?? []).flatMap((e): Track[] => (e.track ? [e.track] : [])));
-  /** The library's page that lists its playlists. */
-  const back = $derived(
-    playlist &&
-      `/library/${playlist.library_id}${{ audiobooks: '?view=collections', music: '?view=playlists', podcasts: '' }[playlist.library_kind]}`,
-  );
+  const videos = $derived((playlist?.items ?? []).flatMap((e) => (e.video ? [e.video] : [])));
+  /** Where Play starts: the first one not watched to its end, or the first. */
+  const upNext = $derived(videos.find((v) => !v.user_state?.played || v.user_state.position_ms > 0) ?? videos[0]);
+  /** The page that lists it: its library's, or the first title's. */
+  const back = $derived.by(() => {
+    const library = playlist?.library_id ?? videos[0]?.library_id;
+    if (!playlist || !library) return null;
+    const view = { audiobooks: '?view=collections', podcasts: '', music: '?view=playlists', videos: '?view=playlists' };
+    return `/library/${library}${view[playlist.library_kind]}`;
+  });
 
   function titleHref(e: PlaylistEntry): string {
+    if (e.video) return `/item/${e.video.id}`;
     return e.book ? `/book/${e.book.id}` : `/episode/${e.episode?.id}`;
   }
 
   function playHref(e: PlaylistEntry): string {
+    if (e.video) return `/watch/${e.video.id}?playlist=${id}`;
     return e.book ? `/book/${e.book.id}?play=1` : `/episode/${e.episode?.id}?play=1`;
   }
 
@@ -182,6 +209,7 @@
 
 {#snippet changes(i: number)}
   {@const items = playlist?.items ?? []}
+  {#if items[i].video}<a href={playHref(items[i])}>Play from here</a>{/if}
   <button type="button" disabled={busy || i === 0} onclick={() => move(i, -1)}>Move up</button>
   <button type="button" disabled={busy || i === items.length - 1} onclick={() => move(i, 1)}
     >Move down</button
@@ -199,9 +227,8 @@
 {:else}
   <header class="head">
     <p class="kicker">
-      <a href={back}
-        >{playlist.library_name}</a
-      > · Playlist
+      {#if back}<a href={back}>{playlist.library_name ?? 'Playlists'}</a>{/if}
+      {#if playlist.library_name}· Playlist{/if}
     </p>
     {#if editing}
       <form class="edit" onsubmit={saveEdit}>
@@ -229,6 +256,8 @@
         {#if songs.length}
           <button class="btn primary" type="button" onclick={() => music.play(songs)}>Play</button>
           <button class="btn" type="button" onclick={() => music.play(songs, null, true)}>Shuffle</button>
+        {:else if upNext}
+          <a class="btn primary" href={`/watch/${upNext.id}?playlist=${id}`}>Play</a>
         {/if}
         <button class="btn" type="button" onclick={startEdit} bind:this={rename}>Rename</button>
         <button class="btn danger" type="button" onclick={deletePlaylist}>Delete</button>
@@ -240,15 +269,16 @@
 
   {#if playlist.items.length === 0}
     <p class="dim">
-      Nothing here yet. Use “Add to playlist” on {holds.a} of
-      {playlist.library_name}.
+      Nothing here yet. Use “Add to playlist” on {holds.a}{playlist.library_name
+        ? ` of ${playlist.library_name}`
+        : ''}.
     </p>
   {:else if songs.length === playlist.items.length}
     <div class="entries"><TrackList tracks={songs} {changes} /></div>
   {:else}
     <ol class="entries" aria-label="In this playlist">
       {#each playlist.items as e, i (e.id)}
-        <li class="entry" data-entry-id={e.id} data-title={entryTitle(e)}>
+        <li class="entry" class:video={e.video} data-entry-id={e.id} data-title={entryTitle(e)}>
           <span class="pos dim">{i + 1}</span>
           {#if e.book}
             <ShowArt url={e.book.has_cover ? posterUrl(e.book.id) : null} title={e.book.title} size="sm" />
@@ -257,12 +287,22 @@
               <ShowArt url={e.episode.artwork_url} title={e.episode.show_title} size="sm" />
               <EpisodeMark status={episodeState(e.episode.progress)} fraction={episodeFraction(e.episode)} />
             </span>
+          {:else if e.video}
+            {@const v = e.video}
+            {@const picture = v.wide_artwork ? artworkUrl(v.wide_artwork) : v.poster_item_id && posterUrl(v.poster_item_id, true)}
+            <span class="still">
+              {#if picture}<img src={picture} alt="" loading="lazy" />{/if}
+              <WatchedMark item={v} />
+              {#if v.user_state?.position_ms && v.duration_ms}
+                <span class="part" style={`width: ${Math.min(100, (v.user_state.position_ms / v.duration_ms) * 100)}%`}></span>
+              {/if}
+            </span>
           {/if}
           <span class="main">
             <a class="title" href={titleHref(e)}>{entryTitle(e)}</a>
             <span class="dim small">{entryLine(e)}</span>
           </span>
-          <a class="btn small primary" href={playHref(e)} aria-label={`Play “${entryTitle(e)}”`}>Play</a>
+          <a class="btn small primary play" href={playHref(e)} aria-label={`Play “${entryTitle(e)}”`}>Play</a>
           <More of={entryTitle(e)}>{#snippet children()}{@render changes(i)}{/snippet}</More>
         </li>
       {/each}
@@ -325,6 +365,29 @@
     align-items: center;
     gap: 0.3rem;
   }
+  .video {
+    grid-template-columns: 1.6rem 8rem 1fr auto auto;
+  }
+  .still {
+    position: relative;
+    aspect-ratio: 16 / 9;
+    border-radius: 0.5rem;
+    overflow: hidden;
+    background: linear-gradient(160deg, #2a3350, #171c2a);
+  }
+  .still img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .part {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    height: 4px;
+    background: var(--accent);
+  }
   .main {
     display: grid;
     gap: 0.15rem;
@@ -342,6 +405,13 @@
       grid-template-columns: 3.2rem 1fr auto auto;
       gap: 0.6rem;
       padding-inline: 0;
+    }
+    /* Its menu plays it too. */
+    .video {
+      grid-template-columns: 7rem 1fr auto;
+    }
+    .video .play {
+      display: none;
     }
     .pos {
       display: none;

@@ -66,17 +66,19 @@ async fn stub_movie(AxumPath(id): AxumPath<i64>) -> Result<Json<Value>, axum::ht
             "keywords":{"keywords":[{"name":"coast"}]},"vote_count":78,
             "recommendations":{"results":[{"id":45},{"id":8}]},"similar":{"results":[{"id":9}]},
             "poster_path": "/poster101.jpg", "backdrop_path": "/backdrop101.jpg",
+            "belongs_to_collection": {"id": 70, "name": "Tale Collection", "poster_path": "/tales.png"},
             "genres": [{"name": "Drama"}],
             "external_ids": {"imdb_id": "tt0000101", "tvdb_id": null},
             "release_dates": {"results": [
                 {"iso_3166_1": "US", "release_dates": [{"certification": "PG"}]}
             ]},
             "credits": {"cast": [
-                {"name": "Ada Actor", "character": "Lead", "order": 0, "id": 501}
+                {"name": "Ada Actor", "character": "Lead", "order": 0, "id": 501, "profile_path": "/ada.png"}
             ]}
         }),
         201 | 202 => json!({
             "id": id, "title": "Ambiguous Tale", "release_date": "2020-01-01",
+            "belongs_to_collection": {"id": 70, "name": "Tale Collection", "poster_path": "/tales.png"},
             "overview": "One of them.", "runtime": 88, "vote_average": 6.0,
             "poster_path": "/poster201.jpg",
             "genres": [{"name": "Comedy"}],
@@ -120,9 +122,13 @@ async fn stub_season(
     ]})))
 }
 
+const PHOTO: &[u8] = b"\x89PNG\r\n\x1a\nAda";
+
 async fn stub_image(AxumPath((size, file)): AxumPath<(String, String)>) -> Vec<u8> {
-    let _ = (size, file);
-    b"FAKEJPEGDATA".to_vec()
+    match (size.as_str(), file.as_str()) {
+        ("w300", "ada.png" | "tales.png") => PHOTO.to_vec(),
+        _ => b"FAKEJPEGDATA".to_vec(),
+    }
 }
 
 fn stub_app() -> Router {
@@ -415,12 +421,42 @@ async fn metadata_flow_end_to_end() {
     .await
     .unwrap();
     assert_eq!(ranked, [45, 8, 9]);
-    sqlx::query("DELETE FROM tmdb_recommendations WHERE item_id=$1")
+    // D186: the match says where Ada's picture is. A title matched before that
+    // was kept learns it from the refresh, unless its Ada is someone else.
+    // D187: so it is with a film's collection.
+    let placed = async || -> Vec<(i64, String)> {
+        sqlx::query_as(
+            "SELECT collection_id, released_on::text FROM film_collection_items WHERE item_id=$1",
+        )
         .bind(film)
-        .execute(&pool)
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+    for (is, was, learns) in [(501, "matched", true), (777, "", false), (501, "", true)] {
+        if was.is_empty() {
+            sqlx::query("UPDATE people SET tmdb_id=$1,photo_url=NULL WHERE name='Ada Actor'")
+                .bind(is)
+                .execute(&pool)
+                .await
+                .unwrap();
+            for forget in [
+                "DELETE FROM tmdb_recommendations WHERE item_id=$1",
+                "DELETE FROM film_collection_items WHERE item_id=$1",
+            ] {
+                sqlx::query(forget).bind(film).execute(&pool).await.unwrap();
+            }
+            refresh(&pool, &tmdb).await.unwrap();
+        }
+        assert_eq!(placed().await, [(70, "2021-05-01".to_string())]);
+        let known: bool = sqlx::query_scalar(
+            "SELECT photo_url LIKE '%/images/w300/ada.png' IS TRUE FROM people WHERE name='Ada Actor'",
+        )
+        .fetch_one(&pool)
         .await
         .unwrap();
-    refresh(&pool, &tmdb).await.unwrap();
+        assert_eq!(known, learns, "{is} {was}");
+    }
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT count(*) FROM tmdb_trending WHERE ids='{89,2}'")
             .fetch_one(&pool)
@@ -575,6 +611,50 @@ async fn metadata_flow_end_to_end() {
         .iter()
         .any(|i| i["kind"] == json!("poster") && i["variant"] == json!("original")));
 
+    // D186: the cast leads to each person's page, and their picture.
+    let ada = &detail["cast"][0];
+    assert_eq!(ada["name"], json!("Ada Actor"));
+    let page = format!("people/{}", ada["id"].as_str().unwrap());
+    assert_eq!(ada["photo"], json!(format!("{page}/artwork")));
+    let (s, person) = client
+        .req(
+            reqwest::Method::GET,
+            &format!("/api/v1/{page}"),
+            Some(&cookie),
+            None,
+        )
+        .await;
+    assert_eq!(s, 200, "{person}");
+    assert_eq!(
+        (&person["name"], &person["photo"]),
+        (&ada["name"], &ada["photo"])
+    );
+    assert_eq!(person["items"][0]["id"], json!(movie_id));
+    // Without the film there is nothing to show her for.
+    for (max_rating, status) in [(None, 200), (Some("G"), 404)] {
+        sqlx::query("UPDATE library_access SET max_rating=$1")
+            .bind(max_rating)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let photo = client
+            .http
+            .get(format!("{}/api/v1/{page}/artwork", client.base))
+            .header("Cookie", format!("parlour_session={cookie}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(photo.status(), status);
+        if status == 200 {
+            assert_eq!(photo.headers()["content-type"], "image/png");
+            assert_eq!(photo.bytes().await.unwrap(), PHOTO);
+        }
+    }
+    sqlx::query("UPDATE library_access SET max_rating=NULL")
+        .execute(&pool)
+        .await
+        .unwrap();
+
     // Series: episode got the provider title/overview.
     let (_, show) = client
         .req(
@@ -681,6 +761,23 @@ async fn metadata_flow_end_to_end() {
         .iter()
         .any(|i| i["kind"] == json!("poster")
             && i["path"].as_str().map(|p| !p.is_empty()) == Some(true)));
+    // D187: its second film makes it a collection, with a poster of its own.
+    let tales = &detail["collection"];
+    assert_eq!(tales["film_count"], 2, "{tales}");
+    assert_eq!(tales["items"][0]["title"], "Test Movie");
+    let poster = client
+        .http
+        .get(format!(
+            "{}/api/v1/{}",
+            client.base,
+            tales["picture"].as_str().unwrap()
+        ))
+        .header("Cookie", format!("parlour_session={cookie}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(poster.status(), 200);
+    assert_eq!(poster.bytes().await.unwrap(), PHOTO);
     // Nobody is told where files and pictures lie, and only an admin why a
     // file couldn't be read, which names its place (R25-32).
     let broken = "UPDATE media_files SET probe_error = path WHERE item_id = $1::uuid";

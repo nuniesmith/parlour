@@ -82,6 +82,7 @@ internal object Icons {
     val home = icon("M4 11 L12 4 L20 11 V20 H14.5 V14 H9.5 V20 H4 Z")
     val search = icon("M4.5 10.5 A6 6 0 1 0 16.5 10.5 A6 6 0 1 0 4.5 10.5 M15 15 L20 20")
     val tv = icon("M3.5 7.5 H20.5 V19 H3.5 Z M8 3.5 L12 7.5 L16 3.5")
+    val screen = icon("M3 5 H21 V16.5 H3 Z M8.5 20 H15.5 M10.3 8 L14.8 10.75 L10.3 13.5 Z")
     val download = icon("M12 4 V15 M7.5 10.5 L12 15 L16.5 10.5 M4.5 19.5 H19.5")
     val settings = icon("M4 7 H11 M15 7 H20 M11 7 A2 2 0 1 0 15 7 A2 2 0 1 0 11 7 M4 17 H7 M11 17 H20 M7 17 A2 2 0 1 0 11 17 A2 2 0 1 0 7 17")
     val film = icon("M4 5 H20 V19 H4 Z M8 5 V19 M16 5 V19 M4 12 H20")
@@ -108,6 +109,7 @@ internal object Icons {
     val check = icon("M5 12.5 L10 17.5 L19.5 7")
     val compass = icon("M3.5 12 A8.5 8.5 0 1 0 20.5 12 A8.5 8.5 0 1 0 3.5 12 M15.5 8.5 L13.5 13.5 L8.5 15.5 L10.5 10.5 Z")
     val more = icon("M5.4 12 A.6 .6 0 1 0 6.6 12 A.6 .6 0 1 0 5.4 12 M11.4 12 A.6 .6 0 1 0 12.6 12 A.6 .6 0 1 0 11.4 12 M17.4 12 A.6 .6 0 1 0 18.6 12 A.6 .6 0 1 0 17.4 12")
+    val playlist = icon("M4 6 H16 M4 11 H16 M4 16 H10 M17 13.5 V20.5 M13.5 17 H20.5")
     val lock = icon("M6 11 H18 V20 H6 Z M8.5 11 V8 A3.5 3.5 0 0 1 15.5 8 V11")
     val star = icon("M12 3.8 L14.5 9.2 L20.4 9.9 L16 14 L17.2 19.8 L12 16.9 L6.8 19.8 L8 14 L3.6 9.9 L9.5 9.2 Z")
     private const val THUMB = "M3 10 H7 V21 H3 Z M7 10 L12 2 C15 2 15 5 14 9 H19 Q22 9 21 13 L19 19 Q18.5 21 16 21 H7"
@@ -183,17 +185,18 @@ internal fun TabBar(tabs: List<Tab>, chosen: Tab, enabled: Boolean, choose: (Tab
 
 /** A row's heading. [all]: the page the row is a part of. */
 @Composable
-internal fun RowTitle(title: String, all: (() -> Unit)? = null) =
-    Row((if (all == null) Modifier else Modifier.clip(RoundedCornerShape(6.dp)).clickable(role = Role.Button, onClick = all)).semantics(mergeDescendants = true) { heading() }) {
+internal fun RowTitle(title: String, all: (() -> Unit)? = null, modifier: Modifier = Modifier) =
+    Row((if (all == null) modifier else modifier.clip(RoundedCornerShape(6.dp)).clickable(role = Role.Button, onClick = all)).semantics(mergeDescendants = true) { heading() }) {
         Text(title, style = MaterialTheme.typography.titleLarge)
         if (all != null) Text("  ›", Modifier.clearAndSetSemantics {}, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleLarge)
     }
 
-/** Home's first line on a phone: whose Home it is, too. */
+/** Home's first line on a phone: whose Home it is, too. [tvs]: opens the TVs it can play on (D190). */
 @Composable
-internal fun HomeHead(viewer: Viewer?, enabled: Boolean, settings: () -> Unit) =
-    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-        Text("Parlour", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.headlineMedium)
+internal fun HomeHead(viewer: Viewer?, enabled: Boolean, remote: Remote?, tvs: () -> Unit, settings: () -> Unit) =
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+        Text("Parlour", Modifier.weight(1f), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.headlineMedium)
+        if (remote != null) TvButton(remote, enabled, tvs)
         if (viewer != null) Avatar(viewer, Modifier.clip(CircleShape).clickable(enabled = enabled, role = Role.Button, onClick = settings)
             .clearAndSetSemantics { contentDescription = "Settings for ${viewer.name}"; role = Role.Button; onClick { settings(); true } })
     }
@@ -314,23 +317,23 @@ internal fun StandIn(title: String, letters: String = title.take(1).uppercase(),
     if (named) Text(title, Modifier.padding(horizontal = 10.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
 }
 
-/** How much of it was watched, from 0 to 1; null when its length isn't known. */
-internal val Video.watched get() = durationMs?.takeIf { it > 0 }?.let { ((positionMs ?: 0).toFloat() / it).coerceIn(0f, 1f) }
+/** How much of it was watched, up to 1; null for none of it, or when its length isn't known. */
+internal val Video.watched get() = durationMs?.takeIf { it > 0 }?.let { ((positionMs ?: userState?.positionMs ?: 0).toFloat() / it).coerceAtMost(1f) }?.takeIf { it > 0 }
 
-/** One of Continue watching: a wide picture with its place along the bottom. */
+/** One of Continue watching, or an extra: a wide picture with its place along the bottom. */
 @Composable
-internal fun WideCard(video: Video, modifier: Modifier, enabled: Boolean, open: (Video) -> Unit, picture: @Composable (Modifier) -> Unit) =
-    Column(modifier.clickable(enabled = enabled) { open(video) }) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface)) {
-            if (video.wideArtwork == null && video.posterId == null) StandIn(video.seriesTitle ?: video.title, named = true) else picture(Modifier.fillMaxSize())
-            video.watched?.let { PlaceBar(it, "${(it * 100).toInt()}% watched") }
-            if (video.available == false) Unavailable()
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(video.seriesTitle ?: video.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(video.tileLine,
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+internal fun WideFace(video: Video, picture: @Composable (Modifier) -> Unit) {
+    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface)) {
+        if (video.wideArtwork == null && video.posterId == null) StandIn(video.seriesTitle ?: video.title, named = true) else picture(Modifier.fillMaxSize())
+        video.watched?.let { PlaceBar(it, "${(it * 100).toInt()}% watched") }
+        WatchedMark(video)
+        if (video.available == false) Unavailable()
     }
+    Spacer(Modifier.height(8.dp))
+    Text(video.seriesTitle ?: video.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(video.tileLine,
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
 
 @Composable
 internal fun Avatar(viewer: Viewer, modifier: Modifier = Modifier, letter: TextStyle = MaterialTheme.typography.titleMedium) = Box(modifier.size(36.dp).clip(CircleShape)
@@ -421,18 +424,22 @@ internal fun BoxScope.WatchedMark(video: Video) {
     }
 }
 
+/** A film's or an episode's wide picture beside its name, with how much of it was watched. The words say that too. */
+@Composable
+internal fun Still(video: Video, picture: @Composable (Modifier) -> Unit) =
+    Box(Modifier.width(128.dp).aspectRatio(16f / 9).clip(RoundedCornerShape(8.dp)).background(Brush.verticalGradient(listOf(Color(0xff2a3350), Color(0xff171c2a)))).clearAndSetSemantics {}) {
+        picture(Modifier.fillMaxSize())
+        WatchedMark(video)
+        video.watched?.let { PlaceBar(it) }
+    }
+
 /** A season of a show, or an episode of a season. [pictured]: some episode beside it has a still. */
 @Composable
 internal fun ChildRow(video: Video, pictured: Boolean, modifier: Modifier, enabled: Boolean, open: () -> Unit, picture: @Composable (Modifier) -> Unit) =
     Row(modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface).clickable(enabled = enabled, role = Role.Button, onClick = open).padding(10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         val watched = video.userState?.played == true
-        // The words beside it say what its marks do.
-        if (pictured) Box(Modifier.width(128.dp).aspectRatio(16f / 9).clip(RoundedCornerShape(8.dp)).background(Brush.verticalGradient(listOf(Color(0xff2a3350), Color(0xff171c2a)))).clearAndSetSemantics {}) {
-            picture(Modifier.fillMaxSize())
-            WatchedMark(video)
-            video.copy(positionMs = video.userState?.positionMs).watched?.takeIf { it > 0 }?.let { PlaceBar(it) }
-        }
+        if (pictured) Still(video, picture)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(video.listed, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val left = video.unwatchedEpisodes

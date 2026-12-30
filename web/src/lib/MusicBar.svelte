@@ -17,9 +17,10 @@
   $effect(() => music.showOnSystem());
   $effect(() => music.showPlaceOnSystem());
 
-  // The radio's own bar sits above this one.
+  // The radio's own bar and a TV's sit above this one. `height` keeps its
+  // last value once the bar is gone.
   $effect(() => {
-    document.documentElement.style.setProperty('--music-bar', `${height}px`);
+    document.documentElement.style.setProperty('--music-bar', `${track ? height : 0}px`);
     return () => document.documentElement.style.removeProperty('--music-bar');
   });
 </script>

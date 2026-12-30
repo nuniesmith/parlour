@@ -1,5 +1,5 @@
 import kotlinx.coroutines.test.runTest
-import parlour.api.PlaylistEntry
+import parlour.api.*
 import kotlin.test.*
 
 class PlaylistsTest {
@@ -39,6 +39,27 @@ class PlaylistsTest {
         assertEquals("2 episodes · 1 h 20 min", api.playlist("p").counts)
         assertEquals("1 book", api.playlist("p").copy(itemCount = 1, durationMs = 0, libraryKind = "audiobooks").counts)
         assertEquals("2 songs · 1 h 20 min", api.playlist("p").copy(libraryKind = "music").counts)
+    }
+
+    /** D189 */
+    @Test fun filmsAndEpisodesShareAPlaylistOfNoLibrary() = runTest {
+        val list = """{"id":"p","library_id":null,"library_name":null,"library_kind":"videos","name":"Friday","description":null,"item_count":3,"duration_ms":10800000,"contains":false,"covers":[],"items":[
+            {"id":"x","kind":"video","video":{"id":"a","library_id":"m","kind":"movie","title":"Harbour Lights","year":2001,"duration_ms":7200000,"user_state":{"played":true,"is_favorite":false,"position_ms":0}}},
+            {"id":"y","kind":"video","video":{"id":"b","library_id":"s","kind":"episode","title":"Low Tide","series_title":"Night Desk","season_number":1,"episode_number":2,"duration_ms":2700000,
+             "user_state":{"played":true,"is_favorite":false,"position_ms":1500000}}},
+            {"id":"z","kind":"video","video":{"id":"c","library_id":"m","kind":"movie","title":"Paper Moons","user_state":{"played":false,"is_favorite":false,"position_ms":0}}}]}"""
+        val api = Phone { _, path, _, _ -> if (path == "profiles") "[]" else list }
+        api.restore("""{"token":"fixture"}""")
+        val playlist = api.playlist("p")
+        assertEquals("3 titles · 3 h", playlist.counts)
+        assertEquals("a film or an episode", oneHeld(playlist.libraryKind))
+        val videos = playlist.items!!.map { it.video!! }
+        assertEquals(listOf("2001 · 2 h · Watched", "Night Desk · S1:E2 · 20 min left · Watched", ""), videos.map { it.entryLine })
+        // A second viewing that was left halfway goes on.
+        assertEquals("b", videos.toPlay?.id)
+        assertEquals("c", (videos - videos[1]).toPlay?.id)
+        assertEquals("a", videos.take(1).toPlay?.id, "all of it was watched, so from the start")
+        assertNull(emptyList<Video>().toPlay)
     }
 
     @Test fun movingKeepsEveryEntryAndStopsAtTheEnds() {

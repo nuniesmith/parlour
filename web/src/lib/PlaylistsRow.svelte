@@ -3,7 +3,8 @@
   // for a new (empty) one. Shown in an audiobooks library's Collections
   // view, beside its shared collections (UI-AUDIO-REFERENCE §4.2), and as
   // the podcasts library's Playlists row (§2.2 / §4.4), where round
-  // buttons sit in a row, and as a music library's Playlists view (D147). Overcast's row starts with built-in filtered
+  // buttons sit in a row, and as a music library's Playlists view (D147).
+  // Every library of films or shows has the same ones (D189). Overcast's row starts with built-in filtered
   // views; those come with the podcast Home task, before these.
   import { api } from './api';
   import ListTile from './ListTile.svelte';

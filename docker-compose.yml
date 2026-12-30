@@ -1,11 +1,13 @@
 # Parlour + Postgres. Setup steps are in README.md, "Try it".
-# `docker compose up -d` runs the published image; add `--build` to run
-# this checkout instead.
+# `docker compose up -d` runs the newest release, or the one that
+# PARLOUR_VERSION names; add `--build` to run this checkout instead.
 # Media is mounted read-only; point PARLOUR_MEDIA_PATH at your library.
 
 services:
+  # Both come back after a crash or a reboot, unless you stopped them.
   db:
     image: postgres:17
+    restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-parlour}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
@@ -19,8 +21,9 @@ services:
       retries: 10
 
   parlour:
-    image: ghcr.io/nuniesmith/parlour:main
+    image: ghcr.io/nuniesmith/parlour:${PARLOUR_VERSION:-latest}
     build: .
+    restart: unless-stopped
     # T18: a tiny init (Docker's own tini) runs as PID 1 and starts
     # Parlour under it. It passes `docker stop`'s SIGTERM on, so Parlour
     # shuts down cleanly, and it reaps any process left without a parent.

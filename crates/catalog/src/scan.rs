@@ -23,7 +23,9 @@
 //!    its history ([`move_file`], D117, D134).
 //! 3. Items are upserted by `stable_key` (parsed series/season/
 //!    episode structure, or the movie grouping), so re-scanning
-//!    the same tree changes nothing: the scan is idempotent.
+//!    the same tree changes nothing: the scan is idempotent. A trailer
+//!    or another extra is an item under its film or show, found by its
+//!    folder or name ([`owned_extras`], D188).
 //! 4. Files that vanished are marked unavailable — but only under
 //!    roots that walked cleanly in this run, so an unmounted disk
 //!    can never mass-mark a library missing. Rows are never
@@ -41,7 +43,7 @@
 //!    provider ids where its sidecar doesn't carry them
 //!    (`sidecar::nfo_sync`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
@@ -54,7 +56,8 @@ use crate::moves::{
     episode_keys, follow_moves, item_key, join_gone, move_file, rename_titles, Found,
 };
 use crate::parse::{
-    parse_file_name, parse_show_file_name, sort_title, split_part, ParsedName, PARSE_VERSION,
+    extra_title, parse_file_name, parse_show_file_name, read_extra, sort_title, split_part,
+    without_trailer, ParsedName, PARSE_VERSION,
 };
 use crate::probe::{probe_file, StreamProbe, SubtitleProbe, PROBE_LIMIT, PROBE_VERSION};
 use crate::walk::{walk_library, DiscoveredVideo, SidecarSubtitle};
@@ -74,6 +77,7 @@ pub struct ScanReport {
     pub moved_files: i32,
     pub missing_files: i32,
     pub skipped_samples: i32,
+    /// Extras of no film or show here.
     pub skipped_extras: i32,
     /// Items whose sidecars were new or changed and were applied.
     pub sidecars_applied: i32,
@@ -106,6 +110,7 @@ struct KnownFile {
     parse_version: i32,
     part_index: Option<i32>,
     item_id: Uuid,
+    parent_id: Option<Uuid>,
     stable_key: String,
 }
 
@@ -184,6 +189,66 @@ pub(crate) fn read_known_name(shows: bool, rel_path: &str, part: bool) -> (Parse
     read_name(shows, rel_path, whole.as_deref())
 }
 
+/// Each extra that belongs to a title here (D188), by path: one of the
+/// title's videos, and the extra's own name and key.
+///
+/// It is the title a trailer is named after, or else the only one in the
+/// folder: of several, the only show.
+fn owned_extras<'a>(
+    extras: &'a [DiscoveredVideo],
+    videos: &'a [DiscoveredVideo],
+    names: &HashMap<&str, (ParsedName, String)>,
+    shows: bool,
+) -> HashMap<&'a str, (&'a str, (ParsedName, String))> {
+    let title_key = |(parsed, key): &(ParsedName, String)| match episode_keys(parsed) {
+        Some([series, ..]) => series,
+        None => key.clone(),
+    };
+    let mut titles: HashMap<String, &str> = HashMap::new();
+    let mut folders: HashMap<&Path, BTreeSet<String>> = HashMap::new();
+    for video in videos {
+        let key = title_key(&names[video.abs_path.as_str()]);
+        let depth = video.rel_path.matches('/').count();
+        for folder in Path::new(&video.abs_path).ancestors().skip(1).take(depth) {
+            folders.entry(folder).or_default().insert(key.clone());
+        }
+        titles.entry(key).or_insert(&video.abs_path);
+    }
+    let owner = |extra: &'a DiscoveredVideo| {
+        let read = read_extra(&extra.rel_path)?;
+        let (dirs, file) = extra
+            .rel_path
+            .rsplit_once('/')
+            .unwrap_or(("", &extra.rel_path));
+        let named = without_trailer(file)
+            .map(|name| title_key(&read_name(shows, &format!("{dirs}/{name}"), None)))
+            .filter(|key| titles.contains_key(key));
+        let above = extra.rel_path.matches('/').count() - read.title_dirs;
+        let key = named.or_else(|| {
+            let own = Path::new(&extra.abs_path).ancestors().skip(1 + above);
+            let here = own
+                .take(read.title_dirs)
+                .find_map(|folder| folders.get(folder))?;
+            let mut series = here.iter().filter(|key| key.starts_with("series:"));
+            match (here.len(), series.next(), series.next()) {
+                (1, ..) => here.first().cloned(),
+                (_, Some(show), None) => Some(show.clone()),
+                _ => None,
+            }
+        })?;
+        let beside = titles[&key];
+        let title = extra_title(&extra.rel_path, &names[beside].0, read.what);
+        let name = ParsedName {
+            title,
+            ..Default::default()
+        };
+        let stem = Path::new(&extra.rel_path).with_extension("");
+        let key = format!("extra:{}", stem.display());
+        Some((extra.abs_path.as_str(), (beside, (name, key))))
+    };
+    extras.iter().filter_map(owner).collect()
+}
+
 struct ItemSpec<'a> {
     parent_id: Option<Uuid>,
     /// The show is matched, so a provider named its seasons and episodes.
@@ -254,7 +319,8 @@ async fn upsert_item(
 
 /// Resolve (creating as needed) the leaf item a file belongs to:
 /// series -> season -> episode for episode files, one movie item
-/// otherwise. Returns (leaf item id, number of items created).
+/// otherwise, or an extra of `title`. Returns (leaf item id, number of
+/// items created).
 ///
 /// Every item it upserts goes into `touched`: the upsert puts the
 /// file name's title and year back on an unmatched one, so the sidecar
@@ -263,6 +329,7 @@ async fn resolve_item(
     pool: &parlour_db::PgPool,
     library_id: Uuid,
     (parsed, key): &(ParsedName, String),
+    title: Option<Uuid>,
     touched: &mut HashSet<Uuid>,
 ) -> Result<(Uuid, i32), sqlx::Error> {
     let mut created = 0;
@@ -338,9 +405,9 @@ async fn resolve_item(
         pool,
         library_id,
         ItemSpec {
-            parent_id: None,
+            parent_id: title,
             matched: false,
-            kind: "movie",
+            kind: if title.is_some() { "extra" } else { "movie" },
             stable_key: key,
             title: &parsed.title,
             year: parsed.year,
@@ -652,6 +719,7 @@ pub async fn scan_library_with(
     // Walk all roots first: totals are known before probing starts,
     // and missing-marking can be scoped to roots that walked clean.
     let mut videos = Vec::new();
+    let mut extras = Vec::new();
     let mut sidecars: HashMap<PathBuf, Vec<SidecarSubtitle>> = HashMap::new();
     let mut walked_roots: Vec<String> = Vec::new();
     // Videos under a root that didn't walk cleanly: a sidecar the walk
@@ -662,7 +730,8 @@ pub async fn scan_library_with(
         if result.errors.is_empty() {
             walked_roots.push(root.clone());
         } else {
-            unclean.extend(result.videos.iter().map(|v| v.abs_path.clone()));
+            let read = result.videos.iter().chain(&result.extras);
+            unclean.extend(read.map(|v| v.abs_path.clone()));
         }
         for e in &result.errors {
             report.errors.push(format!("{root}: {e}"));
@@ -671,7 +740,6 @@ pub async fn scan_library_with(
             }
         }
         report.skipped_samples += result.skipped_samples as i32;
-        report.skipped_extras += result.skipped_extras as i32;
         for sc in result.sidecars {
             sidecars
                 .entry(Path::new(root).join(&sc.video_stem_rel))
@@ -679,6 +747,7 @@ pub async fn scan_library_with(
                 .push(sc);
         }
         videos.extend(result.videos);
+        extras.extend(result.extras);
     }
 
     let all_walked = walked_roots.len() == paths.len();
@@ -708,14 +777,20 @@ pub async fn scan_library_with(
         })
         .collect();
 
+    let owned = owned_extras(&extras, &videos, &names, shows);
+    report.skipped_extras = (extras.len() - owned.len()) as i32;
+    // The extras last, when their titles are there.
+    let mut files: Vec<&DiscoveredVideo> = videos.iter().chain(&extras).collect();
+    files.retain(|f| names.contains_key(&*f.abs_path) || owned.contains_key(&*f.abs_path));
+
     // Before any file is looked at by itself: which were only renamed, and
     // which titles have another name now (D171).
     let mut touched: HashSet<Uuid> = HashSet::new();
-    let found = videos.iter().map(Found::from);
+    let found = files.iter().copied().map(Found::from);
     let mut moved = follow_moves(pool, library_id, found, &roots).await?;
     rename_titles(pool, library_id, &names, &moved, &mut touched).await?;
 
-    let total = videos.len() as i32;
+    let total = files.len() as i32;
     if let Some(job) = job_id {
         let _ = parlour_jobs::set_progress(pool, job, 0, total).await;
     }
@@ -737,7 +812,7 @@ pub async fn scan_library_with(
 
     let mut seen_paths: HashSet<String> = HashSet::new();
     let mut done = 0i32;
-    for video in &videos {
+    for video in files {
         done += 1;
         seen_paths.insert(video.abs_path.clone());
         // Sidecar subtitles belonging to this file (same stem).
@@ -756,7 +831,7 @@ pub async fn scan_library_with(
                     f.probe_error IS NOT NULL
                         AND f.updated_at < now() - interval '20 hours' AS probe_again,
                     f.parse_version,
-                    f.part_index, f.item_id, i.stable_key
+                    f.part_index, f.item_id, i.parent_id, i.stable_key
              FROM media_files f JOIN media_items i ON i.id = f.item_id
              WHERE f.library_id = $1 AND f.path = $2",
         )
@@ -768,13 +843,30 @@ pub async fn scan_library_with(
         let part = parts.get(video.abs_path.as_str());
         let part_index = part.map(|(_, n)| *n);
         let part_key = part.map(|(whole, _)| version_key(whole));
+        let (name, title) = match owned.get(video.abs_path.as_str()) {
+            None => (&names[video.abs_path.as_str()], None),
+            Some((beside, name)) => {
+                let title: Uuid = sqlx::query_scalar(
+                    "SELECT COALESCE(s.parent_id, i.id)
+                     FROM media_files f JOIN media_items i ON i.id = f.item_id
+                     LEFT JOIN media_items s ON s.id = i.parent_id
+                     WHERE f.library_id = $1 AND f.path = $2",
+                )
+                .bind(library_id)
+                .bind(beside)
+                .fetch_one(pool)
+                .await?;
+                (name, Some(title))
+            }
+        };
         // A file becomes a part when its sibling turns up. It stays one
         // when the sibling is gone: the film is then missing something,
-        // not renamed.
+        // not renamed. An extra's folder can have another film now.
         let reread = |f: &KnownFile| {
-            f.parse_version < PARSE_VERSION || (part.is_some() && f.part_index != part_index)
+            f.parse_version < PARSE_VERSION
+                || (part.is_some() && f.part_index != part_index)
+                || (title.is_some() && f.parent_id != title)
         };
-        let name = &names[video.abs_path.as_str()];
         let (parsed, key) = name;
         // The item this file is under, when its name now gives another.
         let misfiled = existing
@@ -805,12 +897,14 @@ pub async fn scan_library_with(
                 .execute(pool)
                 .await?;
                 if reread(&known) {
-                    let to = match misfiled {
-                        Some(_) => Some(resolve_item(pool, library_id, name, &mut touched).await?),
-                        None => None,
+                    let to = match misfiled.is_some() || title.is_some() {
+                        true => {
+                            Some(resolve_item(pool, library_id, name, title, &mut touched).await?)
+                        }
+                        false => None,
                     };
                     let mut tx = pool.begin().await?;
-                    if let Some((to, created)) = to {
+                    if let Some((to, created)) = to.filter(|_| misfiled.is_some()) {
                         move_file(&mut tx, file_id, known.item_id, to).await?;
                         report.created_items += created;
                         moved.insert(video.abs_path.clone());
@@ -876,7 +970,7 @@ pub async fn scan_library_with(
             }
         }
 
-        let (item_id, created) = resolve_item(pool, library_id, name, &mut touched).await?;
+        let (item_id, created) = resolve_item(pool, library_id, name, title, &mut touched).await?;
         report.created_items += created;
 
         // Probe (C4). A probe failure still catalogues the file —
@@ -985,7 +1079,7 @@ pub async fn scan_library_with(
     sqlx::query(
         "UPDATE media_items i SET available = EXISTS (
              SELECT 1 FROM media_files f WHERE f.item_id = i.id AND f.available
-         ) WHERE i.library_id = $1 AND i.kind IN ('movie', 'episode')",
+         ) WHERE i.library_id = $1 AND i.kind IN ('movie', 'episode', 'extra')",
     )
     .bind(library_id)
     .execute(pool)

@@ -6,6 +6,17 @@ Check boxes off in the same PR that does the work. Sizes are
 T-shirt estimates (S = hours, M = a day or two, L = most of a week)
 for one developer with AI assistance, not promises.
 
+## 2026-12-29: what the owner chose next
+
+- [x] V1 (M) Someone's page, from the cast and from search, with their picture (D186).
+- [x] V2 (M) A film series as a collection, filled in from TMDB (D187).
+- [x] V3 (M) Trailers and extras from the film's own folder (D188).
+- [x] V4 (M) Playlists for films and episodes (D189).
+- [x] V5 (L) The phone as a remote for what plays on the TV (D190).
+- [x] V6 (M) HEVC from Oryx's card, for a sharper picture away from home (D191).
+- [x] V7 (S) The first numbered release, with a README that knows about music (D192).
+  It is out once the tag `v0.1.0` is pushed.
+
 ## 2026-12-25 review queue (the whole repository, at PR #257)
 
 [What was found, and how](docs/REVIEW-2026-12-25.md). Work top-down.
@@ -123,7 +134,7 @@ define when to check each item. Device checks stay open after code merges.
 - [ ] R21-11 Record private environment and hardware checks. Sullivan's run is [recorded](docs/HARDWARE-CHECKS.md); hardware rows and the two phone checks deferred (D109). Owed: off-peak cache reuse, which needs `PARLOUR_PRETRANSCODE_UTC` on Oryx, or its deferral.
 - [ ] R21-12 Record household device results separately by platform.
 
-**Current position (2026-12-28):** Parlour runs daily on the owner's
+**Current position (2026-12-29):** Parlour runs daily on the owner's
 server, which is Oryx since D139, and since D131 it is open to testers and
 contributors.
 - **Built:** the server and web UI, transcoding, recommendations, requests,
@@ -132,8 +143,8 @@ contributors.
   Everything the full review found is fixed.
 - **Built, but never seen to work on the real thing:** a film converted on
   Oryx's card (T26), and the Android and Fire TV apps (N5, S5).
-- **Next to build:** what the cutover week and the device checks turn up. No
-  open task can start before them or a decision of the owner's.
+- **Next to build:** what the device checks and testers turn up. What the owner
+  chose on 2026-12-29 (V1 to V7, above) is built.
 - **Waiting for the owner:** the cutover week (E4), the device checks
   (R21-11, R21-12), and a trial payment from a real wallet (P2.0-4).
 
@@ -1672,7 +1683,7 @@ enough to start from, and their PRs add the rest. A value marked
     plays at 2 rungs. It starts in under 5 s cold (S-6 point 5),
     seeks in about 3 s, and two sessions stay ahead of real time.
     Lower the two-job limit if they don't.
-  - [ ] **Stage D:** the full ladder on a card.
+  - [x] **Stage D:** the full ladder on a card (D191, 2026-12-29).
   - **Depends on:** T1, T2, T10, T29, and T30's progress reader.
 - [x] T4 (M) HDR→SDR tone mapping order: libplacebo → vendor
   filters → CPU last resort; logged per session
@@ -2072,6 +2083,8 @@ enough to start from, and their PRs add the rest. A value marked
   *Done 2026-12-17 (D91).* Software encodes add tested x265 variants
   after H.264 when the client reports efficient HEVC playback and
   the budget allows it. Hardware encoders still produce H.264 only.
+  *2026-12-29 (D191):* an NVIDIA card makes the whole ladder in HEVC for
+  such a client, and in H.264 for any other.
 - **Done when (2.1):** on a throttled connection the web player
   starts at a low rung in ~1 s, ramps to the best rung the
   connection sustains, drops a rung instead of rebuffering when

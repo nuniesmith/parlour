@@ -745,6 +745,38 @@ struct ArtworkQuery {
 /// What a picture opened as a page of its own may do: draw itself.
 const PICTURE_ONLY: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 
+fn no_artwork() -> AppError {
+    AppError::NotFound("no artwork cached for that item".into())
+}
+
+/// An extra's picture: a frame of it, made when it is first asked for (D188).
+async fn extra_frame(
+    state: &AppState,
+    profile_id: Uuid,
+    item_id: Uuid,
+    dir: &std::path::Path,
+    width: u32,
+) -> Result<PathBuf, AppError> {
+    let video: Option<(String, i64)> = sqlx::query_as(
+        "SELECT f.path, COALESCE(f.duration_ms, 0) FROM media_items i
+         JOIN library_access a ON a.library_id = i.library_id AND a.profile_id = $2
+           AND parlour_rating_allows(a.max_rating, i.id)
+         JOIN media_files f ON f.id = parlour_main_file(i.id)
+         WHERE i.id = $1 AND i.kind = 'extra'",
+    )
+    .bind(item_id)
+    .bind(profile_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(AppError::from)?;
+    let (path, length_ms) = video.ok_or_else(no_artwork)?;
+    let made = artwork::frame(&PathBuf::from(&path), length_ms, dir, width).await;
+    made.map_err(|error| {
+        tracing::warn!(%path, %error, "could not take a picture from an extra");
+        no_artwork()
+    })
+}
+
 async fn serve_artwork(
     State(state): State<AppState>,
     user: AuthUser,
@@ -776,17 +808,19 @@ async fn serve_artwork(
     .fetch_optional(&state.pool)
     .await
     .map_err(AppError::from)?;
-    let Some((path, variant)) = row else {
-        return Err(AppError::NotFound("no artwork cached for that item".into()));
-    };
-    let mut path = PathBuf::from(path);
-    // A logo keeps its transparency.
-    if variant != preferred && kind != "logo" {
-        if let Some(width) = artwork::width_of(preferred) {
-            let dir = state.metadata.artwork_dir.join(item_id.to_string());
-            path = artwork::shrunk(&path, &dir, &kind, width).await;
+    let dir = state.metadata.artwork_dir.join(item_id.to_string());
+    let width = artwork::width_of(preferred);
+    let path = match (row, width) {
+        // A logo keeps its transparency.
+        (Some((path, variant)), Some(width)) if variant != preferred && kind != "logo" => {
+            artwork::shrunk(&PathBuf::from(path), &dir, &kind, width).await
         }
-    }
+        (Some((path, _)), _) => PathBuf::from(path),
+        (None, _) if kind == "still" => {
+            extra_frame(&state, profile_id, item_id, &dir, width.unwrap_or(1280)).await?
+        }
+        (None, _) => return Err(no_artwork()),
+    };
     let missing = |_| AppError::NotFound("artwork file is missing".into());
     let tag = format!(
         "\"{}\"",

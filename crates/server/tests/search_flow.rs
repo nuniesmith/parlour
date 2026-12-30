@@ -1,6 +1,7 @@
 //! End-to-end search flow against a real Postgres: what search reaches
 //! (L11: episodes, podcasts, channels and stations, each under its own
-//! access rule), and recent searches (UI9): `/api/v1/search/recent`
+//! access rule), someone's page with what they are in (D186), and
+//! recent searches (UI9): `/api/v1/search/recent`
 //! records committed searches per profile, dedupes case-insensitively,
 //! keeps the newest ten, and never shows or deletes another profile's
 //! entries.
@@ -252,13 +253,29 @@ async fn search_flow() {
         .execute(&pool)
         .await
         .unwrap();
+    let books = library("Books", "audiobooks", true).await;
+    let book = item(books, None, "audiobook", "Tide Tables").await;
+    for (title, year) in [(open, 2001), (book, 2010)] {
+        sqlx::query("UPDATE media_items SET year = $2 WHERE id = $1")
+            .bind(title)
+            .bind(year)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
     for (name, role, title) in [
         ("Mara Keeper", "actor", open),
+        ("Mara Keeper", "actor", rated),
+        ("Mara Keeper", "actor", other),
+        // She wrote it and reads it.
+        ("Mara Keeper", "author", book),
+        ("Mara Keeper", "narrator", book),
         ("Ivo Keeper", "actor", rated),
         ("Nora Keeper", "actor", other),
     ] {
         sqlx::query(
-            "WITH p AS (INSERT INTO people (name) VALUES ($1) RETURNING id)
+            "WITH p AS (INSERT INTO people (name) VALUES ($1)
+                        ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name RETURNING id)
              INSERT INTO item_people (item_id, person_id, role) SELECT $3, id, $2 FROM p",
         )
         .bind(name)
@@ -323,7 +340,39 @@ async fn search_flow() {
         .req(Method::GET, "/api/v1/search?q=keeper", c, None)
         .await;
     assert_eq!(names(&found, "people", "name"), ["Mara Keeper"]);
-    assert_eq!(names(&found["people"][0], "items", "title"), ["Open Water"]);
+    assert_eq!(
+        names(&found["people"][0], "items", "title"),
+        ["Open Water", "Tide Tables"]
+    );
+
+    // D186: her page has the same titles, newest first, with their ticks.
+    // Someone in nothing this profile may open has no page.
+    sqlx::query("INSERT INTO user_data (profile_id, item_id, played) VALUES ($1, $2, true)")
+        .bind(profile_id)
+        .bind(open)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let people: Vec<(String, uuid::Uuid)> =
+        sqlx::query_as("SELECT name, id FROM people ORDER BY name")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    for (name, id) in &people {
+        let page = format!("/api/v1/people/{id}");
+        let (status, person, _) = client.req(Method::GET, &page, c, None).await;
+        if name == "Mara Keeper" {
+            assert_eq!(status, 200, "{person}");
+            assert_eq!(
+                names(&person, "items", "title"),
+                ["Tide Tables", "Open Water"]
+            );
+            assert_eq!(person["items"][0]["user_state"]["played"], false);
+            assert_eq!(person["items"][1]["user_state"]["played"], true);
+        } else {
+            assert_eq!(status, 404, "{name}: {person}");
+        }
+    }
 
     // Recording returns the updated list, newest first, trimmed.
     let (status, list, _) = client

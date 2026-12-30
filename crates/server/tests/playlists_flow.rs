@@ -2,8 +2,7 @@
 //! against a real Postgres and the real router:
 //!
 //! - **playlists** are a profile's own: create in an audiobooks or a
-//!   podcasts library it can reach (not a video library, not one without
-//!   a grant), rename, describe, add books or episodes of that library
+//!   podcasts library it can reach (not one without a grant), rename, describe, add books or episodes of that library
 //!   only (no duplicates, never the other kind), reorder with the full
 //!   list (a stale list is a 409), remove, delete; no other profile — an
 //!   admin's included — can see or change them; removing the last entry
@@ -13,6 +12,10 @@
 //!   addable, not removable, not named in a reorder) and come back in
 //!   their place when it is on again; without the grant the playlist is
 //!   a 404 and comes back with it; a deleted book's entry goes with it;
+//! - **playlists of films and episodes** (D189) belong to no library: every
+//!   library of either lists them, and they outlive the one they were made
+//!   in. A season or a show adds its episodes. An entry is out of sight
+//!   while its file is gone or its rating is over the profile's limit;
 //! - **collections** are a library's, seen by every profile with the
 //!   grant, changed only by admins (404 to anyone else): books of that
 //!   audiobooks library only, ordered, an empty one kept;
@@ -160,6 +163,71 @@ async fn book(pool: &PgPool, library: &str, title: &str, length_ms: i64) -> Stri
     id.to_string()
 }
 
+/// A film, a show, a season (`"<title> 1"`) or an episode, with a poster if it
+/// isn't an episode, and with `files`: each a name, its part and its length.
+async fn video(
+    pool: &PgPool,
+    library: &str,
+    parent: Option<Uuid>,
+    title: &str,
+    numbers: (Option<i32>, Option<i32>),
+    files: &[(&str, Option<i32>, i64)],
+) -> Uuid {
+    let library: Uuid = library.parse().unwrap();
+    let kind = match (numbers, files) {
+        ((_, Some(_)), _) => "episode",
+        ((Some(_), None), _) => "season",
+        (_, []) => "series",
+        _ => "movie",
+    };
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO media_items (library_id, parent_id, kind, stable_key, title, sort_title,
+                                  season_number, episode_number, content_rating)
+         VALUES ($1, $2, $3, $3 || $4, $4, $4, $5, $6, 'PG') RETURNING id",
+    )
+    .bind(library)
+    .bind(parent)
+    .bind(kind)
+    .bind(title)
+    .bind(numbers.0)
+    .bind(numbers.1)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    if kind != "episode" {
+        sqlx::query("INSERT INTO images (item_id, kind, path) VALUES ($1, 'poster', '/a.jpg')")
+            .bind(id)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    for (name, part, length) in files {
+        let file: Uuid = sqlx::query_scalar(
+            "INSERT INTO media_files (item_id, library_id, path, relative_path, size_bytes,
+                                      mtime, container, duration_ms, part_index, version_key)
+             VALUES ($1, $2, '/video/' || $3, $3, 1000, now(), 'mp4', $5, $4,
+                     CASE WHEN $4 IS NOT NULL THEN 'parts' END) RETURNING id",
+        )
+        .bind(id)
+        .bind(library)
+        .bind(name)
+        .bind(part)
+        .bind(length)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO media_streams (file_id, stream_index, kind, codec, width, height)
+             VALUES ($1, 0, 'video', 'h264', 1280, 720)",
+        )
+        .bind(file)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+    id
+}
+
 async fn show(pool: &PgPool, library: &str, title: &str, explicit: bool) -> Uuid {
     let library: Uuid = library.parse().unwrap();
     let (id,): (Uuid,) = sqlx::query_as(
@@ -209,6 +277,7 @@ fn entry_titles(playlist: &Value) -> Vec<String> {
             e["book"]["title"]
                 .as_str()
                 .or(e["episode"]["title"].as_str())
+                .or(e["video"]["title"].as_str())
                 .unwrap()
                 .to_string()
         })
@@ -221,7 +290,11 @@ fn entry_id(playlist: &Value, title: &str) -> String {
         .as_array()
         .unwrap()
         .iter()
-        .find(|e| e["book"]["title"] == title || e["episode"]["title"] == title)
+        .find(|e| {
+            ["book", "episode", "video"]
+                .iter()
+                .any(|k| e[k]["title"] == title)
+        })
         .unwrap_or_else(|| panic!("no entry {title} in {playlist}"))["id"]
         .as_str()
         .unwrap()
@@ -307,13 +380,19 @@ async fn playlists_flow() {
         ("More books", "audiobooks"),
         ("Podcasts", "podcasts"),
         ("Movies", "movies"),
+        ("Shows", "shows"),
+        ("Stations", "radio"),
     ] {
         let dir = root.join(name.replace(' ', "-"));
         std::fs::create_dir_all(&dir).unwrap();
+        let paths = match kind {
+            "radio" => json!([]),
+            _ => json!([dir.to_string_lossy()]),
+        };
         let (s, lib) = admin
             .post(
                 "/api/v1/admin/libraries",
-                json!({"name": name, "kind": kind, "paths": [dir.to_string_lossy()]}),
+                json!({"name": name, "kind": kind, "paths": paths}),
             )
             .await;
         assert_eq!(s, 201, "{lib}");
@@ -350,6 +429,8 @@ async fn playlists_flow() {
     }
     grant(&libs["More books"], &main_profile).await;
     grant(&libs["Movies"], &main_profile).await;
+    grant(&libs["Shows"], &main_profile).await;
+    grant(&libs["Stations"], &main_profile).await;
 
     let alpha = book(&pool, &libs["Books"], "Alpha", 100_000).await;
     let bravo = book(&pool, &libs["Books"], "Bravo", 200_000).await;
@@ -373,10 +454,10 @@ async fn playlists_flow() {
     let (s, _) = admin
         .post(
             "/api/v1/playlists",
-            json!({"library_id": libs["Movies"], "name": "Films"}),
+            json!({"library_id": libs["Stations"], "name": "Radio"}),
         )
         .await;
-    assert_eq!(s, 400, "not a video library");
+    assert_eq!(s, 400, "stations don't go in one");
     let (s, _) = kid
         .post(
             "/api/v1/playlists",
@@ -885,6 +966,211 @@ async fn playlists_flow() {
     let (s, _) = admin.delete(&format!("{marks}/{twist}")).await;
     assert_eq!(s, 404);
     assert_eq!(admin.get(&marks).await.as_array().unwrap().len(), 2);
+
+    // ------------------------------------- 5. films and episodes (D189)
+    let (movies, shows) = (libs["Movies"].clone(), libs["Shows"].clone());
+    let plain = |name| [(name, None, 600_000)];
+    let harbour = video(
+        &pool,
+        &movies,
+        None,
+        "Harbour",
+        (None, None),
+        &[("h1.mp4", Some(1), 100_000), ("h2.mp4", Some(2), 50_000)],
+    )
+    .await;
+    let island = video(
+        &pool,
+        &movies,
+        None,
+        "Island",
+        (None, None),
+        &plain("i.mp4"),
+    )
+    .await;
+    let desk = video(&pool, &shows, None, "Night Desk", (None, None), &[]).await;
+    let mut episodes = HashMap::new();
+    let mut seasons = HashMap::new();
+    for season in 0..3 {
+        let name = format!("Season {season}");
+        let id = video(&pool, &shows, Some(desk), &name, (Some(season), None), &[]).await;
+        seasons.insert(season, id);
+    }
+    for (season, number, title, file) in [
+        (0, 1, "Special", "s0e1.mp4"),
+        (1, 2, "Second", "s1e2.mp4"),
+        (1, 1, "First", "s1e1.mp4"),
+        (2, 1, "Third", "s2e1.mp4"),
+    ] {
+        let place = (Some(season), Some(number));
+        let id = video(
+            &pool,
+            &shows,
+            Some(seasons[&season]),
+            title,
+            place,
+            &plain(file),
+        )
+        .await;
+        episodes.insert(title, id);
+    }
+    let extra: Uuid = sqlx::query_scalar(
+        "INSERT INTO media_items (library_id, parent_id, kind, stable_key, title, sort_title)
+         VALUES ($1, $2, 'extra', 'extra', 'Trailer', 'Trailer') RETURNING id",
+    )
+    .bind(movies.parse::<Uuid>().unwrap())
+    .bind(island)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let (s, night) = admin
+        .post(
+            "/api/v1/playlists",
+            json!({"library_id": movies, "name": "Night"}),
+        )
+        .await;
+    assert_eq!(s, 201, "{night}");
+    assert_eq!(night["library_kind"], "videos");
+    assert_eq!(
+        [&night["library_id"], &night["library_name"]],
+        [&json!(null); 2]
+    );
+    let night_path = format!("/api/v1/playlists/{}", night["id"].as_str().unwrap());
+    let nitems = format!("{night_path}/items");
+    for item in [harbour, episodes["Second"], island] {
+        let (s, v) = admin.post(&nitems, json!({"item_id": item})).await;
+        assert_eq!(s, 201, "{v}");
+    }
+    // A season and a show add what isn't in it yet, specials last.
+    let (s, v) = admin.post(&nitems, json!({"item_id": seasons[&1]})).await;
+    assert_eq!(s, 201, "{v}");
+    let (s, v) = admin.post(&nitems, json!({"item_id": desk})).await;
+    assert_eq!(s, 201, "{v}");
+    let all = ["Harbour", "Second", "Island", "First", "Third", "Special"];
+    assert_eq!(entry_titles(&v), all);
+    let (s, v) = admin.post(&nitems, json!({"item_id": desk})).await;
+    assert_eq!(s, 409, "all of it is there: {v}");
+    let (s, _) = admin.post(&nitems, json!({"item_id": alpha})).await;
+    assert_eq!(s, 400, "a book among films");
+    let (s, _) = admin.post(&nitems, json!({"episode_id": e1})).await;
+    assert_eq!(s, 400, "a podcast's episode among a show's");
+    let (s, _) = admin.post(&nitems, json!({"item_id": extra})).await;
+    assert_eq!(s, 404, "extras are on their film's page only");
+    let (s, drive) = admin
+        .post(
+            "/api/v1/playlists",
+            json!({"library_id": books_lib, "name": "Drive"}),
+        )
+        .await;
+    assert_eq!(s, 201, "{drive}");
+    let ditems = format!("/api/v1/playlists/{}/items", drive["id"].as_str().unwrap());
+    let (s, _) = admin.post(&ditems, json!({"item_id": island})).await;
+    assert_eq!(s, 400, "a film among books");
+
+    let night = admin.get(&night_path).await;
+    assert_eq!(night["item_count"], 6);
+    assert_eq!(
+        night["duration_ms"], 3_150_000,
+        "both parts of the film, and five of ten minutes"
+    );
+    assert_eq!(
+        night["covers"],
+        json!([harbour, desk, island].map(|id| format!("/api/v1/items/{id}/artwork/poster?v=w300"))),
+        "an episode has its show's"
+    );
+    let second = &night["items"][1];
+    assert_eq!(second["kind"], "video");
+    assert_eq!(second["video"]["series_title"], "Night Desk");
+    assert_eq!(second["video"]["poster_item_id"], json!(desk));
+    assert_eq!(second["video"]["duration_ms"], 600_000);
+    assert_eq!(night["items"][0]["video"]["duration_ms"], 150_000);
+
+    // Every library of films or shows lists it.
+    for (library, there) in [(&movies, true), (&shows, true), (&books_lib, false)] {
+        let list = admin
+            .get(&format!(
+                "/api/v1/playlists?library_id={library}&item_id={island}"
+            ))
+            .await;
+        assert_eq!(names(&list).contains(&"Night".into()), there, "{list}");
+        assert_eq!(list[0]["contains"], there);
+    }
+    let settled = parlour_server::sync::SETTLE_MS as u64 + 200;
+    tokio::time::sleep(std::time::Duration::from_millis(settled)).await;
+    let synced = admin.get("/api/v1/sync").await;
+    assert_eq!(names(&synced["playlists"]), ["Drive"]);
+
+    // Out of sight while its file is gone, or its rating is over the limit.
+    sqlx::query("UPDATE media_files SET available = false WHERE item_id = $1")
+        .bind(island)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE library_access SET max_rating = 'PG' WHERE profile_id = $1")
+        .bind(main_profile.parse::<Uuid>().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let rate = |rating: &str| {
+        let (pool, rating) = (pool.clone(), rating.to_string());
+        async move {
+            sqlx::query("UPDATE media_items SET content_rating = $2 WHERE id = $1")
+                .bind(harbour)
+                .bind(rating)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    };
+    rate("R").await;
+    let night = admin.get(&night_path).await;
+    assert_eq!(
+        entry_titles(&night),
+        ["Second", "First", "Third", "Special"]
+    );
+    assert_eq!(night["item_count"], 4);
+    assert_eq!(night["duration_ms"], 2_400_000);
+    let list = admin
+        .get(&format!("/api/v1/playlists?item_id={harbour}"))
+        .await;
+    assert!(list
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|p| p["contains"] == false));
+    assert_eq!(
+        admin.post(&ditems, json!({"item_id": harbour})).await.0,
+        404,
+        "nothing said of it"
+    );
+    sqlx::query("UPDATE media_files SET available = true WHERE item_id = $1")
+        .bind(island)
+        .execute(&pool)
+        .await
+        .unwrap();
+    rate("PG").await;
+    assert_eq!(
+        entry_titles(&admin.get(&night_path).await),
+        all,
+        "back again"
+    );
+
+    // Nobody else's.
+    grant(&shows, &kid_profile).await;
+    assert_eq!(kid.status(Method::GET, &night_path, None).await, 404);
+    let list = format!("/api/v1/playlists?library_id={shows}");
+    assert_eq!(kid.get(&list).await, json!([]));
+    // It outlives the library it was made in.
+    let (s, v) = admin
+        .delete(&format!("/api/v1/admin/libraries/{movies}"))
+        .await;
+    assert_eq!(s, 204, "{v}");
+    let night = admin.get(&night_path).await;
+    assert_eq!(
+        entry_titles(&night),
+        ["Second", "First", "Third", "Special"]
+    );
 
     // Nothing anywhere carries the token: the tables POD8 added included.
     let (n,): (i64,) = sqlx::query_as(

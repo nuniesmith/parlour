@@ -3,6 +3,7 @@
 use super::*;
 use crate::cache;
 use chrono::{DateTime, Timelike, Utc};
+use parlour_core::ladder::LadderPlan;
 use parlour_jobs::{self as jobs, JobKind, JobKind::Pretranscode};
 use parlour_playback::{self as play, DeviceCaps, FileFacts};
 use parlour_transcode::{budget, hls};
@@ -238,33 +239,39 @@ async fn recipe(app: &AppState, item: Uuid) -> Result<Option<(Uuid, Ladder)>, sq
     caps.hls_video = vec!["h264".into()];
     caps.ten_bit.clear();
     let mapper = app.transcoding.tonemapper(backend);
-    let encoder = match backend {
-        BackendKind::Nvenc => play::NVENC,
-        BackendKind::QuickSync => play::QSV,
-        BackendKind::Vaapi => play::VAAPI,
-        _ => play::SOFTWARE,
-    };
+    // HEVC from a card that makes it (D191): most devices play it, and its
+    // five sizes take the room two in H.264 did.
+    let encoder = app.transcoding.encoder(backend, true);
     let Some(Ok(video)) =
         play::plan(&facts, &caps, Some(encoder), None, false, mapper.is_some()).video
     else {
         return Ok(None);
     };
-    let out = Output {
-        rungs: hls::rungs_out(&video.ladder, f.frame_rate),
-        start: video.ladder.start,
-        audio: f.audio.map(|i| (video.ladder.audio, i as usize)),
+    let made = |ladder: &LadderPlan| Output {
+        rungs: hls::rungs_out(ladder, f.frame_rate),
+        start: ladder.start,
+        audio: f.audio.map(|i| (ladder.audio, i as usize)),
         duration_ms: f.duration_ms as u64,
         burn: None,
         tonemap: play::hdr_transfer(&facts)
             .zip(mapper)
             .map(|(transfer, mapper)| hls::ToneMap { transfer, mapper }),
     };
+    let mut out = made(&video.ladder);
+    // The sizes a viewer alone gets from a card (D191), so that one
+    // finds them made.
+    if let Some(limit @ budget::Budget::Sessions(_)) = app.transcoding.budget(backend) {
+        if let budget::Admission::Fewer(n) = budget::admit(limit, 0, &costs(&out)) {
+            out = made(&play::cut_ladder(video.ladder, n));
+        }
+    }
     Ok(Some((
         f.id,
         Ladder {
             src: f.path,
             stamp: format!("{}:{}", f.size_bytes, f.mtime.timestamp_micros()),
             out,
+            spare: None,
             backend,
             source: SourceFacts {
                 codec: f.codec,

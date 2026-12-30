@@ -17,6 +17,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import parlour.api.*
@@ -60,11 +61,11 @@ private fun BookTile(api: Phone, book: Book, lines: List<String>, enabled: Boole
                      tag: String? = if (book.progress?.finished == true) "Finished" else null, more: @Composable () -> Unit = {}) =
     Column(modifier.clickable(enabled = enabled) { open(book) }) { BookFace(book, lines, place, tag, more) { BookCover(api, book, Modifier.fillMaxWidth()) } }
 
-private fun <T> LazyListScope.tileShelf(title: String, all: List<T>, tile: @Composable (T, Modifier) -> Unit) {
+internal fun <T> LazyListScope.tileShelf(title: String, all: List<T>, width: Dp = POSTER, tile: @Composable (T, Modifier) -> Unit) {
     if (all.isEmpty()) return
     item { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         RowTitle(title)
-        TileRow { items(all) { tile(it, Modifier.width(POSTER)) } }
+        TileRow { items(all) { tile(it, Modifier.width(width)) } }
     } }
 }
 

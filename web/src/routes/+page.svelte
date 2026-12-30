@@ -7,6 +7,7 @@
   import Rail from '$lib/Rail.svelte';
   import GenrePicks from '$lib/GenrePicks.svelte';
   import type { RecommendationRow } from '$lib/types';
+  import { onTvChange } from '$lib/remote.svelte';
   import { session } from '$lib/session.svelte';
   import {
     AUDIO_RAILS,
@@ -81,18 +82,21 @@
   const timer = setInterval(() => void loadOnNow(), 60_000);
   onDestroy(() => clearInterval(timer));
 
+  async function loadHome() {
+    const { data, error: err } = await api<HomeData>('/api/v1/home');
+    if (data) {
+      home = data;
+      void loadOnNow();
+    } else if (!home) error = err ?? 'Could not load Home.';
+  }
+  onTvChange(loadHome);
+
   onMount(() => {
     void Promise.all([
       rails.includes('recommendations') && loadRows(),
       rails.some(isAudioRail) && loadShelves(),
     ]).then(() => (loadingShelves = false));
-    void api<HomeData>('/api/v1/home').then(({ data, error: err }) => {
-      if (data) {
-        home = data;
-        void loadOnNow();
-      }
-      else error = err ?? 'Could not load Home.';
-    });
+    void loadHome();
   });
 
   function shelfHas(id: string): boolean {

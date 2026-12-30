@@ -24,6 +24,10 @@
 //! - T27: with NVENC counted as passing (this host has no card, so its
 //!   FFmpeg fails at once), the session moves to the CPU's ladder at the
 //!   same segment, under the same address, and Now Playing says why;
+//! - D191: a card that works (the script stands in for one) makes five
+//!   sizes, all in HEVC for a device whose chip plays it, and three for
+//!   a second viewer meanwhile. A third run waits for the card's encoders
+//!   as one does for the CPU's slots;
 //! - T11: over the CPU's measured budget a session gets only the rungs
 //!   that fit, and says so; with none left it is refused with 503;
 //! - T6: with an upload total of 12 Mb/s, one remote viewer gets both
@@ -62,6 +66,7 @@ use tokio::time::{sleep, Duration, Instant};
 
 const ADMIN: &str = "jordan";
 const PASSWORD: &str = "admin-pass-123";
+const CARD: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/card-ffmpeg.sh");
 
 /// H.264 as the tests' films have it: a keyframe every second.
 const X264: [&str; 8] = [
@@ -137,7 +142,8 @@ case "$*" in
       done
       exit 1
     fi
-    if [ -f '{log}.hold' ]; then exec sleep 45; fi ;;
+    if [ -f '{log}.hold' ]; then exec sleep 45; fi
+    if [ -f '{log}.card' ]; then exec '{CARD}' "$@"; fi ;;
   *playlist.m3u8*) printf '%s\n' "$*" >> '{log}' ;;
 esac
 exec ffmpeg "$@"
@@ -738,9 +744,11 @@ async fn audio_transcode_flow() {
     );
     // T27: NVENC counted as passing on this host, which has no card. Its
     // FFmpeg fails before a segment, and the session goes on from the
-    // CPU's ladder under the same address; Now Playing says why.
+    // CPU's ladder under the same address; Now Playing says why. D191:
+    // that ladder is the CPU's own, not the card's five sizes in HEVC.
     use parlour_transcode::BackendKind;
     probe_state.transcoding.fake_works(BackendKind::Nvenc);
+    probe_state.transcoding.fake_hevc(BackendKind::Nvenc, true);
     assert_eq!(
         probe_state.transcoding.preferred(),
         Some(BackendKind::Nvenc)
@@ -748,11 +756,10 @@ async fn audio_transcode_flow() {
     let nvenc_runs = || {
         runs(&log, "Mpeg Two Movie")
             .iter()
-            .filter(|r| r.contains("h264_nvenc"))
+            .filter(|r| r.contains("hevc_nvenc") && r.contains("name:hevc-1080p"))
             .count()
     };
-    let (status, carded) = app.info(&mpeg_item, "web").await;
-    assert_eq!(status, 200, "{carded}");
+    let carded = info_with_chip(&app, &mpeg_item, true).await;
     let url = carded["stream_url"].as_str().unwrap();
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
@@ -768,6 +775,7 @@ async fn audio_transcode_flow() {
         sleep(Duration::from_millis(100)).await;
     }
     assert_eq!(nvenc_runs(), 1, "the card was tried first");
+    assert_eq!(listed(&app, url).await, ["540p", "1080p"]);
     let root = url.rsplit_once('/').unwrap().0;
     assert_eq!(
         app.get(&format!("{root}/540p/init.mp4")).await.status(),
@@ -810,6 +818,7 @@ async fn audio_transcode_flow() {
         probe_state.transcoding.preferred(),
         Some(BackendKind::Nvenc)
     );
+    every_size(&app, &probe_state, &mpeg_item, &log, &pool).await;
     parlour_server::transcoding::probe_now(&probe_state, "admin").await;
     assert_eq!(
         probe_state.transcoding.preferred(),
@@ -1230,12 +1239,17 @@ async fn video_sessions(app: &App, info: &Value, cache: &Path, log: &Path, pool:
         .unwrap();
     assert_eq!(kind, "segments");
 
-    // An empty ladder, and a stand-in that never ends. Logins for the
-    // same profile and file, resuming at 0 s, 0 s, 30 s and 48 s: the
-    // first two share one run, the third takes the other slot, and the
-    // fourth waits until one ends.
     std::fs::remove_dir_all(&ladder).unwrap();
     std::fs::write(&hold, "").unwrap();
+    taking_turns(app, item, log, pool).await;
+}
+
+/// Room for two runs: the CPU's slots (T3), or a card's encoders at five
+/// sizes a run (D191). An empty ladder, and a stand-in that never ends.
+/// Logins for the same profile and file, resuming at 0 s, 0 s, 30 s and
+/// 48 s: the first two share one run, the third takes the other slot, and
+/// the fourth waits until one ends.
+async fn taking_turns(app: &App, item: &str, log: &Path, pool: &sqlx::PgPool) {
     let count = runs(log, "Mpeg Two Movie").len();
     let mut viewers = Vec::new();
     for at_ms in [0, 0, 30_000, 48_000] {
@@ -1467,6 +1481,89 @@ async fn listed(app: &App, master: &str) -> Vec<String> {
         );
         sleep(Duration::from_millis(100)).await;
     }
+}
+
+/// `item`'s plan for a web player whose chip plays HEVC, or doesn't. That
+/// says nothing about HEVC films: `hls` leaves it out.
+async fn info_with_chip(app: &App, item: &str, chip: bool) -> Value {
+    let caps = json!({"hls": {"video": ["h264"], "audio": ["aac"]}, "hardware_hevc": chip});
+    let path = format!("/api/v1/items/{item}/playback-info?client=web");
+    let (status, info) = app
+        .json(reqwest::Method::POST, &path, Some(json!({"caps": caps})))
+        .await;
+    assert_eq!(status, 200, "{info}");
+    info
+}
+
+/// D191: a card makes every size, all in HEVC for a device whose chip
+/// plays it. A second viewer meanwhile gets fewer: the one to start on
+/// and the biggest.
+async fn every_size(
+    app: &App,
+    server: &parlour_server::http::AppState,
+    item: &str,
+    log: &Path,
+    pool: &sqlx::PgPool,
+) {
+    use parlour_transcode::BackendKind::Nvenc;
+    let (card, hold) = (
+        log.with_extension("log.card"),
+        log.with_extension("log.hold"),
+    );
+    std::fs::write(&card, "").unwrap();
+    std::fs::write(&hold, "").unwrap();
+    taking_turns(app, item, log, pool).await;
+    // The first viewer's run goes on while the second one asks.
+    let before = runs(log, "Mpeg Two Movie").len();
+    let first = info_with_chip(app, item, true).await;
+    wait_runs(log, before + 1).await;
+    sleep(Duration::from_millis(300)).await;
+    std::fs::remove_file(&hold).unwrap();
+    let guest = login(app).await;
+    let second = info_with_chip(&guest, item, false).await;
+    let said = second["video_sentence"].as_str().unwrap();
+    assert!(said.ends_with("fewer sizes than usual."), "{said}");
+    assert_eq!(
+        listed(&guest, second["stream_url"].as_str().unwrap()).await,
+        ["540p", "720p", "1080p"]
+    );
+    stop(app, &first).await;
+    stop(&guest, &second).await;
+    let sizes = ["540p", "360p", "480p", "720p", "1080p"];
+    for (chip, tested, hevc) in [
+        (true, false, false),
+        (false, true, false),
+        (true, true, true),
+    ] {
+        server.transcoding.fake_hevc(Nvenc, tested);
+        let info = info_with_chip(app, item, chip).await;
+        let url = info["stream_url"].as_str().unwrap();
+        let prefix = if hevc { "hevc-" } else { "" };
+        assert_eq!(
+            listed(app, url).await,
+            sizes.map(|s| format!("{prefix}{s}"))
+        );
+        let codec = if hevc { "HEVC (H.265)" } else { "H.264" };
+        let said = info["video_sentence"].as_str().unwrap();
+        assert!(
+            said.ends_with(&format!("converting it to {codec}.")),
+            "{said}"
+        );
+        let master = app.get(url).await.text().await.unwrap();
+        let first = master
+            .lines()
+            .find(|l| l.starts_with("#EXT-X-STREAM-INF"))
+            .unwrap();
+        let (kbps, tag) = if hevc { (1328, "hvc1") } else { (2128, "avc1") };
+        assert!(first.contains(&format!("BANDWIDTH={kbps}000,")), "{first}");
+        assert!(first.contains(&format!("CODECS=\"{tag}.")), "{first}");
+        let root = url.rsplit_once('/').unwrap().0;
+        let init = app.get(&format!("{root}/{prefix}540p/init.mp4")).await;
+        let init = init.bytes().await.unwrap();
+        assert!(init.windows(4).any(|b| b == tag.as_bytes()));
+        stop(app, &info).await;
+    }
+    std::fs::remove_file(&card).unwrap();
 }
 
 /// T6 (D82): the uplink budget, shared by the remote transcodes.
